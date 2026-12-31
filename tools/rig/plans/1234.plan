@@ -1,0 +1,18 @@
+# 1234.plan: PR #1234, the host says which friends may build. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1234.plan --build --pr 1234
+# About 9 minutes, one pass.
+#
+# CLAIM    A friend the host has not chosen cannot open the host's workbench by E or by the workshop key; once chosen both ways work, and a right
+#          taken away with a piece in hand closes workshop mode.
+# HAPPENED `wsmode` counts each refused try, workshop mode's own menu says it is open.
+# OTHER WAY The right is only the host's to give.
+# BACK     Sanctuary's owner as in the save. Nothing is saved.
+# Not covered: a third player, a dedicated server, what the notice looks like.
+title  who may build at the settlements of the host
+cell   SanctuaryExt
+restore latest
+step builders
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/builders.sh
+expect exit 0 -- shut for a friend not chosen, open once chosen by both ways, closed when taken away with a piece in hand
+report vm 'WorkshopSync: (workshop mode|our player may)'

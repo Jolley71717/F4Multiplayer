@@ -1,0 +1,131 @@
+# 984.plan: the rig recipe of the pull request "Console commands whose queued timing broke the code after them: engine calls
+# made at once, or work after landing". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 984
+# The engine trace (docs/ENGINE-TRACE.md) proves the order where it can; the rest is read from the plugin's own lines.
+# Set-up by console, said so: the friend's frag grenades (additem, equipitem of fragGrenade 000EEBED), their throw is real input (the VM's virtual pad, RB held),
+# and feral ghouls the friend's game makes (dev spawnenemies), the friend in god mode for their own grenade (dev god), and the host's kill of Supervisor White at Graygarden (protected), naming the
+# host's player as the killer (console kill: a player's kill, which the game allows on a protected NPC). No movement is injected.
+# Not asserted with the trace:
+# - the faction calls (Rolls): no scene puts a friend's roll with vendor factions on an NPC on cue. Their counts are reported,
+#   with the Rolls lines that name the factions; each such line should come with one Actor_AddToFaction or
+#   Actor_RemoveFromFaction call on the main thread.
+# - a ghost set at once: `between f4mp_frame` shows Actor_SetGhost ran inside the plugin's frame work (not in the console's
+#   walk, which runs outside it), and the ghost's own read-back a frame later must not say "not yet as set". On the rig of
+#   2026-12-14 two copies were sent setghost 1 and then setghost 0 in one frame: a ghost of ours comes off in the frame
+#   its owner's death report (WorldSync, the kill waits for it) or its mirror's end (NpcSync) comes, and the Lv1 ghouls
+#   die of the same grenade in the friend's game. Their read-back now says a later setghost replaced it, and is not judged.
+# - the protected kill's put-back after the kill: Actor_CalculateEssentialProtected runs all the time off the main thread
+#   (295 of 296 calls on the rig of 2026-12-14), so a trace order of it against Actor_KillImpl breaks on calls that are not
+#   ours. The plugin's own lines give that order (lifted, killed, put back after its kill landed).
+
+title  Console timing: the kill of a protected copy lands before its protection is put back; ghosts and a replayed grenade made at once
+pr     984
+cell   GraygardenExt
+restore latest
+timeline both 'WorldSync: 00020A4A|WeaponFire: .*setghost|WeaponFire: our explosion|Equipment: throwable'
+
+# ---- 1. a protected copy killed for the host's kill: the kill lands, then the protection is put back -----------------------------
+# Supervisor White (SupervisorWhiteRef 00020A4A, base 00020A47: Unique, Protected; in no quest alias, only GraygardenLocation's actor
+# list), run by the host's game. A placed reference, so both games know it by the same id. First, while he stands: the ghouls of
+# step 2 would fight the farm's robots. (Scribe Haylen was the first pick, but a quest alias makes her essential in the rig's save:
+# boolFlags 0x40000, kEssential, not 0x80000, kProtected; Actor::CalculateEssentialProtected +C5B2B0, ID 2229621, sets 0x40000 from
+# the base's flag bit 1 and 0x80000 from bit 11.) The friend walks to him (real movement, walkto.sh) so his copy is loaded. The trace
+# runs in the VM's game, where his copy is killed with its protection lifted (WorldSync::KillNamingNoKiller) and put back once the
+# console's kill has landed: held until his copy lies dying or dead (CopyKill::Lifts).
+step protected-kill
+set HOST host 'net status' ' id=([0-9]+) '
+run walkto.sh vm 00020A4A 1 300 40
+until vm 'mirror 00020A4A' 'mirror=true .*loaded=true' 10
+wait 2
+enduntil
+need host 'refinfo 00020A4A' 'owner=$HOST ' -- the host's game runs him
+need vm 'flags 00020A4A' 'boolFlags=[0-9A-F]{3}[89AB][0-9A-F]{4} .*lifeState=0 ' -- his copy stands, protected (kProtected 0x80000) and not essential (0x40000 clear)
+dc vm enginetrace on Console_RunQueuedCommands,Script_CompileAndRun,Actor_KillImpl,Actor_CalculateEssentialProtected,f4mp_frame
+dc vm enginetrace ring Console_RunQueuedCommands,Script_CompileAndRun,Actor_KillImpl,f4mp_frame
+dc vm enginetrace only 00020A4A
+dc vm enginetrace clear
+dc host console 00020A4A.kill 14
+waitfor vm '00020A4A is protected here \(only a player may kill it\): lifted for player' 30
+wait 6
+dc vm enginetrace off
+dc vm enginetrace dump
+expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect vm has 'EngineTrace: Actor_KillImpl on calls=1 ' -- one kill: it landed the first time (on any thread, see below)
+# (Not main=1: the console's kill hands KillImpl (+CA00C0, ID 2230339) to the task queue (+C61800, ID 2229715, through
+# +C463C0, ID 2229199), and the queue is drained by whichever comes first: Main::OnIdle on the main thread (+C3488B, in
+# +C339D0, ID 2228917) or the job lists' steps +C35690 (ID 2228933) and +C365F0 (ID 2228937), which call the same drain
+# (+C45150, ID 2229181) on a job thread. On the rig of 2026-12-14 the kill ran there: main=0 other=1. Either is the game's own
+# way. Nor a trace order against Actor_CalculateEssentialProtected (the header says why): the log order below says it.)
+# (No order check of Script_CompileAndRun against Actor_KillImpl: the console's kill hands KillImpl to the task queue (+C61800,
+# +C463C0), which Main::OnIdle empties at +C3488B after the console's walk, so the console line and the kill are apart by
+# design, and on the rig of 2026-12-13 the two never shared a frame. The plugin's own lines say where the kill came from.)
+expect vm order '00020A4A is protected here \(only a player may kill it\): lifted for player' 'WorldSync: killed 00020A4A' '00020A4A''s protection put back after its kill landed' -- lifted, killed, and put back only once he lay dying or dead
+expect vm none '00020A4A''s protection put back .*never landed' -- the hold never ran out
+dc vm flags 00020A4A
+expect reply 'boolFlags=[0-9A-F]{3}[89AB][0-9A-F]{4} .*dead=true' -- dead, and protected again
+expect vm none '00020A4A still stood here' -- no second kill
+expect vm none '00020A4A still stands after' -- never given up
+report vm 'EngineTrace: Actor_CalculateEssentialProtected on calls'
+
+# ---- 2. the friend's grenade: the stand-in is given it before it is equipped, and our copies made ghosts at once -------------------
+# The trace runs in the host's game: the friend's stand-in and the host's copies of the friend's ghouls are there. A copy is made a
+# ghost only when a friend's explosion reaches it (its outer radius, 500 for the frag grenade 000E574F, plus BlastShield::MARGIN 256)
+# and could kill it (the record's damage, 150, times BlastShield::LETHAL_MARGIN 2, reaches its health): WeaponFire::ShieldNear,
+# through SendGhost, which on the main thread calls Actor::SetGhost (+C5D360, ID 2229669) itself, the function the console's
+# SetGhost (+5CEDF0, ID 2204733) calls at +5CEE74; the probe is on that function's entry. On the rig of 2026-12-13 it counted no call:
+# the Lv32 ghouls (001D4756) had health to spare, and the throws landed where the camera looked. So: the Lv1 ghoul of the same list
+# (001D475E, DN062_FeralGhoul02pink), the friend in god mode, the ghouls let close in, and the friend looks down before each throw
+# (the right stick), so the grenade goes off among them.
+# On the rig of 2026-12-14 there was no throw at all: the plan gave and equipped 0000E56B, which in Fallout4.esm is a cell
+# (BigJohnsSalvageExt04), not a weapon (that id is a stand-in constant of the unit tests). The frag grenade is fragGrenade
+# 000EEBED (the smoke's grenade step's), whose explosion is 000E574F. With no grenade in the grenade slot, the RB hold does a
+# bash: MeleeThrowHandler's button handler (+DDFC50, ID 2234883) on the user event "Melee" (+DE28A0, ID 2234919), which the
+# game's control map gives the pad's RB (0x0200), looks at the equipped item of slot 0x2B and queues a throw (action 0x76) only
+# when there is one; held past the hold time, it throws on the release. The `need` below checks the friend holds it first.
+step grenade
+dc host enginetrace on TESObjectREFR_AddInventoryItem,ActorEquipManager_EquipObject,Actor_SetGhost,Actor_AddToFaction,Actor_RemoveFromFaction,Console_RunQueuedCommands,Script_CompileAndRun,f4mp_frame
+dc host enginetrace ring TESObjectREFR_AddInventoryItem,ActorEquipManager_EquipObject,Actor_SetGhost,Console_RunQueuedCommands,Script_CompileAndRun,f4mp_frame
+dc host enginetrace only all
+dc host enginetrace clear
+dc vm god on -- the friend lives through their own grenade at their feet
+dc vm spawnenemies 001D475E 3 450 -- three feral ghouls the friend's game runs, round the friend
+dc vm console player.additem 000EEBED 3
+dc vm console player.equipitem 000EEBED
+wait 12
+need vm 'equipped' 'held:.* 000EEBED@2' -- the friend holds the frag in the grenade slot: without it the RB hold is a bash, not a throw
+dc vm pad stick r 0 -1 800 -- the friend looks down (real input: the right stick)
+dc vm pad button rb 1000 -- the friend throws with the virtual pad (real input: RB held, the game's own grenade throw)
+wait 6
+dc vm pad stick r 0 -1 800
+dc vm pad button rb 1000 -- the friend throws again
+wait 8
+dc vm pad unplug
+dc vm god off
+dc host enginetrace off
+dc host enginetrace dump
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect vm has 'WeaponFire: our explosion [0-9A-F]{8} \(000E574F\) .*set off by 00000014' -- the friend's own throw went off in their game (the scene's first half)
+expect host has 'EngineTrace: TESObjectREFR_AddInventoryItem on calls=[1-9]' -- the stand-in was given the grenade
+expect host has 'explosion \(damage [0-9]+\) passes by our copies of NPCs other games run, made ghosts: [0-9A-F]{8}' -- the scene: a friend's grenade reached our copies and made ghosts (without it the ghost checks below have nothing)
+expect host has 'EngineTrace: Actor_SetGhost on calls=[1-9][0-9]* main=[1-9]' -- ghosts set on the main thread
+# The order is per frame, actor and item: both probes' extra is the item (EquipObject's read through its BGSObjectInstance).
+# By frame and actor alone it broke on the rig of 2026-12-14 (broke=1 of 5, frame 18660): a redress's console lines equipped
+# two other items on the stand-in ahead of the grenade's give in that frame, which says nothing of the grenade's own give
+# and equip. The plugin's log checks the grenade's own equips as well (no "held=false", below).
+dc host enginetrace order TESObjectREFR_AddInventoryItem ActorEquipManager_EquipObject same
+expect reply 'broke=0 .*dropped=0 lost=0 verdict=(pass|empty)' -- where the stand-in got and equipped the grenade in one frame, the give came first
+dc host enginetrace between f4mp_frame Actor_SetGhost
+expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 .*dropped=0 lost=0' -- the ghosts set inside our frame work, not later in the console's walk
+expect host none 'Equipment: throwable 000EEBED on [0-9A-F]+ through the equip manager .*held=false' -- never an equip of a grenade the stand-in did not have yet
+expect host none '1 frame after setghost 1: .*not yet as set' -- a ghost set reads set a frame later (one a later setghost replaced is not judged)
+report host 'Equipment: throwable 000EEBED'
+report host 'frames? after setghost'
+report host 'a later setghost replaced it'
+report host 'is no ghost again \(|the kill waits for the ghost to come off'
+report host 'explosion .* passes by our copies'
+
+# ---- the whole run --------------------------------------------------------------------------------------------------------------------
+final
+expect both none 'protection put back .*never landed' -- no protection lift ran out of time
+report both 'EngineTrace: Actor_(AddToFaction|RemoveFromFaction) on calls'
+report both 'Rolls: .* (is put in|is taken out of) .*vendor faction'

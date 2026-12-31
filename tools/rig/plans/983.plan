@@ -1,0 +1,71 @@
+# 983.plan: the arrival ping (dev scriptping, PR 983) on the Intel PC: how long the friend's script VM takes to answer while
+# the copies of the host's workshop pieces come in at an arrival, a small settlement (Abernathy Farm) against a big one
+# (Sanctuary). Diagnostic: nothing here passes or fails on the delay itself. The reports line each settlement's slowest and
+# mean answer up with the copies made by then, and with the quiet baseline (no arrival) first.
+#     bash tools/rig/runplan.sh 983
+# Set-up by console, said so: both players start at Cambridge Police Station and go to each settlement by coc, the host
+# first (its game has the cell loaded and its pieces as the server knows them), then the friend: the arrival measured.
+# A coc character owns no settlement, and a friend gets copies only of a settlement the host owns: each one is made the
+# host's by console (WorkshopScript.SetOwnedByPlayer on its workbench, as steps.sh's workshop steps do), once the host is there.
+# The rig's save has no pieces the host built, and only those are copied: the host places workshop lights (000560DF, as
+# steps.sh's sharedws steps) by console with the engine's own finish (wsreport place, wsfinish), 10 at Abernathy Farm and 120
+# at Sanctuary, before the friend arrives.
+# No movement is injected; nobody walks in this plan.
+
+title  Arrival ping: the friend's script VM answers while the host's settlement pieces are copied in (small vs big)
+pr     983
+cell   CambridgePDExt
+restore latest
+timeline vm 'DevCommands: scriptping|WorkshopSync: '
+
+# ---- 0. the quiet baseline: no arrival, no copies coming in --------------------------------------------------------------------
+step baseline
+need vm 'net status' 'status=joined' rejoin
+dc vm scriptping 0 100
+expect reply 'pings 100 ms apart started'
+wait 30
+dc vm scriptping status
+expect reply 'answered=[1-9]' -- the VM answered while nothing came in
+dc vm scriptping stop
+report vm 'scriptping [0-9]+ \(copies [0-9]+ at the send\) answered in'
+
+# ---- 1. small: the friend arrives at Abernathy Farm ----------------------------------------------------------------------------
+step small
+coc host AbernathyFarmExt
+dc host console '0006F5C5.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Abernathy Farm the host's (set-up)
+wait 3
+repeat 10
+set P host 'wsreport place 000560DF 0006F5C5 quiet' '([0-9A-F]{8})'
+dc host wsfinish $P 0006F5C5
+endrepeat
+wait 5
+dc vm scriptping 0 100
+coc vm AbernathyFarmExt
+wait 45
+dc vm scriptping status
+expect reply 'answered=[1-9].* copies=[1-9]' -- the VM answered, and the host's pieces were copied in
+dc vm scriptping stop
+report vm 'scriptping [0-9]+ \(copies [0-9]+ at the send\) answered in [0-9]{3,}\.'
+report vm 'WorkshopSync: '
+
+# ---- 2. big: the friend arrives at Sanctuary ------------------------------------------------------------------------------------
+step big
+coc host SanctuaryExt
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+wait 3
+repeat 120
+set P host 'wsreport place 000560DF 000250FE quiet' '([0-9A-F]{8})'
+dc host wsfinish $P 000250FE
+endrepeat
+wait 5
+dc vm scriptping 0 100
+coc vm SanctuaryExt
+wait 60
+dc vm scriptping status
+expect reply 'answered=[1-9].* copies=[1-9]' -- the VM answered, and the host's pieces were copied in
+dc vm scriptping stop
+report vm 'scriptping [0-9]+ \(copies [0-9]+ at the send\) answered in [0-9]{3,}\.'
+report vm 'WorkshopSync: '
+
+final
+expect vm none 'scriptping [0-9]+ not dispatched' -- the VM was there for every ping

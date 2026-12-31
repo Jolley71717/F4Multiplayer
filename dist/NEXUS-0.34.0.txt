@@ -1,0 +1,11 @@
+0.33 and 0.34 games can't join each other, so everyone in a session updates together.
+New. The machines you build with Contraptions Workshop work for everyone in the session. Friends see them run, and what goes in and comes out is shared.
+New. A friend's elevator has its buttons, and either of you can call it.
+New. The Brotherhood's assault job after Automatron's story is shared, with the same robots, soldiers and vertibird for everyone.
+Friends can use the switches, generators, powered doors and bells you build.
+A friend can no longer put a settler on something the game doesn't let you assign, like Mama Murphy's chair.
+Attacks lured by Wasteland Workshop cages are shared by everyone in the session.
+When a friend calls in the Minutemen's artillery, they see and hear the strike too.
+A mine that a friend set off no longer leaves its warning on your HUD.
+Damage no longer gets lost when an enemy passes from one player's game to another's.
+A Stimpak no longer heals all your radiation while a friend is in the session.

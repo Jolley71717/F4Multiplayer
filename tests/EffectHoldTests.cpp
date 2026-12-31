@@ -272,11 +272,11 @@ namespace
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kActorDied)) {
+				if (Protocol::PeekType(packet) == MT::kActorDied) {
 					const auto death = Protocol::DecodeActorDeath(packet);
 					REQUIRE(death);
 					deaths.push_back(*death);
-				} else if (packet[0] == Type(MT::kActorOwners)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto batch = Protocol::DecodeOwners(packet);
 					REQUIRE(batch);
 					for (const auto& entry : *batch) {

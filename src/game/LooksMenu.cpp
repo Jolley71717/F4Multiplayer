@@ -69,6 +69,7 @@ namespace LooksMenu
 			bool                             named = false;  // the names are in
 			bool                             cancelled = false;  // the VM cancelled the call for them
 			std::vector<std::string>         names;
+			std::size_t                      namesSkipped = 0;  // sendable names past BodyMorphs::MAX_NAMES_ASKED, not asked about
 			bool                             asked = false;  // the values were asked for (main thread only)
 			std::size_t                      waiting = 0;    // values not yet answered
 			std::vector<Protocol::BodyMorph> found;
@@ -360,11 +361,15 @@ namespace LooksMenu
 				std::scoped_lock l{ fresh->lock };
 				if (a_names && a_names->is<RE::BSScript::Array>()) {
 					if (const auto array = RE::BSScript::get<RE::BSScript::Array>(*a_names)) {
-						for (std::uint32_t i = 0; i < array->size() && fresh->names.size() < BodyMorphs::MAX_NAMES_ASKED; ++i) {
+						for (std::uint32_t i = 0; i < array->size(); ++i) {
 							const auto& name = (*array)[i];
 							if (name.is<RE::BSFixedString>()) {
 								std::string text{ RE::BSScript::get<RE::BSFixedString>(name).c_str() };
 								if (BodyMorphs::Sendable(text)) {
+									if (fresh->names.size() >= BodyMorphs::MAX_NAMES_ASKED) {
+										++fresh->namesSkipped;
+										continue;
+									}
 									fresh->names.push_back(std::move(text));
 								}
 							}
@@ -443,9 +448,18 @@ namespace LooksMenu
 						++reads;
 						if (reading.Morphs() != before) {
 							REX::INFO("LooksMenu: our body has {} sliders set", reading.Morphs().size());
+							if (reading.MorphsCut()) {
+								REX::WARN("LooksMenu: {} more sliders over the limit of {} are not sent", reading.MorphsCut(), Protocol::MAX_BODY_MORPHS);
+							}
+							if (read->namesSkipped) {
+								REX::WARN("LooksMenu: our body lists {} more slider names past the {} we ask about; those are not sent", read->namesSkipped, BodyMorphs::MAX_NAMES_ASKED);
+							}
 						}
 						if (reading.Overlays() != overlaysBefore) {
 							REX::INFO("LooksMenu: we wear {} overlays", reading.Overlays().size());
+							if (reading.OverlaysCut()) {
+								REX::WARN("LooksMenu: {} more overlays over the limit of {} are not sent", reading.OverlaysCut(), Protocol::MAX_OVERLAYS);
+							}
 						}
 					}
 					read.reset();

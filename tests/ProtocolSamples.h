@@ -5,6 +5,7 @@
 // player would, broken in the same ways, and read back what the server relays.
 
 #include "Protocol.h"
+#include "StoryWire.h"
 
 #include <cstdint>
 #include <functional>
@@ -75,6 +76,13 @@ namespace ProtocolSamples
 		s.sentMs = 0xF0E1D2C3u + a_seed;
 		s.direction = static_cast<std::uint8_t>(192 + a_seed);
 		s.pitch = -37;
+		// On a lift's car.
+		s.platform = 0x00110358 + a_seed;
+		s.platformNode = "ElevatorPlatform";
+		s.px = 12.5f;
+		s.py = -3.0f;
+		s.pz = 64.0f + a_seed;
+		s.vehicle = VehiclePose{ { 10.0f, -40.5f, 3.0f }, { 0.1f, -0.2f, 1.5f } };
 		return s;
 	}
 
@@ -95,6 +103,7 @@ namespace ProtocolSamples
 		a.gait = static_cast<std::uint8_t>(3 + a_seed);
 		a.gaitRate = static_cast<std::uint8_t>(200 - a_seed);
 		a.aimPitch = static_cast<std::int8_t>(-41 + static_cast<int>(a_seed));
+		a.aimTurn = static_cast<std::int8_t>(-100 + static_cast<int>(a_seed));
 		a.sentMs = 0x7A3B0000u + a_seed * 50;
 		a.life = a_seed % 2 == 1 ? ActorLife::kDown : ActorLife::kUp;
 		return a;
@@ -126,7 +135,7 @@ namespace ProtocolSamples
 			{ 1002, 7, { REF_A, 0x00000010, MAX_ITEM_COUNT } },
 		};
 		w.pickedUp = { 0x00055555, REF_B };
-		w.refStates = { { REF_A, RefState::kYes, RefState::kNo }, { REF_B, RefState::kUnknown, RefState::kYes } };
+		w.refStates = { { REF_A, RefState::kYes, RefState::kNo }, { REF_B, RefState::kUnknown, RefState::kYes, 0, RefState::kWentBack } };
 		w.questStages = { { 0x0001ED86, 10 }, { 0x0002A1B2, 65535 }, { 0x01000805, 8, 0, { { 0x0100D370, 2.0f } } } };
 		return w;
 	}
@@ -170,13 +179,46 @@ namespace ProtocolSamples
 		s.push_back({ "WelcomeNpcLevelHost", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .npcLevel = NpcLevelRule::kHost } }), D(DecodeWelcome), false });
 		s.push_back({ "WelcomeNpcLevelOwn", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .npcLevel = NpcLevelRule::kOwn } }), D(DecodeWelcome), false });
 		s.push_back({ "WelcomePerPlayerLoot", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .perPlayerLoot = true }, 2 }), D(DecodeWelcome), false });
-		s.push_back({ "SessionRules", Encode(SessionRulesChanged{ SessionRules{ .revive = false, .sharedStorage = true, .perPlayerLoot = true } }), D(DecodeSessionRules) });
+		s.push_back({ "SessionRules", Encode(SessionRulesChanged{ SessionRules{ .revive = false, .sharedStorage = true, .perPlayerLoot = true }, true }), D(DecodeSessionRules) });
+		// Two aliases of quests whose creature died in the session (DN119Fight's first molerat, then Salem's mirelurk), and none.
+		s.push_back({ "QuestAliasDeaths", Encode(QuestAliasDeaths{ { { 0x000BACBC, 3 }, { 0x001243D6, 26 } } }), D(DecodeQuestAliasDeaths) });
+		s.push_back({ "QuestAliasDeath", Encode(QuestAliasDeath{ { 0x000BACBC, 3 }, RUNTIME_REF, 1000.0f, 2000.0f, 100.0f }), D(DecodeQuestAliasDeath) });
+		s.push_back({ "QuestAliasDeathsNone", Encode(QuestAliasDeaths{}), D(DecodeQuestAliasDeaths) });
 		s.push_back({ "SessionWorld", Encode(SessionWorld{ 23 }), D(DecodeSessionWorld) });
 		s.push_back({ "SessionWorldNone", Encode(SessionWorld{ 0 }), D(DecodeSessionWorld) });
 		s.push_back({ "Reject", Encode(Reject{ "Server is full" }), D(DecodeReject), false });
 		s.push_back({ "PlayerJoined", Encode(PlayerJoined{ 4, "Bob", 0x0001ABCD }), D(DecodePlayerJoined), false });
 		s.push_back({ "PlayerLeft", Encode(PlayerLeft{ 4 }), D(DecodePlayerLeft), false });
 		s.push_back({ "PlayerReloaded", Encode(PlayerReloaded{ 4 }), D(DecodePlayerReloaded), false });
+		for (const auto type : { MT::kReportStoryPlan, MT::kStoryPlan }) {
+			s.push_back({ "StoryQuest", Encode(StoryQuest{ 7, 1, 3, 0x05000800, 0x1122334455667788ull, StoryQuest::kAnyOrder,
+														{ { 10, StoryStage::kMoves, 10, 35, {} }, { 20, StoryStage::kHostile | StoryStage::kTakes, 0, 0, { 0x0001CBED, 0x05000A00 } } },
+														{ { 0x05000B00, false, 10 }, { 0x05000C01, true, 0 } }, { { 2, true }, { 300 } }, { 0x05000900 }, { { 10, 3, 0xFFFF, true }, { 15, 4, 40, false, { 20, 30 } }, { 20, 0xFFFF, 50, true } } },
+											  type), D(DecodeStoryQuest) });
+			s.push_back({ "StoryQuest none", Encode(StoryQuest{ 8 }, type), D(DecodeStoryQuest) });
+		}
+		for (const auto type : { MT::kStoryOffer, MT::kStoryAsk }) {
+			s.push_back({ "StoryOffer", Encode(StoryOffer{ 3 }, type), D(DecodeStoryOffer) });
+		}
+		for (const auto type : { MT::kReportStoryPicks, MT::kStoryPicks }) {
+			s.push_back({ "StoryPicks", Encode(StoryPicks{ 2, 0x05000800, { { 2, 1, 0x05000200 }, { 3, 0, 0x0001ABCD }, { 9, 0, RADIANT_UNSHARED_REF }, { 11, 0, 0 } } }, type), D(DecodeStoryPicks) });
+			s.push_back({ "StoryPicks asked", Encode(StoryPicks{ 2, 0x05000800 }, type), D(DecodeStoryPicks) });
+		}
+		for (const auto type : { MT::kReportStoryMove, MT::kStoryMove }) {
+			s.push_back({ "StoryMove", Encode(StoryMove{ 2, 5, StoryStep::kLanded, 0x05000800, 0x05000B00, 0, 0x0000003C, 100.0f, -200.0f, 30.0f }, type), D(DecodeStoryMove) });
+			s.push_back({ "StoryMove begun", Encode(StoryMove{ 2, 5, StoryStep::kBegun, 0x05000800, 0x05000B00 }, type), D(DecodeStoryMove) });
+			s.push_back({ "StoryMove stage", Encode(StoryMove{ 2, 6, StoryStep::kRuns, 0x05000800, 0x05000800, 0, 0, 0.0f, 0.0f, 0.0f, 50 }, type), D(DecodeStoryMove) });
+		}
+		for (const auto type : { MT::kReportRadio, MT::kRadio }) {
+			s.push_back({ "RadioState song", Encode(RadioState{ .playerId = 2, .flags = RadioState::kOn, .sequence = 7, .item = 3, .source = REF_A, .sound = REF_B, .positionMs = 12000, .durationMs = 180000 }, type), D(DecodeRadioState) });
+			s.push_back({ "RadioState line", Encode(RadioState{ .playerId = 2, .flags = RadioState::kOn, .sequence = 7, .item = 4, .source = REF_A, .info = 0x0001ABCD, .response = 2, .voiceType = 0x0001CC01, .positionMs = 500 }, type), D(DecodeRadioState) });
+			s.push_back({ "RadioState pip-boy", Encode(RadioState{ .playerId = 2, .kind = RadioState::kPipBoy, .flags = RadioState::kOn, .frequency = 98.5f }, type), D(DecodeRadioState) });
+			s.push_back({ "RadioState tape", Encode(RadioState{ .playerId = 2, .kind = RadioState::kTape, .flags = RadioState::kOn, .item = 1, .source = REF_A, .info = 0x0001ABCD, .response = 1, .voiceType = 0x0001CC01, .positionMs = 700, .durationMs = 9000 }, type), D(DecodeRadioState) });
+		}
+		s.push_back({ "ReportLoading", Encode(Loading{ 0, LoadingKind::kDoor, 1234 }, MT::kReportLoading), D(DecodeLoading), false });
+		s.push_back({ "PlayerLoading", Encode(Loading{ 4, LoadingKind::kFastTravel, 1234 }, MT::kPlayerLoading), D(DecodeLoading), false });
+		s.push_back({ "ReportRide", Encode(Ride{ 0, RideSeat::kGunner, 0xFFB01234, 0x0002BF21, 7 }, MT::kReportRide), D(DecodeRide), false });
+		s.push_back({ "PlayerRide", Encode(Ride{ 4, RideSeat::kPassenger, 0x00019FD4, 0, 0 }, MT::kPlayerRide), D(DecodeRide), false });
 		s.push_back({ "PlayerStates", Encode(PlayerStates{ 99, { { 1, MakeState(1) }, { 2, MakeState(2) } } }), D(DecodePlayerStates) });
 		for (const auto type : { MT::kReportDeath, MT::kActorDied }) {
 			s.push_back({ "ActorDeath", Encode(ActorDeath{ REF_A, 3, true }, type), D(DecodeActorDeath) });
@@ -202,9 +244,13 @@ namespace ProtocolSamples
 			s.push_back({ "WorkshopRequest supply line", Encode(WorkshopRequest{ 3, 12, WorkshopRequestOp::kSupplyLine, REF_A, 0, {}, {}, 1.0f, 0, 0, 0x0001F222, REF_B }, type), D(DecodeWorkshopRequest) });
 			s.push_back({ "WorkshopRequest move", Encode(WorkshopRequest{ 3, 13, WorkshopRequestOp::kTransfer, REF_A, 0, {}, {}, 1.0f, 0, 0, 0x0001F222, REF_B }, type), D(DecodeWorkshopRequest) });
 		}
+		s.push_back({ "WorkshopRequest build with its own piece", Encode(WorkshopRequest{ 3, WAITING_SEQ | 9, WorkshopRequestOp::kBuild, REF_A, 0x0001D971, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0, RUNTIME_REF, 0, 0, 0, 0, 0x0000003C, { 4.0f, 5.0f, 6.0f } }, MT::kWorkshopRequest), D(DecodeWorkshopRequest) });
+		s.push_back({ "WorkshopRequest wire to waiting pieces", Encode(WorkshopRequest{ 3, 14, WorkshopRequestOp::kWire, REF_A, 0, {}, {}, 1.0f, RUNTIME_REF, RUNTIME_REF, 0, 0, 3, 4 }, MT::kReportWorkshopRequest), D(DecodeWorkshopRequest) });
+		s.push_back({ "WaitingPieces", Encode(WaitingPieces{ 1, { { RUNTIME_REF, WaitingPiece::State::kWaits, REF_A, 0x0001D971, { 1.0f, 2.0f, 3.0f } }, { RUNTIME_REF + 1, WaitingPiece::State::kMade, REF_A, 0x0001D971, {}, {}, RUNTIME_REF + 2 }, { RUNTIME_REF + 3, WaitingPiece::State::kGone, REF_A, 0x0001D971 } } }), D(DecodeWaitingPieces) });
 		for (const auto type : { MT::kReportWorkshopAnswer, MT::kWorkshopAnswer }) {
 			s.push_back({ "WorkshopAnswer applied", Encode(WorkshopAnswer{ 9, 3, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, REF_A, RUNTIME_REF }, type), D(DecodeWorkshopAnswer) });
 			s.push_back({ "WorkshopAnswer refused", Encode(WorkshopAnswer{ 9, 3, WorkshopRequestOp::kWire, WorkshopAnswer::Why::kNoSuchPiece, REF_A, 0 }, type), D(DecodeWorkshopAnswer) });
+			s.push_back({ "WorkshopAnswer no such form", Encode(WorkshopAnswer{ 10, 3, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kNoSuchForm, REF_A, REF_B }, type), D(DecodeWorkshopAnswer) });
 			s.push_back({ "WorkshopAnswer no settler", Encode(WorkshopAnswer{ 11, 3, WorkshopRequestOp::kAssign, WorkshopAnswer::Why::kNoSuchSettler, REF_A, 0 }, type), D(DecodeWorkshopAnswer) });
 			s.push_back({ "WorkshopAnswer no Local Leader", Encode(WorkshopAnswer{ 12, 3, WorkshopRequestOp::kSupplyLine, WorkshopAnswer::Why::kNoLocalLeader, REF_A, 0 }, type), D(DecodeWorkshopAnswer) });
 			s.push_back({ "WorkshopAnswer already linked", Encode(WorkshopAnswer{ 13, 3, WorkshopRequestOp::kSupplyLine, WorkshopAnswer::Why::kAlreadyLinked, REF_A, 0 }, type), D(DecodeWorkshopAnswer) });
@@ -217,6 +263,7 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportRefState, MT::kRefStateChanged }) {
 			s.push_back({ "RefState", Encode(RefState{ REF_A, RefState::kYes, RefState::kUnknown }, type), D(DecodeRefState) });
+			s.push_back({ "RefStateWasLocked", Encode(RefState{ REF_A, RefState::kUnknown, RefState::kNo, 0, RefState::kWasLocked }, type), D(DecodeRefState) });
 		}
 		for (const auto type : { MT::kEquipment, MT::kPlayerEquipment }) {
 			s.push_back({ "Equipment", Encode(Equipment{ 6, { 0x00011111, 0x00022222, 0x00033333 }, { { 0x00022222, 3, { { 0x00044444, 0, 0 }, { 0x00055555, 1, 2 } } } } }, type), D(DecodeEquipment) });
@@ -230,6 +277,12 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kPlayerHit, MT::kPlayerDamaged }) {
 			s.push_back({ "PlayerHit(npc)", Encode(PlayerHit{ 2, 12.5f, false, REF_A }, type), D(DecodePlayerHit) });
 			s.push_back({ "PlayerHit(player)", Encode(PlayerHit{ 2, 7.0f, true, 0 }, type), D(DecodePlayerHit) });
+			PlayerHit swing{ 2, 12.5f, false, REF_A };
+			swing.kind = HitKind::kMelee, swing.weapon = REF_B, swing.attack = "attackPowerStart", swing.flags = 0x40;
+			s.push_back({ "PlayerHit(melee)", Encode(swing, type), D(DecodePlayerHit) });
+			PlayerHit blast{ 2, 30.0f, false, REF_A };
+			blast.kind = HitKind::kExplosion, blast.weapon = REF_B, blast.explosion = 0x0001234A, blast.rawDamage = 90.0f, blast.blast = 5;
+			s.push_back({ "PlayerHit(explosion)", Encode(blast, type), D(DecodePlayerHit) });
 		}
 		for (const auto type : { MT::kReportShot, MT::kShotFired }) {
 			s.push_back({ "Shot", Encode(Shot{ 3, REF_A }, type), D(DecodeShot) });
@@ -240,6 +293,14 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportKillMove, MT::kKillMove }) {
 			s.push_back({ "KillMove(player)", Encode(KillMove{ 3, 0, REF_A, 0x001EF20D }, type), D(DecodeKillMove) });
 			s.push_back({ "KillMove(npc)", Encode(KillMove{ 3, REF_A, REF_B, 0x00047FBE }, type), D(DecodeKillMove) });
+		}
+		for (const auto type : { MT::kReportVitals, MT::kPlayerVitals }) {
+			s.push_back({ "PlayerVitals", Encode(PlayerVitals{ 3, 42.5f, true }, type), D(DecodePlayerVitals) });
+		}
+		for (const auto type : { MT::kReportPlayerGrab, MT::kPlayerGrab }) {
+			s.push_back({ "PlayerGrab", Encode(PlayerGrab{ 3, REF_A, 2, 0x001A6D8F, 7 }, type), D(DecodePlayerGrab) });
+			s.push_back({ "PlayerGrab(kill)", Encode(PlayerGrab{ 3, REF_A, 2, 0x00024F16, 7, 0, KillBlow{ 80.0f, HitKind::kMelee, 0x0000F1A2, "attackStart", 1u << 17 } }, type), D(DecodePlayerGrab) });
+			s.push_back({ "PlayerGrab(over)", Encode(PlayerGrab{ 3, REF_A, 2, 0x001A6D8F, 7, 2 }, type), D(DecodePlayerGrab) });
 		}
 		for (const auto type : { MT::kReportStatus, MT::kPlayerStatus }) {
 			s.push_back({ "PlayerStatus", Encode(PlayerStatus{ 3, 0x0001D5E0, 0x0001A2B3, 87, 42, true, true, false, false, 0 }, type), D(DecodePlayerStatus) });
@@ -256,7 +317,7 @@ namespace ProtocolSamples
 			s.push_back({ "PlayerStatus(talking)", Encode(talking, type), D(DecodePlayerStatus) });
 		}
 		for (const auto type : { MT::kReportTime, MT::kWorldTime }) {
-			s.push_back({ "WorldTime", Encode(WorldTime{ 1, 13.5f, 21.75f, 0x3C, 0x0001F2A3 }, type), D(DecodeWorldTime) });
+			s.push_back({ "WorldTime", Encode(WorldTime{ 1, 13.5f, 21.75f, 0x3C, 0x0001F2A3, 0x0002B52A, 0.25f, 0x0002A1B2, -4096.5f, 8192.25f }, type), D(DecodeWorldTime) });
 		}
 		for (const auto type : { MT::kPing, MT::kPinged }) {
 			s.push_back({ "Ping", Encode(Ping{ 1, 0, 0x3C, 100.0f, -200.0f, 300.5f }, type), D(DecodePing) });
@@ -264,6 +325,21 @@ namespace ProtocolSamples
 			s.push_back({ "Ping(item)", Encode(Ping{ 1, 0x0001A2B3, 0, 1.0f, 2.0f, 3.0f, PingKind::kItem, REF_B, 0x00023736, "Stimpak" }, type), D(DecodePing) });
 			s.push_back({ "Ping(player)", Encode(Ping{ 1, 0, 0x3C, 5.0f, 6.0f, 7.0f, PingKind::kPlayer, 2, 0, "" }, type), D(DecodePing) });
 		}
+		s.push_back({ "BossShield", Encode(BossShield{ 0x0400A52F, 0.75f }), D(DecodeBossShield) });
+		s.push_back({ "PlayerFactions", Encode(PlayerFactions{ 1, { { 0x0005E558, 0 }, { 0x00068043, 2 } } }), D(DecodePlayerFactions) });
+		s.push_back({ "Sneak", Encode(Sneak{ Sneak::kSelf, 2, { 7, 3, 0.5f, 30, 40, 0.8f, -2, 0.5f, 75, true, true, true }, {} }), D(DecodeSneak) });
+		s.push_back({ "Sneak(seen)", Encode(Sneak{ Sneak::kSeen, 2, {}, { { 0x0001F3A2, 40 }, { 0xFF000123, -100 } } }), D(DecodeSneak) });
+		for (const auto type : { MT::kPingWord, MT::kPingWordOf }) {
+			s.push_back({ "PingWord", Encode(PingWord{ 1, 1 }, type), D(DecodePingWord) });
+			s.push_back({ "PingWord(answer)", Encode(PingWord{ 1, PingWord::ON_MY_WAY, 2 }, type), D(DecodePingWord) });
+			s.push_back({ "PingWord(gone)", Encode(PingWord{ 1, PingWord::GONE }, type), D(DecodePingWord) });
+		}
+		s.push_back({ "Placing", Encode(Placing{ 1, 7, 0x0001D971, 0, 0x3C, { 100.0f, -200.0f, 300.5f }, { 0.0f, 0.0f, 1.5f }, 1.0f, true }), D(DecodePlacing) });
+		s.push_back({ "Placing(indoors)", Encode(Placing{ 1, 8, 0x0001D971, 0x0001A2B3, 0, { 1.0f, 2.0f, 3.0f }, {}, 0.5f, false }), D(DecodePlacing) });
+		s.push_back({ "Placing(ended)", Encode(Placing{ 1, 9 }), D(DecodePlacing) });
+		s.push_back({ "Vehicle(driving)", Encode(Vehicle{ 1, 7, 0x0001D971, true }), D(DecodeVehicle) });
+		s.push_back({ "Vehicle(parked)", Encode(Vehicle{ 1, 8, 0x0001D971, false, 0, 0x3C, { 100.0f, -200.0f, 300.5f }, { 0.1f, 0.0f, 1.5f } }), D(DecodeVehicle) });
+		s.push_back({ "Vehicle(gone)", Encode(Vehicle{ 1, 9 }), D(DecodeVehicle) });
 		for (const auto type : { MT::kReportLine, MT::kLineSpoken }) {
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!" }, type), D(DecodeLine) });
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!", 0x0002A2B3, 1, 0x0002F7A1 }, type), D(DecodeLine) });
@@ -280,6 +356,10 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kVoice, MT::kVoiceRelay }) {
 			s.push_back({ "Voice", Encode(VoiceData{ 2, { 1, 2, 3, 4, 5, 0, 255 } }, type), D(DecodeVoice) });
 		}
+		s.push_back({ "ReportAsk", Encode(ReportAsk{}), D(DecodeReportAsk) });
+		s.push_back({ "ReportAsked", Encode(ReportAsked{ 4, 2, true }), D(DecodeReportAsked) });
+		s.push_back({ "ReportAnswer", Encode(ReportAnswer{ 4, 2, ReportWord::kYes, 70000 }), D(DecodeReportAnswer) });
+		s.push_back({ "ReportPiece", Encode(ReportPiece{ 4, 2, 8192, { 'l', 'o', 'g', '\n' } }), D(DecodeReportPiece) });
 		for (const auto type : { MT::kRevive, MT::kRevived }) {
 			s.push_back({ "Revive", Encode(Revive{ 5 }, type), D(DecodeRevive) });
 		}
@@ -329,6 +409,14 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportWorkshopPower, MT::kWorkshopPower }) {
 			s.push_back({ "PowerStates", Encode(PowerStates{ 2, { { 0xFF000042, true }, { RUNTIME_REF, false } } }, type), D(DecodePowerStates) });
 		}
+		for (const auto type : { MT::kReportBuiltStates, MT::kBuiltStates }) {
+			s.push_back({ "BuiltStates", Encode(BuiltStates{ 2, { { 0xFF000042, true }, { RUNTIME_REF, false } } }, type), D(DecodeBuiltStates) });
+		}
+		for (const auto type : { MT::kReportBuiltAnims, MT::kBuiltAnims }) {
+			s.push_back({ "BuiltAnims", Encode(BuiltAnims{ 2, { { 0xFF000042, true, "Manufacture" }, { RUNTIME_REF, false, "Level02" } } }, type), D(DecodeBuiltAnims) });
+		}
+		s.push_back({ "MachineMoves", Encode(MachineMoves{ { { RUNTIME_REF, 0x0001F276, 12 }, { 0xFF000042, 0x000731A4, -4 } } }), D(DecodeMachineMoves) });
+		s.push_back({ "BuiltContents", Encode(BuiltContents{ 3, RUNTIME_REF, 17, true, 6, { { 0x0001F276, 12 }, { 0x000731A4, 0 } } }), D(DecodeBuiltContents) });
 		for (const auto type : { MT::kReportWorkshopDamage, MT::kWorkshopDamage }) {
 			s.push_back({ "PieceDamages", Encode(PieceDamages{ 2, { { 0xFF000042, 120.0f, true }, { RUNTIME_REF, NO_PIECE_HEALTH, false } } }, type), D(DecodePieceDamages) });
 		}
@@ -347,6 +435,9 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportActivation, MT::kActivation }) {
 			s.push_back({ "Activation", Encode(Activation{ 2, 0x000A1B2C }, type), D(DecodeActivation) });
+			s.push_back({ "Activation (a lift's button)", Encode(Activation{ .playerId = 2, .refId = 0x000A1B2C, .floor = LiftFloor::kTop }, type), D(DecodeActivation) });
+			s.push_back({ "Activation (a built piece)", Encode(Activation{ 2, RUNTIME_REF, 3, BuiltWant::kOpen }, type), D(DecodeActivation) });
+			s.push_back({ "Activation (a part of a built piece)", Encode(Activation{ 2, RUNTIME_REF, 3, BuiltWant::kPart, 0x000A1B2C }, type), D(DecodeActivation) });
 		}
 		s.push_back({ "TrapState", Encode(TrapState{ 2, 0x00181819, TrapState::kFired, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f }), D(DecodeTrapState) });
 		s.push_back({ "TrapStates(live)", Encode(TrapStates{ true, { TrapState{ 2, 0x00181819, TrapState::kDisarmed, 0x0001A2B3, 0, 120.0f, -40.5f, 6.0f } } }), D(DecodeTrapStates) });
@@ -367,6 +458,7 @@ namespace ProtocolSamples
 			s.push_back({ "Spawn", Encode(Spawn{ 2, RUNTIME_REF, 0x0017E78C, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, 0x0017E729, 3, SpawnKind::kEncounter }, type), D(DecodeSpawn) });
 			// A settler the host's game made at run time, named with its settlement's workbench (Sanctuary's).
 			s.push_back({ "Spawn", Encode(Spawn{ 2, RUNTIME_REF, 0x00020593, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, 0x000250FE, 0, SpawnKind::kSettler }, type), D(DecodeSpawn) });
+			s.push_back({ "Spawn", Encode(Spawn{ 2, RUNTIME_REF, 0x000A9AAF, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, 0, 0, SpawnKind::kFrame }, type), D(DecodeSpawn) });
 		}
 		for (const auto type : { MT::kRename, MT::kRenamed }) {
 			s.push_back({ "Rename", Encode(Rename{ 2, "\xD0\x9D\xD0\xB5\xD0\xB9\xD1\x82" }, type), D(DecodeRename) });  // "Нейт"
@@ -374,13 +466,16 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportRadiantStart, MT::kRadiantStarted }) {
 			s.push_back({ "RadiantStart", Encode(RadiantStart{ 2, 0x00098136, 7, { { 20, 0, 0x0001F0C9 }, { 9, 0, RUNTIME_REF }, { 4, 1, 0x0001F228 }, { 6, 0, RADIANT_UNSHARED_REF }, { 19, 0, 0 } }, { 10, 20, 50 }, RADIANT_INTRO_PRESTON }, type), D(DecodeRadiantStart) });
 			// A Nuka-World cache job, with its owner's enemy faction (a plugin's form).
-			s.push_back({ "RadiantStart", Encode(RadiantStart{ 2, 0x0401B170, 8, { { 1, 0, 0x04012345 }, { 22, 0, RUNTIME_REF } }, { 0, 10 }, 0, 0x0001B5A1 }, type), D(DecodeRadiantStart) });
+			s.push_back({ "RadiantStart", Encode(RadiantStart{ 2, 0x0401B170, 8, { { 1, 0, 0x04012345 }, { 22, 0, RUNTIME_REF } }, { 0, 10 }, 0, false, 0x0001B5A1 }, type), D(DecodeRadiantStart) });
 		}
 		for (const auto type : { MT::kReportRadiantStage, MT::kRadiantStage }) {
 			s.push_back({ "RadiantStage", Encode(RadiantStage{ 2, 0x00098136, 3, 7, 400 }, type), D(DecodeRadiantStage) });
 		}
 		s.push_back({ "LoadOrderRequest", Encode(LoadOrderRequest{}), D(DecodeLoadOrderRequest) });
 		s.push_back({ "HostCommand", Encode(HostCommand{ HostAction::kSetPassword, 2, 0x0123456789ABCDEFull, "hunter2" }), D(DecodeHostCommand) });
+		s.push_back({ "HostCommandRules", Encode(HostCommand{ .action = HostAction::kSetRules, .rules = { SessionRules{ .maxRevives = 3 }, true, false, 0.5f, 6, false } }), D(DecodeHostCommand) });
+		s.push_back({ "SetBuilders", Encode(SetBuilders{ BuildRule::kChosen, { { 2, true }, { 3, false } } }), D(DecodeSetBuilders) });
+		s.push_back({ "BuildRight", Encode(BuildRight{ 2, true, true }), D(DecodeBuildRight) });
 		s.push_back({ "HostInfoRequest", Encode(HostInfoRequest{}), D(DecodeHostInfoRequest) });
 		s.push_back({ "Removed", Encode(Removed{ RemovedReason::kBanned }), D(DecodeRemoved) });
 		s.push_back({ "HostInfo", Encode(HostInfo{ true, true, HostResult::kDone, HostAction::kBan, 2,
@@ -388,7 +483,11 @@ namespace ProtocolSamples
 			{ { 7, "Alice" }, { 9, "ÐÐµÐ¹Ñ" } } }), D(DecodeHostInfo) });
 		s.push_back({ "Challenge", Encode(Challenge{ std::vector<std::uint8_t>(CHALLENGE_SALT_SIZE, 0x11), std::vector<std::uint8_t>(CHALLENGE_NONCE_SIZE, 0x22) }), D(DecodeChallenge) });
 		s.push_back({ "JoinWait", Encode(JoinWait{}), D(DecodeJoinWait) });
+		s.push_back({ "PasswordProof", Encode(PasswordProof{ std::vector<std::uint8_t>(PROOF_SIZE, 0x33) }), D(DecodePasswordProof) });
 		s.push_back({ "LoadOrder", Encode(LoadOrder{ { "Fallout4.esm", "DLCCoast.esm", "MyMod.esp", std::string{ LIGHT_PLUGINS }, "Light.esl" }, { "HDTextures.esm" } }), D(DecodeLoadOrder) });
+		for (const auto type : { MT::kReportTrade, MT::kTrade }) {
+			s.push_back({ "Trade", Encode(Trade{ 9, MakeDrop() }, type), D(DecodeTrade) });
+		}
 		for (const auto type : { MT::kReportDrop, MT::kDropPlaced }) {
 			s.push_back({ "Drop", Encode(MakeDrop(), type), D(DecodeDroppedItem) });
 			DroppedItem plain{ .nonce = 7, .base = 0x0001F276, .count = 120, .templateIndex = 0xFFFF, .cell = 0x0001A2B3 };
@@ -396,6 +495,10 @@ namespace ProtocolSamples
 			auto gift = MakeDrop();
 			gift.holder = 0x0001D9F6;  // a chest: a gift (bContainerGifts)
 			s.push_back({ "Drop(gift)", Encode(gift, type), D(DecodeDroppedItem) });
+			auto built = MakeDrop();
+			built.holder = 0xFF000A21;  // a chest player 2 built: a gift in a built holder (0.30.0)
+			built.holderBuilder = 2;
+			s.push_back({ "Drop(built gift)", Encode(built, type), D(DecodeDroppedItem) });
 		}
 		s.push_back({ "ClaimDrop", Encode(ClaimDrop{ 4, DropClaim::kGiveBack }), D(DecodeClaimDrop) });
 		// The dropper's game swapped its item for a copy: drop 1, the first a fresh server numbers (the Drop above, from a
@@ -408,8 +511,8 @@ namespace ProtocolSamples
 		s.push_back({ "DropList(empty)", Encode(DropList{}), D(DecodeDropList) });
 		s.push_back({ "PluginTable", Encode(PluginTable{ { "Fallout4.esm", "DLCCoast.esm", "MyMod.esp", std::string{ LIGHT_PLUGINS }, "Light.esl" } }), D(DecodePluginTable) });
 		s.push_back({ "WorldState", Encode(MakeWorldState()), D(DecodeWorldState) });
-		for (const auto type : { MT::kReportStorage, MT::kStorageContents }) {
-			s.push_back({ "StorageListing", Encode(StorageListing{ REF_A, 41, { { 0x0001F276, 120 }, { 0x0004835D, 3 } } }, type), D(DecodeStorageListing) });
+		for (const auto type : { MT::kReportStorage, MT::kStorageContents, MT::kStorageEarlier }) {
+			s.push_back({ "StorageListing", Encode(StorageListing{ REF_A, 41, { { 0x0001F276, 120 }, { 0x0004835D, 3 } }, StorageListing::kHostUsed }, type), D(DecodeStorageListing) });
 			s.push_back({ "StorageListing(empty)", Encode(StorageListing{ REF_B, 0, {} }, type), D(DecodeStorageListing) });
 		}
 		s.push_back({ "StorageView", Encode(StorageView{ REF_A, true }), D(DecodeStorageView) });
@@ -434,8 +537,16 @@ namespace ProtocolSamples
 			s.push_back({ "SettlementOwner(forget)", Encode(SettlementOwner{ 0, false }, type), D(DecodeSettlementOwner) });
 		}
 		for (const auto type : { MT::kReportBenchNumbers, MT::kBenchNumbers }) {
-			s.push_back({ "BenchNumbers", Encode(BenchNumbers{ { BenchFigures{ REF_A, BenchFigures::kHosts | BenchFigures::kFoodShort, 5, 3, 2, 6, 8, 2, 3, 55, 50 }, BenchFigures{ .bench = REF_B } } }, type), D(DecodeBenchNumbers) });
+			s.push_back({ "BenchNumbers", Encode(BenchNumbers{ { BenchFigures{ REF_A, BenchFigures::kHosts | BenchFigures::kFoodShort, 5, 3, 2, 6, 8, 2, 3, 55, 50, 81, 0, 1 }, BenchFigures{ .bench = REF_B } } }, type), D(DecodeBenchNumbers) });
 			s.push_back({ "BenchNumbers(forget)", Encode(BenchNumbers{}, type), D(DecodeBenchNumbers) });
+		}
+		for (const auto type : { MT::kReportSettlerJobs, MT::kSettlerJobs }) {
+			s.push_back({ "SettlerJobs", Encode(SettlerJobs{ REF_A, { { REF_B, 2 }, { RUNTIME_REF, SettlerJob::JOB_UNKNOWN } } }, type), D(DecodeSettlerJobs) });
+			s.push_back({ "SettlerJobs(forget)", Encode(SettlerJobs{}, type), D(DecodeSettlerJobs) });
+		}
+		for (const auto type : { MT::kReportTakenPieces, MT::kTakenPieces }) {
+			s.push_back({ "TakenPieces", Encode(TakenPieces{ REF_A, { REF_B, RUNTIME_REF } }, type), D(DecodeTakenPieces) });
+			s.push_back({ "TakenPieces(forget)", Encode(TakenPieces{}, type), D(DecodeTakenPieces) });
 		}
 		for (const auto type : { MT::kReportSettlers, MT::kSettlers }) {
 			s.push_back({ "BenchSettlers", Encode(BenchSettlers{ REF_A, { REF_B, RUNTIME_REF } }, type), D(DecodeBenchSettlers) });
@@ -457,6 +568,9 @@ namespace ProtocolSamples
 			s.push_back({ "RackWeapons", Encode(RackWeapons{ 2, { onRack } }, type), D(DecodeRackWeapons) });
 			s.push_back({ "RackWeapons(none)", Encode(RackWeapons{}, type), D(DecodeRackWeapons) });
 		}
+		for (const auto type : { MT::kReportRackGear, MT::kRackGear }) {
+			s.push_back({ "RackGears", Encode(RackGears{ 2, { { RUNTIME_REF, { REF_A, REF_B }, { { REF_B, 2, { { REF_A, 1, 3 } } } } }, { 0xFF000042, {}, {} } } }, type), D(DecodeRackGears) });
+		}
 		s.push_back({ "TimeScale", Encode(TimeScale{ 0, kTimeVats | kTimeSlowed, 0.04f }), D(DecodeTimeScale) });
 		s.push_back({ "TimeScale(full speed)", Encode(TimeScale{ 0, 0, 1.0f }), D(DecodeTimeScale) });
 		s.push_back({ "TimeScale(on Jet)", Encode(TimeScale{ 0, kTimeSlowed, 0.3f, 2.0f }), D(DecodeTimeScale) });
@@ -465,8 +579,30 @@ namespace ProtocolSamples
 		s.push_back({ "QuestReward(line)", Encode(QuestReward{ 0, 0, RewardKind::kLine, REF_A, REF_B, 0, { { 0x0000000F, 200 }, { 0x00033778, 4 } } }), D(DecodeQuestReward) });
 		s.push_back({ "QuestReward(stage)", Encode(QuestReward{ 7, 2, RewardKind::kStage, REF_A, 30, 150, { { 0x0000000F, 50 } }, 0x5EED0001 }, MT::kQuestReward), D(DecodeQuestReward) });
 		s.push_back({ "QuestReward(xp only)", Encode(QuestReward{ 0, 0, RewardKind::kStage, REF_A, 1000, 300, {} }), D(DecodeQuestReward) });
+		s.push_back({ "OthersTook", Encode(OthersTook{ REF_A, 0x0000000F, 12 }), D(DecodeOthersTook) });
 		s.push_back({ "StorageShort", Encode(StorageShort{ 17, 2 }), D(DecodeStorageShort) });
 		s.push_back({ "StorageSettle", Encode(StorageSettle{ 3, 120, 40, { 41, 57 }, { { REF_A, 0x0000000F, -3 }, { REF_B, 0x0004835D, 2 } } }), D(DecodeStorageSettle) });
+		s.push_back({ "StorageSettle(owed)", Encode(StorageSettle{ 3, 120, 40, {}, {}, { { REF_A, 0x0000000F, 5 }, { REF_B, 0x0004835D, 1 } } }), D(DecodeStorageSettle) });
+		s.push_back({ "StashReport", Encode(StashReport{ REF_A, { { 0x0001F276, 120 }, { 0x0004835D, 3 } } }), D(DecodeStashReport) });
+		s.push_back({ "StashRefusal", Encode(StashRefusal{ REF_A, StashReason::kPileFull, { { 0x0001F276, 120 } } }), D(DecodeStashRefusal) });
+		s.push_back({ "StashRefusal(host told)", Encode(StashRefusal{ REF_A, StashReason::kPileFull, {} }), D(DecodeStashRefusal) });
+		s.push_back({ "PileMarks", Encode(PileMarks{ { { 40, PileKind::kMerge, 2, 120 }, { 41, PileKind::kBack, 3, 7 }, { 45, PileKind::kGive, 3, 0 } } }), D(DecodePileMarks) });
+		s.push_back({ "PileDone", Encode(PileDone{ 46, { 3, 45 } }), D(DecodePileDone) });
+		s.push_back({ "Leaving", EncodeLeaving(), [](std::span<const std::uint8_t> a_data) { return DecodeLeaving(a_data); } });
+		s.push_back({ "Goodbye", Encode(Goodbye{ false }), D(DecodeGoodbye) });
+		s.push_back({ "WorldOrigin", Encode(WorldOrigin{ 0x1122'3344'5566'7788, { 0xA11C'E001, 0xB0B0'0002 } }), D(DecodeWorldOrigin) });
+		s.push_back({ "PileEntry", Encode(PileEntry{ REF_A, 0, 0x0001F276, { { 0, 4 }, { 2, 120 } }, { { 3, 2, 5 }, { 3, 0, 1 } } }), D(DecodePileEntry) });
+		s.push_back({ "PileEntry(what the worlds did)", Encode(PileEntry{ .container = REF_A, .item = 0x0001F276, .storage = false, .out = { { 2, 7 }, { 3, -4 } }, .in = 3, .debts = { { 2, 5, { { 0, 1 }, { 2, 3 } } } } }), D(DecodePileEntry) });
+		s.push_back({ "PileTotals", Encode(PileTotals{ false, 57, { { REF_A, 0x0001F276, 120 }, { REF_A, 0x0000000F, -3 } } }), D(DecodePileTotals) });
+		s.push_back({ "PileTotals(none)", Encode(PileTotals{ .next = 3 }), D(DecodePileTotals) });
+		const GearEntry gear{ .base = REF_B, .mods = { { 0x0004F46B, 0, 0 }, { REF_B, 1, 2 } }, .templateIndex = 3, .name = "Old Reliable", .percent = 75 };
+		const GearEntry plainGear{ .base = REF_A, .mods = {}, .name = {} };
+		s.push_back({ "GearNames", Encode(GearNames{ 5, { gear, GearEntry{}, plainGear } }), D(DecodeGearNames) });
+		s.push_back({ "SetStorageAccess", Encode(SetStorageAccess{ 0x0001'2345, AccessRule::kChosen, { { 2, true }, { 3, false } } }), D(DecodeSetStorageAccess) });
+		s.push_back({ "StorageAccessRight", Encode(StorageAccessRight{ 0x0001'2345, true, true, AccessRule::kChosen, { 2, 3 } }), D(DecodeStorageAccessRight) });
+		s.push_back({ "GearNumbers", Encode(GearNumbers{ { { FIRST_GEAR_NUMBER, gear }, { FIRST_GEAR_NUMBER + 6, plainGear } } }), D(DecodeGearNumbers) });
+		s.push_back({ "PileEntry(empty container)", Encode(PileEntry{ REF_A, 0, 0, {}, {} }), D(DecodePileEntry) });
+		s.push_back({ "PileRecords", Encode(std::vector<PileRecord>{ { 40, PileRecord::kPending, 2, 1, { { 2, 6 } }, {} }, { 44, PileRecord::kUndone, 0, 0, {}, { { 0, 1 }, { 3, 2 } } } }), D(DecodePileRecords) });
 		s.push_back({ "StorageSettle(nothing)", Encode(StorageSettle{ 1, 0, 0, {}, {} }), D(DecodeStorageSettle) });
 		s.push_back({ "StorageCaughtUp", Encode(StorageCaughtUp{ 2 }), D(DecodeStorageCaughtUp) });
 		s.push_back({ "StorageReversals", Encode(StorageReversals{ { { 41, 2, -3 }, { 57, 2, 5 } } }), D(DecodeStorageReversals) });
@@ -484,13 +620,48 @@ namespace ProtocolSamples
 			lent.kit.push_back(LentItem{ .slot = 7, .base = 0x00075FE4, .health = 0.25f, .core = true });
 			s.push_back({ "FrameLending", Encode(lent, type), D(DecodeFrameLending) });
 		}
+		s.push_back({ "FrameUses(live)", Encode(FrameUses{ true, { { REF_A, REF_B, 0 } } }), D(DecodeFrameUses) });
+		s.push_back({ "FrameUses(saved)", Encode(FrameUses{ false, { { REF_A, REF_B, 1'700'000'000 }, { REF_B, REF_A, 0 } } }), D(DecodeFrameUses) });
+		s.push_back({ "FrameUses(none)", Encode(FrameUses{}), D(DecodeFrameUses) });
+		for (const auto type : { MT::kReportFrameKit, MT::kFrameKit }) {
+			FrameKit kit{ 3, RUNTIME_REF, {} };
+			kit.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC, .templateIndex = 1, .mods = { { 0x0018ADA6, 0, 1 }, { REF_B, 1, 0 } }, .health = 0.5f });
+			kit.kit.push_back(LentItem{ .slot = 1, .base = 0x00154AC5, .health = 1.0f, .name = "Old Faithful" });
+			kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.25f, .core = true });
+			s.push_back({ "FrameKit", Encode(kit, type), D(DecodeFrameKit), false });
+		}
+		s.push_back({ "GroupDown(offer)", Encode(GroupDown{ .kind = GroupDown::kOffer, .number = 3, .cell = 0x0001A2B3, .lies = { 10.0f, 20.0f, 30.0f }, .shut = true }), D(DecodeGroupDown) });
+		s.push_back({ "GroupDown(start)", Encode(GroupDown{ .kind = GroupDown::kStart, .number = 3, .worldspace = 0x0000003C, .spot = true, .at = { -59420.5f, 72560.25f, 6174.0f }, .heading = 1.5f }), D(DecodeGroupDown) });
+		for (const auto type : { MT::kReportChat, MT::kChat }) {
+			s.push_back({ "Chat", Encode(Chat{ 2, "behind you! \xD0\x9D\xD0\xB5\xD1\x82" }, type), D(DecodeChat) });
+		}
+		for (const auto type : { MT::kReportTogether, MT::kTogether }) {
+			s.push_back({ "Together(ask)", Encode(Together{ TogetherWord::kAsk, TogetherKind::kHug, 2, 0, 7 }, type), D(DecodeTogether) });
+			s.push_back({ "Together(begun)", Encode(Together{ TogetherWord::kBegun, TogetherKind::kHands, 2, 5, 7 }, type), D(DecodeTogether) });
+			s.push_back({ "Together(stop)", Encode(Together{ TogetherWord::kStop, TogetherKind::kNone, 0, 0, 0 }, type), D(DecodeTogether) });
+		}
+		for (const auto type : { MT::kReportNpcSeat, MT::kNpcSeat }) {
+			s.push_back({ "NpcSeat", Encode(NpcSeat{ 2, REF_A, Seat{ REF_B, 0x000B3F4E, 100.0f, 200.0f, 30.0f } }, type), D(DecodeNpcSeat) });
+			s.push_back({ "NpcSeat(a settlement's chair)", Encode(NpcSeat{ 2, RUNTIME_REF, Seat{ 0, 0x000B3F4E, 100.0f, 200.0f, 30.0f } }, type), D(DecodeNpcSeat) });
+			s.push_back({ "NpcSeat(up again)", Encode(NpcSeat{ 2, REF_A, {} }, type), D(DecodeNpcSeat) });
+		}
+		for (const auto type : { MT::kReportNpcName, MT::kNpcName }) {
+			s.push_back({ "NpcName", Encode(NpcName{ 2, REF_B, type == MT::kReportNpcName, "Rusty" }, type), D(DecodeNpcName) });
+			s.push_back({ "NpcName(a built robot's, none)", Encode(NpcName{ 2, RUNTIME_REF, false, "" }, type), D(DecodeNpcName) });
+		}
 		for (const auto type : { MT::kReturnFrame, MT::kFrameReturned }) {
 			s.push_back({ "FrameReturn", Encode(FrameReturn{ 2, 3, RUNTIME_REF, false, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, { { 0, true, 0.25f }, { 3, false, -1.0f }, { 7, true, 0.0f } } }, type), D(DecodeFrameReturn) });
 		}
 		return s;
 	}
 
-	// Whether a byte is a message type. The compiler keeps this list whole: a type added to the enum
+	// The number of a packet's type, 0 for one that begins with none.
+	inline std::uint16_t TypeNumber(std::span<const std::uint8_t> a_packet)
+	{
+		return static_cast<std::uint16_t>(Protocol::PeekType(a_packet).value_or(MT{}));
+	}
+
+	// Whether a number is a message type. The compiler keeps this list whole: a type added to the enum
 	// and not here stops the tests building (C4062, turned into an error just for this switch), and the
 	// protocol tests fail for a type here that has no entry in Samples(). gcc's -Wswitch (on, in -Wall)
 	// is the same check.
@@ -501,9 +672,9 @@ namespace ProtocolSamples
 #	pragma GCC diagnostic push
 #	pragma GCC diagnostic error "-Wswitch"
 #endif
-	constexpr bool IsMessageType(std::uint8_t a_byte)
+	constexpr bool IsMessageType(std::uint16_t a_number)
 	{
-		switch (static_cast<MT>(a_byte)) {
+		switch (static_cast<MT>(a_number)) {
 		case MT::kHello:
 		case MT::kPlayerState:
 		case MT::kReportDeath:
@@ -524,9 +695,20 @@ namespace ProtocolSamples
 		case MT::kRequestWorldState:
 		case MT::kReportShot:
 		case MT::kReportKillMove:
+		case MT::kReportPlayerGrab:
+		case MT::kAskReports:
+		case MT::kReportAnswer:
+		case MT::kReportPiece:
+		case MT::kReportVitals:
 		case MT::kReportStatus:
 		case MT::kReportTime:
+		case MT::kReportRadio:
+		case MT::kRadio:
 		case MT::kPing:
+		case MT::kPingWord:
+		case MT::kSneak:
+		case MT::kBossShield:
+		case MT::kPlayerFactions:
 		case MT::kReportXp:
 		case MT::kHeartbeat:
 		case MT::kReportQuestDone:
@@ -546,6 +728,7 @@ namespace ProtocolSamples
 		case MT::kRequestLoadOrder:
 		case MT::kReportDestruction:
 		case MT::kReportDrop:
+		case MT::kReportTrade:
 		case MT::kClaimDrop:
 		case MT::kDropRecord:
 		case MT::kReportWorkshopPower:
@@ -553,6 +736,7 @@ namespace ProtocolSamples
 		case MT::kReportWorkshopResources:
 		case MT::kReportTerminalChoice:
 		case MT::kHostCommand:
+		case MT::kSetBuilders:
 		case MT::kRequestHostInfo:
 		case MT::kReportObjectHold:
 		case MT::kReportObjectRest:
@@ -562,17 +746,38 @@ namespace ProtocolSamples
 		case MT::kBorrowFrame:
 		case MT::kLendFrame:
 		case MT::kReturnFrame:
+		case MT::kFrameUsed:
+		case MT::kReportFrameKit:
+		case MT::kReportNpcSeat:
+		case MT::kNpcSeat:
+		case MT::kReportNpcName:
+		case MT::kNpcName:
 		case MT::kWelcome:
 		case MT::kChallenge:
 		case MT::kJoinWait:
+		case MT::kPasswordProof:
 		case MT::kSessionWorld:
 		case MT::kSessionRules:
+		case MT::kQuestAliasDeaths:
+		case MT::kReportQuestAliasDeath:
 		case MT::kRollLives:
 		case MT::kNpcIdentities:
 		case MT::kReject:
 		case MT::kPlayerJoined:
 		case MT::kPlayerLeft:
 		case MT::kPlayerReloaded:
+		case MT::kReportLoading:
+		case MT::kReportStoryPlan:
+		case MT::kStoryPlan:
+		case MT::kReportStoryMove:
+		case MT::kStoryMove:
+		case MT::kStoryOffer:
+		case MT::kStoryAsk:
+		case MT::kReportStoryPicks:
+		case MT::kStoryPicks:
+		case MT::kPlayerLoading:
+		case MT::kReportRide:
+		case MT::kPlayerRide:
 		case MT::kPlayerStates:
 		case MT::kActorDied:
 		case MT::kWorldState:
@@ -591,9 +796,15 @@ namespace ProtocolSamples
 		case MT::kQuestStage:
 		case MT::kShotFired:
 		case MT::kKillMove:
+		case MT::kPlayerGrab:
+		case MT::kReportAsked:
+		case MT::kPlayerVitals:
 		case MT::kPlayerStatus:
 		case MT::kWorldTime:
 		case MT::kPinged:
+		case MT::kPingWordOf:
+		case MT::kPlacing:
+		case MT::kVehicle:
 		case MT::kPartyXp:
 		case MT::kHeartbeatAck:
 		case MT::kQuestDone:
@@ -616,6 +827,7 @@ namespace ProtocolSamples
 		case MT::kLoadOrder:
 		case MT::kDestructions:
 		case MT::kDropPlaced:
+		case MT::kTrade:
 		case MT::kDropGone:
 		case MT::kDropList:
 		case MT::kWorkshopPower:
@@ -623,6 +835,13 @@ namespace ProtocolSamples
 		case MT::kWorkshopResources:
 		case MT::kTerminalChoice:
 		case MT::kRemoved:
+		case MT::kBuildRight:
+		case MT::kWaitingPieces:
+		case MT::kReportTogether:
+		case MT::kTogether:
+		case MT::kGroupDown:
+		case MT::kReportChat:
+		case MT::kChat:
 		case MT::kHostInfo:
 		case MT::kObjectHeld:
 		case MT::kObjectRested:
@@ -632,10 +851,26 @@ namespace ProtocolSamples
 		case MT::kViewStorage:
 		case MT::kReleaseStorage:
 		case MT::kReportStorageShort:
+		case MT::kReportOthersTook:
 		case MT::kStorageSettle:
 		case MT::kStorageCaughtUp:
 		case MT::kStorageReversals:
+		case MT::kReportStash:
+		case MT::kStashRefused:
+		case MT::kPileMarks:
+		case MT::kReportPileDone:
+		case MT::kLeaving:
+		case MT::kGoodbye:
+		case MT::kWorldOrigin:
+		case MT::kPileBook:
+		case MT::kPileRecords:
+		case MT::kPileTotals:
+		case MT::kNameGear:
+		case MT::kGearTable:
+		case MT::kSetStorageAccess:
+		case MT::kStorageAccess:
 		case MT::kStorageContents:
+		case MT::kStorageEarlier:
 		case MT::kStorageOwners:
 		case MT::kStorageRefused:
 		case MT::kReportBenchLinks:
@@ -650,10 +885,22 @@ namespace ProtocolSamples
 		case MT::kBenchNumbers:
 		case MT::kReportSettlers:
 		case MT::kSettlers:
+		case MT::kReportSettlerJobs:
+		case MT::kSettlerJobs:
+		case MT::kReportTakenPieces:
+		case MT::kTakenPieces:
 		case MT::kReportHostSettlements:
 		case MT::kHostSettlements:
 		case MT::kReportRackWeapons:
 		case MT::kRackWeapons:
+		case MT::kReportRackGear:
+		case MT::kRackGear:
+		case MT::kReportBuiltStates:
+		case MT::kReportBuiltAnims:
+		case MT::kBuiltAnims:
+		case MT::kReportMachineMoves:
+		case MT::kBuiltContents:
+		case MT::kBuiltStates:
 		case MT::kReportTimeScale:
 		case MT::kTimeScales:
 		case MT::kReportQuestReward:
@@ -661,6 +908,7 @@ namespace ProtocolSamples
 		case MT::kLoanAsked:
 		case MT::kFrameLent:
 		case MT::kFrameReturned:
+		case MT::kFrameKit:
 			return true;
 		}
 		return false;

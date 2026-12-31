@@ -219,38 +219,44 @@ TEST("body facing: first person, weapon away, running forward or to a side turns
 	}
 }
 
-TEST("body facing: going back, weapon away or out, the body faces the look and backpedals, never a forward run sliding back")
+TEST("body facing: going back with the weapon out, the body faces the look and backpedals")
 {
-	for (const bool drawn : { false, true }) {
-		for (const float back : { 180.0f, 150.0f, -150.0f, 140.0f }) {
-			BodyFacing::Body body;
-			const float      yaw = -1.0f;
-			const auto       out = Run(body, In(yaw, yaw + back * DEG, 236.0f, true, drawn), 30);
-			CHECK(Off(out.heading, yaw) < 0.5f * DEG);
-			CHECK(TurnOff(out.direction, back / 360.0f) < 0.01f);
-			CHECK(TurnOff(out.direction, 0.5f) <= 0.125f);
-		}
+	for (const float back : { 180.0f, 150.0f, -150.0f, 140.0f }) {
+		BodyFacing::Body body;
+		const float      yaw = -1.0f;
+		const auto       out = Run(body, In(yaw, yaw + back * DEG, 236.0f, true, true), 30);
+		CHECK(Off(out.heading, yaw) < 0.5f * DEG);
+		CHECK(TurnOff(out.direction, back / 360.0f) < 0.01f);
+		CHECK(TurnOff(out.direction, 0.5f) <= 0.125f);
 	}
 }
 
-TEST("body facing: a stick wavering at the line between a side run and a backpedal does not turn the body round and back")
+TEST("body facing: going back with the weapon away, the body turns round and runs forward, never a forward run sliding back")
+{
+	// The weapon-away graph has no backward clip: a backpedal sent there was drawn as a forward run sliding back (the rig,
+	// 2026-12-16). The game's own third-person body turns round, and so does this one, as fast as it does.
+	for (const float back : { 180.0f, 150.0f, -150.0f, 140.0f }) {
+		BodyFacing::Body body;
+		const float      yaw = -1.0f;
+		Run(body, In(yaw, yaw, 0.0f, true, false), 3);  // standing, facing the look
+		float      largest = 0.0f;
+		const auto out = Run(body, In(yaw, yaw + back * DEG, 236.0f, true, false), 30, &largest);
+		CHECK(Off(out.heading, yaw + back * DEG) < 0.5f * DEG);
+		CHECK(TurnOff(out.direction, 0.0f) < 0.01f);
+		CHECK(largest <= BodyFacing::BODY_TURN * DT + 0.001f);
+	}
+}
+
+TEST("body facing: a stick wavering either side of straight back, weapon away, keeps the body facing back, not turning round and back")
 {
 	BodyFacing::Body body;
 	const float      yaw = 0.0f;
-	Run(body, In(yaw, 105.0f * DEG, 300.0f, true, false), 20);  // running to the side, faced that way
-	REQUIRE(Off(*body.heading, 105.0f * DEG) < 2.0f * DEG);
-	// Wavering 105-118 degrees off the look: under BACK_IN, so it stays a side run.
+	Run(body, In(yaw, 180.0f * DEG, 300.0f, true, false), 30);
+	REQUIRE(Off(*body.heading, 180.0f * DEG) < 2.0f * DEG);
 	for (int i = 0; i < 60; ++i) {
-		const auto out = body.Next(In(yaw, (i % 2 ? 105.0f : 118.0f) * DEG, 300.0f, true, false));
-		CHECK(Off(out.heading, 111.0f * DEG) < 10.0f * DEG);
-	}
-	// Into the back (130), and wavering 110-130 from there: the way it goes (smoothed) stays over BACK_OUT, so it stays a
-	// backpedal.
-	Run(body, In(yaw, 130.0f * DEG, 300.0f, true, false), 20);
-	REQUIRE(body.backward);
-	for (int i = 0; i < 60; ++i) {
-		body.Next(In(yaw, (i % 2 ? 110.0f : 130.0f) * DEG, 300.0f, true, false));
-		CHECK(body.backward);
+		const auto out = body.Next(In(yaw, (i % 2 ? 170.0f : -170.0f) * DEG, 300.0f, true, false));
+		CHECK(Off(out.heading, 180.0f * DEG) < 12.0f * DEG);
+		CHECK(TurnOff(out.direction, 0.0f) < 0.05f);
 	}
 }
 

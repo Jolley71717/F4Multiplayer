@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/SavedIds.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -173,6 +175,12 @@ namespace FriendFrame
 		return out;
 	}
 
+	// The copies' bases as this game's IDs, a copy of a frame whose plugin is gone left out: the load took it.
+	inline void ToOurs(std::vector<KeptCopy>& a_copies, const SavedIds::ToOurs& a_toOurs)
+	{
+		SavedIds::TakeEach(a_copies, [&](KeptCopy& a_copy) { return SavedIds::Take(a_copy.base, a_toOurs); });
+	}
+
 	// A copy kept through a save is waited on again once that save is loaded, when the form under its id is still the same
 	// frame: made at runtime, not deleted, and of the base noted at the save.
 	constexpr bool SameCopy(std::uint32_t a_notedBase, std::uint32_t a_base, bool a_created, bool a_deleted)
@@ -192,6 +200,7 @@ namespace FriendFrame
 		std::uint32_t owner = 0;    // a friend's frame, our copy of it (KeptOutFor)
 		const char*   kind = "";    // which copy of ours it is
 		std::uint32_t spawnId = 0;  // the spawn owner's game shares it as (Spawns): our player may borrow it (FrameLoans)
+		std::uint32_t under = 0;    // our own, not drawn while this copy of a friend's stands on it (ParkedSuits)
 	};
 
 	inline const Kept* Find(const std::vector<Kept>& a_kept, std::uint32_t a_frame)
@@ -208,6 +217,7 @@ namespace FriendFrame
 		kIn,       // nothing keeps our player out
 		kLent,     // our own frame, lent out: kept out, and told to whom
 		kBorrow,   // a friend's shared frame: FrameLoans lets them in once it is lent to us, or asks its owner
+		kPassOn,   // our own under a friend's copy: that copy is what our player sees, and is pressed in its place
 		kKeptOut,  // a friend's frame: kept out, and told whose
 	};
 
@@ -219,6 +229,9 @@ namespace FriendFrame
 		if (a_kept->lentTo != 0) {
 			return Enter::kLent;
 		}
+		if (a_kept->under != 0) {
+			return Enter::kPassOn;
+		}
 		if (a_kept->owner == 0) {
 			return Enter::kIn;
 		}
@@ -228,6 +241,6 @@ namespace FriendFrame
 	// The look (the log's, paframes'): whether our player would be kept out as a friend's frame, as the main thread says.
 	constexpr bool Looked(const Kept* a_kept)
 	{
-		return a_kept && a_kept->owner != 0;
+		return a_kept && (a_kept->owner != 0 || a_kept->under != 0);
 	}
 }

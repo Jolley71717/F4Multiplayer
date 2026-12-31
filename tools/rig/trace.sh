@@ -252,7 +252,7 @@ clock() {
 }
 
 case "$1" in
-run) rig_guard || exit 2; run $2 ;;   # drives the games: only with the rig held (guard.sh)
+run) rig_start || exit 2; run $2 ;;   # drives the games: only with the rig held, the autosaves off (guard.sh)
 analyse) analyse $2 $3 $4 ;;
 npcs) npcs $2 $3 ;;
 clock) clock ;;

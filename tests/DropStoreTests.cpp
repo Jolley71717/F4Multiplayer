@@ -553,7 +553,7 @@ TEST("session file: a session with gifts takes layout 40; one without stays 36 o
 	snapshot.drops = { drop };
 	const auto loose = SessionFile::Encode(snapshot);
 	CHECK(LayoutOf(loose) == SessionFile::OBJECT_PLACES);
-	for (const std::uint16_t layout : { SessionFile::ALL_THREE, SessionFile::TRAPS_AND_DESTRUCTIONS, SessionFile::OBJECT_PLACES, SessionFile::STORAGE }) {
+	for (const std::uint16_t layout : std::initializer_list<std::uint16_t>{ SessionFile::ALL_THREE, SessionFile::TRAPS_AND_DESTRUCTIONS, SessionFile::OBJECT_PLACES, SessionFile::STORAGE }) {
 		auto bytes = loose;
 		std::memcpy(bytes.data() + 4, &layout, sizeof(layout));
 		const auto read = SessionFile::Decode(bytes);
@@ -751,4 +751,185 @@ TEST("session file: a loose drop's characters go into the session file, so a new
 	unknown.drops[0].ownerCharacter = 0;
 	unknown.drops[0].takerCharacter = 0;
 	CHECK(LayoutOf(SessionFile::Encode(unknown)) == SessionFile::OBJECT_PLACES);
+}
+
+// A gift whose container went for everyone (a built piece scrapped): it falls loose where the container stood, the same
+// drop, so no item goes with the container. Only that container's gifts, lying or taken; never an offer.
+TEST("drop store: the gifts of a container that went fall loose where it stood, lying or taken, never an offer")
+{
+	DropStore               store;
+	constexpr std::uint32_t PIECE = 0xFF000800;
+	auto                    gift = Gun(1);
+	gift.holder = PIECE;
+	gift.holderBuilder = ALICE;
+	gift.z = 50.0f;
+	const auto lying = Laid(store, BOB, gift);
+	auto       taken = gift;
+	taken.nonce = 2;
+	const auto took = Laid(store, BOB, taken);
+	REQUIRE(store.Take(CAROL, took));
+	auto offered = gift;
+	offered.nonce = 3;
+	const auto offer = store.Add(BOB, offered);
+	REQUIRE(offer.drop);
+	auto other = gift;
+	other.nonce = 4;
+	other.holderBuilder = CAROL;  // the same id under another builder: another piece
+	const auto elsewhere = Laid(store, BOB, other);
+	auto plugin = Gun(5);
+	plugin.holder = 0x0001D9F6;
+	const auto inPlugin = Laid(store, BOB, plugin);
+
+	const auto loose = store.Loosen(PIECE, ALICE, std::array<float, 3>{ 300.0f, 400.0f, 500.0f });
+	REQUIRE(loose.size() == 1);
+	CHECK(loose.front().dropId == lying);
+	CHECK(loose.front().holder == 0);
+	CHECK(loose.front().holderBuilder == 0);
+	CHECK(loose.front().x == 300.0f);
+	CHECK(loose.front().y == 400.0f);
+	CHECK(loose.front().z == 500.0f + DropStore::LOOSE_LIFT);
+	CHECK(loose.front().ownerId == BOB);
+	CHECK(loose.front().nonce == 1);
+	REQUIRE(store.Find(lying));
+	CHECK(store.Find(lying)->holder == 0);
+	CHECK(store.Find(elsewhere)->holder == PIECE);
+	CHECK(store.Find(inPlugin)->holder == 0x0001D9F6);
+	// The taken one lies loose if it is given back; the offer is still a gift's, settled as it is laid.
+	const auto back = store.GiveBack(CAROL, took);
+	REQUIRE(back);
+	CHECK(back->holder == 0);
+	CHECK(back->x == 300.0f);  // where the container stood, a little above, as the ones lying there
+	CHECK(back->z == 500.0f + DropStore::LOOSE_LIFT);
+	const auto confirmed = store.Confirm(BOB, offer.drop->dropId);
+	REQUIRE(confirmed);
+	CHECK(confirmed->holder == PIECE);
+	// Again: nothing more falls (each falls once), but the offer laid since, which does.
+	const auto again = store.Loosen(PIECE, ALICE, std::nullopt);
+	REQUIRE(again.size() == 1);
+	CHECK(again.front().dropId == offer.drop->dropId);
+	CHECK(again.front().z == 50.0f + DropStore::LOOSE_LIFT);
+	CHECK(store.Loosen(0, 0, std::nullopt).empty());
+	// A plugin's container that went: its gifts by its ID alone.
+	CHECK(store.Loosen(0x0001D9F6, 0, std::nullopt).size() == 1);
+	// Saved and read back loose, as the session file keeps any drop.
+	const auto all = store.All();
+	CHECK(std::ranges::count_if(all, [](const Protocol::DroppedItem& a_drop) { return a_drop.holder != 0; }) == 1);  // the other piece's
+}
+
+// ---- gifts in the pile (tests/StorageGiftIntakeTests.cpp has them against a real server) -------------------------------------
+
+namespace
+{
+	Protocol::DroppedItem PileGift(std::uint64_t a_nonce)
+	{
+		auto item = Gun(a_nonce);
+		item.holder = 0x00012345;
+		return item;
+	}
+}
+
+TEST("drop store: a gift in the pile lies nowhere, counts for no cap, is not reported anew, and is kept for the file")
+{
+	DropStore  store({ .lying = 2, .taken = 10, .perOwner = 1, .piled = 2 });
+	const auto offer = store.Add(ALICE, PileGift(1));
+	REQUIRE(offer.drop);
+	CHECK(!store.IntoPile(offer.drop->dropId, 5, 0));  // still in its giver's world
+	REQUIRE(store.Confirm(ALICE, offer.drop->dropId));
+	REQUIRE(store.IntoPile(offer.drop->dropId, 5, 0));
+	CHECK(store.Lying().empty());
+	CHECK(!store.Take(BOB, offer.drop->dropId));
+	CHECK(store.LyingOf(ALICE) == 0);
+	const auto again = store.Add(ALICE, PileGift(1));
+	CHECK((again.outcome == DropStore::Outcome::kRepeat && !again.drop));
+	const auto second = Laid(store, ALICE, PileGift(2));
+	CHECK(store.IntoPile(second, 5, 1));
+	const auto third = Laid(store, ALICE, PileGift(3));
+	CHECK(!store.IntoPile(third, 5, 2));  // too many
+	CHECK(store.Lying().size() == 1);
+	CHECK(store.Take(BOB, third));
+	const auto all = store.All();
+	REQUIRE(all.size() == 3);
+	CHECK((all[0].dropId == offer.drop->dropId && all[0].takerId == 0));
+
+	const auto loose = Laid(store, ALICE, Gun(4));
+	CHECK(!store.IntoPile(loose, 5, 2));
+}
+
+TEST("drop store: gifts in the pile and takes are remembered together, the oldest forgotten first, and one forgotten is not wanted back")
+{
+	DropStore  store({ .taken = 2 });
+	const auto first = Laid(store, ALICE, PileGift(1));
+	const auto second = Laid(store, ALICE, PileGift(2));
+	const auto third = Laid(store, ALICE, PileGift(3));
+	REQUIRE(store.IntoPile(first, 5, 0));
+	REQUIRE(store.Take(BOB, second));
+	REQUIRE(store.IntoPile(third, 5, 1));
+	CHECK((store.InPile().size() == 1 && store.InPile().contains(third)));
+	CHECK(store.TakerOf(second) == BOB);
+	store.Reconcile(ALICE, Record({ 2, 3 }, {}), SESSION);
+	CHECK(store.WantedBack().empty());
+}
+
+TEST("drop store: worlds that hold a gift in the pile want it back, until their later save has given it; it goes to one, and the others are counted")
+{
+	DropStore  store;
+	const auto id = Laid(store, ALICE, PileGift(1));
+	REQUIRE(store.IntoPile(id, 5, 0));
+	store.Reconcile(ALICE, Record({}, {}, SESSION, 7), SESSION);
+	REQUIRE(store.WantedBack().size() == 1);
+	CHECK(store.WantedBack()[0].player == ALICE);
+	store.Reconcile(ALICE, Record({ 1 }, {}, SESSION, 7), SESSION);
+	CHECK(store.WantedBack().empty());
+	store.Reconcile(ALICE, Record({}, {}, SESSION, 7), SESSION);
+	store.Reconcile(ALICE, Record({ 1 }, {}, SESSION, 8), SESSION);  // another character says nothing of it
+	store.Reconcile(BOB, Record({}, { id }), SESSION);
+	REQUIRE(store.WantedBack().size() == 1);
+	CHECK(store.OutOfPile(id, CAROL) == 0);
+	CHECK(store.OutOfPile(id, ALICE) == 1);
+	CHECK(store.InPile().empty());
+	CHECK(store.TakerOf(id) == ALICE);
+	const auto back = store.Reconcile(ALICE, Record({ 1 }, {}, SESSION, 7), SESSION);
+	REQUIRE(back.returned.size() == 1);
+	CHECK(back.returned[0].dropId == id);
+}
+
+TEST("drop store: whether there may be work for the pile: never no while a gift lies in a container or one in the pile is wanted back")
+{
+	DropStore store;
+	CHECK(!store.MayBeForPile());
+	const auto cleared = [&] {
+		store.NothingForPile();
+		return !store.MayBeForPile();
+	};
+	REQUIRE(Laid(store, ALICE, Gun(1)) != 0);  // a loose drop
+	CHECK(!store.MayBeForPile());
+	const auto id = Laid(store, ALICE, PileGift(2));  // its giver's game says it was placed
+	CHECK(store.MayBeForPile());
+
+	REQUIRE(store.Take(BOB, id));
+	REQUIRE(cleared());
+	store.Reconcile(BOB, Record({}, {}), SESSION);  // its taker's save doesn't have it: it lies there again
+	CHECK(store.Lying().size() == 2);
+	CHECK(store.MayBeForPile());
+
+	REQUIRE(store.IntoPile(id, 5, 0));
+	REQUIRE(cleared());
+	store.Reconcile(ALICE, Record({ 1 }, {}), SESSION);  // its giver's save has it still
+	CHECK(store.WantedBack().size() == 1);
+	CHECK(store.MayBeForPile());
+
+	const auto offer = store.Add(CAROL, PileGift(3));
+	REQUIRE(offer.drop);
+	REQUIRE(cleared());
+	store.Reconcile(CAROL, Record({ 3 }, {}), SESSION);  // the word that it was placed was lost: her record says so
+	CHECK(store.MayBeForPile());
+
+	REQUIRE(cleared());
+	auto kept = PileGift(4);
+	kept.dropId = 40;
+	kept.ownerId = ALICE;
+	store.Restore(kept);  // the session file
+	CHECK(store.MayBeForPile());
+	store.Clear();
+	CHECK(!store.MayBeForPile());
 }

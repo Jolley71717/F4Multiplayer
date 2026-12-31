@@ -29,7 +29,7 @@ NAME=${WS_TEST_NAME:-Chair}; RADII=${WS_SCAN_RADII:-"400 1200 3000 8000"}
 mode=$1; shift; enter=0; reffile=""
 for a in "$@"; do case "$a" in --enter) enter=1;; *) reffile=$a;; esac; done
 # run (and --enter) drive the games: only with the rig held (guard.sh), like smoke.sh and hits.sh. A plain scan only reads.
-if [ "$mode" = run ] || [ $enter = 1 ]; then rig_guard || exit 2; fi
+if [ "$mode" = run ] || [ $enter = 1 ]; then rig_start || exit 2; fi
 
 scan_one() {  # scan_one <who>: the test pieces this game has near its player, one ref per line
 	local r b

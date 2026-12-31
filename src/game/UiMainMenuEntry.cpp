@@ -3,6 +3,7 @@
 #include "MainThread.h"
 #include "Text.h"
 #include "game/Hud.h"
+#include "game/HookChain.h"
 #include "game/UiMainMenuPlace.h"
 #include "game/UiPanel.h"
 
@@ -21,7 +22,9 @@ namespace UiMainMenuEntry
 	{
 		using GValue = Scaleform::GFx::Value;
 		using AdvanceFn = void (*)(RE::IMenu*, float, std::uint64_t);
+		using DestroyFn = void* (*)(RE::IMenu*, std::uint32_t);
 
+		constexpr std::size_t DESTROY_INDEX = 0x00;        // the scalar deleting destructor: MainMenu's +1073FF0 (ID 2249356), PauseMenu's +AD4D60 (ID 2223996)
 		constexpr std::size_t ADVANCE_MOVIE_INDEX = 0x04;  // IMenu::AdvanceMovie, as the compass hooks the HUD's
 
 		// The menu's main list, a BSScrollingList (MainMenu.swf: MainPanel_mc of the document class MainMenu, its List_mc).
@@ -33,11 +36,17 @@ namespace UiMainMenuEntry
 		{
 			const char* menu;
 			AdvanceFn   original = nullptr;
+			DestroyFn   originalDestroy = nullptr;
+			// The menu of this class that exists now: the one its update last ran for, until it is destroyed. Kept here
+			// rather than asked of the UI (OpenMenus.h says why), for StillThere.
+			std::atomic<const RE::IMenu*> live{ nullptr };
 			bool        loggedNoList = false;  // the menu's update thread only
 			bool        dimmed = false;        // its list shows that the multiplayer menu has the focus; the same thread
 		};
 		Hooked mainMenu{ "main menu" };
 		Hooked pauseMenu{ "pause menu" };
+		// Whether either update has run here: another plugin that hooks AdvanceMovie and doesn't chain to ours keeps it false.
+		std::atomic<bool> updateSeen{ false };
 
 		std::string label;  // read once at Install, after Text::Load: the menus' update threads only read it
 
@@ -285,6 +294,8 @@ namespace UiMainMenuEntry
 
 		void MainMenuAdvance(RE::IMenu* a_this, float a_timeDelta, std::uint64_t a_time)
 		{
+			mainMenu.live.store(a_this);
+			updateSeen.store(true);
 			mainMenu.original(a_this, a_timeDelta, a_time);
 			++advances;
 			Apply(mainMenu, a_this);
@@ -292,18 +303,50 @@ namespace UiMainMenuEntry
 
 		void PauseMenuAdvance(RE::IMenu* a_this, float a_timeDelta, std::uint64_t a_time)
 		{
+			pauseMenu.live.store(a_this);
+			updateSeen.store(true);
 			pauseMenu.original(a_this, a_timeDelta, a_time);
 			++advances;
 			Apply(pauseMenu, a_this);
 		}
 
-		void Hook(Hooked& a_hooked, std::uintptr_t a_vtable, AdvanceFn a_advance)
+		void* Destroyed(Hooked& a_hooked, RE::IMenu* a_this, std::uint32_t a_flags)
+		{
+			const RE::IMenu* expected = a_this;
+			a_hooked.live.compare_exchange_strong(expected, nullptr);
+			return a_hooked.originalDestroy(a_this, a_flags);
+		}
+
+		void* MainMenuDestroy(RE::IMenu* a_this, std::uint32_t a_flags) { return Destroyed(mainMenu, a_this, a_flags); }
+		void* PauseMenuDestroy(RE::IMenu* a_this, std::uint32_t a_flags) { return Destroyed(pauseMenu, a_this, a_flags); }
+
+		void Hook(Hooked& a_hooked, std::uintptr_t a_vtable, AdvanceFn a_advance, DestroyFn a_destroy)
 		{
 			const auto slot = a_vtable + sizeof(void*) * ADVANCE_MOVIE_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "UiMainMenuEntry: a start menu's update");
 			a_hooked.original = *reinterpret_cast<AdvanceFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(a_advance));
-			REX::INFO("UiMainMenuEntry: hooked the {}'s update (vtable {:X})", a_hooked.menu, a_vtable);
+			const auto destroySlot = a_vtable + sizeof(void*) * DESTROY_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(destroySlot), 0), "UiMainMenuEntry: a start menu's destructor");
+			a_hooked.originalDestroy = *reinterpret_cast<DestroyFn*>(destroySlot);
+			REL::WriteSafeData(destroySlot, reinterpret_cast<std::uintptr_t>(a_destroy));
+			REX::INFO("UiMainMenuEntry: hooked the {}'s update and destructor (vtable {:X})", a_hooked.menu, a_vtable);
 		}
+	}
+
+	bool StillThere(const RE::IMenu* a_menu)
+	{
+		return a_menu && (mainMenu.live.load() == a_menu || pauseMenu.live.load() == a_menu);
+	}
+
+	bool MainMenuThere()
+	{
+		return mainMenu.live.load() != nullptr;
+	}
+
+	bool UpdatesSeen()
+	{
+		return updateSeen.load();
 	}
 
 	void PanelMouse(float a_x, float a_y, bool a_click)
@@ -328,7 +371,7 @@ namespace UiMainMenuEntry
 	void Install()
 	{
 		label = Text::Get("mainmenu.entry");
-		Hook(mainMenu, RE::VTABLE::MainMenu[0].address(), &MainMenuAdvance);
-		Hook(pauseMenu, RE::VTABLE::PauseMenu[0].address(), &PauseMenuAdvance);
+		Hook(mainMenu, RE::VTABLE::MainMenu[0].address(), &MainMenuAdvance, &MainMenuDestroy);
+		Hook(pauseMenu, RE::VTABLE::PauseMenu[0].address(), &PauseMenuAdvance, &PauseMenuDestroy);
 	}
 }

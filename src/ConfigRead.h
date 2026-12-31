@@ -1,6 +1,8 @@
 #pragma once
 
+#include "BuildRules.h"
 #include "Config.h"
+#include "GameVersions.h"
 #include "SessionLevel.h"
 #include "StorySetting.h"
 
@@ -28,6 +30,9 @@ namespace Config
 	// The tests hold this list to every key of the file: one that reads unlike a missing key and is not here fails.
 	inline constexpr std::pair<std::string_view, std::string_view> WHEN_ABSENT[] = {
 		{ "sPlayerName", "" },
+		{ "sQuests", "story" },           // an older file: nothing changes unasked
+		{ "bMoreQuestsAsked", "false" },  // an older file: its host is asked once
+		{ "bSharedStorageChosen", "false" },  // an older file: shared storage is turned on once (SettleStorage)
 	};
 
 	// What Read says of a line: a_warn for a value it could not use, otherwise a note.
@@ -92,6 +97,17 @@ namespace Config
 		return a_value;
 	}
 
+	// Shared storage is on by default since 0.45.0. A file from before has the old default, off, written out, which nobody
+	// need have chosen: it is on until the host turns it off (the menu, or the file with bSharedStorageChosen = true). Run
+	// once the file is read; the file itself is written as hosting starts (Session), where the host is told.
+	inline void SettleStorage(Settings& a_settings)
+	{
+		a_settings.sharedStorageTurnedOn = !a_settings.sharedStorageChosen && !a_settings.sharedStorage;
+		if (a_settings.sharedStorageTurnedOn) {
+			a_settings.sharedStorage = true;
+		}
+	}
+
 	// Reads a_text ("key = value" lines; '#' or ';' start a comment) into a_settings: a key it has sets its setting,
 	// the last line of a key counting; a key it lacks leaves the setting as a_settings has it. A leading UTF-8 byte
 	// order mark (Notepad's, or the shipped file's of old) is ignored.
@@ -149,15 +165,16 @@ namespace Config
 				} else {
 					a_say(true, std::format("Config: sQuests = '{}' is neither story nor safe; it stays {}", value, StorySetting::QuestsName(a_settings.safeQuests)));
 				}
-			} else if (key == "sIgnoredPlugins") {
-				a_settings.ignoredPlugins.clear();
+			} else if (key == "sIgnoredPlugins" || key == "sQuestModsLeftOut") {
+				auto& list = key == "sIgnoredPlugins" ? a_settings.ignoredPlugins : a_settings.questModsLeftOut;
+				list.clear();
 				for (std::size_t start = 0; start <= value.size();) {
 					const auto comma = value.find(',', start);
 					auto name = value.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
 					const auto first = name.find_first_not_of(" 	");
 					const auto last = name.find_last_not_of(" 	");
 					if (first != std::string::npos) {
-						a_settings.ignoredPlugins.emplace_back(name.substr(first, last - first + 1));
+						list.emplace_back(name.substr(first, last - first + 1));
 					}
 					if (comma == std::string::npos) {
 						break;
@@ -212,16 +229,28 @@ namespace Config
 				if (ec == std::errc{} && std::isfinite(speed)) {
 					a_settings.groupVatsSpeed = std::clamp(speed, 0.05f, 1.0f);
 				}
+			} else if (key == "bShareModQuests") {
+				a_settings.shareModQuests = detail::ParseBool(value);
 			} else if (key == "bShareGuestBuilds") {
 				a_settings.shareGuestBuilds = detail::ParseBool(value);
 			} else if (key == "bSharedStorage") {
 				a_settings.sharedStorage = detail::ParseBool(value);
+			} else if (key == "bSharedStorageChosen") {
+				a_settings.sharedStorageChosen = detail::ParseBool(value);
 			} else if (key == "bSharedWorkshop") {
 				a_settings.sharedWorkshop = detail::ParseBool(value);
 			} else if (key == "bSharedWorkshopEdit") {
 				a_settings.sharedWorkshopEdit = detail::ParseBool(value);
+			} else if (key == "sWhoBuilds") {
+				if (const auto rule = BuildRules::Parse(value)) {
+					a_settings.whoBuilds = static_cast<std::uint8_t>(*rule);
+				} else {
+					a_say(true, std::format("Config: sWhoBuilds = '{}' is none of everyone, chosen or host; it stays {}", value, BuildRules::Name(static_cast<Protocol::BuildRule>(a_settings.whoBuilds))));
+				}
 			} else if (key == "bContainerGifts") {
 				a_settings.containerGifts = detail::ParseBool(value);
+			} else if (key == "bSharedRadio") {
+				a_settings.sharedRadio = detail::ParseBool(value);
 			} else if (key == "bSaveOnDown") {
 				a_settings.saveOnDown = detail::ParseBool(value);
 			} else if (key == "sNpcLevel") {
@@ -246,6 +275,8 @@ namespace Config
 				a_settings.putAwayWalkThrough = detail::ParseBool(value);
 			} else if (key == "bSharedRolls") {
 				a_settings.sharedRolls = detail::ParseBool(value);
+			} else if (key == "bChainHooks") {
+				a_settings.chainHooks = detail::ParseBool(value);
 			} else if (key == "bHideTutorials") {
 				a_settings.hideTutorials = detail::ParseBool(value);
 			} else if (key == "bShareMap") {
@@ -258,6 +289,10 @@ namespace Config
 				a_settings.lendPowerArmor = detail::ParseBool(value);
 			} else if (key == "bPerPlayerLoot") {
 				a_settings.perPlayerLoot = detail::ParseBool(value);
+			} else if (key == "bCreatureKillMoves") {
+				a_settings.creatureKillMoves = detail::ParseBool(value);
+			} else if (key == "bGroupRestart") {
+				a_settings.groupRestart = detail::ParseBool(value);
 			} else if (key == "bFastLoading") {
 				a_settings.fastLoading = detail::ParseBool(value);
 			} else if (key == "iFastLoadingSeconds") {
@@ -266,6 +301,14 @@ namespace Config
 				a_settings.runInBackground = detail::ParseBool(value);
 			} else if (key == "bCompassMarkers") {
 				a_settings.compassMarkers = detail::ParseBool(value);
+			} else if (key == "bDeveloperHud") {
+				a_settings.developerHud = detail::ParseBool(value);
+			} else if (key == "bTalkHud") {
+				a_settings.talkHud = detail::ParseBool(value);
+			} else if (key == "bMoreQuestsAsked") {
+				a_settings.moreQuestsAsked = detail::ParseBool(value);
+			} else if (key == "bPingHintShown") {
+				a_settings.pingHintShown = detail::ParseBool(value);
 			} else if (key == "bMenuIcons") {
 				a_settings.menuIcons = detail::ParseBool(value);
 			} else if (key == "bMenuBadges") {
@@ -300,12 +343,22 @@ namespace Config
 				if (ec == std::errc{} && std::isfinite(share)) {
 					a_settings.xpShare = std::clamp(share, 0.0f, 1.0f);
 				}
+			} else if (key == "bForceSteamRelay") {
+				a_settings.forceSteamRelay = detail::ParseBool(value);
 			} else if (key == "bVoiceChat") {
 				a_settings.voiceChat = detail::ParseBool(value);
 			} else if (key == "bVoiceOpenMic") {
 				a_settings.voiceOpenMic = detail::ParseBool(value);
 			} else if (key == "iKeyVoice") {
 				detail::ParseInt(value, a_settings.keyVoice, 16);
+			} else if (key == "iVoiceVolume") {
+				detail::ParseInt(value, a_settings.voiceVolume);
+				a_settings.voiceVolume = std::clamp<std::uint32_t>(a_settings.voiceVolume, 0, 200);
+			} else if (key == "iFriendRadioVolume") {
+				detail::ParseInt(value, a_settings.friendRadioVolume);
+				a_settings.friendRadioVolume = std::min<std::uint32_t>(a_settings.friendRadioVolume, 100);
+			} else if (key == "sVoiceOutput") {
+				a_settings.voiceOutput = std::string(value);
 			} else if (key == "fVoiceRange") {
 				float range = a_settings.voiceRange;
 				const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), range);
@@ -322,12 +375,20 @@ namespace Config
 				detail::ParseInt(value, a_settings.keyPing, 16);
 			} else if (key == "iKeyWhere") {
 				detail::ParseInt(value, a_settings.keyWhere, 16);
+			} else if (key == "iKeyDevHud") {
+				detail::ParseInt(value, a_settings.keyDevHud, 16);
 			} else if (key == "iKeyEmotePoint") {
 				detail::ParseInt(value, a_settings.keyEmotePoint, 16);
 			} else if (key == "iKeyEmoteCheer") {
 				detail::ParseInt(value, a_settings.keyEmoteCheer, 16);
 			} else if (key == "iKeyEmoteClap") {
 				detail::ParseInt(value, a_settings.keyEmoteClap, 16);
+			} else if (key == "bTextChat") {
+				a_settings.textChat = detail::ParseBool(value);
+			} else if (key == "iKeyChat") {
+				detail::ParseInt(value, a_settings.keyChat, 16);
+			} else if (key == "iKeyTogether") {
+				detail::ParseInt(value, a_settings.keyTogether, 16);
 			} else if (key == "iHangSeconds") {
 				detail::ParseInt(value, a_settings.hangSeconds);
 			} else if (key == "bHangDump") {
@@ -336,12 +397,20 @@ namespace Config
 				a_settings.crashReport = detail::ParseBool(value);
 			} else if (key == "bCallGuard") {
 				a_settings.callGuard = detail::ParseBool(value);
+			} else if (key == "bEngineMovement") {
+				a_settings.engineMovement = detail::ParseBool(value);
+			} else if (key == "bQuestClassifierShadow") {
+				a_settings.questClassifierShadow = detail::ParseBool(value);
 			} else if (key == "sLogLevel") {
 				a_settings.logLevel = value;
 			} else if (key == "bDevChannel") {
 				a_settings.devChannel = detail::ParseBool(value);
 			} else if (key == "iDevChannelPort") {
 				detail::ParseInt(value, a_settings.devChannelPort);
+			} else if (key == "sEngineTrace") {
+				a_settings.engineTrace = value;
+			} else if (key == GameVersions::OLD_GAME_SETTING) {
+				// Read before any other setting, by OldGame::Wanted. It means nothing in every other game.
 			} else {
 				a_say(true, std::format("Config: unknown key '{}'", key));
 			}

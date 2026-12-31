@@ -215,5 +215,16 @@ namespace ItemRoll
 			++draws;
 			return stream.Canonical();
 		}
+
+		// The player's level the list code reads beside the level it is given (Actor::GetLevel on the player: a list's cap at
+		// the player's level and its epic loot's reshape): the session's while a roll at the session's level runs, so a level-5
+		// and a level-30 player read a list the same; nothing (each game's own player's) otherwise, `own` included.
+		[[nodiscard]] constexpr std::optional<std::uint16_t> PlayerLevel() const
+		{
+			if (armed && level != 0) {
+				return level;
+			}
+			return std::nullopt;
+		}
 	};
 }

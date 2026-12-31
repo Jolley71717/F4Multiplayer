@@ -104,6 +104,34 @@ TEST("stand-in move: held in the air, a puppet we place keeps its footing on the
 	CHECK(std::string_view{ StandInMove::Name(StandInMove::Mode::kAir) } == "air");
 }
 
+TEST("stand-in move: one put at a height of its own never falls between two updates, and has its footing again once it isn't")
+{
+	using namespace std::chrono_literals;
+	CHECK(!StandInMove::OwnsHeight(false, false));
+	CHECK(StandInMove::OwnsHeight(true, false));
+	CHECK(StandInMove::OwnsHeight(false, true));
+	CHECK(StandInMove::OwnsHeight(true, true));
+	const StandInMove::Delta fall{ 0.0f, 0.0f, -13.0f };
+	StandInMove::Air         air;
+	auto                     now = std::chrono::steady_clock::time_point{} + 1h;
+	for (int i = 0; i < 100; ++i, now += 33ms) {  // seated, on the ground by their states
+		air.Saw(StandInMove::OwnsHeight(false, true), now);
+		CHECK(StandInMove::Kept(fall, StandInMove::Mode::kAir, air.Airborne(now + 32ms)).z == 0.0f);
+	}
+	now += StandInMove::LANDED;
+	air.Saw(StandInMove::OwnsHeight(false, false), now);
+	CHECK(StandInMove::Kept(fall, StandInMove::Mode::kAir, air.Airborne(now)).z == -13.0f);
+}
+
+TEST("stand-in move: the physics' place is left out only for one at a height of its own that our update puts")
+{
+	CHECK(StandInMove::KeepsPlace(true, true, false, false));
+	CHECK(!StandInMove::KeepsPlace(false, true, false, false));  // on our ground: its footing
+	CHECK(!StandInMove::KeepsPlace(true, false, false, false));  // the engine's to put
+	CHECK(!StandInMove::KeepsPlace(true, true, true, false));    // its own AI's turn
+	CHECK(!StandInMove::KeepsPlace(true, true, false, true));    // held for furniture
+}
+
 TEST("stand-in move: the tally shows the fall held in the air and the footing let on the ground")
 {
 	StandInMove::Tally tally;

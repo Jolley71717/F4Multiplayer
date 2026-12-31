@@ -120,6 +120,12 @@ namespace CharacterBinding
 		std::uint64_t told = 0;   // the last key said to the server (Tell; 0: none): kept through a load, as the server keeps it
 	};
 
+	// The file of what a_character's saves say of the items shared (SaveHistory), beside the sessions.
+	[[nodiscard]] inline std::string HistoryName(std::uint64_t a_character, bool a_dev)
+	{
+		return std::format("F4Multiplayer.{}{:08X}.saves", a_dev ? "dev." : "", a_character);
+	}
+
 	// The file of a_character's session. The dev channel's test rig uses files of its own, so its test
 	// kills never reach a real session (and it never reads one).
 	[[nodiscard]] inline std::string FileName(std::uint64_t a_character, bool a_dev)

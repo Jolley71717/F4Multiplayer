@@ -1,0 +1,117 @@
+# 1004.plan: the rig recipe of the pull request "Companions: check each companion follows its own player through a load
+# door, against the game's own paths". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1004
+# The friend (the VM) takes on Nick Valentine in his office in Diamond City, the host goes out through the office's door
+# first, then the friend. Each game's follow check (Companions::FollowCheck, five seconds after its player came to another
+# space) says where each companion stands. Asserted: the host's door never takes the friend's Nick along. The friend's
+# door takes him along in the friend's game. In the host's game, once both are outside, the friend's Nick stands with the
+# friend. Then the friend lets him go and the server frees him in both games.
+# Set-up by console or the dev channel, said so: both games to Valentine's office (DmndValentines01) by coc, both players in
+# god mode (dev god), Nick (00002F25, the same id in both games, essential) enabled and moved to each player by console in
+# both games, as the companion repro scripts do. The recruit and the dismissal are the console's calls of the game's own
+# FollowersScript.SetCompanion and DismissCompanion, the functions his recruit and dismissal replies run (COMNick 80 and
+# 90). The rig's dialogue replies are not reliable to script (the pad's icons show and the keyboard's reply keys do
+# nothing, seen 2026-11-19), so the conversation itself is not driven. The walks are real (walkto.sh, the pad), and each
+# door is opened by a real press of the pad's A while the player faces it (turnto, as load-door-presses.sh does).
+# Not asserted: the host's own companion (the host has none here, so two companions at once is not this run's case).
+
+title  Companions: each companion follows its own player through a load door
+pr     1004
+cell   DmndValentines01
+restore latest
+timeline both 'Companions: |00002F25'
+
+# ---- 0. set-up: the friend takes on Nick ------------------------------------------------------------------------------------------
+step recruit
+need vm 'net status' 'status=joined' rejoin
+need host companions 'aliases empty' -- the host has no companion (else the run is not the friend's alone)
+need vm companions 'aliases empty' -- nor the friend
+dc host god on
+dc vm god on
+dc host console '00002F25.enable' -- Nick, in both games (set-up)
+dc vm console '00002F25.enable'
+wait 2
+dc host console '00002F25.moveto player' -- set-up: his placed ref is not in the office (the companion repro scripts move him too), so to each player
+dc vm console '00002F25.moveto player'
+wait 3
+set VCELL vm status 'cell=([0-9A-F]{8}) '
+need vm 'refinfo 00002F25' 'cell=$VCELL 3d=true deleted=false disabled=false' -- set-up: Nick stands loaded in the friend's own cell
+set HCELL host status 'cell=([0-9A-F]{8}) '
+need host 'refinfo 00002F25' 'cell=$HCELL 3d=true deleted=false disabled=false' -- and in the host's
+dc vm console 'cqf Followers "FollowersScript.SetCompanion" 00002F25 1 1 1' -- the friend takes him on (the recruit reply's own call, as repro/companion-dismiss-stuck.sh makes it: SetCompanion(actor, SetCompanion = true, FillCompanionAlias = true, SuppressDismissMessage = true, so no message box), FollowersScript.psc; with no arguments after the actor the console call ran nothing)
+until vm companions '00002F25 ''Nick Valentine'' owner=[0-9]+ ours=true' 5 -- set-up: the friend's Followers alias holds him
+wait 2
+enduntil
+waitfor vm 'Companions: our aliases hold 00002F25' 20
+waitfor vm 'Companions: 00002F25 \(.*\) is ours' 20
+waitfor host 'Companions: 00002F25 \(.*\) is player [0-9]+.s' 20
+expect host none 'Companions: our aliases hold 00002F25' -- not the host's companion
+wait 5
+dc vm mirror 00002F25
+expect reply '.' -- watched: who the friend's game says runs its new companion (owner, owned, mirror)
+dc host mirror 00002F25
+expect reply '.' -- watched: the same in the host's game
+dc vm refinfo 00002F25
+expect reply '.' -- watched: Nick in the friend's game (his cell, 3D, disabled)
+dc vm flags 00002F25
+expect reply '.' -- watched: his flags and life state there
+dc vm status
+expect reply '.' -- watched: the friend's own cell, to compare with his
+
+# ---- 1. the host goes out first: its door does not take the friend's Nick ---------------------------------------------------------
+step host-out
+walkto host 000022CB 0.8 120 60
+dc host pad stick l 0 0 300
+wait 2
+until host status 'interior=false' 3
+dc host turnto 000022CB 300
+wait 1
+dc host pad button a -- a real press at the office's door
+wait 10
+enduntil
+dc host pad unplug
+waitfor host 'Companions: follow check, our player in worldspace' 30
+wait 3
+expect host none 'follow check.* companion 00002F25 .* is here' -- the host's door left the friend's Nick inside
+dc vm companions
+expect reply 'Companion=00002F25' -- the friend still has him
+
+# ---- 2. the friend goes out: Nick comes along in the friend's game, and in the host's game stands with the friend ------------------
+step friend-out
+walkto vm 000022CB 0.8 120 60
+dc vm mirror 00002F25
+expect reply '.' -- watched: who runs Nick as the friend reaches the door
+dc vm refinfo 00002F25
+expect reply '.' -- watched: where Nick is in the friend's game then
+dc vm pad stick l 0 0 300
+wait 2
+until vm status 'interior=false' 3
+dc vm turnto 000022CB 300
+wait 1
+dc vm pad button a -- a real press at the office's door
+wait 10
+enduntil
+dc vm pad unplug
+waitfor vm 'Companions: follow check, our player in worldspace' 30
+expect vm has 'follow check, our player in worldspace [0-9A-F]{8}: our Companion 00002F25 \(.*\) is beside .*following=true' -- Nick came through with the friend
+wait 15
+until host companions 'friends=00002F25 .* withOwner=beside' 4
+wait 5
+enduntil
+report host 'NpcSync: .*00002F25'
+report vm 'NpcSync: .*00002F25'
+
+# ---- 3. the friend lets Nick go: freed in both games ----------------------------------------------------------------------------
+step dismiss
+dc vm console 'cqf Followers "FollowersScript.DismissCompanion" 00002F25 0 1' -- the friend lets him go (the dismissal reply's own call, no message)
+waitfor vm 'Companions: our aliases let go of 00002F25' 20
+waitfor host 'Companions: 00002F25 \(.*\) is free' 20
+dc host companions
+expect reply 'aliases empty' -- the host never took him on
+dc host god off
+dc vm god off
+
+final
+expect both none 'Companions: .* still in our aliases after' -- no dismissal given up on
+expect both none 'Companions: the VM cancelled' -- none of ours cancelled
+report both 'Companions: follow check'

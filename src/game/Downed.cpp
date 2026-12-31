@@ -1,16 +1,20 @@
 #include "game/Downed.h"
+#include "Runtime.h"
 
 #include "Config.h"
 #include "game/AutoSave.h"
 #include "game/AutoSaveRules.h"
+#include "game/ConsoleQueue.h"
 #include "game/DownRules.h"
 #include "game/GameStop.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
-#include "game/SneakKey.h"
-#include "game/TextureFlush.h"
+#include "game/Rides.h"
+#include "game/SafeSpots.h"
+#include "game/InputLayers.h"
+#include "game/HookChain.h"
 #include "game/UiKeyNames.h"
 #include "game/WorldSync.h"
 #include "Text.h"
@@ -19,6 +23,7 @@
 #include <atomic>
 #include <cstring>
 #include <format>
+#include <mutex>
 #include <string>
 
 namespace Downed
@@ -31,9 +36,21 @@ namespace Downed
 		constexpr auto  GIVE_UP_HOLD = 1s;
 		constexpr std::uint32_t DEFAULT_GIVE_UP_KEY = 0x76;  // F7, when the teleport key is off
 
-		bool              essential = false;  // we made the player's character essential
+		std::atomic<bool> essential{ false };  // we made the player's character essential (atomic: the condition hook reads it on any thread)
+		DownRules::MarksHeld marksHeld;              // another's marks, off the player's form while ours stands in for them (TakeMarks)
+		bool                 stayDownOurs = false;   // the stay-down flag is on by us (SetStayDown)
+		std::uint32_t        recoveriesBack = 0;     // it was on by somebody else, and was turned off
+		bool                 enabledLast = false;    // the last frame's: friends here and revive on
 		DownRules::Self   self;
+		// self.HoldsSaves() as of its last change, for the save gate (AutoSave), which the engine's SaveGame asks on its own
+		// thread: set after every change of self's phase (Frame, ApplyRevive, OnGameLoaded).
+		std::atomic<bool> holdsSaves{ false };
 		DownRules::Helper helper;
+
+		void PublishHold()
+		{
+			holdsSaves.store(self.HoldsSaves(), std::memory_order_release);
+		}
 		std::set<std::uint32_t> farDownTold;  // friends down whose stand-in was logged out of help range, this down (HelpFriends)
 		std::set<std::uint32_t> farHelpLogged;  // friends a help-up from far away was ignored from (ApplyRevive), logged once each
 		Clock::time_point giveUpHeldSince{};
@@ -45,7 +62,10 @@ namespace Downed
 		constexpr auto                   CONSOLE_GRACE = std::chrono::seconds{ 2 };  // a command's effect may come as it closes
 		DownRules::Crawl                 crawl;
 		std::optional<Clock::time_point> crawledAt;    // the last frame the player could crawl
-		bool                             inputSeen = false;  // this down's first movement input is logged (whether the game reads it while down)
+		bool                             inputSeen = false;  // this down's first movement input is logged
+		// The crawl's movement input: InputHook writes one input step's while readsCrawl is on, CrawlFrame takes it.
+		std::atomic<bool>                        readsCrawl{ false };
+		std::atomic<DownRules::CrawlInput::Axes> crawlInput{};
 		std::optional<Clock::time_point> layerReadAt;  // the down's input layer last looked for (Frame)
 		bool                             layerSeen = false;
 		constexpr auto                   LAYER_READ_EVERY = std::chrono::milliseconds{ 250 };
@@ -63,6 +83,13 @@ namespace Downed
 
 		std::vector<std::vector<std::uint8_t>> outgoing;
 
+		// The whole group starting again (docs/DESIGN.md, "The whole group down").
+		SafeSpot::Starts                   starts;      // new starts in a row
+		std::optional<Protocol::GroupDown> offered;     // this down's word on where to start again, as last said
+		std::optional<Clock::time_point>   spotLooked;  // when its spot was last looked for
+		std::uint32_t                      offersSent = 0;
+		bool                               tellStart = false;  // on the way to the new start: said once they are there
+
 		RE::PlayerCharacter* Player()
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -77,6 +104,59 @@ namespace Downed
 		bool InEssentialDown(RE::Actor* a_actor)
 		{
 			return DownRules::IsDownState(LifeState(a_actor));
+		}
+
+		// The game's IsEssential condition function (1.11.240 +5A3090), which conditions reach through its entry in the script
+		// function table. To a magic effect that asks for "essential" it says no about our player, as without downed mode
+		// (DownRules::EssentialAnswer). The function takes no parameters, and the condition's evaluation (+76A0E0, ID 2212009)
+		// hands it the condition's own two unused ones, so those effects' conditions are marked there (MarkEssentialTests).
+		constexpr REL::ID                         ESSENTIAL_CONDITION{ 2203930 };
+		RE::SCRIPT_FUNCTION::ConditionFunction_t* originalEssential = nullptr;
+		std::atomic<std::uint32_t>                essentialAnswers{ 0 };  // answered "no" where the engine said "yes"
+		std::uint32_t                             essentialTests = 0;     // conditions marked
+		const char                                essentialMark = 0;      // its address is the mark
+
+		bool EssentialConditionHook(RE::ConditionCheckParams& a_params, void* a_first, void* a_second, float& a_result)
+		{
+			const bool handled = originalEssential(a_params, a_first, a_second, a_result);
+			const auto ref = a_params.actionRef;
+			if (a_result != 0.0f && ref && ref->IsPlayerRef() &&
+				!DownRules::EssentialAnswer(true, a_first == &essentialMark, essential.load(std::memory_order_relaxed))) {
+				a_result = 0.0f;
+				essentialAnswers.fetch_add(1, std::memory_order_relaxed);
+			}
+			return handled;
+		}
+
+		// Marks a_conditions' tests for "essential". Returns how many.
+		std::uint32_t MarkEssentialTests(const RE::TESCondition& a_conditions)
+		{
+			std::uint32_t marked = 0;
+			for (auto item = a_conditions.head; item; item = item->next) {
+				auto& data = item->data;
+				if (data.functionData.function.get() == RE::SCRIPT_OUTPUT::kScript_IsEssential && !data.valueIsGlobal && !data.functionData.param[0] &&
+					DownRules::AsksForEssential(data.condition, data.value)) {
+					data.functionData.param[0] = const_cast<char*>(&essentialMark);
+					++marked;
+				}
+			}
+			return marked;
+		}
+
+		void InstallEssentialCondition()
+		{
+			if (originalEssential) {
+				return;
+			}
+			const auto function = RE::SCRIPT_FUNCTION::LocateScriptCommand("IsEssential");
+			if (!function || !function->conditionFunction) {
+				REX::WARN("Downed: the game's IsEssential condition wasn't found; with friends in the session a Stimpak takes our player's radiation too");
+				return;
+			}
+			const auto slot = reinterpret_cast<std::uintptr_t>(std::addressof(function->conditionFunction));
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), ESSENTIAL_CONDITION.address()), "Downed: the IsEssential condition");
+			originalEssential = function->conditionFunction;  // set before the patch, so the hook never finds none
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&EssentialConditionHook));
 		}
 
 		// The longest the game's own essential down lasts with the game running: its time in a fight (fEssentialDeathTime)
@@ -117,7 +197,7 @@ namespace Downed
 			if (!npc || a_on == essential) {
 				return;
 			}
-			// A character that is already essential (another mod) is left alone.
+			// Already essential by something else: with friends here that was taken off first (TakeMarks); alone it is left.
 			if (a_on && npc->IsEssential()) {
 				return;
 			}
@@ -172,6 +252,62 @@ namespace Downed
 			return player && EssentialOverrideOf(player) == DownRules::EssentialOverride::kEssential;
 		}
 
+		DownRules::BaseMarks MarksOf(const RE::TESNPC* a_npc)
+		{
+			return { .essential = a_npc->IsEssential(), .protectedFlag = a_npc->IsProtected(), .essentialOurs = essential };
+		}
+
+		// What keeps a down from being ours, or from ever ending, off while friends are here (DownRules::TakesMark). On the form
+		// directly, as our own flag, so the change isn't recorded for the save.
+		void TakeMarks(RE::PlayerCharacter* a_player, bool a_enabled)
+		{
+			using BaseFlag = RE::ACTOR_BASE_DATA::Flag;
+			const bool kept = EssentialOverrideOf(a_player) == DownRules::EssentialOverride::kEssential;
+			if (const auto npc = a_player->GetNPC()) {
+				const bool held = marksHeld.essential || marksHeld.protectedFlag;
+				const auto marks = MarksOf(npc);
+				const auto off = marksHeld.Take(a_enabled, kept, marks);
+				if (DownRules::Cured(marks)) {
+					essential = false;  // turned off under us (`setessential 7 0`): set again by the next step that wants it
+				}
+				if (off.essential) {
+					npc->actorData.actorBaseFlags.reset(BaseFlag::kEssential);
+				}
+				if (off.protectedFlag) {
+					npc->actorData.actorBaseFlags.reset(BaseFlag::kProtected);
+				}
+				if (!held && (marksHeld.essential || marksHeld.protectedFlag)) {
+					REX::INFO("Downed: our character was unkillable by something that is not ours (essential {}, protected {}): ours stands in for it while friends are here", off.essential, off.protectedFlag);
+				}
+			}
+			if (marksHeld.TakeNoRecovery(a_enabled, kept, a_player->boolFlags.all(BoolFlag::kNoBleedoutRecovery), stayDownOurs)) {
+				a_player->boolFlags.reset(BoolFlag::kNoBleedoutRecovery);
+				if (recoveriesBack++ == 0) {
+					REX::INFO("Downed: something had turned off our character's getting up from a down: on again");
+				}
+			}
+		}
+
+		// Another's marks as they were. Ours is off by now (SetEssential).
+		void GiveMarksBack(RE::PlayerCharacter* a_player)
+		{
+			using BaseFlag = RE::ACTOR_BASE_DATA::Flag;
+			const auto npc = marksHeld.Any() ? a_player->GetNPC() : nullptr;
+			if (!npc) {
+				return;
+			}
+			const auto on = marksHeld.GiveBack();
+			if (on.essential) {
+				npc->actorData.actorBaseFlags.set(BaseFlag::kEssential);
+			}
+			if (on.protectedFlag) {
+				npc->actorData.actorBaseFlags.set(BaseFlag::kProtected);
+			}
+			if (on.noRecovery) {
+				a_player->boolFlags.set(BoolFlag::kNoBleedoutRecovery);  // somebody else's, not ours (stayDownOurs stays off)
+			}
+		}
+
 		// Holding the teleport key gives up (Party sees that hold); F7 when that key is off.
 		std::uint32_t GiveUpVk()
 		{
@@ -191,6 +327,7 @@ namespace Downed
 			} else {
 				a_player->boolFlags.reset(BoolFlag::kNoBleedoutRecovery);
 			}
+			stayDownOurs = a_on;
 		}
 
 		// The engine's own start (true) or end (false) of an essential down. 1.11.240: +C83F80.
@@ -200,10 +337,20 @@ namespace Downed
 		// End, as the engine's own recovery runs it once the stay-down flag is off and there is health again; only while the
 		// life state is essential-down: back to alive (the graph's bleed-out stop, the camera and the controls back), full
 		// health, and the in-bleed-out-animation and controller flags off.
+		constexpr REL::ID ESSENTIAL_DOWN{ 0, 0, 2230033 };
+
+		// Its address (1.11.240's; old-gen and next-gen not read yet): without it nobody is put down here, so a lethal hit
+		// is the game's own (revive off), said once in the log.
+		bool Available()
+		{
+			static const Runtime::Feature feature{ "Downed", { ESSENTIAL_DOWN } };
+			return feature.On();
+		}
+
 		void EssentialDown(RE::PlayerCharacter* a_player, bool a_start)
 		{
 			using start_t = void (*)(RE::Actor*, bool);
-			static REL::Relocation<start_t> start{ REL::ID{ 2230033 } };
+			static Runtime::Relocation<start_t> start{ ESSENTIAL_DOWN };
 			start(a_player, a_start);
 		}
 
@@ -359,6 +506,49 @@ namespace Downed
 			return originalPush(a_stack, a_state);
 		}
 
+		// The engine's kill (1.11.240: +CA00C0, ID 2230339) asks for the actor's ride (+4FE6E0, ID 2200870: the interaction, a reference
+		// taken, false for none) at +CA05EF and takes a rider off it, by a knock-down where the cell is loaded (+D35990, ID 2232384).
+		// Only later (+CA0AB9) does it ask whether the actor may die (+C5B410, ID 2229623: the actor, the killer), and lay an essential
+		// one down. Our player, who will only go down, is answered for as one with no ride there, so they go down in the seat
+		// (RideRules::KeepsSeat). The answer is asked with themself as the killer: a protected actor may die by the player's hand.
+		using RideFn = bool (*)(RE::Actor*, void**);
+		constexpr REL::ID        KILL{ 2230339 };
+		constexpr std::ptrdiff_t KILL_RIDE_CALL = 0x52F;
+		constexpr REL::ID        RIDE_OF{ 2200870 };
+		RideFn                   originalRideOf = nullptr;
+
+		bool RideOfHook(RE::Actor* a_actor, void** a_interaction)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (player && a_actor == player) {
+				static REL::Relocation<bool (*)(RE::Actor*, RE::Actor*)> mayDie{ REL::ID(2229623) };
+				if (Rides::KeepsSeat(player, mayDie(player, player))) {
+					REX::INFO("Downed: going down in a vertibird's seat; the engine leaves us in it");
+					return false;
+				}
+			}
+			return originalRideOf(a_actor, a_interaction);
+		}
+
+		void InstallSeatKept()
+		{
+			if (originalRideOf) {
+				return;
+			}
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("Downed: no room for the kill's ride hook ({} bytes free); a down in a vertibird's seat throws us off it", trampoline.free_size());
+				return;
+			}
+			const auto at = HookChain::Site(KILL.id(), KILL_RIDE_CALL, RIDE_OF.address());
+			if (!HookChain::Note(HookChain::AtCall(at, RIDE_OF.address()), "Downed: the kill's look for a ride")) {
+				REX::WARN("Downed: the kill's +{:X} doesn't ask for the ride where 1.11.240 does (another plugin's patch?); a down in a vertibird's seat throws us off it", KILL_RIDE_CALL);
+				return;
+			}
+			originalRideOf = reinterpret_cast<RideFn>(HookChain::AtCall(at, RIDE_OF.address()).target);  // set before the patch, so the hook never finds none
+			trampoline.write_call<5>(at, &RideOfHook);
+		}
+
 		// The player camera in its transition state.
 		bool InTransition()
 		{
@@ -430,23 +620,12 @@ namespace Downed
 		// switch off).
 		constexpr std::string_view BLEEDOUT_LAYER{ "Player bleedout" };
 
-		// That layer in use (SneakKey::LayerCounts: something besides the manager holds it).
+		// That layer in use (something besides the manager holds it).
 		bool BleedOutLayer()
 		{
-			const auto enable = RE::BSInputEnableManager::GetSingleton();
-			if (!enable) {
-				return false;
-			}
-			// Under the lock the engine grows the layers with (see Equipment.cpp's LayersWithActivateOff).
-			RE::BSAutoLock l{ enable->layerLock };
-			for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-				const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-				const auto holder = i < enable->layerWrappers.size() ? enable->layerWrappers[i].get() : nullptr;
-				if (name && BLEEDOUT_LAYER == name && holder && SneakKey::LayerCounts(holder->refCount)) {
-					return true;
-				}
-			}
-			return false;
+			bool held = false;
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) { held = held || (a_layer.held && BLEEDOUT_LAYER == a_layer.name); });
+			return held;
 		}
 
 		// The character controller's flag the engine's essential-down start sets and its end clears: a character controller
@@ -628,7 +807,7 @@ namespace Downed
 		// stance and the graph's iIsInSneak), and the graph told the sneak stop an NPC's takes, should it be crouched anyway.
 		void Unsneak(RE::PlayerCharacter* a_player)
 		{
-			static const RE::BSFixedString sneakStop{ "sneakStop" };
+			static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
 			a_player->SetSneaking(false);
 			static_cast<RE::IAnimationGraphManagerHolder*>(a_player)->NotifyAnimationGraphImpl(sneakStop);
 			REX::INFO("Downed: up again and sneaking; standing us (sneaking now {})", a_player->IsSneaking());
@@ -638,7 +817,7 @@ namespace Downed
 		// sneak, where the sneak key's start is refused until a load. The graph is told its sneak stop; taken, it was in sneak.
 		void GraphSneakStop(RE::PlayerCharacter* a_player, bool a_settled)
 		{
-			static const RE::BSFixedString sneakStop{ "sneakStop" };
+			static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
 			const bool taken = static_cast<RE::IAnimationGraphManagerHolder*>(a_player)->NotifyAnimationGraphImpl(sneakStop);
 			if (taken) {
 				REX::WARN("Downed: up again ({}), went down sneaking, standing, but the graph was still in its sneak; told it to stop", a_settled ? "settled" : "getting up");
@@ -665,8 +844,8 @@ namespace Downed
 				npc && npc->IsEssential(), a_player->boolFlags.all(BoolFlag::kEssential), a_player->boolFlags.all(BoolFlag::kProtected), sinceSave);
 		}
 
-		// The movement input the game's controls read, and what could hold a crawl back, for the log and Describe: whether
-		// the game still reads the movement keys and the stick while the player is down is a look at the line (bDownedCrawl).
+		// The movement input the game's controls read (none while down: InputHook), and what could hold a crawl back, for the
+		// log and Describe.
 		std::string InputFacts()
 		{
 			const auto controls = RE::PlayerControls::GetSingleton();
@@ -721,11 +900,19 @@ namespace Downed
 					++cameraTrails;
 					REX::INFO("Downed: the down's first camera read is {:.0f} u from us ({}); the next {} frames' reads follow", away, DrawnFrom(), CAMERA_TRAIL_FRAMES);
 				}
+				AutoSave::OnWentDown(self.AsksForDownSave(Clock::now()));
+			}
+			if (a_step.tellHelp) {
+				if (!a_step.wentDown) {
+					REX::INFO("Downed: somebody in the session can help after all");
+				}
 				Hud::Notify(Text::Format(self.MayCrawl() ? "down.went_down_crawl" : "down.went_down", { { "key", GiveUpKey() } }));
 				// A death loads the newest save, which in a session can be many minutes old: said before it happens.
-				const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(self.GetRules().bleedOut).count();
+				const auto seconds = a_step.wentDown ? std::chrono::duration_cast<std::chrono::seconds>(self.GetRules().bleedOut).count() : self.BleedOutSecondsLeft(Clock::now());
 				Hud::Notify(Text::Format(AutoSaveRules::DeathWarning({ .wentDown = true }), { { "n", seconds } }));
-				AutoSave::OnWentDown(self.AsksForDownSave(Clock::now()));
+			}
+			if (a_step.tellEverybody) {
+				Hud::Notify(Text::Get("down.everybody"));
 			}
 			if (a_step.secondsLeft >= 0) {
 				Hud::Notify(Text::Format("down.seconds_left", { { "n", a_step.secondsLeft } }));
@@ -775,6 +962,9 @@ namespace Downed
 			if (a_step.settled) {
 				REX::INFO("Downed: the get-up has played out ({}; {})", PoseFacts(a_player), CameraFacts(a_player));
 			}
+			if (a_step.everybodyDown) {
+				REX::INFO("Downed: everybody in the session has been down or dead for {} s; ending it here", DownRules::EVERYBODY_DOWN.count());
+			}
 			if (a_step.kill) {
 				// The character can carry its own copy of the essential flag, which a kill may read instead of the base
 				// form's: one left on would put the player down again instead of killing them. Not one another mod made
@@ -793,7 +983,7 @@ namespace Downed
 					REX::INFO("Downed: bled out; the game loads the newest save (the \"Save: loading\" line names it)");
 				}
 				AutoSave::OnDying();  // no autosave the game still holds is made of the dead player
-				RE::Console::ExecuteCommand("player.kill");
+				ConsoleQueue::Run("player.kill");
 			}
 		}
 
@@ -869,6 +1059,37 @@ namespace Downed
 			return std::nullopt;
 		}
 
+		// Down and waiting: where we lie, and the last safe spot there, for the server's book of the whole group. Looked for again
+		// every LOOK_AGAIN, as a gate may open or an enemy walk off meanwhile. Nothing is said once there have been too many new
+		// starts in a row, nor when a script keeps us essential: the wait for help then goes on as it is.
+		constexpr auto LOOK_AGAIN = std::chrono::seconds(2);
+		void OfferStart(RE::PlayerCharacter* a_player, const DownRules::Facts& a_facts, Clock::time_point a_now)
+		{
+			if (!self.WaitsForHelp() || !self.GetRules().groupRestart || !a_facts.enabled) {
+				offered.reset();
+				spotLooked.reset();
+				return;
+			}
+			if (a_facts.keptEssential || a_facts.knockedOver || !starts.Left(a_now) || (spotLooked && a_now - *spotLooked < LOOK_AGAIN)) {
+				return;
+			}
+			const auto word = SafeSpots::Offer(a_player, self.downs);
+			if (!word) {
+				return;  // on with it next frame
+			}
+			spotLooked = a_now;
+			if (offered && *offered == *word) {
+				return;
+			}
+			if (!offered || offered->spot != word->spot || offered->shut != word->shut) {
+				REX::INFO("Downed: with everybody down our player would start again {}{}", word->spot ? std::format("at ({:.0f},{:.0f},{:.0f})", word->at.x, word->at.y, word->at.z) : std::string{ "where they lie" },
+					word->shut ? ", on this side of what shut behind them" : "");
+			}
+			offered = word;
+			++offersSent;
+			outgoing.push_back(Protocol::Encode(*word));
+		}
+
 		// A friend's stand-in within help range: they may be helping us up, and a crawl away would start that over.
 		bool FriendNear(RE::PlayerCharacter* a_player)
 		{
@@ -882,20 +1103,22 @@ namespace Downed
 
 		// Down, with the session's crawl rule: the player's movement input turns them and moves them a step, where the world
 		// lets it (DownRules::Crawl). Their position goes to friends as it always does; their stand-in lies where they are.
-		void CrawlFrame(RE::PlayerCharacter* a_player, bool a_paused, Clock::time_point a_now)
+		void CrawlFrame(RE::PlayerCharacter* a_player, bool a_paused, bool a_dead, Clock::time_point a_now)
 		{
-			const auto controls = RE::PlayerControls::GetSingleton();
-			const auto input = controls ? controls->data.moveInputVec : RE::NiPoint2{};
-			// Whether the game reads the movement keys and the stick while the player is down, rule or not: once a down.
+			const bool may = self.MayCrawl() && !a_dead;
+			readsCrawl.store(may, std::memory_order_relaxed);
+			// Taken, not only read: without a new input step (a menu, the game in the background) the next frame has none.
+			const auto input = crawlInput.exchange({});
 			if (!self.WaitsForHelp()) {
 				inputSeen = false;
-			} else if (!inputSeen && DownRules::Crawl::Pushed(input.x, input.y)) {
-				inputSeen = true;
-				REX::INFO("Downed: movement input while down ({})", InputFacts());
 			}
-			if (!self.MayCrawl()) {
+			if (!may) {
 				crawledAt.reset();
 				return;
+			}
+			if (!inputSeen && DownRules::Crawl::Pushed(input.x, input.y)) {
+				inputSeen = true;  // once a down
+				REX::INFO("Downed: crawl input while down ({:.2f}, {:.2f}); {}", input.x, input.y, InputFacts());
 			}
 			const float seconds = crawledAt ? std::chrono::duration<float>(a_now - *crawledAt).count() : 0.0f;
 			crawledAt = a_now;
@@ -957,8 +1180,249 @@ namespace Downed
 		}
 	}
 
+	namespace
+	{
+		// The game's bleed-out camera state (RE::CameraStates::kBleedout), which CommonLibF4 only names: a third-person state
+		// with fields of its own. 1.11.240: its constructor is in the player camera's (+1025480, ID 2248326, from +1025CBF)
+		// and its update (+101FB70, ID 2248253) reads them. tools/engine-audit/types/F4MPTypes.h has the same.
+		struct BleedOutState : RE::ThirdPersonState
+		{
+			RE::NiMatrix3 view;      // 140: the camera's rotation by rows, the second where it looks
+			float         distance;  // 170: from what it looks at, 200
+		};
+		static_assert(offsetof(BleedOutState, view) == 0x140);
+		static_assert(offsetof(BleedOutState, distance) == 0x170);
+
+		using UpdateStateFn = void (*)(RE::ThirdPersonState*, RE::BSTSmartPointer<RE::TESCameraState>&);
+		constexpr REL::ID     BLEEDOUT_UPDATE{ 2248253 };  // +101FB70
+		constexpr std::size_t UPDATE_SLOT = 0x0B;          // TESCameraState::Update
+		UpdateStateFn         originalUpdate = nullptr;
+		std::atomic<bool>     mayLook{ false };  // down and waiting for help (Frame)
+		// The engine runs the camera's update on a thread of its own choosing, not always the main one (seen in the log), and
+		// Frame ends the look on the main thread: everything from here to lookInput is read and written under lookLock.
+		std::mutex            lookLock;
+		DownRules::Look       look;  // turned by the camera's update, ended by Frame
+
+		// What the look came to this down, for the log as it ends (LookFrame) and Describe.
+		std::uint32_t lookInputs = 0;   // input steps with a look event
+		std::uint32_t lookUpdates = 0;  // updates of the bleed-out camera while the player may look
+		RE::NiPoint2  lookInput{};      // this frame's look input (InputHook), as the controls would have it
+
+		using InputFn = void (*)(RE::BSInputEventReceiver*, const RE::InputEvent*);
+		constexpr REL::ID PERFORM_INPUT{ 2234814 };  // PlayerControls::PerformInputProcessing, +DDBE50
+		InputFn           originalInput = nullptr;
+
+		// The step's look input, by its own events: a mouse's or stick's that the look handler takes as its own (its
+		// ShouldHandleEvent: +DE2810, ID 2234918), in the values it would keep of them (+DDFAF0, ID 2234881; +DDFBB0,
+		// ID 2234882), scaled by the game for the device and the player's sensitivity (+DDB1A0, ID 2234801, whose third
+		// argument may be null).
+		void ReadLook(RE::PlayerControls* a_controls, const RE::InputEvent* a_head)
+		{
+			const auto handler = a_controls->lookHandler;
+			if (!handler || !handler->inputEventHandlingEnabled) {
+				return;
+			}
+			RE::NiPoint2 input{};
+			bool         any = false;
+			for (auto event = a_head; event; event = event->next) {
+				if (event->handled == RE::InputEvent::HANDLED_RESULT::kStop) {
+					continue;
+				}
+				if (const auto mouse = event->As<RE::MouseMoveEvent>(); mouse && handler->ShouldHandleEvent(event)) {
+					input = { static_cast<float>(mouse->mouseInputX), -static_cast<float>(mouse->mouseInputY) };
+					any = true;
+				} else if (const auto stick = event->As<RE::ThumbstickEvent>(); stick && handler->ShouldHandleEvent(event)) {
+					input = { stick->xValue, stick->yValue };
+					any = true;
+				}
+			}
+			if (!any) {
+				return;
+			}
+			using scale_t = void (*)(RE::PlayerControls*, RE::NiPoint2*, RE::NiPoint2*);
+			static REL::Relocation<scale_t> scale{ REL::ID{ 2234801 } };
+			scale(a_controls, &input, nullptr);
+			std::scoped_lock l{ lookLock };
+			lookInput = input;
+			++lookInputs;
+		}
+
+		// The step's movement input for the crawl: the events the movement handler takes as its own (its ShouldHandleEvent:
+		// +DE2930, ID 2234920, by the control map's user event, which is another while an input layer has movement off), in
+		// the values it would keep of them (DownRules::CrawlInput; its buttons +DE00B0, ID 2234884, its stick +DE01B0,
+		// ID 2234885). The down's own layer leaves movement on (+C83D3D: activate, jump and the view switch).
+		void ReadCrawl(RE::PlayerControls* a_controls, const RE::InputEvent* a_head)
+		{
+			// CommonLibF4 only declares the class; it is the base with nothing added (0x20 bytes, made at +DDCD1F).
+			const auto handler = reinterpret_cast<RE::PlayerInputHandler*>(a_controls->movementHandler);
+			if (!handler || !handler->inputEventHandlingEnabled) {
+				return;
+			}
+			DownRules::CrawlInput input;
+			for (auto event = a_head; event; event = event->next) {
+				if (event->handled == RE::InputEvent::HANDLED_RESULT::kStop) {
+					continue;
+				}
+				if (const auto button = event->As<RE::ButtonEvent>(); button && handler->ShouldHandleEvent(event)) {
+					input.Button(button->QUserEvent().c_str(), button->value, button->heldDownSecs);
+				} else if (const auto stick = event->As<RE::ThumbstickEvent>(); stick && handler->ShouldHandleEvent(event)) {
+					input.Stick(stick->xValue, stick->yValue);
+				}
+			}
+			crawlInput.store(input.Get());
+		}
+
+		// The player's controls drop all input of a player whose life state is not alive (+DDBE50 at +DDBF61, before any
+		// handler has it), after clearing the look and movement input (from +DDBE59), so both are always zero while down. The
+		// look events are read here then for the camera's update below, and the movement events for the crawl (CrawlFrame),
+		// with the host's rule only. The controls' own data stays as the game left it, so nothing else moves or turns the player.
+		void InputHook(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_head)
+		{
+			originalInput(a_this, a_head);
+			{
+				std::scoped_lock l{ lookLock };
+				lookInput = {};
+			}
+			crawlInput.store({});
+			const bool looks = mayLook.load(std::memory_order_relaxed);
+			const bool crawls = readsCrawl.load(std::memory_order_relaxed);
+			if (!looks && !crawls) {
+				return;
+			}
+			const auto controls = RE::PlayerControls::GetSingleton();
+			if (!controls || controls->blockPlayerInput || GameStop::MenuMode().value_or(0) != 0) {
+				return;
+			}
+			if (looks) {
+				ReadLook(controls, a_head);
+			}
+			if (crawls) {
+				ReadCrawl(controls, a_head);
+			}
+		}
+
+		// The bleed-out camera's update, which never reads the look input: it keeps the direction it began with, or takes
+		// another a quarter turn on when a wall is in the way. Down and waiting for help, the player's look input turns the
+		// camera round them instead (DownRules::Look; InputHook has the input), as the third-person camera's update (+102CD50, ID 2248456)
+		// hands it to its own look (+102F270, ID 2248475): the input times the look speed (+2F39408, ID 2664613) and the
+		// frame's length (+339F434, ID 2703182). The rest is the original's own way of placing the camera: from what it
+		// looks at (+1020170, ID 2248254) back along its direction, stopped by the world (+1028E20, ID 2248392, which moves
+		// the place it is given in front of what is in the way), then onto the camera's root. A ragdoll's bleed-out camera
+		// (no down of ours) and the way back to the view are the engine's alone.
+		void UpdateHook(RE::ThirdPersonState* a_state, RE::BSTSmartPointer<RE::TESCameraState>& a_next)
+		{
+			originalUpdate(a_state, a_next);
+			const bool may = mayLook.load(std::memory_order_relaxed);
+			const auto camera = a_state->camera;
+			const auto root = camera ? camera->cameraRoot.get() : nullptr;
+			if (!root) {
+				return;
+			}
+			static REL::Relocation<const float*> speed{ REL::ID{ 2664613 } };
+			static REL::Relocation<const float*> frame{ REL::ID{ 2703182 } };
+			const auto  state = static_cast<BleedOutState*>(a_state);
+			const auto& shown = state->view[1];
+			RE::NiPoint2 input{};
+			bool         began = false;
+			std::array<DownRules::Look::Direction, 3> axes{};
+			{
+				std::scoped_lock l{ lookLock };
+				lookUpdates += may ? 1 : 0;
+				input = std::exchange(lookInput, {});  // an update without a new input step turns nothing
+				const bool before = look.Looking();
+				if (!look.Turn(may, input.x, input.y, *speed * *frame, { shown.x, shown.y, shown.z })) {
+					return;
+				}
+				began = !before;
+				axes = look.Axes();
+			}
+			if (began) {
+				REX::INFO("Downed: looking around while down (look input ({:.2f}, {:.2f}))", input.x, input.y);
+			}
+			for (std::size_t i = 0; i < axes.size(); ++i) {
+				state->view[i] = RE::NiPoint4{ axes[i][0], axes[i][1], axes[i][2], 0.0f };
+			}
+			using focus_t = void (*)(RE::ThirdPersonState*, RE::NiPoint3*);
+			using clip_t = bool (*)(RE::TESCamera*, const RE::NiPoint3*, RE::NiPoint3*, void**, const RE::NiPoint3*);
+			static REL::Relocation<focus_t> focusOf{ REL::ID{ 2248254 } };
+			static REL::Relocation<clip_t>  clip{ REL::ID{ 2248392 } };
+			RE::NiPoint3 focus = root->local.translate;  // left as it is when the camera has nobody to look at
+			focusOf(a_state, &focus);
+			// That is the player's torso, on the ground: the camera would circle down there, in the player and the floor, and
+			// the stop at the world would begin inside the ground. It circles a place over them.
+			if (const auto player = RE::PlayerCharacter::GetSingleton(); const auto cell = player ? player->GetParentCell() : nullptr) {
+				const auto ceiling = SolidAlong(cell, focus, { focus.x, focus.y, focus.z + DownRules::LOOK_LIFT + DownRules::LOOK_LIFT_ROOM });
+				std::scoped_lock l{ lookLock };
+				focus.z += look.Rise(*frame, ceiling);
+			}
+			const float  back = state->distance;
+			RE::NiPoint3 place{ focus.x - axes[1][0] * back, focus.y - axes[1][1] * back, focus.z - axes[1][2] * back };
+			void*        hit = nullptr;
+			clip(camera, &focus, &place, &hit, nullptr);
+			a_state->translation = place;
+			root->local.rotate = state->view;
+			root->local.translate = place;
+			RE::NiUpdateData update;
+			root->Update(update);
+		}
+
+		void InstallLook()
+		{
+			if (originalUpdate) {
+				return;
+			}
+			const auto slot = RE::VTABLE::BleedoutCameraState[0].address() + sizeof(void*) * UPDATE_SLOT;
+			const auto found = HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), BLEEDOUT_UPDATE.address());
+			if (!HookChain::Note(found, "Downed: the bleed-out camera's update")) {
+				REX::WARN("Downed: the bleed-out camera's update is not 1.11.240's (another plugin's patch?); no looking around while down");
+				return;
+			}
+			originalUpdate = reinterpret_cast<UpdateStateFn>(found.target);  // set before the patch, so the hook never finds none
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&UpdateHook));
+		}
+
+		// Apart from the camera's: the crawl needs this one alone.
+		void InstallInput()
+		{
+			if (originalInput) {
+				return;
+			}
+			const auto inputSlot = RE::VTABLE::PlayerControls[0].address();  // slot 0: PerformInputProcessing
+			const auto input = HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(inputSlot), PERFORM_INPUT.address());
+			// Ours already there is ActivateWatch's (dev channel), which calls on the game's: this one is put in once only.
+			if (input.holder != HookChain::Holder::kOurs && !HookChain::Note(input, "Downed: the player's input")) {
+				REX::WARN("Downed: the player's input is not 1.11.240's (another plugin's patch?); no looking around and no crawling while down");
+				return;
+			}
+			originalInput = reinterpret_cast<InputFn>(*reinterpret_cast<const std::uintptr_t*>(inputSlot));
+			REL::WriteSafeData(inputSlot, reinterpret_cast<std::uintptr_t>(&InputHook));
+		}
+
+		// Whether the player may look around this frame; as that ends, what came of it is a look at the line.
+		void LookFrame(bool a_may)
+		{
+			const bool       could = mayLook.exchange(a_may, std::memory_order_relaxed);
+			std::scoped_lock l{ lookLock };
+			if (a_may && !could) {
+				lookInputs = 0;
+				lookUpdates = 0;
+			} else if (!a_may && could) {
+				REX::INFO("Downed: looking around is over ({} look input(s), {} camera update(s), turned {}, hooks {} {})", lookInputs, lookUpdates, look.Looking(), originalUpdate != nullptr, originalInput != nullptr);
+			}
+			if (!a_may) {
+				// The bleed-out camera's update may not run again before the next down, which begins from the engine's direction.
+				look.Turn(false, 0.0f, 0.0f, 0.0f, {});
+				lookInput = {};
+			}
+		}
+	}
+
 	bool Install()
 	{
+		InstallEssentialCondition();
+		InstallSeatKept();
+		InstallLook();
+		InstallInput();
 		if (pushSites.load() != 0) {
 			return true;
 		}
@@ -967,25 +1431,61 @@ namespace Downed
 			REX::WARN("Downed: no room for the camera's push hook ({} bytes free); a down started in the camera's way back is undone after it", trampoline.free_size());
 			return false;
 		}
-		// Each call where 1.11.240 has it: one another plugin patched is left to it (the way back's net still undoes a
-		// loop), the rest are hooked. Each is whole on its own: the hook changes only what that call pushes.
-		const auto push = CAMERA_PUSH.address();
-		originalPush = reinterpret_cast<PushFn>(push);
+		// Each call where 1.11.240 has it is hooked. The calls share the hook and so one original (HookChain::Pick). It is
+		// the game's push while any call still has it, a call another plugin patched being left to it (the way back's net still
+		// undoes a loop), or else that plugin's hook when it has every call (ours then goes in front of it and calls it). Each
+		// call is whole on its own, as the hook changes only what that call pushes.
+		const auto                                    push = CAMERA_PUSH.address();
+		std::array<HookChain::Found, PUSH_SITES.size()> found{};
+		std::array<std::uintptr_t, PUSH_SITES.size()>   at{};
+		for (std::size_t i = 0; i < PUSH_SITES.size(); ++i) {
+			at[i] = HookChain::Site(PUSH_SITES[i].function.id(), PUSH_SITES[i].offset, push);
+			found[i] = HookChain::AtCall(at[i], push);
+		}
+		const auto pick = HookChain::Pick(found, push);
+		if (pick) {
+			originalPush = reinterpret_cast<PushFn>(*pick);  // set before the first patch, so the hook never finds none
+		}
 		std::uint32_t hooked = 0;
-		for (const auto& site : PUSH_SITES) {
-			const auto                  at = site.function.address() + site.offset;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(at), bytes.size());
-			if (TextureFlush::CallTarget(bytes, at) != push) {
+		for (std::size_t i = 0; i < PUSH_SITES.size(); ++i) {
+			const auto& site = PUSH_SITES[i];
+			if (!HookChain::Joins(found[i], pick)) {
 				REX::WARN("Downed: the camera's push at +{:X} is not the call 1.11.240 has there (another plugin's patch?); left alone", site.function.offset() + site.offset);
 				continue;
 			}
-			trampoline.write_call<5>(at, &PushHook);
+			HookChain::Note(found[i], std::format("Downed: the camera's push at +{:X}", site.function.offset() + site.offset));
+			trampoline.write_call<5>(at[i], &PushHook);
 			++hooked;
 		}
 		pushSites = hooked;
 		REX::INFO("Downed: the camera's push (+{:X}) keeps where a transition goes, not the transition, at {} of its {} calls", CAMERA_PUSH.offset(), hooked, PUSH_SITES.size());
 		return hooked != 0;
+	}
+
+	namespace
+	{
+		// The movement keys and the jump off while our player gets up after a down (DownRules::Self::HoldsStill). The
+		// engine's end of the down gives the controls back at once (+C83990's release of its input layer, +4FE860), so a
+		// player holding a key walked off while the get-up still played, and in the friends' games their stand-in slid
+		// along the ground in the downed pose (GitHub #681). A layer of our own, as the engine's is gone by then. No save
+		// is made meanwhile (HoldsSaves). Main thread.
+		void HoldStill(bool a_hold)
+		{
+			static bool                                        held = false;
+			static RE::BSTSmartPointer<RE::BSInputEnableLayer> layer;
+			if (held == a_hold) {
+				return;
+			}
+			const auto manager = RE::BSInputEnableManager::GetSingleton();
+			if (!manager || (!layer && !manager->AllocateNewLayer(layer, "F4Multiplayer get-up")) || !layer) {
+				return;
+			}
+			using User = RE::UserEvents::USER_EVENT_FLAG;
+			constexpr auto user = static_cast<User>(std::to_underlying(User::kMovement) | std::to_underlying(User::kJumping));
+			manager->EnableUserEvent(layer->layerID, user, !a_hold, RE::UserEvents::SENDER_ID::kScript);
+			held = a_hold;
+			REX::INFO("Downed: movement {} the get-up", a_hold ? "held for" : "given back after");
+		}
 	}
 
 	void Frame(bool a_withFriends)
@@ -998,7 +1498,7 @@ namespace Downed
 		if (!WorldSync::InWorld()) {
 			return;  // a loading screen: nothing of the down changes, and the stand-ins are not there to help
 		}
-		const bool enabled = self.GetRules().revive && a_withFriends;
+		const bool enabled = self.GetRules().revive && a_withFriends && Available();
 		const auto now = Clock::now();
 		const bool fighting = player->IsInCombat();
 		// A stand-up while the console is open, or just after it closed, is the player's own command (DownRules::Facts).
@@ -1018,6 +1518,8 @@ namespace Downed
 
 		// The reference's own essential setting: a script's "essential" (DiMA's memories) keeps downed mode out of the way
 		// (DownRules::Self), a "not essential" left behind is taken away (NotEssentialLeft, below).
+		enabledLast = enabled;
+		TakeMarks(player, enabled);
 		const auto             essentialOverride = EssentialOverrideOf(player);
 		const DownRules::Facts facts{ .enabled = enabled,
 			.essential = essential,
@@ -1033,8 +1535,14 @@ namespace Downed
 			.cameraLoop = CameraLoop(),
 			.inTransition = InTransition(),
 			.keptEssential = essentialOverride == DownRules::EssentialOverride::kEssential,
+			.nobodyLeft = enabled && RemotePlayers::NobodyLeftToHelp(),
+			// Without our offer sent, too: a ragdoll or the search for the spot holds it back, and the last to fall has nobody left from
+			// the first frame. START_WAIT bounds it.
+			.startMayCome = enabled && starts.Left(now),
+			.landed = self.Now() != DownRules::Self::Phase::kMoving || SafeSpots::MoveFrame(player, now),
 			.gameDownTime = essentialOverride == DownRules::EssentialOverride::kEssential ? GameDownTime() : DownRules::GAME_DOWN_TIME };
 		const auto step = self.Frame(facts, now);
+		PublishHold();  // before Apply: going down asks for the rule's autosave there (AutoSave::OnWentDown)
 		// The view the player has while up and out of any down, for a camera loop (FixCamera) to go back to.
 		if (const auto camera = !afterDown && !facts.down ? RE::PlayerCamera::GetSingleton() : nullptr; camera && camera->currentState) {
 			const auto current = camera->currentState.get();
@@ -1045,6 +1553,22 @@ namespace Downed
 			}
 		}
 		Apply(player, step);
+		if (!enabled && !essential && self.Now() == DownRules::Self::Phase::kUp) {
+			GiveMarksBack(player);
+		}
+		HoldStill(self.HoldsStill(facts.dead));
+		if (self.Now() != DownRules::Self::Phase::kMoving) {
+			SafeSpots::StopMove();
+			if (std::exchange(tellStart, false) && self.IsDown()) {
+				REX::INFO("Downed: at the new start ({:.0f},{:.0f},{:.0f}){}", player->data.location.x, player->data.location.y, player->data.location.z, facts.landed ? "" : ", though the move did not come in time");
+				Hud::Notify(Text::Get(facts.landed ? "down.group" : "down.group_here"));
+			}
+		}
+		const bool up = self.Now() == DownRules::Self::Phase::kUp && !facts.down;
+		if (enabled && self.GetRules().groupRestart && (up || self.WaitsForHelp())) {
+			SafeSpots::Walk(player, now, up);
+		}
+		OfferStart(player, facts, now);
 		// A script's "not essential" left on our character outweighs the flag Apply sets: taken away once it has stood.
 		if (notEssentialLeft.Frame(essential && !Dying(player), essentialOverride, now)) {
 			ClearNotEssential(player);
@@ -1082,11 +1606,12 @@ namespace Downed
 			giveUpHeld = held;
 		}
 
-		CrawlFrame(player, facts.paused, now);
+		CrawlFrame(player, facts.paused, facts.dead, now);
+		LookFrame(self.WaitsForHelp() && !facts.dead);
 
 		// Only while up: helping is reset meanwhile, so being down for a moment does not count toward it (the game's own
 		// down of a player a script keeps essential too).
-		HelpFriends(player, enabled && self.Now() == DownRules::Self::Phase::kUp && !facts.dead && !facts.down, fighting, now);
+		HelpFriends(player, DownRules::MayHelp(a_withFriends, self.Now(), facts.dead, facts.down), fighting, now);
 	}
 
 	void SetRules(const Protocol::SessionRules& a_rules, std::uint64_t a_session)
@@ -1102,6 +1627,43 @@ namespace Downed
 	bool IsDown()
 	{
 		return self.IsDown();
+	}
+
+	void OnDataReady()
+	{
+		const auto data = RE::TESDataHandler::GetSingleton();
+		if (!originalEssential || !data) {
+			return;
+		}
+		// Every magic effect's own conditions, and those of each spell's, item's and enchantment's use of one.
+		for (const auto effect : data->GetFormArray<RE::EffectSetting>()) {
+			essentialTests += effect ? MarkEssentialTests(effect->conditions) : 0;
+		}
+		const auto uses = [](const auto& a_items) {
+			for (const auto item : a_items) {
+				if (!item) {
+					continue;
+				}
+				for (const auto use : item->listOfEffects) {
+					essentialTests += use ? MarkEssentialTests(use->conditions) : 0;
+				}
+			}
+		};
+		uses(data->GetFormArray<RE::SpellItem>());
+		uses(data->GetFormArray<RE::AlchemyItem>());
+		uses(data->GetFormArray<RE::EnchantmentItem>());
+		REX::INFO("Downed: {} condition(s) of magic effects ask for an essential actor; about our player, essential by downed mode alone, they are told no", essentialTests);
+	}
+
+	bool HoldsSaves()
+	{
+		return holdsSaves.load(std::memory_order_acquire);
+	}
+
+	bool DownForScript()
+	{
+		const auto player = Player();
+		return player && self.Now() == DownRules::Self::Phase::kUp && InEssentialDown(player) && KeptEssentialNow();
 	}
 
 	bool WaitsForHelp()
@@ -1121,12 +1683,13 @@ namespace Downed
 		if (!player) {
 			return;
 		}
-		// Only from a friend beside us (DownRules::HelpFromBeside): each help-up uses one of our revives.
-		const auto helper = RemotePlayers::PositionOf(a_revive.playerId);
-		if (!DownRules::HelpFromBeside(helper ? std::optional{ helper->GetDistance(player->data.location) } : std::nullopt)) {
+		// Only from a friend beside us (DownRules::HelpFromBeside): each help-up uses one of our revives. One aboard our bird is,
+		// wherever their own game flies it.
+		const auto beside = RemotePlayers::PositionOf(a_revive.playerId);
+		if (!Rides::RidesWithUs(a_revive.playerId) && !DownRules::HelpFromBeside(beside ? std::optional{ beside->GetDistance(player->data.location) } : std::nullopt)) {
 			if (farHelpLogged.insert(a_revive.playerId).second) {
 				REX::WARN("Downed: a help-up from player {} ignored: they are {} (said once a player)", a_revive.playerId,
-					helper ? std::format("{:.0f} units away", helper->GetDistance(player->data.location)) : std::string{ "not in our cell" });
+					beside ? std::format("{:.0f} units away", beside->GetDistance(player->data.location)) : std::string{ "not in our cell" });
 			}
 			return;
 		}
@@ -1134,6 +1697,7 @@ namespace Downed
 		if (!self.Revive(now)) {
 			return;
 		}
+		PublishHold();
 		const auto name = RemotePlayers::NameOf(a_revive.playerId);
 		REX::INFO("Downed: helped up by player {}", a_revive.playerId);
 		Hud::Notify(Text::Format("down.helped_you", { { "player", name.empty() ? Text::Get("party.a_friend") : name } }));
@@ -1151,6 +1715,43 @@ namespace Downed
 		// The next lethal hit may kill outright now: and a death loads the newest save.
 		if (const auto warning = AutoSaveRules::DeathWarning({ .lastRevive = after.lastRevive, .cooldownSeconds = after.cooldownSeconds }); !warning.empty()) {
 			Hud::Notify(Text::Get(warning));
+		}
+	}
+
+	void StartAgain(const Protocol::GroupDown& a_msg)
+	{
+		const auto player = Player();
+		const auto now = Clock::now();
+		if (a_msg.kind != Protocol::GroupDown::kStart) {
+			return;
+		}
+		if (!player || !WorldSync::InWorld()) {
+			offered.reset();  // the server's word is used up: ours is said again if they still lie there
+			spotLooked.reset();
+			return;
+		}
+		if (!self.MayStartAgain(a_msg.number)) {
+			REX::INFO("Downed: the group starts again, but not our player any more (down {}, ours is {}): nothing to do", a_msg.number, self.downs);
+			return;
+		}
+		const auto            place = SafeSpots::PlaceOf(player);
+		const SafeSpot::Point at{ a_msg.at.x, a_msg.at.y, a_msg.at.z };
+		// In a vertibird's seat they get up where they sit: it falls with nobody, and a spot on the way there may be far below it.
+		const bool            rides = Rides::WeRide();
+		const bool            moves = a_msg.spot && !rides && place && place->cell == a_msg.cell && place->worldspace == a_msg.worldspace && SafeSpots::Loaded(player, at);
+		if (!self.StartAgain(a_msg.number, moves, now)) {
+			return;
+		}
+		PublishHold();
+		starts.Began(now);
+		if (moves) {
+			REX::INFO("Downed: everybody is down: our player starts again at ({:.0f},{:.0f},{:.0f}) ({} in a row)", at.x, at.y, at.z, starts.Row());
+			SafeSpots::Clear();  // the way begins anew at the spot: no walk leads there from here
+			SafeSpots::Move(at, a_msg.heading);
+			tellStart = true;
+		} else {
+			REX::INFO("Downed: everybody is down: our player gets up where they lie ({} in a row{})", starts.Row(), rides ? "; in a vertibird's seat" : a_msg.spot ? "; the spot is not loaded here" : "");
+			Hud::Notify(Text::Get("down.group_here"));
 		}
 	}
 
@@ -1173,10 +1774,14 @@ namespace Downed
 		// Neither flag may end up in the save; while down, OnAfterSave sets both again (and Frame, should it not come).
 		lastSaveAt = Clock::now();
 		if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+			if (const auto npc = player->GetNPC()) {
+				marksHeld.Drop(MarksOf(npc));  // a console's word and its save may come in one frame
+			}
 			SetEssential(player, false);
 			if (self.IsDown()) {
 				SetStayDown(player, false);
 			}
+			GiveMarksBack(player);  // the save holds them as it did before we came
 		}
 	}
 
@@ -1188,6 +1793,7 @@ namespace Downed
 		if (!player || !self.IsDown()) {
 			return;
 		}
+		TakeMarks(player, enabledLast);  // given back for the save
 		SetEssential(player, true);
 		if (self.WaitsForHelp()) {
 			SetStayDown(player, true);
@@ -1196,6 +1802,13 @@ namespace Downed
 
 	void OnGameLoaded()
 	{
+		SafeSpots::Clear();
+		SafeSpots::StopMove();
+		starts.Clear();
+		offered.reset();
+		spotLooked.reset();
+		tellStart = false;
+		stayDownOurs = false;  // the character's flags are the save's now
 		// A save made while down (the flags were cleared for it): without the essential flag the
 		// game would finish the player off. Stand them up instead, as if helped (the next Frame).
 		const auto player = Player();
@@ -1203,6 +1816,7 @@ namespace Downed
 			SetEssential(player, true);
 			REX::INFO("Downed: loaded a save with the player down; getting them up");
 		}
+		PublishHold();
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()
@@ -1212,9 +1826,15 @@ namespace Downed
 
 	void Reset()
 	{
+		HoldStill(false);
 		helper.Clear();
 		farDownTold.clear();
 		outgoing.clear();
+		SafeSpots::Clear();
+		starts.Clear();
+		offered.reset();
+		spotLooked.reset();
+		tellStart = false;  // a move on its way still ends, unsaid
 	}
 
 	void SetHelpUpCut(bool a_on)
@@ -1228,9 +1848,10 @@ namespace Downed
 	std::string Describe()
 	{
 		const auto now = Clock::now();
-		return std::format("downed: essential={} notEssentialCleared={} keptEssential={} keptUps={} down={} waits={} downs={} revives={} bleedOuts={} killRetries={} standUps={} putDowns={} standUpAsks={} getUps={} unsneaks={} graphSneakStops={} downFinishes={} strayEnds={} cameraFixes={} transitionEnds={} pushesKept={} pushSites={} helped={} friendsDown={} revivesLeft={} cooldown={} rulesWaiting={} cameraTrails={} helpUpCut={} helpUpCuts={} | crawl: may={} steps={} refused={} last={} distance={:.0f} | {} | {}",
-			essential, notEssentialLeft.cleared, KeptEssentialNow(), self.keptUps, self.IsDown(), self.WaitsForHelp(), self.downs, self.revives, self.bleedOuts, self.killRetries, self.standUps, self.putDowns, self.standUpAsks, self.getUps, self.unsneaks, self.graphSneakStops, self.downFinishes, self.strayEnds, self.cameraFixes, self.transitionEnds, pushesKept.load(std::memory_order_relaxed), pushSites.load(std::memory_order_relaxed), helper.helped,
-			helper.FriendsDown(), self.RevivesLeft(now), self.InCooldown(now), self.RulesWaiting(), cameraTrails, helpUpCut, helpUpCuts, self.MayCrawl(), crawl.steps, crawl.refused, DownRules::RefusedName(crawl.Last()),
-			crawl.distance, InputFacts(), CameraFacts(Player()));
+		std::scoped_lock l{ lookLock };
+		return std::format("downed: essential={} marksTaken={} marksHeld={} recoveriesBack={} essentialAnswers={} essentialTests={} notEssentialCleared={} keptEssential={} keptUps={} down={} waits={} downs={} revives={} bleedOuts={} everybodyDown={} killRetries={} standUps={} putDowns={} standUpAsks={} getUps={} unsneaks={} graphSneakStops={} downFinishes={} strayEnds={} cameraFixes={} transitionEnds={} pushesKept={} pushSites={} helped={} friendsDown={} revivesLeft={} cooldown={} rulesWaiting={} cameraTrails={} helpUpCut={} helpUpCuts={} | together={} movesLost={} offersSent={} inARow={} way={} | crawl: may={} reads={} steps={} refused={} last={} distance={:.0f} | look: hooked={} may={} inputs={} updates={} looks={} yaw={:.2f} pitch={:.2f} | {} | {}",
+			essential.load(), marksHeld.taken, marksHeld.Any(), recoveriesBack, essentialAnswers.load(std::memory_order_relaxed), essentialTests, notEssentialLeft.cleared, KeptEssentialNow(), self.keptUps, self.IsDown(), self.WaitsForHelp(), self.downs, self.revives, self.bleedOuts, self.everybodyDowns, self.killRetries, self.standUps, self.putDowns, self.standUpAsks, self.getUps, self.unsneaks, self.graphSneakStops, self.downFinishes, self.strayEnds, self.cameraFixes, self.transitionEnds, pushesKept.load(std::memory_order_relaxed), pushSites.load(std::memory_order_relaxed), helper.helped,
+			helper.FriendsDown(), self.RevivesLeft(now), self.InCooldown(now), self.RulesWaiting(), cameraTrails, helpUpCut, helpUpCuts, self.startsAgain, self.movesLost, offersSent, starts.Row(), SafeSpots::Kept(), self.MayCrawl(), readsCrawl.load(std::memory_order_relaxed), crawl.steps, crawl.refused, DownRules::RefusedName(crawl.Last()),
+			crawl.distance, originalUpdate != nullptr && originalInput != nullptr, mayLook.load(std::memory_order_relaxed), lookInputs, lookUpdates, look.looks, look.Yaw(), look.Pitch(), InputFacts(), CameraFacts(Player()));
 	}
 }

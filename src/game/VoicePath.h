@@ -35,6 +35,17 @@ namespace VoicePath
 		});
 	}
 
+	// The voice type's editor ID in such a path, the engine's own spelling of one too ("Data\\Sound\\..."): the file's folder. "" for none.
+	constexpr std::string_view VoiceTypeOf(std::string_view a_path)
+	{
+		const auto end = a_path.find_last_of("\\/");
+		if (end == std::string_view::npos || end == 0) {
+			return {};
+		}
+		const auto begin = a_path.find_last_of("\\/", end - 1);
+		return begin == std::string_view::npos ? std::string_view{} : a_path.substr(begin + 1, end - begin - 1);
+	}
+
 	// The voice file of one response (1 and up) of a line, or "" when a part can't be a path.
 	inline std::string Build(std::string_view a_plugin, std::string_view a_voiceType, std::uint32_t a_infoLocalId, std::uint8_t a_response,
 		std::string_view a_extension = "fuz")

@@ -103,26 +103,26 @@ TEST("settler transfers: at the host's settlement the menus list the host's sett
 	// The list's "player owns it": the host's word there, inside the list only; the engine's anywhere else. Workshop mode is
 	// open at Sanctuary's workbench (a settlement the host's game runs); Red Rocket's is another workbench.
 	constexpr std::uint32_t SANCTUARY = 0x000250FE;
-	constexpr std::uint32_t RED_ROCKET = 0x00054BAE;
-	CHECK(SettlerTransfers::Owned(0.0f, true, SANCTUARY, RED_ROCKET, true) == 1.0f);
-	CHECK(SettlerTransfers::Owned(1.0f, true, SANCTUARY, RED_ROCKET, false) == 0.0f);  // our own settlement isn't listed there
-	CHECK(SettlerTransfers::Owned(1.0f, false, SANCTUARY, RED_ROCKET, false) == 1.0f); // any other reader: the engine's
-	CHECK(SettlerTransfers::Owned(0.0f, true, 0, RED_ROCKET, true) == 0.0f);           // our own world's settlement: the engine's
-	CHECK(SettlerTransfers::Owned(1.0f, true, 0, RED_ROCKET, false) == 1.0f);
+	constexpr std::uint32_t ROCKET_SETTLEMENT = 0x00054BAE;
+	CHECK(SettlerTransfers::Owned(0.0f, true, SANCTUARY, ROCKET_SETTLEMENT, true) == 1.0f);
+	CHECK(SettlerTransfers::Owned(1.0f, true, SANCTUARY, ROCKET_SETTLEMENT, false) == 0.0f);  // our own settlement isn't listed there
+	CHECK(SettlerTransfers::Owned(1.0f, false, SANCTUARY, ROCKET_SETTLEMENT, false) == 1.0f); // any other reader: the engine's
+	CHECK(SettlerTransfers::Owned(0.0f, true, 0, ROCKET_SETTLEMENT, true) == 0.0f);           // our own world's settlement: the engine's
+	CHECK(SettlerTransfers::Owned(1.0f, true, 0, ROCKET_SETTLEMENT, false) == 1.0f);
 }
 
 TEST("settler transfers: the friend's caravan list leaves out the settler's own settlement, as the host's own list does")
 {
 	constexpr std::uint32_t SANCTUARY = 0x000250FE;
-	constexpr std::uint32_t RED_ROCKET = 0x00054BAE;
+	constexpr std::uint32_t ROCKET_SETTLEMENT = 0x00054BAE;
 	// The host owns the open settlement, but it is the settler's own (the host's game named the settler there and refuses it
 	// as a destination): not listed, whatever the engine or the host's list say.
 	CHECK(SettlerTransfers::Owned(0.0f, true, SANCTUARY, SANCTUARY, true) == 0.0f);
 	CHECK(SettlerTransfers::Owned(1.0f, true, SANCTUARY, SANCTUARY, true) == 0.0f);
 	// Another settlement the host owns is still listed, whichever workbench workshop mode is open at.
-	CHECK(SettlerTransfers::Owned(0.0f, true, SANCTUARY, RED_ROCKET, true) == 1.0f);
-	CHECK(SettlerTransfers::Owned(0.0f, true, RED_ROCKET, SANCTUARY, true) == 1.0f);
-	CHECK(SettlerTransfers::Owned(0.0f, true, RED_ROCKET, RED_ROCKET, true) == 0.0f);
+	CHECK(SettlerTransfers::Owned(0.0f, true, SANCTUARY, ROCKET_SETTLEMENT, true) == 1.0f);
+	CHECK(SettlerTransfers::Owned(0.0f, true, ROCKET_SETTLEMENT, SANCTUARY, true) == 1.0f);
+	CHECK(SettlerTransfers::Owned(0.0f, true, ROCKET_SETTLEMENT, ROCKET_SETTLEMENT, true) == 0.0f);
 	// Any other reader of the open workbench's value, or workshop mode at our own world's settlement: the engine's.
 	CHECK(SettlerTransfers::Owned(1.0f, false, SANCTUARY, SANCTUARY, true) == 1.0f);
 	CHECK(SettlerTransfers::Owned(1.0f, true, 0, SANCTUARY, true) == 1.0f);
@@ -495,4 +495,6 @@ TEST("settler transfers: the wire: requests name a settler and a plugin's locati
 	const auto cut = Protocol::DecodeHostSettlements(Protocol::Encode(many));
 	REQUIRE(cut);
 	CHECK(cut->benches.size() == Protocol::MAX_HOST_SETTLEMENTS);
+	CHECK(Protocol::MAX_HOST_SETTLEMENTS > 255);  // past a one-byte count: every entry still decodes
+	CHECK(cut->benches.back() == 0x00010000 + Protocol::MAX_HOST_SETTLEMENTS - 1);
 }

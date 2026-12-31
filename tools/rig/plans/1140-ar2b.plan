@@ -1,0 +1,182 @@
+# 1140-ar2b.plan: four more steps with America Rising 2, after 1140-ar2.plan, in a run of their own. Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1140-ar2b
+# What 1140-ar2.plan says of America Rising 2 goes here too: nothing of it is in this repository, and both games have it already.
+# Set-up by console and dev command, said so. Each step begins with the friend in the session again, so one that stops takes none of
+# the others with it:
+# - standin: a job starts while the friend is out of the session. They come back, save as it starts, leave, load that save (the one
+#   load of this plan) and come back
+# - passed: a stage that comes too late opens nothing again
+# - in, out: a mission takes both to another place, and out again. `out` makes the way in itself where `in` stopped
+
+title   America Rising 2, the last steps: a save as a job starts, a stage too late, the way in and out of a mission
+pr      1140
+cell    SanctuaryExt
+restore latest
+timeline both 'StoryShare|StoryHandOver|QuestSync: .*(set|not setting|moves the players)'
+
+# ---- 1. the mod is there in both games, and the session shares its quests ----------------------------------------------------
+step plan
+need host 'quests edid:AR_MQ101' 'AR_MQ101 .*running=false' -- the host's game has America Rising 2, its story not begun
+need vm 'quests edid:AR_MQ101' 'AR_MQ101 .*running=false' -- and the friend's
+need vm 'net status' 'status=joined' rejoin
+dc host stories on
+expect reply 'set=on'
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 90
+wait 10
+need vm 'net status' 'stories: plan=[1-9][0-9]* .*differs=0' -- the same files of the mod in both games
+expect vm none 'StoryShare: [0-9A-F]{8} .* of AmericaRising2.esm isn.t shared'
+# The two games may load a plugin at different places, so each is asked by its own quest numbers (V.. are the friend's).
+set INST host 'quests edid:AR_InstMQ101' '([0-9A-F]{8}) AR_InstMQ101 '
+set VINST vm 'quests edid:AR_InstMQ101' '([0-9A-F]{8}) AR_InstMQ101 '
+set JOB host 'quests edid:AR_RQ02' '([0-9A-F]{8}) AR_RQ02 '
+set VJOB vm 'quests edid:AR_RQ02' '([0-9A-F]{8}) AR_RQ02 '
+set DEPOT host 'quests edid:AR_MQ203' '([0-9A-F]{8}) AR_MQ203 '
+set VDEPOT vm 'quests edid:AR_MQ203' '([0-9A-F]{8}) AR_MQ203 '
+dc host stages $INST
+expect reply 'shared=[^n]'
+dc host stages $JOB
+expect reply 'shared=[^n]'
+dc host stages $DEPOT
+expect reply 'shared=[^n]'
+
+# ---- 2. the friend saves as the job starts, while the marker may still be the game's stand-in for it, and loads --------------------
+# The game swaps the stand-in within a second, so the save may come too late for it. The reply to refinfo says which: "no such
+# reference" while it stands in. The end must be right either way.
+step standin
+need host 'stages $JOB' 'done'
+need vm 'quests edid:AR_RQ02' 'running=false'
+dc vm net leave
+wait 6
+# The job takes its place by chance of 48, and 18 of them have no marker it can use, so the game refuses about 3 starts in 8 and clears
+# all of it. Each try is a new pick.
+until host 'quests edid:AR_RQ02' 'running=true' 15
+dc host queststart $JOB -- set-up by the dev channel, the friend away
+wait 3
+enduntil
+wait 5
+dc host console setstage AR_RQ02 100 -- set-up
+wait 8
+dc host console setstage AR_RQ02 40 -- set-up
+wait 5
+need host 'objectives $JOB' '; 20 state=1 '
+set MARK host 'aliases $JOB' ' 8 marker [^|]*here=[0-9A-F]{2}([0-9A-F]{6})' -- without its plugin's place in the host's load order
+need vm 'quests edid:AR_RQ02' 'running=false' -- the friend, away, hasn't got it
+need vm 'net status' 'status=joined' rejoin
+waitfor vm 'RadiantSync: starting player [0-9]+.s run [0-9]+ of $VJOB' 120
+dc vm console save F4MPRigStandIn -- a throwaway save, at once
+set VMARK vm 'aliases $VJOB' ' 8 marker [^|]*here=([0-9A-F]{8})'
+dc vm refinfo $VMARK -- for the reader: a stand-in still, or the real one
+wait 8
+dc vm net leave
+wait 6
+load vm F4MPRigStandIn
+need vm 'net status' 'status=joined' rejoin
+until vm 'stages $VJOB' 'done\([0-9]+\)=([0-9]+,)*40,100(,| |$)' 120
+wait 1
+enduntil
+wait 10
+dc vm aliases $VJOB
+expect reply ' 8 marker [^|]*here=[0-9A-F]{2}$MARK' -- the marker came through the save
+dc vm refinfo $VMARK
+expect reply 'x='
+dc vm objectives $VJOB
+expect reply '; 10 state=[2-5] '
+expect reply '; 20 state=1 '
+
+# ---- 7. a stage that comes too late opens nothing again -----------------------------------------------------------------------
+step passed
+need vm 'net status' 'status=joined' rejoin -- each of the last three steps stands on its own
+need host 'stages $DEPOT' 'done'
+dc host console setstage AR_MQ203 60 -- console set-up
+wait 5
+dc host console setstage AR_MQ203 75
+until vm 'stages $VDEPOT' 'done\([0-9]+\)=([0-9]+,)*60,([0-9]+,)*75(,| |$)' 40
+wait 1
+enduntil
+wait 6 -- past the 3 s after a friend's stage in which a step here counts as that stage's script's (QuestSync, SCRIPT_REACTION_WINDOW)
+need host 'objectives $DEPOT' '; 60 state=[23] ' -- a goal the host is past
+dc vm console setstage AR_MQ203 70 -- its place is before 75
+waitfor host 'QuestSync: not setting $DEPOT .* stage 70: the quest is at [0-9]+ here' 30 -- dropped, with its line
+wait 5
+dc host objectives $DEPOT
+expect reply '; 60 state=[23] ' -- the passed goal stays closed
+
+# ---- 8. a mission takes the host away and out again, and the friend across the map comes along both times ---------------------
+step in
+need vm 'net status' 'status=joined' rejoin
+need host 'stages $INST' 'done'
+coc host SanctuaryExt
+coc vm DmndValentines01
+wait 5
+dc host queststart $INST -- set-up by the dev channel
+expect reply 'is running'
+wait 10
+dc host console setstage AR_InstMQ101 50
+wait 2
+need host 'menus' 'open=[^ ]*ExamineMenu' -- the item is shown
+# The host leaves the item up for longer than the 10 s a friend is warned ahead: nobody goes before the host does.
+waitfor vm 'StoryShare: player [0-9]+.s stage 50 of $VINST hasn.t moved them yet' 15 -- the friend's game waits for the host
+wait 25
+need host 'menus' 'open=[^ ]*ExamineMenu' -- the item is still up
+dc vm status
+expect reply 'cell=00001E47' -- the friend is still in Diamond City while the host looks at the item
+expect vm none '$VINST .* stage 50 moves the players: warned' -- and not warned yet
+# Stage 50 gives the player an item that the game shows at once (ExamineMenu), and the game stands still until its player closes it.
+until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- the host answers it with Enter, as a player does
+wait 2
+dc host key 0D 100
+wait 2
+enduntil
+waitfor vm '$VINST .* stage 50 moves the players: warned' 30 -- the friend is told first
+until host status 'worldspace=[0-9A-F]{2}00FBEF' 40
+wait 2
+enduntil
+until vm status 'worldspace=[0-9A-F]{2}00FBEF' 60 -- the friend is on the oil rig with the host
+wait 2
+enduntil
+
+step out
+need vm 'net status' 'status=joined' rejoin
+dc host queststart $INST -- set-up again, for a step before it that stopped: nothing where the mission runs and 50 is done
+dc host console setstage AR_InstMQ101 50
+# Stage 50 gives the player an item that the game shows at once (ExamineMenu), and the game stands still until its player closes it.
+until host 'menus' 'open=([^E ]|E[^x ])*( |$)' 10 -- the host answers it with Enter, as a player does
+wait 2
+dc host key 0D 100
+wait 2
+enduntil
+until host status 'worldspace=[0-9A-F]{2}00FBEF' 20
+wait 2
+enduntil
+until vm status 'worldspace=[0-9A-F]{2}00FBEF' 30 -- both are on the oil rig
+wait 2
+enduntil
+wait 10
+dc host console setstage AR_InstMQ101 220 -- the mission's end
+until host status 'worldspace=0000003C' 40
+wait 2
+enduntil
+until vm status 'worldspace=0000003C' 60 -- everyone is out, back in the Commonwealth
+wait 2
+enduntil
+until vm 'stages $VINST' 'done\([0-9]+\)=([0-9]+,)*220,300(,| |$)' 30 -- and the mission is over for both
+wait 1
+enduntil
+need host 'stages $INST' 'done\([0-9]+\)=([0-9]+,)*220,300(,| |$)'
+dc host pos -- the two places, for the reader
+dc vm pos
+dc vm fade
+expect reply 'faderMenu=false' -- no fade holds the friend's screen
+
+# ---- the whole run ------------------------------------------------------------------------------------------------------------
+final
+expect both none 'StoryShare: our player couldn.t be brought'
+expect both none 'nothing has given them back'
+expect both none 'QuestSync: .*stage.* given up'

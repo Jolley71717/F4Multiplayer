@@ -67,6 +67,14 @@ TEST("shared workshop: a friend's game hands over under the host's rule in a ses
 	CHECK(!Serves(true, false, true));
 }
 
+TEST("shared workshop: the console's ScrapAll is refused on a friend's game in a session, whatever the rule, and runs as the game does otherwise")
+{
+	CHECK(RefusesScrapAll(true, false));    // a friend's game: the host's pieces' copies would go here alone
+	CHECK(!RefusesScrapAll(true, true));    // the host's game: its scraps are its own, reported as any
+	CHECK(!RefusesScrapAll(false, false));  // out of a session: the game's own command
+	CHECK(!RefusesScrapAll(false, true));
+}
+
 TEST("shared workshop: requests are numbered on from where they start, answered once by number, expire unanswered, and know their pending pieces")
 {
 	Requests   requests{ 0 };  // (a known start: a game's own starts anywhere, Requests::FirstNumber)
@@ -331,6 +339,17 @@ TEST("shared workshop: the answer's verdict: a build applied is adopted, refused
 	CHECK(std::string{ Judge(Op::kBuild, Why::kNoAnswer).notice } == "workshop.shared.no_answer");  // no answer in time: not "no host"
 	CHECK(std::string{ Judge(Op::kBuild, Why::kBenchUnopened).notice } == "workshop.shared.bench_unopened");
 
+	// What the host's game lacks: a build stays the friend's own, and a wire, a scrap or a store does nothing.
+	const auto lacked = Judge(Op::kBuild, Why::kNoSuchForm);
+	CHECK(lacked.outcome == Outcome::kKeepOwn);
+	CHECK(!lacked.benchNotOwned);
+	CHECK(std::string{ lacked.notice } == "workshop.shared.no_form");
+	for (const auto op : { Op::kWire, Op::kScrap, Op::kStore }) {
+		const auto other = Judge(op, Why::kNoSuchForm);
+		CHECK(other.outcome == Outcome::kNothing);
+		CHECK(std::string{ other.notice } == NO_FORM_HERE);
+	}
+
 	const auto wired = Judge(Op::kWire, Why::kApplied);
 	CHECK(wired.outcome == Outcome::kNothing);
 	CHECK(std::string{ wired.notice } == "workshop.shared.wired");
@@ -345,6 +364,7 @@ TEST("shared workshop: the answer's verdict: a build applied is adopted, refused
 	// A second wire between two pieces the host's grid joins, and an end that takes no wire: said as such (a friend told
 	// "couldn't be strung" strung the same wire again and again), never as the build's "the piece is your own".
 	const std::pair<Why, std::string_view> WIRE_NOTICES[] = { { Why::kAlreadyWired, "workshop.shared.wire_already" }, { Why::kNotWireEnd, "workshop.shared.wire_no_end" },
+		{ Why::kPieceBusy, "workshop.shared.piece_busy" },
 		{ Why::kFailed, "workshop.shared.wire_refused" }, { Why::kBenchNotLoaded, "workshop.shared.wire_refused" } };
 	for (const auto& [why, notice] : WIRE_NOTICES) {
 		const auto verdict = Judge(Op::kWire, why);
@@ -415,16 +435,16 @@ TEST("shared workshop: a wire ends only on a piece with the workshopPowerConnect
 
 TEST("shared workshop: the grids join two pieces when an edge links them, either way round; a shared grid alone does not")
 {
-	constexpr std::uint32_t GEN = 0xFF000010, LIGHT = 0xFF000020, PYLON = 0xFF000030, WIRE = 0xFF000040, OTHER = 0xFF000050;
+	constexpr std::uint32_t GEN = 0xFF000010, LIGHT = 0xFF000020, PYLON = 0xFF000030, WIRE_REF = 0xFF000040, OTHER_REF = 0xFF000050;
 	std::vector<WorkshopPower::Grid> grids(2);
 	grids[0].nodes = { GEN, LIGHT, PYLON };
-	grids[0].edges = { { GEN, LIGHT, WIRE }, { LIGHT, PYLON, 0 } };
-	grids[1].nodes = { OTHER };
+	grids[0].edges = { { GEN, LIGHT, WIRE_REF }, { LIGHT, PYLON, 0 } };
+	grids[1].nodes = { OTHER_REF };
 	CHECK(Joined(grids, GEN, LIGHT));
 	CHECK(Joined(grids, LIGHT, GEN));    // the other way round: the same wire
 	CHECK(Joined(grids, PYLON, LIGHT));  // a snap (no wire) joins them too
 	CHECK(!Joined(grids, GEN, PYLON));   // one grid, but no edge between them: a wire may go there
-	CHECK(!Joined(grids, GEN, OTHER));
+	CHECK(!Joined(grids, GEN, OTHER_REF));
 	CHECK(!Joined({}, GEN, LIGHT));
 }
 
@@ -478,13 +498,41 @@ TEST("shared workshop: the workbenches the answers taught: refused as not the ho
 	CHECK(!benches.IsOwned(BENCH));
 }
 
+TEST("shared workshop: a request that can't be sent is answered here as the server answers one, and only a workbench the host's game lacks is not the host's")
+{
+	constexpr std::uint32_t BASE = 0x02004981;
+	Protocol::WorkshopRequest request{ 0, 9, Op::kBuild, BENCH, BASE, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0 };
+	const auto answer = UnsentAnswer(request, BASE);
+	CHECK((answer == Protocol::WorkshopAnswer{ 9, 0, Op::kBuild, Why::kNoSuchForm, BENCH, BASE }));
+	CHECK(!LacksBench(answer.why, answer.refId, BENCH));
+	CHECK(LacksBench(Why::kNoSuchForm, BENCH, BENCH));
+	CHECK(!LacksBench(Why::kNoSuchForm, 0, 0));       // what it lacks isn't known
+	CHECK(!LacksBench(Why::kApplied, BENCH, BENCH));  // a piece made, not one lacked
+}
+
 TEST("shared workshop: a wire is ours with both ends ours, a request with both ends one builder's copies, and mixed otherwise")
 {
-	CHECK(KindOfWire(false, false, false) == WireKind::kOwn);
-	CHECK(KindOfWire(true, true, true) == WireKind::kRequest);
-	CHECK(KindOfWire(true, true, false) == WireKind::kMixed);  // two friends' copies: no one game holds both
-	CHECK(KindOfWire(true, false, false) == WireKind::kMixed);
-	CHECK(KindOfWire(false, true, false) == WireKind::kMixed);
+	CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kOurs, false) == WireKind::kOwn);
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kCopy, true) == WireKind::kRequest);
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kCopy, false) == WireKind::kMixed);  // two friends' copies: no one game holds both
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kOurs, false) == WireKind::kMixed);
+	CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kCopy, false) == WireKind::kMixed);
+	// A waiting end: taken off, never left as ours, whoever has the other end; to one that is ours for good it is mixed.
+	for (const bool same : { false, true }) {
+		CHECK(KindOfWire(WireEnd::kWaits, WireEnd::kWaits, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kWaits, WireEnd::kCopy, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kWaits, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kWaits, WireEnd::kOurs, same) == WireKind::kMixed);
+		CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kWaits, same) == WireKind::kMixed);
+		CHECK(KindOfWire(WireEnd::kPlaced, WireEnd::kWaits, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kPlaced, WireEnd::kOurs, same) == WireKind::kOwn);  // a piece of our own for good: ours, as before
+		CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kPlaced, same) == WireKind::kOwn);
+	}
+	// What the plugins placed at the host's settlement (the Castle's transmitter) is the host's: asked of the host.
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kPlaced, true) == WireKind::kRequest);
+	CHECK(KindOfWire(WireEnd::kPlaced, WireEnd::kCopy, true) == WireKind::kRequest);
+	CHECK(KindOfWire(WireEnd::kPlaced, WireEnd::kPlaced, true) == WireKind::kRequest);
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kPlaced, false) == WireKind::kMixed);  // another friend's copy
 }
 
 TEST("shared workshop: the host's game refuses in the order it looks: the settlement, the host being there, then the object or the wire's ends")
@@ -517,6 +565,9 @@ TEST("shared workshop: the host's game refuses in the order it looks: the settle
 	facts.endsTakeWire = true;
 	CHECK(Refusal(Op::kWire, facts) == Why::kAlreadyWired);  // a second wire between the same two ends
 	facts.alreadyWired = false;
+	facts.targetHeld = true;
+	CHECK(Refusal(Op::kWire, facts) == Why::kPieceBusy);  // the host carries one of the ends
+	facts.targetHeld = false;
 	CHECK(!Refusal(Op::kWire, facts));
 	CHECK(!Refusal(Op::kBuild, facts));  // a build asks nothing of the wire facts
 	facts.endsAtBench = false;
@@ -892,6 +943,84 @@ TEST("shared workshop: the host strings a friend's wire with the connection last
 	CHECK(!KeepsEndPower(RADIATORS_FIRST));
 }
 
+TEST("shared workshop: the host's wire for a friend is shaped between its ends by the workshop's own shaping, after its ends are linked and before its 3D is rebuilt or it is made static")
+{
+	CHECK(ShapesBetweenEnds(WIRE_STEPS));
+	CHECK(std::ranges::count(WIRE_STEPS, WireStep::kShape) == 1);
+	CHECK(std::string{ Name(WireStep::kShape) } == "shape");
+	CHECK(!DecidesEndPower(WireStep::kShape));
+	// The order before the shaping (ConnectSpline alone): no shape, so a wire whose 3D loaded first stayed shapeless.
+	constexpr std::array<WireStep, 9> UNSHAPED{ WireStep::kLink, WireStep::kSpline, WireStep::kConnect, WireStep::kRadiatorWireless, WireStep::kCount,
+		WireStep::kRebuild, WireStep::kStatic, WireStep::kResources, WireStep::kEvent };
+	CHECK(!ShapesBetweenEnds(UNSHAPED));
+	CHECK(KeepsEndPower(UNSHAPED));  // the shaping decides nothing of the ends' power: the power rule is the same either way
+	// Shaped before the ends are known, twice, or after the rebuild or the static step: not the engine's.
+	constexpr std::array<WireStep, 3> BEFORE_SPLINE{ WireStep::kShape, WireStep::kSpline, WireStep::kRebuild };
+	constexpr std::array<WireStep, 3> TWICE{ WireStep::kSpline, WireStep::kShape, WireStep::kShape };
+	constexpr std::array<WireStep, 3> AFTER_REBUILD{ WireStep::kSpline, WireStep::kRebuild, WireStep::kShape };
+	constexpr std::array<WireStep, 3> AFTER_STATIC{ WireStep::kSpline, WireStep::kStatic, WireStep::kShape };
+	CHECK(!ShapesBetweenEnds(BEFORE_SPLINE));
+	CHECK(!ShapesBetweenEnds(TWICE));
+	CHECK(!ShapesBetweenEnds(AFTER_REBUILD));
+	CHECK(!ShapesBetweenEnds(AFTER_STATIC));
+}
+
+TEST("shared workshop: a host's wire for a friend that goes before it was counted takes nothing out of the budget, whoever removes it")
+{
+	// Counted already: taken out, by us or the engine.
+	CHECK(Uncount(false, false) == WireUncount::kRemove);
+	CHECK(Uncount(false, true) == WireUncount::kRemove);
+	// Never counted: our removal skips Budget::RemoveObject; the engine's (DestroyItem) can't be skipped, so it is counted
+	// first at its destroyed event and the removal nets to nothing.
+	CHECK(Uncount(true, false) == WireUncount::kSkip);
+	CHECK(Uncount(true, true) == WireUncount::kCountFirst);
+
+	// The budget, in step: the wire strung (waiting to be counted), then gone before CountWiresLater, each way. It drifted
+	// down by one wire each time when every removal took it out.
+	for (const bool engine : { false, true }) {
+		std::int64_t budget = 10;  // the settlement's other pieces
+		switch (Uncount(true, engine)) {
+		case WireUncount::kRemove:
+			--budget;
+			break;
+		case WireUncount::kSkip:
+			break;
+		case WireUncount::kCountFirst:
+			++budget;  // counted at the destroyed event
+			--budget;  // the engine's removal right after it
+			break;
+		}
+		CHECK(budget == 10);
+	}
+
+	// The destroyed event counts a waiting wire only for the engine's removal: our own RemoveWire raises the event for the
+	// wire it removes, and leaves it waiting for its Unbuild to skip. Counted at the event, its add would go to one set of
+	// totals (the current workbench's) and Unbuild's removal come from another (the wire's bench).
+	CHECK(CountsAtDestroyed(true, false));
+	CHECK(!CountsAtDestroyed(true, true));
+	CHECK(!CountsAtDestroyed(false, false));
+	CHECK(!CountsAtDestroyed(false, true));
+
+	// Our RemoveWire, in step: the event first, then Unbuild. Each set of totals ends where it began.
+	std::int64_t current = 10;  // the totals an add at the event would land in
+	std::int64_t bench = 10;    // the totals Unbuild's BudgetScope removes from
+	bool         waiting = true;
+	if (CountsAtDestroyed(waiting, true)) {
+		++current;
+		waiting = false;
+	}
+	switch (Uncount(waiting, false)) {
+	case WireUncount::kRemove:
+		--bench;
+		break;
+	case WireUncount::kSkip:
+	case WireUncount::kCountFirst:
+		break;
+	}
+	CHECK(current == 10);
+	CHECK(bench == 10);
+}
+
 TEST("shared workshop: the host's wire for a friend gathers a pylon's receivers in range after the connection, as the engine's own wiring does, so a light under the pylon is lit in both games")
 {
 	// Which ends get the engine's wireless update: one that radiates and takes no power (a pylon, a conduit). A receiver (a
@@ -1121,25 +1250,41 @@ TEST("shared workshop: the host's game serves a store or a scrap of its settleme
 
 TEST("shared workshop: what the host's game scrapped or stored of its settlement's own pieces is taken out in full; anyone else's report of a scripted piece is left standing")
 {
-	// (a_hostsPiece, a_canScrap, a_canStore, a_scripted)
+	using UnlinkedPiece::Link;
+	// (a_hostsReport, a_link, a_canScrap, a_canStore, a_scripted)
 	// Junk (a tyre): switched off, whoever scrapped it.
-	CHECK(OnWorldScrapped(false, true, false, false) == WorldScrapped::kSwitchOff);
+	CHECK(OnWorldScrapped(false, Link::kThisBench, true, false, false) == WorldScrapped::kSwitchOff);
 	// A friend's (or anyone's, without the rule) report of a scripted piece: left standing, as before.
-	CHECK(OnWorldScrapped(false, true, false, true) == WorldScrapped::kScripted);
+	CHECK(OnWorldScrapped(false, Link::kThisBench, true, false, true) == WorldScrapped::kScripted);
 	// What the game lets no player scrap: left standing. The store test is the host's piece's alone.
-	CHECK(OnWorldScrapped(false, false, false, false) == WorldScrapped::kNotScrappable);
-	CHECK(OnWorldScrapped(false, false, true, false) == WorldScrapped::kNotScrappable);
-	CHECK(OnWorldScrapped(false, false, true, true) == WorldScrapped::kNotScrappable);
+	CHECK(OnWorldScrapped(false, Link::kThisBench, false, false, false) == WorldScrapped::kNotScrappable);
+	CHECK(OnWorldScrapped(false, Link::kThisBench, false, true, false) == WorldScrapped::kNotScrappable);
+	CHECK(OnWorldScrapped(false, Link::kThisBench, false, true, true) == WorldScrapped::kNotScrappable);
 	// The host's settlement's own piece: taken out in full, scripted (a crop, a bed) or not,
-	CHECK(OnWorldScrapped(true, true, false, true) == WorldScrapped::kTakeOut);
-	CHECK(OnWorldScrapped(true, true, true, false) == WorldScrapped::kTakeOut);
-	CHECK(OnWorldScrapped(true, true, true, true) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, true, false, true) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, true, true, false) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, true, true, true) == WorldScrapped::kTakeOut);
 	// ...and when only the store test passes it (the host stored a crop no recipe makes: our Scrap refuses it).
-	CHECK(OnWorldScrapped(true, false, true, true) == WorldScrapped::kTakeOut);
-	CHECK(OnWorldScrapped(true, false, true, false) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, false, true, true) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, false, true, false) == WorldScrapped::kTakeOut);
 	// ...but never one neither test passes (a settler linked to the workbench).
-	CHECK(OnWorldScrapped(true, false, false, false) == WorldScrapped::kNotScrappable);
-	CHECK(OnWorldScrapped(true, false, false, true) == WorldScrapped::kNotScrappable);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, false, false, false) == WorldScrapped::kNotScrappable);
+	CHECK(OnWorldScrapped(true, Link::kThisBench, false, false, true) == WorldScrapped::kNotScrappable);
+}
+
+TEST("shared workshop: a scripted piece that is loose here (Sanctuary's dog house) goes when the host's game scrapped it, and stands when a friend's did")
+{
+	using UnlinkedPiece::Link;
+	// (a_hostsReport, a_link, a_canScrap, a_canStore, a_scripted)
+	CHECK(OnWorldScrapped(true, Link::kNone, true, false, true) == WorldScrapped::kTakeOut);
+	CHECK(OnWorldScrapped(false, Link::kNone, true, false, true) == WorldScrapped::kScripted);
+	// No script (a patio chair): switched off as junk is, whoever scrapped it.
+	CHECK(OnWorldScrapped(true, Link::kNone, true, false, false) == WorldScrapped::kSwitchOff);
+	CHECK(OnWorldScrapped(false, Link::kNone, true, false, false) == WorldScrapped::kSwitchOff);
+	// Never what no player scraps, nor on the store test alone.
+	CHECK(OnWorldScrapped(true, Link::kNone, false, true, true) == WorldScrapped::kNotScrappable);
+	// Another workbench's here: the host's report names the wrong one for this game, so its scripts keep it.
+	CHECK(OnWorldScrapped(true, Link::kOtherBench, true, true, true) == WorldScrapped::kScripted);
 }
 
 TEST("shared workshop: a friend's E at a workbench of the host's settlement that their game doesn't own opens workshop mode there; vanilla's refusal everywhere else")
@@ -1165,6 +1310,26 @@ TEST("shared workshop: a friend's E at a workbench of the host's settlement that
 	CHECK(!with([](BenchUse& a) { a.taughtNotOwned = true; }));       // the host's game refused a build there as not its settlement
 	CHECK(!with([](BenchUse& a) { a.hostSaysOwned = false; }));       // neither player owns it: vanilla's refusal
 	CHECK(!with([](BenchUse& a) { a.inWorkshopMode = true; }));       // already open
+}
+
+TEST("shared workshop: workshop mode stays shut at the host's settlement for a friend the host hasn't let build, and only there")
+{
+	for (const bool friendsGame : { false, true }) {
+		for (const bool mayBuild : { false, true }) {
+			for (const bool hostSaysOwned : { false, true }) {
+				CHECK(RefusesBench(BenchDoor{ friendsGame, mayBuild, hostSaysOwned }) == (friendsGame && !mayBuild && hostSaysOwned));
+			}
+		}
+	}
+	CHECK(!RefusesBench({}));
+	// The right taken as a piece or a wire was on its way: said as that, the piece the friend's own, the bench still the host's.
+	const auto build = Judge(Op::kBuild, Why::kNotAllowed);
+	CHECK(build.outcome == Outcome::kKeepOwn);
+	CHECK(!build.benchNotOwned);
+	CHECK(std::string{ build.notice } == "workshop.shared.no_right_kept");
+	const auto wire = Judge(Op::kWire, Why::kNotAllowed);
+	CHECK(wire.outcome == Outcome::kNothing);
+	CHECK(std::string{ wire.notice } == "workshop.shared.no_right");
 }
 
 // ---- A failing link, a late answer and a request asked again (specs/tla/README.md, Workshop findings 1 to 3) -------------
@@ -1377,6 +1542,80 @@ TEST("shared workshop: a link failure asks again a build taken as refused whose 
 	const auto lateAgain = requests.TakeLate(*twice);
 	REQUIRE(lateAgain);
 	CHECK(lateAgain->reported);
+}
+
+TEST("shared workshop: a scrap, a store, a move and a repair asked as the link fails are kept, and asked again once the session's building says their pieces stand as they did")
+{
+	Requests   requests;
+	const auto t0 = Clock::time_point{} + 1h;
+	const auto ask = [&](std::uint8_t a_op, std::uint32_t a_piece, std::uint32_t a_target) {
+		const auto seq = requests.Open(a_op, a_piece, BENCH, t0);
+		REQUIRE(seq);
+		requests.Asked(*seq, Protocol::WorkshopRequest{ .seq = *seq, .op = a_op, .workshop = BENCH, .target = a_target });
+		return *seq;
+	};
+	const auto scrap = ask(Op::kScrap, PIECE, 0xFF000A01);
+	const auto store = ask(Op::kStore, 0x0001A2B3, 0x0001A2B3);  // the settlement's own piece: every game's
+	const auto move = ask(Op::kMove, OTHER, 0xFF000A02);
+	const auto repair = ask(Op::kRepair, WIRE, 0xFF000A03);
+
+	const auto loss = requests.LinkLost([](std::uint32_t) { return true; });
+	CHECK(loss.kept == 4);
+	CHECK(loss.forgotten == 0);
+	CHECK(!requests.IsPending(PIECE));  // our copy went with the link: its id may be another's
+	CHECK(requests.IsPending(0x0001A2B3));
+
+	CHECK(requests.Resend(t0 + 40s).empty());  // not before the session's building is in
+	CHECK(requests.Expire(t0 + 40s + ANSWER_WAIT).empty());
+	std::size_t dropped = 0;
+	const auto  again = requests.ResendChecked(
+        t0 + 60s, [&](const Pending& a_pending) { return a_pending.asked->target != 0xFF000A02; }, dropped);
+	REQUIRE(again.size() == 3);
+	CHECK(again[0].first == scrap);
+	CHECK(again[1].first == store);
+	CHECK(again[2].first == repair);
+	CHECK(again[0].second.target == 0xFF000A01);
+	CHECK(dropped == 1);
+	CHECK(!requests.Find(move));  // the host's piece went elsewhere meanwhile: that stands
+	CHECK(requests.ResendChecked(t0 + 61s, [](const Pending&) { return true; }, dropped).empty());  // once
+	CHECK(requests.Expire(t0 + 60s + ANSWER_WAIT - 1ms).empty());
+	CHECK(requests.Expire(t0 + 60s + ANSWER_WAIT).size() == 3);
+}
+
+TEST("shared workshop: edits kept through a link failure are forgotten with another session, or after too long; a build is not")
+{
+	Requests   requests;
+	const auto t0 = Clock::time_point{} + 1h;
+	const auto build = requests.Open(Op::kBuild, PIECE, BENCH, t0);
+	const auto scrap = requests.Open(Op::kScrap, OTHER, BENCH, t0);
+	REQUIRE(build && scrap);
+	requests.Asked(*build, AskedBuild(*build));
+	requests.Asked(*scrap, Protocol::WorkshopRequest{ .seq = *scrap, .op = Op::kScrap, .workshop = BENCH, .target = 0xFF000A01 });
+	requests.LinkLost([](std::uint32_t) { return true; });
+	CHECK(requests.ForgetChecked() == 1);
+	CHECK(!requests.Find(*scrap));
+	CHECK(requests.Resend(t0 + 40s).size() == 1);
+}
+
+TEST("shared workshop: an edit the host's game has run is answered again as it went, never run twice")
+{
+	Served                    served;
+	Protocol::WorkshopRequest scrap{ .playerId = 2, .seq = 9, .op = Op::kScrap, .workshop = BENCH, .target = 0xFF000A01 };
+	CHECK(!served.AnswerFor(scrap));
+	served.Ran(scrap, Why::kApplied, scrap.target);
+	const auto answer = served.AnswerFor(scrap);
+	REQUIRE(answer);
+	CHECK(answer->why == Why::kApplied);
+	CHECK(answer->piece == 0xFF000A01u);
+	auto failed = scrap;
+	failed.seq = 10;
+	failed.op = Op::kRepair;
+	served.Ran(failed, Why::kFailed, 0);
+	REQUIRE(served.AnswerFor(failed));
+	CHECK(served.AnswerFor(failed)->why == Why::kFailed);
+	auto other = scrap;
+	other.target = 0xFF000A02;  // the friend's game started anew: the same number, another request
+	CHECK(!served.AnswerFor(other));
 }
 
 TEST("shared workshop: the host's game answers a request it made again with the same piece, never making it twice")
@@ -1723,4 +1962,113 @@ TEST("shared workshop: a build at a settlement whose budget is spent is refused 
 	CHECK(Refusal(Protocol::WorkshopRequestOp::kBuild, facts) == Why::kOutOfReach);
 	// A refused build stays the friend's own piece, as any refusal leaves it.
 	CHECK(Judge(Protocol::WorkshopRequestOp::kBuild, Why::kOverBudget).outcome == Outcome::kKeepOwn);
+}
+
+TEST("shared workshop: a piece placed under the ID of one scrapped before its answer is a build of its own, and that answer isn't its")
+{
+	constexpr std::uint32_t FIRST = 0x00100007;  // the handles of the two pieces, one ID
+	constexpr std::uint32_t SECOND = 0x00200007;
+	Requests                requests{ 0 };
+	const auto              t0 = Clock::time_point{} + 1h;
+	const auto              a = requests.Open(Op::kBuild, PIECE, BENCH, t0, FIRST);
+	const auto              other = requests.Open(Op::kBuild, OTHER, BENCH, t0, FIRST);
+	const auto              wire = requests.Open(Op::kWire, 0, BENCH, t0);
+	REQUIRE(a && other && wire);
+	CHECK(requests.Replaced(PIECE, FIRST) == 0);  // its own placed event once more
+	CHECK(requests.IsPending(PIECE));
+	CHECK(requests.Replaced(PIECE, SECOND) == 1);
+	CHECK(!requests.IsPending(PIECE));  // the new one is asked of the host
+	CHECK(requests.IsPending(OTHER));
+	CHECK(requests.Replaced(0, SECOND) == 0);  // a wire names no piece
+	const auto b = requests.Open(Op::kBuild, PIECE, BENCH, t0, SECOND);
+	REQUIRE(b);
+	CHECK(requests.IsPending(PIECE));
+	CHECK(requests.Replaced(PIECE, SECOND) == 0);
+	// A save drops the new one alone; the old one's answer is still matched, and is for a piece that is gone.
+	const auto dropped = requests.DropBuilds();
+	CHECK(std::ranges::count(dropped, PIECE, &Pending::piece) == 1);
+	const auto answered = requests.Take(*a);
+	REQUIRE(answered);
+	CHECK(answered->dropped);
+	CHECK(answered->handle == FIRST);
+}
+
+TEST("shared workshop: the host's answer is for the piece it was asked for, not for what has its ID since")
+{
+	Pending pending;
+	pending.piece = PIECE;
+	pending.handle = 0x00100007;
+	CHECK(StillThat(pending, 0x00100007, false));
+	CHECK(!StillThat(pending, 0x00200007, false));  // the next thing's preview, a creature
+	CHECK(StillThat(pending, 0x00200007, true));    // its cell unloaded and loaded again meanwhile
+	CHECK(!StillThat(pending, 0, true));            // gone
+	pending.handle = 0;
+	CHECK(StillThat(pending, 0x00200007, false));  // not known: by its ID, as before
+}
+
+TEST("shared workshop: a friend's scrap or store of a scripted piece no workbench has is asked of the host, as a linked one's is")
+{
+	WorldPiece dogHouse;
+	dogHouse.plugin = true;
+	dogHouse.handsOver = true;
+	dogHouse.hostRuns = true;
+	dogHouse.editAllowed = true;
+	CHECK(OnWorldAccept(dogHouse) == WorldAccept::kEngine);  // no script, or one the host wouldn't take in: junk, as before
+	dogHouse.loose = true;
+	CHECK(OnWorldAccept(dogHouse) == WorldAccept::kAsk);
+	dogHouse.pending = true;
+	CHECK(OnWorldAccept(dogHouse) == WorldAccept::kRefusePending);
+	dogHouse.pending = false;
+	dogHouse.editAllowed = false;
+	CHECK(OnWorldAccept(dogHouse) == WorldAccept::kRefuseEditOff);
+	dogHouse.editAllowed = true;
+	dogHouse.hostRuns = false;  // a settlement of the friend's own world
+	CHECK(OnWorldAccept(dogHouse) == WorldAccept::kEngine);
+	// The host's scrap of it, reported, takes it out for the friend.
+	CHECK(OnWorldScrapped(true, UnlinkedPiece::Link::kNone, true, false, true) == WorldScrapped::kTakeOut);
+}
+
+TEST("shared workshop: two friends who scrap the same scripted loose piece get one scrap, and a refusal leaves it standing")
+{
+	Facts facts;
+	facts.benchKnown = facts.benchLoaded = facts.benchOpened = facts.hostOwned = facts.editAllowed = true;
+	facts.targetKnown = facts.targetAtBench = facts.targetScrappable = facts.targetLoaded = true;
+	CHECK(!Refusal(Op::kScrap, facts));  // the first: the host's engine scraps it, its materials into the workbench
+	facts.targetKnown = false;           // which leaves it switched off, so the second is refused and yields nothing
+	const auto second = Refusal(Op::kScrap, facts);
+	REQUIRE(second);
+	CHECK(*second == Why::kNoSuchPiece);
+	for (const auto op : { Op::kScrap, Op::kStore }) {
+		for (const auto why : { Why::kNoSuchPiece, Why::kNotAllowed, Why::kPieceBusy, Why::kFailed, Why::kNoAnswer }) {
+			CHECK(Judge(op, why).outcome == Outcome::kNothing);  // nothing is done to the friend's own
+			CHECK(Judge(op, why).notice != nullptr);
+		}
+	}
+}
+
+TEST("shared workshop: a piece that waited is changed only by something of ours for good standing on it")
+{
+	CHECK(!ChangedWhileWaiting({}));
+	const std::array theirs{ StackedChild{ .copy = true }, StackedChild{ .waits = true } };
+	CHECK(!ChangedWhileWaiting(theirs));
+	const std::array ours{ StackedChild{ .waits = true }, StackedChild{} };
+	CHECK(ChangedWhileWaiting(ours));
+}
+
+TEST("shared workshop: a piece made for one build is not the piece of another like it")
+{
+	Served                    served;
+	Protocol::WorkshopRequest first{ .seq = 5, .op = Protocol::WorkshopRequestOp::kBuild, .workshop = 1, .base = 2 };
+	first.playerId = 3;
+	auto                      second = first;
+	second.seq = 6;
+	served.Made(first, 0xFF000100);
+	CHECK(served.GaveToAnother(0xFF000100, second));
+	CHECK(!served.GaveToAnother(0xFF000100, first));
+	CHECK(!served.GaveToAnother(0xFF000101, second));
+	auto move = first;
+	move.op = Protocol::WorkshopRequestOp::kMove;
+	move.seq = 7;
+	served.Ran(move, Protocol::WorkshopAnswer::Why::kApplied, 0xFF000102);
+	CHECK(!served.GaveToAnother(0xFF000102, second));  // moved for somebody, not made for them
 }

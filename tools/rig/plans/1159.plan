@@ -1,0 +1,146 @@
+# 1159.plan: the settlement stack 1157 + 1158 + 1159 on 1159's build. The friend's pieces under IDs used before, a friend's scrap of
+# a scripted piece asked of the host, and moves and scraps that outlive a link failure (wsmode lose|hold: test aids on the host).
+# Real: the grabs, put-downs, builds and scraps, with the workshop's own keys (the host's on the virtual pad while its PC is locked).
+# Set-up by console: Sanctuary made both games' own, a player far from a piece placed beside it, and the friend's trip away and back.
+title  settlement pieces: used IDs, the host asked for scripted ones, and changes that outlive a link failure
+pr     1159
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'WorkshopSync: .*(asked again|answered again|not asked again|no such piece|linked to workbench)'
+
+step setup
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true .*sharedWorkshopEdit=true|sharedWorkshopEdit=true .*sharedWorkshop=true'
+run repro/settle-trace.sh setup
+expect exit 0
+run repro/settle-trace.sh enter host
+expect exit 0 -- the host is in workshop mode
+run repro/settle-trace.sh enter vm
+expect exit 0 -- and the friend
+
+step held
+run repro/settle-trace.sh grab vm 0005E2B9
+expect exit 0 -- the friend picks the chair up once
+run repro/settle-trace.sh drop vm
+expect exit 0
+run repro/settle-trace.sh same 0005E2B9 moved
+expect exit 0
+run repro/settle-trace.sh grab host 0005E2B9
+expect exit 0 -- the host too, so both can highlight it
+run repro/settle-trace.sh drop host
+expect exit 0
+run repro/settle-trace.sh body host 0005E2B9
+expect exit 0 -- the chair has its collision where the host put it down
+run repro/settle-trace.sh same 0005E2B9
+expect exit 0
+run repro/settle-trace.sh grab vm 0005E2B9
+expect exit 0 -- the friend holds it
+run repro/settle-trace.sh body host 0005E2B9
+expect exit 0 -- and has it for the host while the friend holds it
+run repro/settle-trace.sh scrap host 0005E2B9
+expect exit 0 -- the host scraps it meanwhile
+wait 5
+run repro/settle-trace.sh drop vm
+run repro/settle-trace.sh same 0005E2B9 gone
+expect exit 0 -- it is gone for both once the friend has let go of it
+
+step used-ids
+repeat 3
+run repro/settle-trace.sh build vm fa FURNITURE,BEDS
+expect exit 0 -- the friend places a bed
+run repro/settle-trace.sh scrap vm fa
+expect exit 0 -- scraps it at once
+run repro/settle-trace.sh build vm fb POWER,GENERATORS
+expect exit 0 -- and places a generator
+run repro/settle-trace.sh landed fb
+expect exit 0 -- the host sees the generator, not the bed
+run repro/settle-trace.sh scrap vm fb
+expect exit 0
+run repro/settle-trace.sh same fb gone
+expect exit 0
+endrepeat
+expect both none 'WorkshopSync: .*no such piece'
+
+step doghouse
+run repro/settle-trace.sh scrap vm 0018C32D
+expect exit 0 -- the friend scraps the dog house nobody has moved
+run repro/settle-trace.sh same 0018C32D gone
+expect exit 0 -- it goes for the host too
+
+step host-builds
+run repro/settle-trace.sh build host ha FURNITURE,BEDS
+expect exit 0
+run repro/settle-trace.sh landed ha
+expect exit 0
+run repro/settle-trace.sh build host hb POWER,GENERATORS
+expect exit 0
+run repro/settle-trace.sh landed hb
+expect exit 0
+run repro/settle-trace.sh build vm fc FURNITURE,BEDS
+expect exit 0
+run repro/settle-trace.sh landed fc
+expect exit 0
+
+step answer-lost
+dc host wsmode lose
+run repro/settle-trace.sh scrap vm ha
+expect exit 0 -- the friend scraps the host's bed, and the host's answer is lost
+dc vm net drop
+wait 10
+need vm 'net status' 'status=joined' rejoin
+wait 10
+dc host wsmode serve
+run repro/settle-trace.sh same ha gone
+expect exit 0 -- it is gone for both
+expect vm has 'WorkshopSync: 1 requests not asked again after the link failed: their pieces were moved, scrapped'
+expect host count 'scrapped for player 2' == 1 -- paid once
+run repro/settle-trace.sh landed fc
+expect exit 0 -- the friend's own bed is back after the rejoin, one for both
+
+step request-held
+run repro/settle-trace.sh enter vm
+expect exit 0
+dc host wsmode hold
+run repro/settle-trace.sh grab vm hb
+expect exit 0 -- the friend picks the host's generator up
+run repro/settle-trace.sh drop vm
+expect exit 0
+dc vm net drop
+wait 10
+need vm 'net status' 'status=joined' rejoin
+wait 10
+dc host wsmode serve
+wait 10
+run repro/settle-trace.sh same hb moved
+expect exit 0 -- it stands at the friend's new place for both
+expect vm has 'WorkshopSync: .*asked again after the link failed'
+dc vm wsmode
+expect reply 'link:'
+
+step away-and-back
+run repro/settle-trace.sh leave vm
+run repro/settle-trace.sh leave host
+coc vm RedRocketExt
+wait 15
+coc vm SanctuaryExt
+wait 15
+run repro/settle-trace.sh landed hb
+expect exit 0 -- after a trip to another settlement the host's generator is still one copy for the friend
+run repro/settle-trace.sh landed fc
+expect exit 0 -- and the friend's bed one for the host
+run repro/settle-trace.sh enter vm
+expect exit 0
+run repro/settle-trace.sh grab vm hb
+expect exit 0 -- the friend can move the host's piece right after coming back
+run repro/settle-trace.sh drop vm
+expect exit 0
+run repro/settle-trace.sh same hb moved
+expect exit 0
+run repro/settle-trace.sh scrap vm hb
+expect exit 0
+run repro/settle-trace.sh same hb gone
+expect exit 0 -- and scrap it
+
+final
+report both 'WorkshopSync: .*no such piece'

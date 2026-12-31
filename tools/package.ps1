@@ -11,10 +11,15 @@ param(
 	[switch]$Nexus,  # the Nexus upload: without F4MPServer.exe (only dedicated servers need it, and it is one more compiled file for their scanner); the GitHub release carries the full zip
 	[string]$OutDir = '',  # where the zip goes (dist\out); a scratch folder for trying the script out
 	[string]$Movies = '',  # the compiled menu movies (ui\<Name>\<Name>.as), as package.yml builds them; without it, from dist\movies
+	[ValidateSet('All', 'Zip', 'Tests')]
+	[string]$Part = 'All',  # package.yml builds the zip and runs the unit tests on two machines side by side; on a PC always All
 	[switch]$AllowDirty  # local experiments only: packages uncommitted changes, the build calls itself "-dirty" and promote.ps1 refuses it
 )
 
 $ErrorActionPreference = 'Stop'
+
+# A zip made by itself has had no unit tests: only package.yml may, which hands it out after the tests of the same commit.
+if ($Part -ne 'All' -and $env:GITHUB_ACTIONS -ne 'true') { throw "-Part $Part is for package.yml: here the zip and its unit tests are made together" }
 
 # A dirty build packaged under an rc's name in dist\out would replace that rc's zip and manifest, the
 # ones its soak verdict was given for.
@@ -51,6 +56,7 @@ if ($compiled) { $problems += "untracked files that would be compiled in:`n  $($
 if ($Label) {
 	$notes = "dist/RELEASE-$version-$Label.md"
 	if (-not (git ls-files -- $notes)) { $problems += "$notes is not committed (the rc's commit carries its notes)" }
+	if (-not (Test-CodeSigningPolicyLink (Join-Path $root $notes))) { $problems += "$notes has no '$CodeSigningPolicyLink' line (the notes become the release page, docs\RELEASING.md)" }
 }
 # set_version is bumped by hand, so notes for a newer version mean it was missed: an rc was once
 # packaged as 0.8.7-rc1 that way. A release's own notes are written alongside its rcs, so they don't
@@ -72,7 +78,7 @@ foreach ($doc in 'dist\INSTALL.md', 'dist\NEXUS.md') {
 }
 
 # Looked for before the build, which takes minutes. None while there is no ui\.
-$menuMovies = @(Get-MenuMovies $root $Movies)
+$menuMovies = @(if ($Part -ne 'Tests') { Get-MenuMovies $root $Movies })
 
 # The plugin's first log lines name the build: "F4Multiplayer build rc3 1a2b3c4".
 $commit = (git rev-parse HEAD).Trim()
@@ -82,7 +88,7 @@ if ($problems) { $sha += '-dirty' }
 $env:F4MP_LABEL = "$Label $sha".Trim()
 
 # -P .: in a worktree nested inside another checkout, xmake would otherwise build the outer one.
-# --tracy=: never with Tracy's client, whatever the worktree was configured with for profiling.
+# --tracy= and --runmap=n: never with Tracy's client or the run map, whatever the worktree was configured with.
 # -p windows -a x64: the folder the build is read from below, whatever xmake would pick by itself (a
 # shell from Git for Windows makes it guess another platform) or the worktree was configured with.
 # --vs=2022: the Visual Studio CONTRIBUTING.md names, not whichever newer one is also installed. xmake
@@ -95,7 +101,7 @@ if (-not (Find-VisualStudio '[17.0,18.0)')) {
 $preference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 try {
-	$configOutput = @(xmake config -P . -p windows -a x64 --vs=2022 -m $Mode --tracy= -y 2>&1 | ForEach-Object { "$_" })
+	$configOutput = @(xmake config -P . -p windows -a x64 --vs=2022 -m $Mode --tracy= --runmap=n -y 2>&1 | ForEach-Object { "$_" })
 	$configFailed = $LASTEXITCODE
 } finally {
 	$ErrorActionPreference = $preference
@@ -108,29 +114,24 @@ if ($configFailed) {
 	}
 	throw "xmake config failed (exit code $configFailed)"
 }
-xmake build -P . -y  # every default target, the unit tests included
-Assert-Native 'xmake build'
+# All: every default target, the unit tests included. The bot is built with the tests, so that every target is still built.
+$targets = switch ($Part) {
+	'All' { , '' }
+	'Zip' { 'F4Multiplayer', 'F4MPServer' }
+	'Tests' { 'F4MPBot', 'F4MPTests' }
+}
+foreach ($target in $targets) {
+	if ($target) { xmake build -P . -y $target } else { xmake build -P . -y }
+	Assert-Native "xmake build $target"
+}
 
 $build = Join-Path $root "build\windows\x64\$Mode"
-# With a time limit: a server test that deadlocks would otherwise hang packaging for good. The whole run takes about
-# 7 minutes on a developer's PC and has taken over 10 on a hosted runner, so the limit leaves room for a slow one.
-$testLimitMinutes = 25
-$testLog = [IO.Path]::GetTempFileName()
-$tests = Start-Process -FilePath (Join-Path $build 'F4MPTests.exe') -WorkingDirectory $root -NoNewWindow -PassThru -RedirectStandardOutput $testLog
-$null = $tests.Handle  # Windows PowerShell 5.1 loses the exit code of a process whose handle was never read
-if (-not $tests.WaitForExit($testLimitMinutes * 60 * 1000)) {
-	$tests.Kill()
-	$tests.WaitForExit()
-	# The last lines say how far it got: the test after the last one listed is the one that was running.
-	$done = @(Get-Content -LiteralPath $testLog)
-	"F4MPTests: $($done.Count) lines of output before the limit; the last of them:"
-	$done | Select-Object -Last 15
-	throw "F4MPTests did not finish within $testLimitMinutes minutes (a test is stuck or the machine is slow; its output so far is in $testLog)"
+if ($Part -ne 'Zip') { Invoke-UnitTests (Join-Path $build 'F4MPTests.exe') $root 25 }
+if ($Part -eq 'Tests') {
+	Copy-Item (Join-Path $build 'F4MPTests.exe') $OutDir  # for the one test that reads the zip's own DLL (Assert-EngineIdsOf)
+	"The unit tests of $env:F4MP_LABEL passed"
+	return
 }
-$testsFailed = $tests.ExitCode
-Get-Content -LiteralPath $testLog | Where-Object { -not $_.StartsWith('ok ') }
-Remove-Item -LiteralPath $testLog
-if ($testsFailed) { throw "F4MPTests: $testsFailed test(s) failed" }
 
 $suffix = ''
 if ($Label) { $suffix += "-$Label" }
@@ -147,6 +148,10 @@ Copy-Item (Join-Path $build 'F4Multiplayer.dll') (Join-Path $stage 'F4SE\Plugins
 if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $build 'F4Multiplayer.dll'))).Contains('TRACY_')) {
 	throw 'F4Multiplayer.dll was built with Tracy (xmake f --tracy=...): a profiling build is never packaged'
 }
+if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $build 'F4Multiplayer.dll'))).Contains('runmap 1 blocks')) {
+	throw 'F4Multiplayer.dll was built with the run map (xmake f --runmap=y): a test build is never packaged'
+}
+Assert-VersionBlock (Join-Path $build 'F4Multiplayer.dll') $version | Write-Host
 # The C++ runtime is linked in (xmake.lua): a binary that imports the Visual C++ runtime DLLs doesn't load on a PC
 # without a recent Visual C++ Redistributable (F4SE's "couldn't load plugin").
 foreach ($binary in 'F4Multiplayer.dll', 'F4MPServer.exe') {
@@ -162,6 +167,10 @@ New-Item -ItemType Directory -Force $lang | Out-Null
 $langFiles = @(Get-ChildItem (Join-Path $root 'dist\lang') -Filter '*.txt' -File)
 if (-not ($langFiles | Where-Object { $_.Name -eq 'en.txt' })) { throw 'dist\lang has no en.txt' }
 Copy-Item $langFiles.FullName $lang
+# Our co-op rules for quest mods (docs\COOP-RULES.md), one file a plugin.
+$rules = Join-Path $stage 'F4SE\Plugins\F4Multiplayer\CoopRules'
+New-Item -ItemType Directory -Force $rules | Out-Null
+Get-ChildItem (Join-Path $root 'dist\CoopRules') -Filter '*.txt' -File | Copy-Item -Destination $rules
 # The multiplayer menu's About page (UiPages.cpp).
 Copy-Item (Join-Path $root 'dist\about.txt') (Join-Path $stage 'F4SE\Plugins\F4Multiplayer')
 # This version's release notes, for the About page's link: an rc's own (promote.ps1 puts the release's in the release).
@@ -183,6 +192,21 @@ Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'F4Multiplayer')
 if (Get-ChildItem $stage -Recurse -File -Filter 'F4Multiplayer.ini') {
 	Remove-Item -Recurse -Force $stage
 	throw 'The package holds an F4Multiplayer.ini: it would replace a player''s settings on every update (the plugin writes the file itself)'
+}
+
+# Players' text files get CRLF, as they always had: the checkout has LF (.gitattributes).
+$latin1 = [Text.Encoding]::GetEncoding(28591)  # byte for byte: nothing but the line ends changes
+foreach ($file in Get-ChildItem $stage -Recurse -File | Where-Object { $_.Extension -in '.txt', '.md', '.ps1' -or $_.Name -eq 'LICENSE' }) {
+	$text = $latin1.GetString([IO.File]::ReadAllBytes($file.FullName))
+	[IO.File]::WriteAllBytes($file.FullName, $latin1.GetBytes(($text -replace '\r?\n', "`r`n")))
+}
+
+# No game plugin, archive or script: the test plugin (tools\rig\testmod) never ships.
+Assert-GamePluginScanWorks
+$plugins = @(Find-GamePlugins $stage)
+if ($plugins) {
+	Remove-Item -Recurse -Force $stage
+	throw "The package holds game plugins, archives or scripts: $($plugins -join ', ')"
 }
 
 # Nothing in the zip may name this PC or its user.
@@ -209,6 +233,7 @@ $pdb = "$name-$sha.pdb"
 Copy-Item (Join-Path $build 'F4Multiplayer.pdb') (Join-Path $symbols $pdb)
 
 $enet = (Select-String -Path xmake.lua -Pattern 'add_requires\("enet ([^"]+)"\)').Matches[0].Groups[1].Value
+$libsodium = (Select-String -Path xmake.lua -Pattern 'add_requires\("libsodium ([^"]+)"').Matches[0].Groups[1].Value
 $manifest = Join-Path $OutDir "$name.manifest.txt"
 @(
 	"version=$version"
@@ -220,6 +245,7 @@ $manifest = Join-Path $OutDir "$name.manifest.txt"
 	"dll_sha256=$dllHash"
 	"pdb=symbols/$pdb"
 	"enet=$enet"
+	"libsodium=$libsodium"
 	# The menu movies are built with their build dates cleared, so these match a vet.yml run on the same sources.
 	if ($menuMovies) { "movies_sha256=$(@($menuMovies | ForEach-Object { "$(Split-Path $_ -Leaf):$(Get-Sha256 $_)" }) -join ' ')" }
 ) | Set-Content -LiteralPath $manifest -Encoding ASCII

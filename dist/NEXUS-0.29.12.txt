@@ -1,0 +1,5 @@
+What a friend keeps in the host's container stays in it when the host moves the container into the next cell, and a friend's stash is no longer thrown away with a leftover copy of the host's crate after a load.
+When the host scraps a container, a friend gets back only what is theirs: items the host's container held as well are no longer lost or doubled, and nothing can be moved in or out in the moment before the menu closes.
+A gift put into a container shows in an open container menu at once.
+Workshop: a wire a friend strings has its proper shape in both games.
+Workshop: copies of the host's settlement pieces no longer run the pieces' scripts a second time in a friend's game, and weapon racks and traps a friend builds keep working.

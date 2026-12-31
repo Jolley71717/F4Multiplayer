@@ -1,6 +1,8 @@
 #include "game/WeaponFire.h"
 
+#include "game/ActionState.h"
 #include "game/BlastShield.h"
+#include "game/ConsoleQueue.h"
 #include "game/GameClock.h"
 #include "game/ClickWatch.h"
 #include "game/CopyWatch.h"
@@ -9,11 +11,14 @@
 #include "game/EngineRefs.h"
 #include "game/FriendBlasts.h"
 #include "game/Equipment.h"
+#include "game/GrabSync.h"
 #include "game/HandThrowable.h"
+#include "game/HookChain.h"
 #include "game/InertShots.h"
 #include "game/MuzzleFlash.h"
 #include "game/AttackKind.h"
 #include "game/NpcSync.h"
+#include "game/Overboss.h"
 #include "game/Puppets.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -21,9 +26,11 @@
 #include "game/SaveGuard.h"
 #include "game/ThrowReplays.h"
 #include "game/Traps.h"
+#include "game/WeaponOut.h"
 
 #include "game/ShotLoops.h"
 
+#include "MainThread.h"
 #include "Protocol.h"
 
 namespace WeaponFire
@@ -181,9 +188,9 @@ namespace WeaponFire
 			const bool enchanted = MuzzleFlash::GunEnchantmentExplodes(a_actor);
 			const bool hasEnchantment = a_standIn && projectile && MuzzleFlash::GunEnchanted(a_actor);
 			const auto fire = AttackKind::ShotReplay(a_standIn, projectile != nullptr, projectile ? projectile->data.flags : 0, explodes, enchanted, hasEnchantment,
-				InertShots::Installed(), shotTrailsOn.load(std::memory_order_relaxed));
-			// A plain bullet or beam of a stand-in's that is held all the same (the trails are off, there is no inert launch, or the gun
-			// is enchanted or its record hitscan: AttackKind::ShotReplay).
+				InertShots::Installed(), shotTrailsOn.load(std::memory_order_relaxed), InertShots::PassesThrough());
+			// A plain bullet or beam of a stand-in's that is held all the same (the trails are off, there is no inert launch, its
+			// record is hitscan, or the gun has an effect that lands on a hit and trails don't pass through bodies: AttackKind::ShotReplay).
 			if (a_standIn && fire == AttackKind::Fire::kHeld && projectile && !explodes && !enchanted && AttackKind::IsPlainMotion(projectile->data.flags)) {
 				++trailsHeld;
 				if (hasEnchantment || !AttackKind::IsPlainTrail(projectile->data.flags)) {
@@ -219,7 +226,7 @@ namespace WeaponFire
 
 		bool ReleaseAnimationDriven(RE::Actor* a_actor)
 		{
-			static const RE::BSFixedString animationDriven{ "bAnimationDriven" };
+			static const RE::BSFixedString& animationDriven = *new RE::BSFixedString{ "bAnimationDriven" };
 			if (Puppets::InFurniture(a_actor) || Equipment::InPowerArmor(a_actor)) {
 				return false;
 			}
@@ -308,6 +315,13 @@ namespace WeaponFire
 		// Where our player aimed as each gunshot not yet taken left (TakeShots), oldest first, at most ShotAim::MAX_QUEUED.
 		std::vector<ShotAim::Sent> shotAims;
 		std::vector<std::uint8_t>  playerActions;
+		// Our player's drink from water, as its graph tells it (ActionState.h): said to the other games as it starts, again
+		// while it lasts and as it ends. Under actionLock.
+		ActionState::Drinking      drinking;
+		std::uint32_t              drinkRenewsSaid = 0;  // renewals queued: the first few are logged (every start and stop is)
+		constexpr std::uint32_t    DRINK_RENEWS_LOGGED = 12;
+		// Our player's legs play faster than this (units a second): they walk, and no drink goes on (MoveSync::START).
+		constexpr float            DRINK_WALK_SPEED = 25.0f;
 		std::vector<std::pair<std::uint32_t, std::uint8_t>> npcActions;
 		constexpr std::size_t      MAX_PENDING_ACTIONS = 64;
 
@@ -317,6 +331,26 @@ namespace WeaponFire
 			if (shotsToCheck.size() < MAX_SHOTS_TO_CHECK && std::ranges::find(shotsToCheck, a_shooter) == shotsToCheck.end()) {
 				shotsToCheck.push_back(a_shooter);
 			}
+		}
+
+		// Under actionLock: what ActionState says of our player's drink goes out with the other actions. Returns whether the
+		// caller logs it outside the lock: every start and stop, and only the first few renewals (they would hide the rest).
+		bool QueueDrink(ActionState::Say a_say)
+		{
+			if (a_say == ActionState::Say::kNothing || playerActions.size() >= MAX_PENDING_ACTIONS) {
+				return false;
+			}
+			playerActions.push_back(a_say == ActionState::Say::kStop ? Protocol::ShotAction::kDrinkStop : Protocol::ShotAction::kDrinkStart);
+			return a_say != ActionState::Say::kRenew || ++drinkRenewsSaid <= DRINK_RENEWS_LOGGED;
+		}
+
+		void LogDrink(bool a_log, ActionState::Say a_say, std::string_view a_why)
+		{
+			if (!a_log) {
+				return;
+			}
+			const auto what = a_say == ActionState::Say::kStart ? "drinks" : a_say == ActionState::Say::kRenew ? "still drinks" : "no longer drinks";
+			REX::INFO("WeaponFire: our player {} from water ({}): told to the other games", what, a_why);
 		}
 
 		std::atomic<bool>        logging{ false };
@@ -374,6 +408,21 @@ namespace WeaponFire
 				if (playerActions.size() < MAX_PENDING_ACTIONS) {
 					playerActions.push_back(*action);
 				}
+			}
+			if (const auto drink = ActionState::DrinkOf(tag); drink != ActionState::Drink::kNone) {
+				// Whether the activate key holds the water now: a sip after its release starts no drink (ActionState::Drinking).
+				// Read on the graph event sink's thread while the main thread's key handler writes it. It is a 32-bit handle read
+				// once, so it is the old value or the new one, and a sip racing the release is judged by either, as the rule allows.
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				const bool looping = player && static_cast<bool>(player->loopingActivateRef);
+				auto       say = ActionState::Say::kNothing;
+				bool       log = false;
+				{
+					std::scoped_lock l{ actionLock };
+					say = ActionState::Heard(drinking, drink, looping, std::chrono::steady_clock::now());
+					log = QueueDrink(say);
+				}
+				LogDrink(log, say, tag);
 			}
 			if (logging) {
 				std::scoped_lock l{ logLock };
@@ -479,6 +528,7 @@ namespace WeaponFire
 			return;
 		}
 		const auto slot = vtable + sizeof(void*) * PROCESS_EVENT_INDEX;
+		HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "WeaponFire: an NPC's animation events");
 		originalActorEvent = *reinterpret_cast<ProcessEventFn*>(slot);
 		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&OnActorAnimationEvent));
 		REX::INFO("WeaponFire: hooked NPC animation events (vtable {:X})", vtable);
@@ -620,8 +670,34 @@ namespace WeaponFire
 		void EndDueShields();
 	}
 
+	namespace
+	{
+		// Each frame: our player's drink is told again while it lasts, and ended as the activate key lets go of the water,
+		// as they walk, or when their graph has said nothing of it for long (ActionState::Tick). The graph never announces
+		// the end on the drinker's own game, so the key's handler's own state is read: loopingActivateRef (+0xA5C), kept
+		// by ActivateHandler's button slot (+DDF390, ID 2234876) from the press to the release (ActionState::Drinking).
+		void TickDrink()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto middle = player && player->currentProcess ? player->currentProcess->middleHigh : nullptr;
+			const bool moving = middle && middle->animationSpeed > DRINK_WALK_SPEED;
+			const bool looping = player && static_cast<bool>(player->loopingActivateRef);
+			auto       say = ActionState::Say::kNothing;
+			auto       why = ActionState::Ended::kNot;
+			bool       log = false;
+			{
+				std::scoped_lock l{ actionLock };
+				say = ActionState::Tick(drinking, moving, looping, std::chrono::steady_clock::now());
+				why = drinking.ended;
+				log = QueueDrink(say);
+			}
+			LogDrink(log, say, say == ActionState::Say::kStop ? ActionState::EndedName(why) : "it lasts");
+		}
+	}
+
 	void Frame()
 	{
+		TickDrink();
 		loopsEnded += static_cast<std::uint32_t>(loopingShots.EndDue(std::chrono::steady_clock::now(), [](RE::BSSoundHandle& a_handle) {
 			a_handle.FadeOutAndRelease(LOOP_FADE_MS);
 		}));
@@ -690,17 +766,17 @@ namespace WeaponFire
 
 	void PlayShot(RE::Actor* a_actor, std::uint32_t a_sound, const ShotAim::Sent& a_aim, std::uint32_t a_projectile)
 	{
-		static const RE::BSFixedString attackStart{ "attackStart" };
+		static const RE::BSFixedString& attackStart = *new RE::BSFixedString{ "attackStart" };
 		++replayed;
-		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D()) {
-			return;
+		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D() || GrabSync::InGrab(a_actor)) {
+			return;  // not into a grab it is in: a swing of its own would break it off
 		}
 		if (!Equipment::ReadyForGraph(a_actor, "replayed shot or action")) {
 			return;
 		}
 		// A gun put away (the stand-in draws it again after it is dressed) still sounds: only the firing animation
 		// needs it out (AttackKind::ReplayShot).
-		const auto replay = AttackKind::ReplayShot(HoldsGun(a_actor), a_actor->GetWeaponMagicDrawn());
+		const auto replay = AttackKind::ReplayShot(HoldsGun(a_actor), WeaponOut(*a_actor));
 		if (replay == AttackKind::Replay::kNone) {
 			return;
 		}
@@ -805,9 +881,9 @@ namespace WeaponFire
 
 	void PlayAction(RE::Actor* a_actor, std::uint8_t a_action)
 	{
-		static const RE::BSFixedString reloadStart{ "reloadStart" };
-		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D()) {
-			return;
+		static const RE::BSFixedString& reloadStart = *new RE::BSFixedString{ "reloadStart" };
+		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D() || GrabSync::InGrab(a_actor)) {
+			return;  // not into a grab it is in: a swing of its own would break it off
 		}
 		if (!Equipment::ReadyForGraph(a_actor, "replayed shot or action")) {
 			return;
@@ -815,7 +891,7 @@ namespace WeaponFire
 		// Emotes: an idle, played the way the console does (the stand-in takes it while standing still).
 		if (const auto idle = EmoteIdle(a_action)) {
 			ClickWatch::Note(ClickRates::Source::kEmote);
-			RE::Console::ExecuteCommand(std::format("{:08X}.playidle {}", a_actor->GetFormID(), idle).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.playidle {}", a_actor->GetFormID(), idle));
 			++actionsPlayed;
 			return;
 		}
@@ -832,7 +908,7 @@ namespace WeaponFire
 			ArmGhostWatch(a_actor->GetFormID());
 			return;
 		}
-		if (!a_actor->GetWeaponMagicDrawn()) {
+		if (!WeaponOut(*a_actor)) {
 			return;
 		}
 		bool taken = false;
@@ -862,6 +938,7 @@ namespace WeaponFire
 		}
 		const auto vtable = *reinterpret_cast<std::uintptr_t*>(reinterpret_cast<std::uintptr_t>(player) + ANIM_SINK_OFFSET);
 		const auto slot = vtable + sizeof(void*) * PROCESS_EVENT_INDEX;
+		HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "WeaponFire: the player's animation events");
 		originalPlayerEvent = *reinterpret_cast<ProcessEventFn*>(slot);
 		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&OnPlayerAnimationEvent));
 		REX::INFO("WeaponFire: hooked player animation events (vtable {:X})", vtable);
@@ -1057,6 +1134,23 @@ namespace WeaponFire
 			return found != deathBlastBases.end() && (!found->second || !a_owned);
 		}
 
+		// A mine of ours that lies (RemoteEdits::LaidExplosives): the traps' walk names each (NoteLaidExplosive), and
+		// when one lies no more the scan looks where it lay for this long, of the world's time. Main thread.
+		constexpr auto                                   LAID_WATCH = 3s;
+		constexpr float                                  LAID_REACH = 512.0f;  // ... this far around it at least
+		RemoteEdits::LaidExplosives<RE::ObjectRefHandle> laidExplosives;
+		std::atomic<bool>                                laidForget{ false };  // a game was loaded: the references are the save's
+		Clock::time_point                                nextLaidCheck{};
+		std::uint32_t                                    laidGone = 0;    // lay no more: looked for its blast
+		std::uint32_t                                    laidLogged = 0;
+
+		bool StillLies(const RE::ObjectRefHandle& a_handle)
+		{
+			const auto ref = a_handle.get();
+			return ref && !ref->IsDeleted() && !ref->IsDisabled() && ref->Is(RE::ENUM_FORM_ID::kPGRE) &&
+			       (static_cast<RE::Projectile*>(ref.get())->flags & PROJECTILE_ENDED) == 0;
+		}
+
 		std::uint32_t            blastsNamed = 0;          // blows on copies put down to the explosion their hit names
 		std::uint32_t            blastsNearest = 0;        // ... to the nearest that reached them, the hit naming none we saw
 		std::uint32_t            blastsAmbiguous = 0;      // ... where two reached them that fared differently: taken as ours
@@ -1211,6 +1305,30 @@ namespace WeaponFire
 		shotWatchUntil = GameClock::Now() + EXPLOSION_WATCH;
 	}
 
+	void NoteLaidExplosive(RE::TESObjectREFR* a_ref)
+	{
+		// One of this game's own making that still lies: a world's mine (a plugin's reference) is the traps' to share.
+		if (!a_ref || !a_ref->Is(RE::ENUM_FORM_ID::kPGRE) || Protocol::IsShareableRef(a_ref->GetFormID()) || a_ref->IsDeleted() || a_ref->IsDisabled()) {
+			return;
+		}
+		const auto projectile = static_cast<RE::Projectile*>(a_ref);
+		const auto base = a_ref->GetObjectReference();
+		const auto record = base ? base->As<RE::BGSProjectile>() : nullptr;
+		const auto blast = record ? record->data.explosionType : nullptr;
+		if (!blast || (projectile->flags & PROJECTILE_ENDED) != 0) {
+			return;
+		}
+		// Whose: ours when our player or an NPC our game runs laid it, or when nobody is named any more (a held throw
+		// launches nothing, so what lies here was laid here). A stand-in's or a copy's that got out all the same is
+		// not: their own game reports theirs.
+		const auto by = projectile->shooter.get();
+		const auto actor = by ? by->As<RE::Actor>() : nullptr;
+		if (actor && (Puppets::IsPuppet(actor) || !OursSetItOff(actor))) {
+			return;
+		}
+		laidExplosives.Note(a_ref->GetHandle(), SpotOfRef(a_ref), blast->data.outerRadius);
+	}
+
 	namespace
 	{
 		std::uint32_t shotsChecked = 0, shotsWatched = 0;
@@ -1283,12 +1401,46 @@ namespace WeaponFire
 		return seen;
 	}
 
+	std::optional<bool> ExplosionHere(std::uint32_t a_base)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto tes = RE::TES::GetSingleton();
+		const auto base = RE::TESForm::GetFormByID<RE::BGSExplosion>(a_base);
+		if (!player || !player->GetParentCell() || !tes || !base) {
+			return std::nullopt;
+		}
+		const float reach = (std::max)(base->data.outerRadius, RemoteEdits::MAX_EXPLOSION_RADIUS) + RemoteEdits::BlastLog::REACH;
+		bool        here = false;
+		tes->ForEachReferenceInRange(player->data.location, reach, [&](RE::TESObjectREFR* a_ref) {
+			here = a_ref && a_ref->GetObjectReference() == base;
+			return here ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+		});
+		return here;
+	}
+
 	void ScanExplosions()
 	{
 		const auto now = GameClock::Now();  // the watches and the blast log run on the world's time (GameClock)
 		const auto wall = Clock::now();      // ... the scan's pace on the wall's
 		blasts.Prune(now);
 		areaWatches.Prune(now);
+		// A mine of ours that lay and lies no more (it went off, or was picked up): its blast is looked for where it
+		// lay, as after a throw. The throw's own watch ended long before; without this one the blast went off in our
+		// game alone, the friend beside it unhurt.
+		if (laidForget.exchange(false)) {
+			laidExplosives.Clear();
+		}
+		if (wall >= nextLaidCheck) {
+			nextLaidCheck = wall + 100ms;
+			for (const auto& gone : laidExplosives.TakeGone(StillLies)) {
+				areaWatches.Arm(gone.at, (std::max)(gone.radius, LAID_REACH), now + LAID_WATCH);
+				++laidGone;
+				if (laidLogged < 30) {
+					++laidLogged;
+					REX::INFO("WeaponFire: a mine of ours at ({:.0f},{:.0f},{:.0f}) lies no more: its blast is looked for", gone.at.x, gone.at.y, gone.at.z);
+				}
+			}
+		}
 		if (now > watchUntil.load() && now > shotWatchUntil.load() && !areaWatches.Any(now)) {
 			return;
 		}
@@ -1340,9 +1492,9 @@ namespace WeaponFire
 
 	std::string DescribeBlasts()
 	{
-		return std::format("blasts={} areaWatches={} explosionsNotShared={} standInExplosions={} othersExplosions={} explosionsKept={} explosionsForOurs={} explosionsNoSource={} explosionsFarFromSource={} blastsNamed={}/{}/{} shotsWatched={}/{} nearFriends={} deathBlasts={}", blasts.Size(),
+		return std::format("blasts={} areaWatches={} explosionsNotShared={} standInExplosions={} othersExplosions={} explosionsKept={} explosionsForOurs={} explosionsNoSource={} explosionsFarFromSource={} blastsNamed={}/{}/{} shotsWatched={}/{} nearFriends={} deathBlasts={} laid={}/{}", blasts.Size(),
 			areaWatches.Size(), explosionsNotShared, explosionsOfStandIns, explosionsOfOthers, explosionsKept, explosionsForOurs, explosionsNoSource, explosionsFarFromSource, blastsNamed, blastsNearest, blastsAmbiguous, shotsWatched,
-			shotsChecked, explosionsNearFriends, deathBlasts);
+			shotsChecked, explosionsNearFriends, deathBlasts, laidExplosives.Size(), laidGone);
 	}
 
 	void ArmGhostWatch(std::uint32_t a_actorId)
@@ -1867,8 +2019,8 @@ namespace WeaponFire
 			return *reinterpret_cast<const bool*>(reinterpret_cast<std::uintptr_t>(extra) + sizeof(RE::BSExtraData)) ? "on" : "off";
 		}
 
-		// Sets the ghost flag in the actor's extra data itself, which a save writes (the console's setghost takes a frame,
-		// and keeps its own count of the ghost: see AfterSave). Whether there was one to change.
+		// Sets the ghost flag in the actor's extra data itself, which a save writes (the engine's SetGhost keeps its own count
+		// of the ghost besides: see AfterSave). Whether there was one to change.
 		bool SetGhostData(RE::Actor* a_actor, bool a_on)
 		{
 			const auto extra = a_actor->extraList ? a_actor->extraList->GetByType(RE::EXTRA_DATA_TYPE::kGhost) : nullptr;
@@ -1898,24 +2050,28 @@ namespace WeaponFire
 			return a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
 		}
 
-		// What a copy's ghost reads a frame, and five, after we set it or took it off: whether the console's command
-		// takes at once or a frame later, and whether a ghost taken off stays off. For the log and the ghostsStuck count;
-		// a ghost still on is the ledger's to send setghost 0 again (TendLedger).
+		// What a copy's ghost reads a frame, and five, after we set it or took it off: whether it took (at once, made on the
+		// main thread; a frame later, through the console), and whether a ghost taken off stays off. For the log and the
+		// ghostsStuck count; a ghost still on is the ledger's to send setghost 0 again (TendLedger).
 		struct GhostReadback
 		{
 			std::uint32_t id = 0;  // the actor's form id
 			bool          on = false;
 			std::uint64_t frame = 0;
+			// A later setghost went out for the same copy, so this one's is no longer what the ghost is to read: a copy made a
+			// ghost against a friend's explosion and taken off again in the same frame, as its owner's death report or its
+			// mirror's end came (EndShield). Said, and not judged "not yet as set" (rig plan 984).
+			bool          replaced = false;
 		};
 
 		constexpr std::uint64_t    READBACK_LAST = 5;
 		std::vector<GhostReadback> ghostReadbacks;
 		std::uint32_t              readbacksLogged = 0;
 
-		// The console's command on the actor (a loaded one: the caller found it). A ghost set goes into the ledger first,
-		// and is not set at all when the ledger has no room for it (a ghost nothing writes down would be the stuck ghost
-		// of old: the copy takes the blast instead, as one nobody runs does); one taken off is booked as sent, for the
-		// ledger to read back and send again if it stays. Whether the command went.
+		// The engine's SetGhost on the actor (a loaded one: the caller found it), through the console off the main thread. A
+		// ghost set goes into the ledger first, and is not set at all when the ledger has no room for it (a ghost nothing
+		// writes down would be the stuck ghost of old: the copy takes the blast instead, as one nobody runs does); one taken
+		// off is booked as sent, for the ledger to read back and send again if it stays. Whether it was set or sent.
 		bool SendGhost(RE::Actor* a_actor, bool a_on)
 		{
 			const auto formId = a_actor->GetFormID();
@@ -1929,14 +2085,26 @@ namespace WeaponFire
 					ledger.Sent(formId, frames);
 				}
 			}
-			RE::Console::ExecuteCommand(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0).c_str());
+			if (MainThread::IsMain()) {
+				// The engine's Actor::SetGhost (+C5D360, ID 2229669), here and now: all the console's SetGhost (+5CEDF0, ID
+				// 2204733) does with an actor, in its call. The command, queued, ran in the walk of the console queue after this
+				// frame's work and the frame's game update (ConsoleQueue), and the friend's explosion placed right after
+				// ShieldNear is in that update.
+				static REL::Relocation<void (*)(RE::Actor*, bool)> setGhost{ REL::ID(2229669) };
+				setGhost(a_actor, a_on);
+			} else {
+				ConsoleQueue::Run(std::format("{:08X}.setghost {}", formId, a_on ? 1 : 0));
+			}
 			NpcSync::CountCommands(1);
 			if (readbacksLogged < 120) {
 				++readbacksLogged;
 				REX::INFO("WeaponFire: {}.setghost {} sent, the ghost reads {} at once", NameOf(formId), a_on ? 1 : 0, CopyWatch::GhostState(a_actor));
 			}
+			for (auto& earlier : ghostReadbacks) {
+				earlier.replaced = earlier.replaced || earlier.id == formId;
+			}
 			if (ghostReadbacks.size() < BlastShield::MAX_SHIELDED) {
-				ghostReadbacks.push_back({ formId, a_on, frames });
+				ghostReadbacks.push_back({ .id = formId, .on = a_on, .frame = frames });
 			}
 			return true;
 		}
@@ -1953,14 +2121,14 @@ namespace WeaponFire
 					return after > READBACK_LAST;
 				}
 				const auto actor = ActorOf(a_readback.id);
-				const bool still = actor && a_readback.on != actor->GetGhost();
+				const bool still = actor && !a_readback.replaced && a_readback.on != actor->GetGhost();
 				if (after == READBACK_LAST && !a_readback.on && still) {
 					++ghostsStuck;  // the ledger sends setghost 0 again, as often as it takes
 				}
 				if (readbacksLogged < 120 || (after == READBACK_LAST && still && stillGhostLog.Take(Clock::now()))) {
 					++readbacksLogged;
 					REX::INFO("WeaponFire: {}, {} frame{} after setghost {}: the ghost reads {}{}", NameOf(a_readback.id), after, after == 1 ? "" : "s", a_readback.on ? 1 : 0,
-						CopyWatch::GhostState(actor), still ? ", not yet as set" : "");
+						CopyWatch::GhostState(actor), a_readback.replaced ? "; a later setghost replaced it" : still ? ", not yet as set" : "");
 				}
 				return after == READBACK_LAST;
 			});
@@ -2316,7 +2484,7 @@ namespace WeaponFire
 
 	void HideGhostsFromSave()
 	{
-		// The console's setghost 0 lands a frame after it is sent, and the save is written in this frame: the ghost went
+		// A setghost 0 through the console (SendGhost off the main thread) lands after the save is written: the ghost went
 		// into the save, and whoever loaded it (a player who died loads their last save) found those enemies ghosts for
 		// good, their shots passing through; as ghosts already, they were never ours to clear again. So the flag the save
 		// writes is turned off for every ghost of ours still written down and loaded (EndAllShields and
@@ -2368,6 +2536,7 @@ namespace WeaponFire
 	void OnGameLoaded()
 	{
 		ForgetGhosts();
+		laidForget = true;  // the mines that lay are the old game's: the loaded one's are found anew
 		// The ghosts of ours the loaded save's record names: written down again, taken off as each copy loads.
 		std::size_t restored = 0;
 		std::size_t named = 0;
@@ -2579,6 +2748,9 @@ namespace WeaponFire
 			// and a trap's do) passes our player and our companions by with friendly fire off, with what it leaves (GitHub #675).
 			// The rest are written down as nobody's: an NPC's Molotov landing beside a friend's grenade still burns us.
 			FriendBlasts::OnSetOff(ref.get(), a_reported && a_explosion.source == 0 ? a_explosion.playerId : 0u, radius);
+		}
+		if (a_reported && a_explosion.source == 0) {
+			Overboss::OnFriendsBurst(a_explosion.playerId, a_explosion.base, at);
 		}
 		++explosionsSetOff;
 	}

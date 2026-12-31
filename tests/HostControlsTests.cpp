@@ -449,7 +449,7 @@ TEST("host controls: a restarted server forgets who was in; a lock takes back on
 
 TEST("host controls: a full list of members makes room by dropping the one gone longest, and a new member is always taken back")
 {
-	constexpr std::uint32_t CAP = 1024;  // MAX_IDENTITIES in common/Server.cpp
+	constexpr std::uint32_t CAP = 1024;  // MAX_IDENTITIES in common/server/ServerParts.h
 	Fixture                 f{ HostedOptions() };
 	JoinHost(f);
 	for (std::uint32_t i = 0; i < CAP + 20; ++i) {
@@ -682,7 +682,7 @@ TEST("protocol: host controls' messages read back as written")
 	const Protocol::HostCommand command{ Protocol::HostAction::kUnban, 7, 0xABCDEF0123456789ull, "" };
 	CHECK(Protocol::DecodeHostCommand(Protocol::Encode(command)) == command);
 	auto bad = Protocol::Encode(command);
-	bad[1] = 9;  // no such action
+	bad[1] = 10;  // no such action
 	CHECK(!Protocol::DecodeHostCommand(bad));
 	CHECK(Protocol::DecodeRemoved(Protocol::Encode(Protocol::Removed{ Protocol::RemovedReason::kKicked }))->reason == Protocol::RemovedReason::kKicked);
 

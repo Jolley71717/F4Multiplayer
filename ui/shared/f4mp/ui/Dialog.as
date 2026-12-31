@@ -21,7 +21,7 @@ package f4mp.ui
 		private static const INPUT_TICK:Number = 6;
 		private static const CARET_WIDTH:Number = 3;
 		private static const CARET_EVERY:int = 530;  // ms on, and off; Windows' own
-		private static const CATCHER_ALPHA:Number = 0.001;  // takes the mouse, and shows nothing
+		private static const DIM_ALPHA:Number = 0.8;  // the page under it, dimmed, so its text and scrollbar don't show at the sides
 
 		public var rows:EntryList;
 		private var caret:Shape = null;
@@ -37,8 +37,8 @@ package f4mp.ui
 		// takes them. a_input: "" with a_hasInput for an empty place to type.
 		public function Build(a_title:String, a_text:String, a_labels:Array, a_hasInput:Boolean, a_input:String, a_panelWidth:Number, a_panelHeight:Number, a_layout:Object, a_color:uint, a_scale:Number):void
 		{
-			// Over the page: the mouse stops here.
-			graphics.beginFill(Style.BLACK, CATCHER_ALPHA);
+			// Over the page, the mouse stops here, and the page shows dimmed.
+			graphics.beginFill(Style.BLACK, DIM_ALPHA);
 			graphics.drawRect(0, 0, a_panelWidth, a_panelHeight);
 			graphics.endFill();
 

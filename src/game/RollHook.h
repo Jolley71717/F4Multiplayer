@@ -37,6 +37,8 @@ namespace RollHook
 
 	// Welcomed into a session (main thread): its id seeds every roll; a_rule is the host's sNpcLevel.
 	void OnWelcome(std::uint64_t a_sessionId, Protocol::NpcLevelRule a_rule);
+	// The host changed the rule as the session runs: for the NPCs rolled from now on (its level follows, kSessionWorld).
+	void OnRule(Protocol::NpcLevelRule a_rule);
 
 	// The session's NPC level and legendary chance multiplier (kSessionWorld): 0 = none for either (each game its own
 	// player's level, its own difficulty's multiplier).

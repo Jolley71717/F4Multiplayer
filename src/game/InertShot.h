@@ -73,7 +73,7 @@ namespace InertShot
 	// (a_standIn) plain bullet or beam (IsPlainTrail), so friends see a tracer or a laser fly (it is given its owner's
 	// aim, Aims, and its damage is zeroed once made). Anything else is the engine's as before: our player's and our
 	// NPCs' shots, a copy's plain shot (real, zero damage multiplier, its owner's game reports what it hits), a flamer's
-	// stream from a stand-in (hurts nobody, Puppets' zero damage multiplier), a trap's.
+	// stream or a railway spike from a stand-in (its bleed or burn is refused at the target, StandInEffects), a trap's.
 	constexpr bool Swaps(bool a_puppet, bool a_standIn, std::uint32_t a_flags, bool a_namesExplosion)
 	{
 		return a_puppet && (GoesOff(a_flags, a_namesExplosion) || (a_standIn && IsPlainTrail(a_flags)));
@@ -175,6 +175,47 @@ namespace InertShot
 		return a_standIn || a_swapped;
 	}
 
+	// ---- A shot a script fires for our player from no actor -------------------------------------------------------
+	//
+	// The Minutemen's artillery (GitHub #1065): MinArtilleryScript and ArtilleryReferenceScript place an activator at the
+	// strike's spot (WorkshopArtilleryStrikeProjectileShooterClose or Far), whose ArtilleryFakeProjectileScript sets its
+	// actor cause to Game.GetPlayer() and has WorkshopArtilleryWeapon fire from it. Projectile::Launch (+E421E0, ID
+	// 2236958) gives the shell the shooter's actor cause (the shooter's GetActorCause, TESObjectREFR slot 102: +562C60,
+	// ID 2202634, the ExtraActorCause's), and the shell's explosion names that actor, our player, as its owner
+	// (Explosion::GetActorOwner, +E27290, ID 2236659): WeaponFire decides it ours and reports it. But that game only looks
+	// for explosions while a watch is armed (a throw, a gun of ours that fired, a hit on a destructible), and the strike
+	// comes long after the smoke (0.08 game hours, then each gun turns and fires), when no watch is on: a strike reached
+	// the friends' games only when a shell happened to hit a car first. A joiner's smoke, set off in the host's game too,
+	// has the host's game fire the strike (the issue's host log: the shells launched there, none reported), and the
+	// joiner's game fires none of its own, so the joiner never saw it. Such a launch now arms the shot watch, as a gun
+	// of ours firing a shell does.
+
+	// What an ActorCause holds (no RTTI: a plain counted structure). Read from its constructor (+6F7DB0, ID 2209667: the
+	// actor's handle, its position then, a serial number from a global counter) and its release (+6F7F80, ID 2209669:
+	// the count). Projectile::Launch makes one of an actor shooter with none (0x18 bytes). tools/engine-audit/types/
+	// F4MPTypes.h mirrors it (ActorCause_F4MP).
+	struct ActorCauseLayout
+	{
+		std::uint32_t actor;     // 00 the actor's handle (ObjectRefHandle's value; the null handle for none)
+		float         at[3];     // 04 where the actor stood when the cause was made (its data.location)
+		std::uint32_t serial;    // 10 from a global counter
+		std::uint32_t refCount;  // 14
+	};
+	static_assert(offsetof(ActorCauseLayout, actor) == 0x00);
+	static_assert(offsetof(ActorCauseLayout, at) == 0x04);
+	static_assert(offsetof(ActorCauseLayout, serial) == 0x10);
+	static_assert(offsetof(ActorCauseLayout, refCount) == 0x14);
+	static_assert(sizeof(ActorCauseLayout) == 0x18);
+
+	// Whether a launch the engine keeps as its own arms our shot watch: one that goes off (a_goesOff: GoesOff of its
+	// record), by a shooter that is no actor (an actor's shots are watched by its gun already), whose actor cause names
+	// our player (a_causeActor, the cause's handle; a_ourPlayer, our player's; 0 is no handle). Rules from the game's own
+	// data (who the shot is for), not a list of the artillery's records: any script's shot for our player is watched.
+	constexpr bool WatchesCausedLaunch(bool a_shooterIsActor, bool a_goesOff, std::uint32_t a_causeActor, std::uint32_t a_ourPlayer)
+	{
+		return !a_shooterIsActor && a_goesOff && a_causeActor != 0 && a_causeActor == a_ourPlayer;
+	}
+
 	// How far apart two launch directions are, in degrees (0 to 180), for the log: how far the engine's own aim of a
 	// stand-in's launch was from its owner's. The direction of angles z and x is (sin z cos x, cos z cos x, -sin x), x
 	// positive looking down. Nonsense in either counts as as far apart as can be.
@@ -231,9 +272,9 @@ namespace InertShot
 
 	// Why a direct launch of a stand-in's gun is refused, whoever asks (InertShots::Launch), or null when it may fly: only
 	// what a replay flies inert as a trail (AttackKind::ShotReplay's kInert for a stand-in's plain shot). The trails on, a
-	// plain bullet or beam that goes off nowhere, and no enchantment that lands on a hit (its bleed or poison would come
-	// on top of the friend's reported damage).
-	constexpr const char* DirectRefusal(bool a_trailsOn, std::uint32_t a_flags, bool a_namesExplosion, bool a_enchantedOnHit)
+	// plain bullet or beam that goes off nowhere, and no enchantment that lands on a hit unless trails pass through bodies
+	// (a_passes, AttackKind::ShotReplay).
+	constexpr const char* DirectRefusal(bool a_trailsOn, std::uint32_t a_flags, bool a_namesExplosion, bool a_enchantedOnHit, bool a_passes)
 	{
 		if (!a_trailsOn) {
 			return "the trails are off";
@@ -241,7 +282,7 @@ namespace InertShot
 		if (!IsPlainTrail(a_flags) || GoesOff(a_flags, a_namesExplosion)) {
 			return "no plain bullet or beam";
 		}
-		if (a_enchantedOnHit) {
+		if (a_enchantedOnHit && !a_passes) {
 			return "its gun's enchantment lands on a hit";
 		}
 		return nullptr;

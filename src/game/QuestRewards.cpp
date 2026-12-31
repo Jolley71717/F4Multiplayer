@@ -15,6 +15,7 @@
 #include "game/StageRules.h"
 #include "game/Storage.h"
 #include "game/Story.h"
+#include "game/Trades.h"
 #include "game/WorldSync.h"
 
 #include <algorithm>
@@ -172,7 +173,7 @@ namespace QuestRewards
 				// Into our player from nowhere: a script's AddItem, or a pickup (told apart by the activation). Not the session's
 				// own (shared storage, a gift's copy, a friend's reward given here), nor what a menu makes.
 				if (a_event.newContainerFormID != Protocol::PLAYER_REF_ID || a_event.oldContainerFormID != 0 || a_event.itemCount <= 0 ||
-					a_event.itemCount > Protocol::MAX_ITEM_COUNT || applying.load() > 0 || Storage::Applying() || Gifts::Applying() || CraftingOrTrading()) {
+					a_event.itemCount > Protocol::MAX_ITEM_COUNT || applying.load() > 0 || Storage::Applying() || Gifts::Applying() || Trades::Applying() || CraftingOrTrading()) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				std::scoped_lock l{ inboxLock };

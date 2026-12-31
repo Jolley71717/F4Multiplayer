@@ -27,7 +27,9 @@
 //   string of teleports does not stop the game for a save each time;
 // - never of a dead player, and no travel autosave of a downed one. The engine makes an autosave asked for at its next
 //   chance, which may be later (in a fight, say): one it still holds when the player goes down, is about to bleed out,
-//   or is dead is taken off its queue (AutoSave.cpp), so the newest save is never one a death would load into a death.
+//   or is dead is taken off its queue (AutoSave.cpp), so the newest save is never one a death would load into a death;
+// - no save at all while the player is down, but the rule's own autosave as they go down (SaveGate, below): a save made
+//   while down would make a bleed-out a free revive.
 namespace AutoSaveRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -380,6 +382,133 @@ namespace AutoSaveRules
 		}
 	}
 
+	// ---- No save while down ----
+	//
+	// A bleed-out kills the player and the game loads their newest save. A save made while they are down loads with them
+	// down, and Downed stands them up on the spot as if helped: a free revive. So while the player is down in a session
+	// (down, helped and getting up, or bled out and not yet loaded: Downed::HoldsSaves; a down exists only in a session)
+	// the game makes no save at all: the player's quicksave and the pause menu's, the console's, an exit save, and the
+	// game's own autosaves (timed, on travel, wait, rest or pause, a script's). The one exception is the host's
+	// bSaveOnDown: the autosave asked for as the player goes down (a checkpoint, the rule's whole point) goes through,
+	// once. "Down" ends the moment they stand: in the cooldown after a help-up they save as ever.
+	//
+	// Where (Fallout4.exe 1.11.240, AutoSave.cpp): every save is written by BGSSaveLoadManager::SaveGame (+BF9330, id
+	// 2228036), which first asks BGSSaveLoadManager::IsSavingAllowed (+BFB3A0, id 2228045) at +0x25, before F4SE's
+	// pre-save message; on a no it returns false and makes nothing (the engine's own refusal, as while the player is
+	// AI-driven, FriendBotPlan.h). That one ask is the gate. Which save it is comes from SaveGame's caller in the save
+	// manager's update (+BFED40, id 2228083), which turns the queued tasks into saves: the autosave's commit (task 0x200,
+	// set three frames after a kAutoSave, which every autosave is: ours, the game's, a script's) calls it at +0x154, the
+	// quicksave's (0x400, three frames after F5's kQuickSave) at +0x219, save-and-quit's (0x4000, 0x10000) at +0x2B3 and
+	// +0x335; the manager's own quicksave and autosave made at once, not queued (+BFAFD0 id 2228041 at +0x5E, +BFB1F0 id
+	// 2228043 at +0xE4), are a quicksave and an autosave too. Any other caller (the pause menu's save, the console's, a
+	// forced save) is "another". A save that began
+	// before the player went down is a save of them up: kept. One queued then and made after goes through the gate then.
+	enum class SaveKind
+	{
+		kAutosave,   // the autosave's commit: the game's own, a script's, or ours (after a teleport, on going down)
+		kQuicksave,  // F5
+		kExitSave,   // save and quit
+		kOther,      // the pause menu's save, the console's, a forced save: any other
+	};
+
+	constexpr std::string_view KindName(SaveKind a_kind)
+	{
+		switch (a_kind) {
+		case SaveKind::kAutosave:
+			return "an autosave";
+		case SaveKind::kQuicksave:
+			return "a quicksave";
+		case SaveKind::kExitSave:
+			return "an exit save";
+		default:
+			return "a save (the pause menu's, the console's or another)";
+		}
+	}
+
+	enum class Gate
+	{
+		kAllow,     // not down: the game saves as ever
+		kDownSave,  // down, and this is the autosave the host's bSaveOnDown asked for as they went down
+		kRefuse,    // down: no save
+	};
+
+	// Whether the game may make a save of kind a_kind: a_down, the player is down in a session (Downed::HoldsSaves);
+	// a_downSaveAsked, the host's bSaveOnDown asked for the autosave as they went down and none has been let through since
+	// (SaveHold). Only an autosave can be that one: the rule asks the engine for an autosave, and any autosave of the down
+	// is its, so a game's own autosave asked for at the same moment is the same single save.
+	constexpr Gate SaveGate(SaveKind a_kind, bool a_down, bool a_downSaveAsked)
+	{
+		if (!a_down) {
+			return Gate::kAllow;
+		}
+		return a_kind == SaveKind::kAutosave && a_downSaveAsked ? Gate::kDownSave : Gate::kRefuse;
+	}
+
+	// Whether the file a save was to replace is forgotten (a_written: SaveGame goes on to write the save). Before SaveGame,
+	// its caller names the file the new save replaces in BGSSaveLoadManager::savefileNameToDelete (+0xE0): the quicksave,
+	// the oldest autosave of the rotation, the last exit save. SaveGame deletes that file once the new one is written, and
+	// clears the name; refused at its first check it returns with the name still set, and its next save of any kind (one
+	// that names nothing to replace: the pause menu's, the console's) deleted that file. So every refusal forgets it,
+	// the engine's own as well as the gate's: nothing was written to take its place.
+	constexpr bool ForgetsReplaced(bool a_written)
+	{
+		return !a_written;
+	}
+
+	// Whether the save manager's update, after save and quit, keeps the last exit save's name rather than record the one it
+	// just saved under (exitsaveFileName, +0x120: what the next exit save replaces). It records it whatever SaveGame
+	// answered: an exit save refused while down would leave the real last exit save's file behind for good.
+	constexpr bool KeepsLastExitName(SaveKind a_kind, bool a_written)
+	{
+		return a_kind == SaveKind::kExitSave && !a_written;
+	}
+
+	inline constexpr auto REFUSED_TELL_EVERY = 3s;  // "You can't save while you're down", at most this often
+
+	// The gate's state: the rule's one autosave of a down, and when the player was last told of a refusal. Granted when
+	// the rule's autosave is asked for as the player goes down, used by the first autosave let through, revoked when it
+	// is taken back (they bleed out) or the player is up again: one autosave a down, at most, and only by the rule.
+	class SaveHold
+	{
+	public:
+		struct Answer
+		{
+			Gate gate = Gate::kAllow;
+			bool tell = false;            // tell the player on the HUD that the save was refused
+			bool forgetReplaced = false;  // forget the file the save was to replace (ForgetsReplaced)
+		};
+
+		void Grant() { downSaveAsked = true; }
+		void Revoke() { downSaveAsked = false; }
+		[[nodiscard]] bool Granted() const { return downSaveAsked; }
+
+		// A save of a_kind asks to begin. The player is told of a refused save they asked for, at most once a
+		// REFUSED_TELL_EVERY; not of an autosave, which they did not ask for (opening the Pip-Boy or pausing can make one).
+		Answer Check(SaveKind a_kind, bool a_down, Clock::time_point a_now)
+		{
+			Answer answer{ SaveGate(a_kind, a_down, downSaveAsked) };
+			answer.forgetReplaced = ForgetsReplaced(answer.gate != Gate::kRefuse);
+			if (answer.gate == Gate::kDownSave) {
+				downSaveAsked = false;
+				++letThrough;
+			} else if (answer.gate == Gate::kRefuse) {
+				++refused;
+				answer.tell = a_kind != SaveKind::kAutosave && (!toldAt || a_now - *toldAt >= REFUSED_TELL_EVERY);
+				if (answer.tell) {
+					toldAt = a_now;
+				}
+			}
+			return answer;
+		}
+
+		std::uint32_t refused = 0;     // saves refused while down
+		std::uint32_t letThrough = 0;  // the rule's autosaves let through while down
+
+	private:
+		bool                             downSaveAsked = false;
+		std::optional<Clock::time_point> toldAt;
+	};
+
 	// What the player is told of what a death does (Fallout 4 loads their newest save, which in a session can be many
 	// minutes old), at the moments it is near: they just went down and bleed out if nobody comes; they were helped up
 	// for the last time for now, or into the host's cooldown, so the next lethal hit kills; or they joined a session
@@ -402,4 +531,157 @@ namespace AutoSaveRules
 		}
 		return {};
 	}
+
+	// ---- why the game refuses a save ----
+	//
+	// Everything BGSSaveLoadManager::IsSavingAllowed (+BFB3A0, id 2228045) reads, in its order, each a reason to say no.
+	// It answers only yes or no, and whoever asked (the pause menu greys its row out, F5 does nothing) says nothing of why.
+	enum class NoSave : std::uint32_t
+	{
+		kNoPlayer = 1u << 0,        // no player yet
+		kBorder = 1u << 1,          // outside the border of the map (PlayerCharacter +D6D3B0)
+		kSwitchedOff = 1u << 2,     // the manager's own savingAllowed is false
+		kDying = 1u << 3,           // lifeState 1 or 2
+		kCharGen = 1u << 4,         // byCharGenFlag bit 0 (Game.SetInChargen's first)
+		kVats = 1u << 5,            // V.A.T.S. plays back
+		kMounting = 1u << 6,        // getting on or off a mount
+		kPairedAnimation = 1u << 7, // in a synchronized animation
+		kPipboyOpening = 1u << 8,
+		kPipboyClosing = 1u << 9,
+		kPipboyLowering = 1u << 10,
+		kLoadDoor = 1u << 11,       // just used a load door (usingTeleportDoorTimeStamp, +D6F140)
+		kAIDriven = 1u << 12,       // GetUnderAIControl
+		kFurniture = 1u << 13,      // interactingState 1 or 2: about to use a piece of furniture, or using it
+		kPowerArmor = 1u << 14,     // getting into or out of power armor (ExtraPowerArmor's state is not 2)
+		kNoCell = 1u << 15,         // in no cell
+		kCellFlag = 1u << 16,       // the cell has form flag 0x10
+		kMenu = 1u << 17,           // a menu that disables saving (UI::savingDisabled)
+		kSaving = 1u << 18,         // the manager's thread is busy with a save or load
+		kMessageBox = 1u << 19,     // a message box is about to open
+	};
+	inline constexpr std::uint32_t NO_SAVE_COUNT = 20;
+
+	constexpr std::string_view NoSaveName(NoSave a_why)
+	{
+		switch (a_why) {
+		case NoSave::kNoPlayer:
+			return "no player";
+		case NoSave::kBorder:
+			return "outside the border of the map";
+		case NoSave::kSwitchedOff:
+			return "saving is switched off in the save manager";
+		case NoSave::kDying:
+			return "dying or dead";
+		case NoSave::kCharGen:
+			return "character creation (SetInChargen)";
+		case NoSave::kVats:
+			return "V.A.T.S. plays back";
+		case NoSave::kMounting:
+			return "getting on or off a mount";
+		case NoSave::kPairedAnimation:
+			return "in a synchronized animation";
+		case NoSave::kPipboyOpening:
+			return "the Pip-Boy opens";
+		case NoSave::kPipboyClosing:
+			return "the Pip-Boy closes";
+		case NoSave::kPipboyLowering:
+			return "the Pip-Boy is lowered";
+		case NoSave::kLoadDoor:
+			return "just used a load door";
+		case NoSave::kAIDriven:
+			return "the player is AI-driven";
+		case NoSave::kFurniture:
+			return "using furniture";
+		case NoSave::kPowerArmor:
+			return "getting into or out of power armor";
+		case NoSave::kNoCell:
+			return "in no cell";
+		case NoSave::kCellFlag:
+			return "the cell has form flag 0x10";
+		case NoSave::kMenu:
+			return "a menu that disables saving";
+		case NoSave::kSaving:
+			return "a save or load still runs";
+		case NoSave::kMessageBox:
+			return "a message box is about to open";
+		}
+		return "?";
+	}
+
+	inline std::string NoSaveNames(std::uint32_t a_reasons)
+	{
+		std::string names;
+		for (std::uint32_t i = 0; i < NO_SAVE_COUNT; ++i) {
+			if (a_reasons & (1u << i)) {
+				names += names.empty() ? "" : ", ";
+				names += NoSaveName(static_cast<NoSave>(1u << i));
+			}
+		}
+		return names.empty() ? "none of the reasons it has holds now" : names;
+	}
+
+	inline constexpr auto NO_SAVE_LASTS = 30s;      // refused this long without a break: worth a line though nobody tried to save
+	inline constexpr auto NO_SAVE_TELL_EVERY = 5s;  // lines of refused saves, and of a lasting refusal whose reasons change
+
+	// When a refusal gets a line. A save that was tried and refused is told at once, a repeat for the same reasons at most
+	// one a NO_SAVE_TELL_EVERY. Most ways to save ask the game first and never try (the pause menu, F5), so a refusal that
+	// lasts is told as well: once it has stood for NO_SAVE_LASTS, as its reasons change, and as it ends.
+	class NoSaveTeller
+	{
+	public:
+		enum class Tell
+		{
+			kNothing,
+			kLasts,
+			kChanged,
+			kOver,
+		};
+
+		bool Refused(std::uint32_t a_reasons, Clock::time_point a_now)
+		{
+			if (refusedAt && refusedFor == a_reasons && a_now - *refusedAt < NO_SAVE_TELL_EVERY) {
+				++untold;
+				return false;
+			}
+			refusedAt = a_now;
+			refusedFor = a_reasons;
+			return true;
+		}
+
+		// How many refusals had no line since the last that did.
+		std::uint32_t TakeUntold() { return std::exchange(untold, 0u); }
+
+		Tell Look(std::uint32_t a_reasons, Clock::time_point a_now)
+		{
+			if (a_reasons == 0) {
+				const bool was = toldAt.has_value();
+				lasted = since ? a_now - *since : Clock::duration{};
+				since.reset();
+				toldAt.reset();
+				return was ? Tell::kOver : Tell::kNothing;
+			}
+			if (!since) {
+				since = a_now;
+			}
+			lasted = a_now - *since;
+			if (toldAt ? a_reasons == toldFor || a_now - *toldAt < NO_SAVE_TELL_EVERY : lasted < NO_SAVE_LASTS) {
+				return Tell::kNothing;
+			}
+			const auto tell = toldAt ? Tell::kChanged : Tell::kLasts;
+			toldAt = a_now;
+			toldFor = a_reasons;
+			return tell;
+		}
+
+		[[nodiscard]] std::chrono::seconds Lasted() const { return std::chrono::duration_cast<std::chrono::seconds>(lasted); }
+
+	private:
+		std::optional<Clock::time_point> refusedAt;
+		std::uint32_t                    refusedFor = 0;
+		std::uint32_t                    untold = 0;
+		std::optional<Clock::time_point> since;
+		std::optional<Clock::time_point> toldAt;
+		std::uint32_t                    toldFor = 0;
+		Clock::duration                  lasted{};
+	};
 }

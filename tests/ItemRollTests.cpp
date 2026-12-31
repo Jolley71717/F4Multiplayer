@@ -183,3 +183,16 @@ TEST("ItemRoll: a roll's context lives in a thread_local without dynamic init")
 	CHECK(armed.armed && armed.kind == ItemRoll::Kind::kDeath && armed.seed == 99 && armed.stream.state == 99 && armed.epoch == 3 && armed.level == 25);
 	CHECK(std::string{ ItemRoll::Name(ItemRoll::Kind::kOutfit) } == "outfit");
 }
+
+TEST("ItemRoll: the list code reads the session's level as its player's, only while a roll at it runs")
+{
+	// A level-5 and a level-30 player rolling the same chest at the session's level 20 both read 20 as their own level (the
+	// list's cap and its epic loot), so the cap no longer depends on whose game rolls it.
+	constexpr auto armed = ItemRoll::Context::Arm(ItemRoll::Kind::kInventory, 0x0001'2345, 7, 1, 20);
+	static_assert(armed.PlayerLevel() == std::optional<std::uint16_t>{ 20 });
+	CHECK(armed.PlayerLevel() == std::optional<std::uint16_t>{ 20 });
+	// `own`: the session's dice, each game's own level.
+	CHECK(!ItemRoll::Context::Arm(ItemRoll::Kind::kDeath, 0x0001'2345, 7, 1, 0).PlayerLevel().has_value());
+	// No roll on this thread (the engine's own, or a list read outside a holder's roll): the player's own.
+	CHECK(!ItemRoll::Context{}.PlayerLevel().has_value());
+}

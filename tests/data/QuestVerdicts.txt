@@ -1,0 +1,751 @@
+# F4Multiplayer quest verdicts, written by tools/questscan.ps1 -Facts -Verdicts (FactScan in tools/questscan.cs):
+# for each stage below, the calls the walk reaches with the forms they touch (unordered) and the scan's verdicts.
+# Read by tests/QuestClassifierTests.cpp. Format: common/QuestFacts.h. Do not edit by hand: record it again.
+facts 1
+quest 0002058E WorkshopParent 0 0111 10
+quest 0002074B CZ 6 0111 -
+quest 000229E9 MQ202 1 0100 -
+quest 000229EA MQ203 1 0500 -
+quest 000229F6 MS01 7 0011 -
+quest 000289E4 Followers 0 0019 0
+quest 000D3997 MQ101KelloggSequence 1 0000 -
+quest 0010C64A MQ302Min 1 0100 -
+quest 01001B44 DLC03MQ06 1 0500 -
+quest 0101AC2B DLC03MQ06_WindFarmHandling 0 0500 -
+quest 03007BE6 DLC04WorkshopParent 0 0111 10
+quest 0301AABF DLC04DialogueSettlement 6 0111 -
+quest 03027704 DLC04RaiderKickout 0 0111 -
+quest 03027715 DLC04COMGage 0 011D -
+quest 03035790 DLC04MS01SierraAttacks 0 0100 -
+quest 0303C5A7 DLC04PowerTracker 6 0119 -
+quest 030525A5 DLC04PackFights 0 0000 0
+verdict 0 0229E9 160
+call Activate -
+call BlockActivation -
+call DisablePlayerControls -
+call game.GetPlayer -
+call GetActorRef 000229E9
+call GetActorReference -
+call GetRef 000229E9
+call GetReference -
+call inputenablelayer.Create -
+call SetGhost -
+moves Fragments:Quests:QF_MQ202_000229E9.Fragment_Stage_0160_Item_00: DisablePlayerControls
+wait 0
+end
+verdict 0 0229E9 200
+call EvaluatePackage -
+call GetActorRef 000229E9
+call GetActorReference -
+call GetReference -
+call Start 0016897A
+call Stop 0005202A
+moves the scene MQ202_010_MemoryLounger -> MQ202 300 -> MQ203 10 -> mq203script.StartQuest -> MQ203Script.StartQuest: FadeOutGame
+wait 0
+end
+verdict 0 0229E9 300
+call Activate 00175522
+call AddKeyword 00162BE0
+call AddKeyword 001AD869
+call AddSpell 000E9841
+call Apply 000D51B8
+call Apply 00222F13
+call BlockActivation -
+call BlockActivation 000D3997
+call BlockActivation 000FCAEF
+call ChangeAnimArchetype -
+call ChangeAnimFaceArchetype -
+call Disable -
+call Disable 000D34C9
+call Disable 0017FC1C
+call DisablePlayerControls -
+call Enable -
+call Enable 000D34C9
+call Enable 0016A385
+call EnableMovement -
+call EnableSprinting -
+call EquipItem -
+call EvaluatePackage -
+call ForceRefTo 000D3997
+call game.FadeOutGame -
+call game.GetPlayer -
+call game.SetInsideMemoryHUDMode -
+call game.TurnPlayerRadioOn -
+call GetActorRef -
+call GetActorRef 000229E9
+call GetActorRef 000D3997
+call GetActorReference -
+call GetAt -
+call GetAt 000229EA
+call GetBaseObject -
+call GetCount -
+call GetCount 000229EA
+call Getcurrentpackage -
+call GetMemoryActors 000229EA
+call GetOwningQuest -
+call GetRef -
+call GetRef 000D3997
+call GetReference -
+call GetSex -
+call HasKeyword 00162BE0
+call inputenablelayer.Create -
+call IsAIEnabled -
+call IsDead -
+call IsDisabled -
+call IsRunning -
+call Lock 000FCAEF
+call MoveTo -
+call Moveto 0017FC1E
+call MoveToPackageLocation -
+call myTrace -
+call OnAliasInit -
+call Play 0001FB80
+call PreloadTargetArea 00175522
+call Push 0010DF22
+call RegisterForAnimationEvent -
+call RegisterForRemoteEvent -
+call RemoveKeyword 000446F8
+call RemoveKeyword 000446F9
+call RemoveKeyword 0016F377
+call RemoveKeyword 0019EF87
+call ResetActors 000229EA
+call ResetSpouse -
+call Resurrect -
+call SetActivateTextOverride -
+call SetActive -
+call SetAvoidPlayer -
+call SetGhost -
+call SetObjectiveCompleted -
+call SetObjectiveDisplayed -
+call SetOpen 000FCAEF
+call SetOutfit 00050782
+call SetOutfit 0008A010
+call SetStage -
+call SetStage 000229E9
+call SetStage 000229EA
+call SetStage 000FAC86
+call SnapIntoInteraction -
+call Start -
+call Start 000D3CAF
+call Start 000E2B06
+call StartAnimationTimers -
+call StartKelloggSequence 000D3997
+call StartQuest -
+call utility.Wait -
+moves MQ203 10 -> mq203script.StartQuest -> MQ203Script.StartQuest: FadeOutGame
+wait 0
+end
+verdict 0 0229EA 10
+call Activate 00175522
+call AddKeyword 00162BE0
+call AddKeyword 001AD869
+call AddSpell 000E9841
+call Apply 000D51B8
+call Apply 00222F13
+call BlockActivation -
+call BlockActivation 000D3997
+call BlockActivation 000FCAEF
+call ChangeAnimArchetype -
+call ChangeAnimFaceArchetype -
+call Disable -
+call Disable 000D34C9
+call Disable 0017FC1C
+call DisablePlayerControls -
+call Enable -
+call Enable 000D34C9
+call Enable 0016A385
+call EnableMovement -
+call EnableSprinting -
+call EquipItem -
+call EvaluatePackage -
+call ForceRefTo 000D3997
+call game.FadeOutGame -
+call game.GetPlayer -
+call game.SetInsideMemoryHUDMode -
+call game.TurnPlayerRadioOn -
+call GetActorRef -
+call GetActorRef 000229E9
+call GetActorRef 000D3997
+call GetActorReference -
+call GetAt -
+call GetAt 000229EA
+call GetBaseObject -
+call GetCount -
+call GetCount 000229EA
+call Getcurrentpackage -
+call GetMemoryActors 000229EA
+call GetOwningQuest -
+call GetRef -
+call GetRef 000D3997
+call GetReference -
+call GetSex -
+call HasKeyword 00162BE0
+call inputenablelayer.Create -
+call IsAIEnabled -
+call IsDead -
+call IsDisabled -
+call IsRunning -
+call Lock 000FCAEF
+call MoveTo -
+call Moveto 0017FC1E
+call MoveToPackageLocation -
+call myTrace -
+call OnAliasInit -
+call Play 0001FB80
+call PreloadTargetArea 00175522
+call Push 0010DF22
+call RegisterForAnimationEvent -
+call RegisterForRemoteEvent -
+call RemoveKeyword 000446F8
+call RemoveKeyword 000446F9
+call RemoveKeyword 0016F377
+call RemoveKeyword 0019EF87
+call ResetActors 000229EA
+call ResetSpouse -
+call Resurrect -
+call SetActivateTextOverride -
+call SetActive -
+call SetAvoidPlayer -
+call SetGhost -
+call SetObjectiveCompleted -
+call SetObjectiveDisplayed -
+call SetOpen 000FCAEF
+call SetOutfit 00050782
+call SetOutfit 0008A010
+call SetStage -
+call SetStage 000229E9
+call SnapIntoInteraction -
+call Start -
+call Start 000D3CAF
+call Start 000E2B06
+call StartAnimationTimers -
+call StartKelloggSequence 000D3997
+call StartQuest -
+call utility.Wait -
+moves mq203script.StartQuest -> MQ203Script.StartQuest: FadeOutGame
+wait 0
+end
+verdict 0 10C64A 1600
+call enableNoWait -
+call GetActorRef 0010C64A
+call GetActorReference -
+call GetReference -
+call IsObjectiveCompleted -
+call SetObjectiveCompleted -
+call SetObjectiveDisplayed -
+call Start 0011386A
+moves the scene MQ302Min_Preston_ChargePlanted -> Fragments:Scenes:SF_MQ302Min_Preston_ChargePl_0011386A.Fragment_End: MoveTo PlayerRelayMarker
+wait 0
+end
+verdict 0 02074B 100
+call AddKeyword 0002074B,00218ADA
+call AddKeyword 00218ADA
+call addPerk 0002074B,000A2776
+call addPerk 000A2776
+call addPerk 0020F48E
+call AddRef 0002074B
+call addSpell 001069A8
+call AddToFaction 0002074B,00210E26
+call AddToFaction 00210E26
+call CreateCrowdInLoadedArea -
+call FindAllReferencesWithKeyword -
+call ForceRefTo 0002074B
+call game.GetAggressionAV -
+call GetActorReference 0002074B
+call GetCurrentLocation -
+call GetReference -
+call GetReference 0002074B
+call IgnoreFriendlyHits -
+call IgnoreFriendlyHits 0002074B
+call IsInFaction -
+call IsLoaded -
+call RemoveAll 0002074B
+call SetFactionRank -
+call SetValue -
+call StartCombat -
+call utility.wait -
+wait 0
+end
+verdict 0 02074B 200
+call CallSequenceComplete -
+call CountSequenceDone 0002074B
+call Disable 00118CC6
+call Disable 0014EAE0
+call Disable 0021158F
+call Enable -
+call EvaluatePackage -
+call game.GetHealthAV -
+call game.GetPlayer -
+call GetActorRef 0002074B
+call GetActorReference -
+call GetActorReference 0002074B
+call GetAt 0002074B
+call GetCount 0002074B
+call GetParentCell -
+call GetRef 0002074B
+call GetReference -
+call GetReference 0002074B
+call GetStageDone -
+call GetValue -
+call IsStageDone -
+call Lock -
+call PlayAnimation -
+call PlayIdle 000E9855
+call PlayIdle 0010F9C0
+call PlayIdleWithTarget 000498C0
+call PlayTriumphantIdle 0002074B
+call RemovePerk 0020F48E
+call RemoveSpell 001069A8
+call ResetHealthAndLimbs -
+call SetAnimationVariableFloat -
+call SetDirectAtTarget -
+call SetEnemy 0001C21C,00117D52
+call SetEnemy 0001C21C,00247303
+call SetRaiderAggression -
+call SetStage -
+call SetValue 000002BC
+call ShutOffSpotlight -
+call SpotlightOther -
+call SpotlightPlayer -
+call Start 000C73DD
+call Start 000C73E7
+call Start 00107D85
+call StartCombat -
+call StartDirectAt -
+call StartTimer -
+call Stop 00107D85
+call StopDirectAt -
+call TurnOnSpotlight -
+call Unlock -
+call utility.RandomFloat -
+call utility.wait -
+wait 10
+hostile-chain 250 -> Fragments:Quests:QF_CZ_0002074B.Fragment_Stage_0250_Item_00: SetEnemy CZ_Faction PlayerFaction
+hostile 00117D52 kSetEnemy property
+hostile 00247303 kSetEnemy with-first
+end
+verdict 0 02074B 240
+call CallSequenceComplete -
+call CountSequenceDone 0002074B
+call Disable 00118CC6
+call Disable 0014EAE0
+call Disable 0021158F
+call Enable -
+call EvaluatePackage -
+call game.GetPlayer -
+call GetActorRef 0002074B
+call GetActorReference -
+call GetActorReference 0002074B
+call GetAt 0002074B
+call GetCount 0002074B
+call GetRef 0002074B
+call GetReference -
+call GetReference 0002074B
+call GetStageDone -
+call IsStageDone -
+call Lock -
+call PlayAnimation -
+call PlayIdle 000E9855
+call PlayIdleWithTarget 000498C0
+call RemovePerk 0020F48E
+call RemoveSpell 001069A8
+call SetAnimationVariableFloat -
+call SetDirectAtTarget -
+call SetEnemy 0001C21C,00117D52
+call SetEnemy 0001C21C,00247303
+call SetRaiderAggression -
+call SetStage -
+call SetValue 000002BC
+call ShutOffSpotlight -
+call SpotlightOther -
+call SpotlightPlayer -
+call Start 000C73DD
+call Start 000C73E7
+call StartCombat -
+call StartDirectAt -
+call StartTimer -
+call Stop 00107D85
+call StopDirectAt -
+call TurnOnSpotlight -
+call Unlock -
+call utility.RandomFloat -
+call utility.wait -
+wait 0
+hostile-chain 250 -> Fragments:Quests:QF_CZ_0002074B.Fragment_Stage_0250_Item_00: SetEnemy CZ_Faction PlayerFaction
+hostile 00117D52 kSetEnemy property
+hostile 00247303 kSetEnemy with-first
+end
+verdict 0 02074B 250
+call CallSequenceComplete -
+call CountSequenceDone 0002074B
+call Disable 00118CC6
+call Disable 0014EAE0
+call Disable 0021158F
+call Enable -
+call EvaluatePackage -
+call game.GetPlayer -
+call GetActorRef 0002074B
+call GetActorReference -
+call GetActorReference 0002074B
+call GetAt 0002074B
+call GetCount 0002074B
+call GetRef 0002074B
+call GetReference -
+call GetReference 0002074B
+call GetStageDone -
+call IsStageDone -
+call Lock -
+call PlayAnimation -
+call PlayIdle 000E9855
+call PlayIdleWithTarget 000498C0
+call RemovePerk 0020F48E
+call RemoveSpell 001069A8
+call SetAnimationVariableFloat -
+call SetDirectAtTarget -
+call SetEnemy 0001C21C,00117D52
+call SetEnemy 0001C21C,00247303
+call SetRaiderAggression -
+call SetStage -
+call SetValue 000002BC
+call ShutOffSpotlight -
+call SpotlightOther -
+call SpotlightPlayer -
+call Start 000C73DD
+call Start 000C73E7
+call StartCombat -
+call StartDirectAt -
+call StartTimer -
+call Stop 00107D85
+call StopDirectAt -
+call TurnOnSpotlight -
+call Unlock -
+call utility.RandomFloat -
+call utility.wait -
+wait 20
+hostile-chain Fragments:Quests:QF_CZ_0002074B.Fragment_Stage_0250_Item_00: SetEnemy CZ_Faction PlayerFaction
+hostile 00117D52 kSetEnemy property
+hostile 00247303 kSetEnemy as-well
+end
+verdict 0 02074B 265
+call GetStageDone -
+call IsStageDone -
+call Start 001ACFF0
+call utility.wait -
+wait 2
+end
+verdict 0 0229F6 0
+call Additem -
+call game.GetPlayer -
+call MoveTo 000DB81C
+moves Fragments:Quests:QF_MS01_000229F6.Fragment_Stage_0000_Item_00: MoveTo MS01StartMarker
+wait 20
+end
+verdict 0 0229F6 40
+call game.GetPlayer -
+call GetActorRef 000229F6
+call GetActorReference -
+call GetReference -
+call SetEnemy 0001C21C,00106CA3
+call SetEnemy 00106CA3,0019E968
+call SetObjectiveCompleted -
+call StartCombat -
+wait 0
+hostile-chain Fragments:Quests:QF_MS01_000229F6.Fragment_Stage_0040_Item_00: SetEnemy MS01BulletFaction PlayerFaction
+hostile 00106CA3 kSetEnemy property
+end
+verdict 0 0229F6 1050
+call GetActorBase -
+call GetActorRef 000229F6
+call GetActorReference -
+call GetBaseObject -
+call GetDeadCount -
+call GetRef 000229F6
+call GetReference -
+call MoveTo 00106C9E
+call PlaceActorAtMe 00106C9F,00106CA2
+call PlaceActorAtMe 00106CA0,00106CA2
+call PlaceActorAtMe 00106CA1,00106CA2
+call SetObjectiveDisplayed -
+call Start 00106C9D
+call utility.Wait -
+wait 50
+end
+verdict 3 035790 10
+call AddToFaction 00106C2F
+call game.GetPlayer -
+call GetActorRef 03035790
+call GetActorReference -
+call GetReference -
+call IsInFaction -
+call SetFactionRank -
+call SetValue 000002BD
+call StartCombat -
+wait 0
+hostile-chain DLC04:Fragments:Quests:QF_DLC04MS01SierraAttacks_01035790.Fragment_Stage_0010_Item_00: AddToFaction PlayerEnemyFaction
+hostile 00106C2F kAddToFaction property
+end
+verdict 1 01AC2B 5
+call Delete -
+call Disable -
+call Disable 01034DED
+call DisablePlayerControls -
+call game.FadeOutGame -
+call game.GetPlayer -
+call GetRef 0101AC2B
+call GetReference -
+call GetStageDone 01015366
+call GetStageDone 0102127F
+call inputenablelayer.Create -
+call IsRunning 01001B44
+call IsStageDone -
+call MoveTo 01034DF3
+call Play 0105D38C
+call SetStage 01001B44
+call utility.Wait -
+moves DLC03:Fragments:Quests:QF_DLC03MQ06_WindFarmHandlin_0101AC2B.Fragment_Stage_0005_Item_00: DisablePlayerControls
+wait 80
+end
+verdict 3 027704 20
+call AddRef 0002058E
+call AddThresholdToQueueAndSetSceneToPlay -
+call AddtoFaction -
+call AddtoFaction 0001C21C
+call AddtoFaction 000337F3
+call AddToFaction 00106C2F
+call AddToFaction 0300F43A
+call AddToMap -
+call AssignActor -
+call AssignActorCustom -
+call BlockActivation -
+call CaravanActorBrahminCheck -
+call CheckAffinityAndSetThresholdAndStage -
+call Clear 0002058E
+call Clear 000289E4
+call ClearCaravansFromWorkshopPUBLIC -
+call ClearCompanion -
+call ClearFromOldLocations -
+call ClearRaiderSettlement -
+call ClearRaiderSettlementOwnership 03007BE6
+call CompanionDataToggle -
+call CreateFurnitureMarkers -
+call Delete -
+call DeleteFurnitureMarkers -
+call Disable -
+call Disable 03056E8D
+call Disable 03056E8E
+call DismissCompanion -
+call DisplayMessage -
+call DLC04SendKickOut -
+call Enable -
+call EnableFastTravel -
+call Find 0002058E
+call followersscript.GetScript -
+call ForceLocationTo 0002058E
+call ForceLocationTo 000289E4
+call ForceRefTo 0002058E
+call game.GetCommonProperties -
+call game.GetFormFromFile -
+call game.GetPlayer -
+call game.IncrementStat -
+call GetActorBase -
+call GetActorOwner -
+call GetActorRef 03027704
+call GetActorRef 03027715
+call GetActorRef 030525A5
+call GetActorReference -
+call GetActorReference 000289E4
+call GetActorReference 03027715
+call GetActorRefOwner -
+call GetAllLinkedLocations 00061C0C
+call GetAssignedActor -
+call GetAt -
+call GetAt 0002058E
+call GetAt 001102F0
+call GetBaseObject -
+call GetBaseValue -
+call GetCaravanDestinationID -
+call GetClosestThresholdData -
+call GetCount 0002058E
+call GetCurrentLocation -
+call GetEditLock -
+call GetLinkedPopulation -
+call GetLinkedRef -
+call GetLinkedRef 00054BA6
+call GetNextLockedThreshold -
+call GetPopulationDamage -
+call GetRaiderGangValue -
+call GetReference -
+call GetSize -
+call GetUniqueActor -
+call GetValue -
+call GetValue 0300BE50
+call GetValue 0303C5A8
+call GetValue 03055A34
+call GetVendorContainersByType -
+call GetWorkshop -
+call GetWorkshopActors -
+call GetWorkshopID -
+call GetWorkshopOwnedObjects -
+call GetWorkshopResourceObjects -
+call GetWorkshopResourceObjects 00000333
+call gotoState -
+call HasKeyword -
+call HasKeyword 0002A196
+call HasNode -
+call IgnoreFriendlyHits -
+call InitializeVendorChests -
+call InitWorkshopID -
+call Is3DLoaded -
+call IsBed -
+call IsChild -
+call IsCreated -
+call IsDead -
+call IsInFaction -
+call IsInFaction 000A1B85
+call IsInLocation 03055A05
+call IsInLocation 03056DB2
+call IsLoaded -
+call IsOwnedBy -
+call IsPlaying -
+call IsPlaying 0002A194
+call IsPowered -
+call IsThresholdChanging -
+call IsUnique -
+call IsWounded -
+call Lock -
+call MakeTransmitterRepeater -
+call MakeTransmitterRepeater 0002A195
+call MakeTurretHostile -
+call MakeTurretsHostile -
+call math.abs -
+call math.max -
+call Mod -
+call ModAffinity -
+call ModifyResourceData -
+call MoveTo -
+call MoveToNearestNavmeshLocation -
+call MoveToNode -
+call OnBeginState -
+call OnEndState -
+call PlaceAtMe -
+call RecalculateResources -
+call RecalculateWorkshopResources -
+call RegisterForWorkshopEvents -
+call RemoveActorFromWorkshopPUBLIC 0002058E
+call RemoveFromFaction -
+call RemoveFromFaction 0001C21C
+call RemoveFromFaction 000337F3
+call RemoveFromFaction 000A1B85
+call RemoveFromFaction 0300F438
+call RemoveFromFaction 0300F439
+call RemoveFromFaction 0300F43A
+call RemoveFromFaction 03055A32
+call RemoveFromFaction 03055A33
+call RemoveFromRef 0002058E
+call RemoveKeyword -
+call RemoveLinkedLocation -
+call RemoveLinkedLocation 00061C0C
+call RemovePerk 03056318
+call RemoveRef 0002058E
+call RemoveRef 0005DDA9
+call RequiresActor -
+call RestoreValue -
+call SendCompanionChangeEvent -
+call SendCustomEvent -
+call SendPlayerOwnershipChangedEvent -
+call SendPowerStateChangedEvent -
+call SendStoryEvent 0017633A
+call SetActorOwner -
+call SetActorRefOwner -
+call SetAffinity -
+call SetAlly 0001C21C,03013A45
+call SetAlly 0001C21C,0301CB6F
+call SetAlly 0001C21C,03055A32
+call SetAlly 0001C21C,03055A33
+call SetAsBoss -
+call SetCrimeFaction -
+call SetEnemy 0001C21C,0300F438
+call SetEnemy 0001C21C,0300F439
+call SetEnemy 0001C21C,0300F43A
+call SetEnemy 0001C21C,03042CAA
+call SetEnemy 03013A45,03039280
+call SetEnemy 0301CB6F,03039280
+call SetEssential -
+call SetEssential 0300881D
+call SetFactionRank -
+call SetFurnitureMarkerOwnership -
+call SetHasLeftPlayerPermanently -
+call SetKeywordData -
+call SetKeywordData 03026B1A
+call SetLinkedRef -
+call SetLinkedRef 00020C3E
+call SetLinkedRef 00054BA6
+call SetLockLevel 0301785D
+call SetLocRefType -
+call SetMultiResource -
+call SetNotShowOnStealthMeter -
+call SetObjectiveDisplayed -
+call SetOwnedByPlayer -
+call SetPlayerEnemy 0300F438
+call SetPlayerEnemy 0300F439
+call SetPlayerEnemy 0300F43A
+call SetPlayerEnemy 03042CAA
+call SetPlayerTeammate -
+call SetProtected -
+call SetProtected 0300881D
+call SetQueuedThresholdSceneToPlay -
+call SetResourceData -
+call SetStage -
+call SetStage 0301AABF
+call SetStage 03027715
+call SetStage 0303C5A7
+call SetStage 030525A5
+call setStageBasedOnThresholdData -
+call SetTemporaryAngerLevel -
+call setvalue -
+call SetValue 0000033C
+call setvalue 00145867
+call SetValue 0300BE50
+call SetValue 0300CCC1
+call SetValue 03032A56
+call SetValue 03055A34
+call SetVendorData -
+call SetWorker -
+call SetWorkshopID -
+call show -
+call show 00078592
+call Show 0302AB22
+call SnapIntoInteraction 0305320E
+call SnapIntoInteraction 030532A5
+call SnapIntoInteraction 030532A6
+call SnapIntoInteraction 03053348
+call Start -
+call Start 0002A194
+call startTimerGameTime -
+call Stop -
+call Stop 0300880B
+call Stop 030447E8
+call StopCombatAlarm -
+call TraceAffinityStats -
+call TryToEnable 030525A5
+call UnassignActor -
+call UnassignObject -
+call Unlock 0301785D
+call UnregisterForAllHitEvents -
+call UnregisterForCustomEvent -
+call UnRegisterForRemoteEvent -
+call UpdatePlayerOwnership -
+call UpdatePosition -
+call UpdateRadioObject -
+call UpdateRaiderOutpostCount -
+call UpdateVendorFlags -
+call UpdateWorkshopRatingsForResourceObject -
+call utility.RandomInt -
+call utility.wait -
+wait 0
+hostile-chain dlc04:dlc04koquestscript.DLC04SendKickOut -> DLC04:DLC04KOQuestScript.DLC04SendKickOut: SetEnemy DLC04GangDisciplesFaction PlayerFaction
+hostile 0300F438 kSetEnemy property
+hostile 0300F439 kSetEnemy as-well
+hostile 0300F43A kSetEnemy as-well
+hostile 03042CAA kSetEnemy as-well
+end

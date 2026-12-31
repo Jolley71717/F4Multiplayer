@@ -144,6 +144,15 @@ namespace ItemWork
 			ItemWork::Worked(tracks[a_id], a_now);
 		}
 
+		// A save is loaded. Every actor is timed afresh, so its first item work after the load waits SETTLE even where its 3D
+		// reads as the same address as before it (a mirrored copy dressed straight from the load lost a lent gun, equipped
+		// before the load had settled it). The count of deferrals stays for the status line.
+		void Forget()
+		{
+			std::scoped_lock l{ lock };
+			tracks.clear();
+		}
+
 		// A new session: no actor seen, nothing deferred.
 		void Clear()
 		{

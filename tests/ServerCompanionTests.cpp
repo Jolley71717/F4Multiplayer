@@ -26,7 +26,7 @@ namespace
 	{
 		std::vector<Protocol::CompanionOwner> out;
 		for (const auto& packet : Received(a_f, a_peer)) {
-			if (!packet.empty() && packet[0] == Type(MT::kCompanionOwner)) {
+			if (Protocol::PeekType(packet) == MT::kCompanionOwner) {
 				if (const auto word = Protocol::DecodeCompanionOwner(packet)) {
 					out.push_back(*word);
 				}
@@ -59,7 +59,7 @@ namespace
 	{
 		std::optional<std::uint32_t> last;
 		for (const auto& packet : Received(a_f, a_peer)) {
-			if (packet.empty() || packet[0] != Type(MT::kActorOwners)) {
+			if (Protocol::PeekType(packet) != MT::kActorOwners) {
 				continue;
 			}
 			if (const auto owners = Protocol::DecodeOwners(packet)) {
@@ -282,6 +282,35 @@ TEST("server companions: the owner's game runs its companion, whoever ran it bef
 	// It wasn't: Bob is told the host runs him, and a second companion claim of Bob's changes nothing.
 	f.fake->Deliver(2, Claim(DOGMEAT, Reason::kCompanion));
 	CHECK(RunnerSaid(f, 2, DOGMEAT) == host);
+}
+
+TEST("server companions: a dismissed companion's runner is a plain runner, so the next recruit's companion claim takes it over, even before its report")
+{
+	Fixture    f;
+	const auto host = JoinAs(f, 1, "Host", 0x11);
+	const auto bob = JoinAs(f, 2, "Bob", 0x22);
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(2, Recruit(DOGMEAT));
+	f.fake->Deliver(2, Claim(DOGMEAT, Reason::kCompanion));
+	CHECK(RunnerSaid(f, 2, DOGMEAT) == bob);
+
+	// Bob lets the dog go; his game still runs him. The host recruits him, and the host's companion claim reaches the server
+	// before the recruit's report: it takes the dog over all the same.
+	f.fake->Deliver(2, LetGo(DOGMEAT));
+	f.fake->Deliver(1, Claim(DOGMEAT, Reason::kCompanion));
+	CHECK(RunnerSaid(f, 1, DOGMEAT) == host);
+	f.fake->Deliver(1, Recruit(DOGMEAT));
+	const auto word = LastWord(f, 1, DOGMEAT);
+	REQUIRE(word);
+	CHECK(word->playerId == host);
+	CHECK(word->state == State::kOwner);
+
+	// Still Bob's companion, a companion claim of the host's would be refused (the first keeps).
+	f.fake->Deliver(1, LetGo(DOGMEAT));
+	f.fake->Deliver(2, Recruit(PIPER));
+	f.fake->Deliver(2, Claim(PIPER, Reason::kCompanion));
+	f.fake->Deliver(1, Claim(PIPER, Reason::kCompanion));
+	CHECK(RunnerSaid(f, 1, PIPER) == bob);
 }
 
 TEST("server companions: a companion claim from the owner of a held companion takes it over from whoever runs it, and nobody else's does")

@@ -1,0 +1,201 @@
+# 1140-ar2.plan: "Goals of quest mods done in any order" and the two pull requests under it, with America Rising 2 itself in both
+# games. Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1140-ar2
+# Nothing of the mod is in this repository and this plan installs none of it. Put it in both games by hand first, the same version:
+# AmericaRising2.esm and "AmericaRising2 - main.ba2" in Data, and the line *AmericaRising2.esm in Plugins.txt. The first step stops as
+# RIG when either game hasn't loaded it, and every later step then stops as RIG too, for want of the quests' ids.
+# Set-up by console, said so: nobody plays the missions. The first quest is started by the host's console, and every stage below is
+# set by a console, as a script, a line or a trigger of that game would. What the mod does itself after that is under test:
+# - the first quest's 70 (the player joins) ends it and starts the second one
+# - AR_MQ102 rolls three turrets and a map mark as it starts. The friend, across the map from them, gets the host's own at once
+# - AR_SQ02's 420 shows the bomb's place where the Railroad's headquarters stands, 430 (the bomb planted) closes it and shows the
+#   leaders. The step stops as RIG where the headquarters has fallen in either save, as the quest then goes from 420 to 440 by itself
+# - AR_RQ02 does 40 after 100: 100 shows an objective, and 40 fails it and shows the next. In number order 100 would open it again. The
+#   friend gets the host's marker, which their game hasn't loaded
+# The job AR_RQ02 begins from an event of the story manager, so the dev command `queststart` starts it. AR_SQ02 begins here out of its
+# place in the story. The save as a job starts, the stage that comes too late and the way in and out of a mission are 1140-ar2b.plan's.
+# The setting is turned on for this run of the host's game alone (`stories on`).
+# Not covered: the missions played by hand, a third player (tools/fastlane/ar2goals.lane, ar2.lane and ar2late.lane have bots), and a
+# mission end done while the friend is away (ar2late.lane).
+
+title   America Rising 2, its first missions, a bomb and a job, with a friend near, far and joining late
+pr      1140
+cell    SanctuaryExt
+restore latest
+timeline both 'StoryShare|StoryHandOver|QuestSync: .*(set|not setting|moves the players)'
+
+# ---- 1. the mod is there in both games, and the session shares its quests ----------------------------------------------------
+step plan
+need host 'quests edid:AR_MQ101' 'AR_MQ101 .*running=false' -- the host's game has America Rising 2, its story not begun
+need vm 'quests edid:AR_MQ101' 'AR_MQ101 .*running=false' -- and the friend's
+need vm 'net status' 'status=joined' rejoin
+dc host stories on
+expect reply 'set=on'
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 90
+wait 10
+need vm 'net status' 'stories: plan=[1-9][0-9]* .*differs=0' -- the same files of the mod in both games
+expect vm none 'StoryShare: [0-9A-F]{8} .* of AmericaRising2.esm isn.t shared'
+set FIRST host 'quests edid:AR_MQ101' '([0-9A-F]{8}) AR_MQ101 '
+set SECOND host 'quests edid:AR_MQ102' '([0-9A-F]{8}) AR_MQ102 '
+set INST host 'quests edid:AR_InstMQ101' '([0-9A-F]{8}) AR_InstMQ101 '
+set BOMB host 'quests edid:AR_SQ02' '([0-9A-F]{8}) AR_SQ02 '
+set JOB host 'quests edid:AR_RQ02' '([0-9A-F]{8}) AR_RQ02 '
+set DEPOT host 'quests edid:AR_MQ203' '([0-9A-F]{8}) AR_MQ203 '
+dc host stages $FIRST
+expect reply 'shared=[^n]' -- these are shared (the lines that say so are written once in a run of the game)
+dc host stages $SECOND
+expect reply 'shared=[^n]'
+dc host stages $INST
+expect reply 'shared=[^n]'
+dc host stages $BOMB
+expect reply 'shared=[^n]'
+dc host stages $JOB
+expect reply 'shared=[^n]'
+dc host stages $DEPOT
+expect reply 'shared=[^n]'
+
+# ---- 2. the first mission, both in Sanctuary, each does a part ----------------------------------------------------------------
+step near
+need host 'stages $FIRST' 'done' -- America Rising 2 is loaded
+dc host console startquest AR_MQ101 -- console set-up
+until vm 'stages $FIRST' 'done\([0-9]+\)=([0-9]+,)*10(,| |$)' 30 -- the friend has the mission too
+wait 1
+enduntil
+dc vm console setstage AR_MQ101 20 -- the friend goes on with it
+until host 'stages $FIRST' 'done\([0-9]+\)=([0-9]+,)*20(,| |$)' 30 -- and that counts for the host
+wait 1
+enduntil
+wait 3
+dc host objectives $FIRST
+expect reply '; 10 state=1 '
+dc vm objectives $FIRST
+expect reply '; 10 state=1 ' -- the same goal in both games
+
+# ---- 3. the friend is in Diamond City while the host ends the first mission ---------------------------------------------------
+step far
+need host 'stages $FIRST' 'done\([0-9]+\)=([0-9]+,)*20(,| |$)'
+coc vm DmndValentines01
+wait 5
+dc host console setstage AR_MQ101 30
+wait 4
+dc host console setstage AR_MQ101 50
+wait 4
+dc host console setstage AR_MQ101 60
+wait 4
+dc host console setstage AR_MQ101 70 -- the host joins, which ends the mission and starts the next
+until vm 'stages $FIRST' 'done\([0-9]+\)=([0-9]+,)*30,50,60,70(,| |$)' 40 -- a friend across the map has them all
+wait 1
+enduntil
+until host 'quests edid:AR_MQ102' 'running=true' 20
+wait 1
+enduntil
+until vm 'quests edid:AR_MQ102' 'running=true' 30 -- the second mission begins for both
+wait 1
+enduntil
+dc vm status
+expect reply 'cell=00001E47' -- a quiet mission end leaves the friend where they are
+wait 5
+set TURA host 'aliases $SECOND' ' 25 RadioFacilityTurret01 [^|]*here=[0-9A-F]{2}([0-9A-F]{6})'
+set TURB host 'aliases $SECOND' ' 26 RadioFacilityTurret02 [^|]*here=[0-9A-F]{2}([0-9A-F]{6})'
+set TURC host 'aliases $SECOND' ' 27 RadioFacilityTurret03 [^|]*here=[0-9A-F]{2}([0-9A-F]{6})'
+set MAPM host 'aliases $SECOND' ' 38 MapMarker [^|]*here=[0-9A-F]{2}([0-9A-F]{6})'
+dc vm aliases $SECOND
+expect reply ' 25 RadioFacilityTurret01 [^|]*here=[0-9A-F]{2}$TURA' -- the friend's turrets are the host's, each in its own place
+expect reply ' 26 RadioFacilityTurret02 [^|]*here=[0-9A-F]{2}$TURB'
+expect reply ' 27 RadioFacilityTurret03 [^|]*here=[0-9A-F]{2}$TURC'
+expect reply ' 38 MapMarker [^|]*here=[0-9A-F]{2}$MAPM' -- and so is the mark on the map
+expect vm none 'StoryHandOver: $SECOND .* runs here with another pick'
+
+# ---- 4. the friend leaves, the host goes on with the second mission, and the friend joins late --------------------------------
+step late
+need host 'quests edid:AR_MQ102' 'running=true'
+dc vm net leave
+wait 6
+dc host console setstage AR_MQ102 10
+wait 3
+dc host console setstage AR_MQ102 30
+wait 3
+dc host console setstage AR_MQ102 40
+wait 5
+need host 'stages $SECOND' 'done\([0-9]+\)=([0-9]+,)*10,30,40(,| |$)'
+need vm 'stages $SECOND' 'done\([0-9]+\)=0( |$)' -- the friend, away, has none of it
+need vm 'net status' 'status=joined' rejoin -- the friend comes back
+until vm 'stages $SECOND' 'done\([0-9]+\)=([0-9]+,)*10,30,40(,| |$)' 90 -- it catches up on the mission
+wait 1
+enduntil
+wait 3
+dc vm objectives $SECOND
+expect reply '; 30 state=1 ' -- and is at the host's goal
+dc vm status
+expect reply 'cell=00001E47' -- not moved
+
+# ---- 5. the bomb: the host is sent to it, and the friend plants it ------------------------------------------------------------
+step bomb
+need host 'stages $BOMB' 'done'
+dc host console setstage AR_SQ02 420 -- console set-up
+until vm 'stages $BOMB' 'done\([0-9]+\)=([0-9]+,)*420(,| |$)' 40
+wait 1
+enduntil
+wait 5
+need host 'stages $BOMB' 'stage=420 '
+need vm 'stages $BOMB' 'stage=420 ' -- the headquarters stands in both games
+need host 'objectives $BOMB' '; 420 state=1 '
+need vm 'objectives $BOMB' '; 420 state=1 ' -- both are to plant it
+dc vm console setstage AR_SQ02 430 -- the friend plants it
+until host 'stages $BOMB' 'done\([0-9]+\)=([0-9]+,)*420,430(,| |$)' 30 -- and that counts for the host
+wait 1
+enduntil
+wait 5
+dc host objectives $BOMB
+expect reply '; 420 state=[23] '
+expect reply '; 42[1-4] state=1 ' -- the next goals are open for both
+dc vm objectives $BOMB
+expect reply '; 420 state=[23] '
+expect reply '; 42[1-4] state=1 '
+
+# ---- 6. a job whose 40 comes after its 100, for a friend who joins once both are done ------------------------------------------
+step job
+need host 'stages $JOB' 'done'
+dc vm net leave
+wait 6
+# The job takes its place by chance of 48, and 18 of them have no marker it can use, so the game refuses about 3 starts in 8 and clears
+# all of it. Each try is a new pick.
+until host 'quests edid:AR_RQ02' 'running=true' 15
+dc host queststart $JOB -- set-up by the dev channel, the friend away
+wait 3
+enduntil
+wait 5
+dc host console setstage AR_RQ02 100
+wait 8
+need host 'objectives $JOB' '; 10 state=1 '
+dc host console setstage AR_RQ02 40
+wait 5
+need host 'objectives $JOB' '; 10 state=[2-5] '
+need host 'objectives $JOB' '; 20 state=1 '
+set MARK host 'aliases $JOB' ' 8 marker [^|]*here=([0-9A-F]{8})'
+need vm 'net status' 'status=joined' rejoin -- the friend comes back
+until vm 'stages $JOB' 'done\([0-9]+\)=([0-9]+,)*40,100(,| |$)' 120 -- it has both
+wait 1
+enduntil
+wait 10
+dc vm objectives $JOB
+expect reply '; 10 state=[2-5] ' -- the first goal is over, not open again
+expect reply '; 20 state=1 ' -- and it is at the host's goal
+report vm 'RadiantSync: .*$MARK isn.t loaded here, and the friend.s place has it' -- none when the friend's save had it in memory
+dc vm aliases $JOB
+expect reply ' 8 marker [^|]*here=$MARK' -- the host's marker is the friend's
+dc vm refinfo $MARK
+expect reply 'x=' -- and by now it is the real one, wherever the friend is
+
+# ---- the whole run ------------------------------------------------------------------------------------------------------------
+final
+expect both none 'StoryShare: our player couldn.t be brought'
+expect both none 'nothing has given them back'
+expect both none 'QuestSync: .*stage.* given up'

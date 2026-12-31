@@ -1,0 +1,293 @@
+# 1091-moves.plan: "Share the stories of quest mods", the moves of a mission, with the repository's own test plugin
+# (tools/rig/testmod) in both games. Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1091-moves
+# The host does each thing by console, said so: it sets a stage of F4MPTestStory, or has its scene played (cqf) or its line said.
+# The friend is near, far, and busy in each way a player can be. Whoever the mission moves, the friend must end in the same place.
+# 00001E47 is DmndValentines01, 00001E5D the Dugout Inn, 0002A728 Vault 81, 0002263E the Third Rail.
+# The setting is turned on for this run of the host's game alone (`stories on`).
+# Set-up by the dev channel and not a player's press: the chair and the frame are used with `activate`, the friend is put down
+# by a console damageav, and a talk is ended by `dialogue reset scene`. Ellie is pressed for real. The friend saves its game once.
+
+title   the moves of a mission bring the friend along, near, far and busy
+pr      1091
+cell    DmndValentines01
+restore latest
+testmod
+timeline both 'StoryShare|QuestSync: .*F4MPTest'
+
+step plan
+need vm 'net status' 'status=joined' rejoin
+dc host stories on
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
+set STORYID host 'quests edid:F4MPTestStory' '([0-9A-F]{8}) F4MPTestStory '
+dc host stages $STORYID
+expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
+set CHOICEID host 'quests edid:F4MPTestChoice' '([0-9A-F]{8}) F4MPTestChoice '
+dc host stages $CHOICEID
+expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+expect vm none 'StoryShare: [0-9A-F]{8} (.* )?of F4MPTest.esp (differs here|isn.t shared)'
+
+step near
+dc host console setstage F4MPTestStory 10
+wait 5
+dc host console setstage F4MPTestStory 20
+wait 25
+need host status 'cell=00001E5D' -- the mission took the host to the Dugout Inn
+dc vm status
+expect reply 'cell=00001E5D' -- and the friend
+
+step far
+coc vm SanctuaryExt
+wait 5
+dc host console setstage F4MPTestStory 21
+wait 40
+need host status 'cell=0002A728'
+dc vm status
+expect reply 'cell=0002A728' -- a friend across the map comes along to Vault 81
+
+step seated
+coc host DmndValentines01
+coc vm DmndValentines01
+wait 5
+dc vm activate 00138FAB
+wait 6
+need vm paused 'sit=[1-9]' -- the friend sits
+dc host console setstage F4MPTestStory 22
+waitfor vm 'waits: .*get up to join them' 25
+wait 50
+dc vm status
+expect reply 'cell=00001E5D' -- taken along after 30 s though they never got up
+
+step armor
+coc host DmndValentines01
+coc vm SanctuaryExt
+wait 5
+dc vm console player.placeatme 0004A9C1
+wait 3
+set FRAME vm 'refs 42 300' '([0-9A-F]{8}) base=0004A9C1'
+dc vm activate $FRAME
+wait 12
+need vm pa 'extraPA=true' -- the friend is in power armor
+dc host console setstage F4MPTestStory 23
+wait 40
+dc vm status
+expect reply 'cell=0002A728' -- goes in the armor
+dc vm pa
+expect reply 'extraPA=true'
+# Out of it again, as the next steps aren't about it (set-up). In the open and alone, not where the move put them beside the host:
+# the game lets nobody out where the frame has no room (+989690, ID 2219439), and the console's way out doesn't say so.
+coc vm SanctuaryExt
+wait 5
+run repro/pa-out.sh vm
+need vm pa 'extraPA=false' -- set-up: out of the armor again
+
+step press
+# A real press on Ellie, by the pad, with the friend in front of her. The console's `activate` makes the same call on her (ActivateRef,
+# then +655D60, ID 2207441), but from wherever the friend stands. On 2026-12-23 it named her as the speaker and no talk opened.
+need vm pa 'extraPA=false' -- set-up: the friend wears no power armor
+coc host SanctuaryExt
+coc vm DmndValentines01
+wait 5
+dc vm stages 0001F25E
+dc vm stages 00003648
+dc vm refinfo 000222A4
+dc vm flags 000222A4
+dc vm console player.moveto 000222A4 -- set-up: put at her by console
+wait 3
+dc vm turnto 000222A4 300 aim
+wait 1
+dc vm pad stick l 0 -0.6 350 -- a step back, by the pad
+wait 2
+dc vm status
+dc vm refinfo 000222A4
+dc vm turnto 000222A4 300 aim
+wait 1
+until vm 'controls' 'pick=000222A4' 10 -- set-up check: the crosshair is on her
+dc vm turnto 000222A4 300 aim
+wait 1
+enduntil
+need vm 'controls' 'pick=000222A4' -- set-up: the crosshair is on her
+dc vm pad button a -- the friend's real press
+waitfor vm 'NpcSync: talking to 000222A4' 20 -- she answers
+dc vm dialogue
+dc vm paused
+dc vm scenes
+expect vm none 'NpcSync: not talking to 000222A4' -- the mod didn't end the talk
+until vm dialogue 'dialogueMenu=false .*playerScene=00000000' 10
+dc vm dialogue reset scene -- the talk ended by the dev channel (set-up)
+wait 3
+enduntil
+dc vm pad unplug
+wait 2
+
+step down
+need vm pa 'extraPA=false' -- set-up: the friend wears no power armor
+coc host DmndValentines01
+coc vm SanctuaryExt
+wait 5
+# The friend's own save, as a player has one. Without it the game goes to its main menu once the bleed-out ends. Never on the host.
+dc vm focus
+wait 1
+dc vm key 0x74 100 -- the friend's own quicksave, by a real F5
+wait 8
+log QSAVE vm 'Save: (.*) written' -- set-up: the friend's quicksave is made. The rig's character has no name, so the log can't name the save's kind
+dc vm god off
+until vm status 'god=false' 20 -- the switch is there before the damage
+wait 1
+enduntil
+# The game's name for it is DamageAV. It knows no damageactorvalue, and the dev channel's console says ok to anything.
+dc vm console player.damageav health 10000
+wait 6
+need vm rules 'down=true' -- set-up: the friend is down
+dc host console setstage F4MPTestStory 24
+waitfor vm 'waits: .*back on your feet' 25
+waitfor vm 'Downed: bled out; the game loads the newest save' 90 -- nobody helps them up
+dc vm status
+dc vm menus
+waitfor vm 'Save: loading' 60 -- the death loads that save by itself
+until vm status 'ingame=true' 30 -- their last save has loaded
+wait 3
+enduntil
+dc vm god on
+need vm 'net status' 'status=joined' rejoin -- and they are back in the session
+# Back from a save they catch up like one who joins later: the stage is set, and its move left out. The next live move (step
+# talking) takes them along.
+waitfor vm 'StoryShare: the script of [0-9A-F]{8} stage 24 came to its end, kept off our player' 90
+dc vm status
+expect reply 'cell=0000DD60' -- where their save was, not dragged after a move that is over
+
+step talking
+# The Dugout Inn's owner (00002EFD) greets a player by himself the first time he sees them: the game's own conversation, menu and all.
+need vm pa 'extraPA=false' -- set-up: the friend wears no power armor
+coc host SanctuaryExt
+coc vm DmndDugoutInn01
+wait 12
+dc vm console player.moveto 00002EFD -- set-up: beside him. From the door he came over by himself after 28 s once, and not within 42 s twice
+wait 12
+until vm dialogue 'dialogueMenu=true' 5
+dc vm activate 00002EFD -- he has not greeted them: the friend speaks to him, and a second time only once his line is over
+wait 14
+enduntil
+need vm dialogue 'dialogueMenu=true' -- set-up: the friend is in a conversation
+dc host console setstage F4MPTestStory 25
+waitfor vm 'waits: .*once this conversation is over' 25
+wait 20
+dc vm status
+expect reply 'cell=00001E5D' -- not pulled out of the conversation
+until vm dialogue 'dialogueMenu=false .*playerScene=00000000' 10
+dc vm dialogue reset scene -- the talk ended by the dev channel, as the game ends one (set-up)
+wait 3
+enduntil
+wait 40
+dc vm status
+expect reply 'cell=0002A728' -- and brought once it is over
+
+step scene
+coc host SanctuaryExt
+coc vm DmndValentines01
+wait 5
+dc host console cqf F4MPTestStory RunScene
+waitfor host 'StoryShare: our move [0-9]+ of ' 20
+wait 40
+need host status 'cell=0002A728'
+dc vm status
+expect reply 'cell=0002A728' -- a move no stage says
+expect vm none 'StoryShare: our move ' -- and none sent back
+
+step line
+# Said by Sanctuary's workbench, not by the player (the test quest's RunLine): for an object the game starts the line's script in the
+# same call (+4F48A0, ID 2200742), with no talk animation to wait for. That needs the object's 3D, the quest running and in no stage
+# wait, and a topic that still has its quest (+698E30, ID 2208363). Until 2026-12-23 the test plugin's topic had lost it as it was
+# loaded (testmod/README.md), so no line of it was ever said: this step needs a test plugin made after that.
+coc host SanctuaryExt
+coc vm DmndValentines01
+wait 5
+set PLUGIN host 'quests edid:F4MPTestStory' '([0-9A-F]{5})[0-9A-F]{3} F4MPTestStory '
+need host 'stages $STORYID' 'flags=[0-9A-F]{2}[0-7][13579BDF] ' -- the line's quest runs, and no stage of it waits
+need host 'describe 000250FE' ' 3d=true ' -- the workbench that says the line is loaded
+need host 'say 000250FE ${PLUGIN}803' 'dispatched' -- the game holds the line's topic, and the workbench is told to say it
+wait 20
+need host status 'cell=0002263E' -- the line's script took the host to the Third Rail
+waitfor host 'StoryShare: our move [0-9]+ of ' 5 -- and the mod saw it
+wait 30
+dc vm status
+expect reply 'cell=0002263E'
+
+step alone
+coc vm DmndValentines01
+coc host SanctuaryExt
+wait 20
+dc vm status
+expect reply 'cell=00001E47' -- the console's coc brings nobody along
+
+step hostile
+dc vm console setstage F4MPTestStory 50
+wait 6
+dc host console setstage F4MPTestStory 60
+waitfor vm 'stage 60 turns [0-9A-F]{8} on the player, and [1-9][0-9]* of them near; waiting' 20
+set STORY vm 'quests edid:F4MPTestStory' '([0-9A-F]{8})'
+wait 60
+dc vm stages $STORY
+expect reply 'done\([0-9]+\)=([0-9]+,)*60(,| )' -- set once none of them is near, never skipped
+
+step two-in-a-row
+dc host console setstage F4MPTestStory 70
+wait 2
+dc host console setstage F4MPTestStory 80
+# The inn's people greet whoever comes in, and the second move waits for as long as that talk lasts (2026-12-23). A player answers them.
+wait 20
+until vm status 'cell=0002A728' 12
+dc vm dialogue reset scene -- the greeting ended by the dev channel, if there is one (set-up)
+wait 6
+enduntil
+need host status 'cell=0002A728'
+dc vm status
+expect reply 'cell=0002A728' -- both at the last place
+
+# The friend is away while the host does a whole mission: stage 90 waits a time nobody can read off its script, takes the
+# controls, holds the screen black, moves the player, loops until the place has loaded, and sets 95, which gives it all back.
+step late
+coc host SanctuaryExt
+coc vm DmndValentines01
+wait 5
+need vm 'stages $STORY' ' waiting=none' -- set-up: no move of the mission before is still held here
+need vm status 'cell=00001E47' -- set-up: the friend is in the agency
+dc vm net leave -- away until it joins again
+dc host console setstage F4MPTestStory 90
+wait 30
+set STORY host 'quests edid:F4MPTestStory' '([0-9A-F]{8})'
+dc host stages $STORY
+expect reply 'done\([0-9]+\)=([0-9]+,)*95(,| )' -- the host's mission is over
+need vm 'net status' 'status=joined' rejoin
+set VSTORY vm 'quests edid:F4MPTestStory' '([0-9A-F]{8})' -- the friend's own number for it
+waitfor vm 'StoryShare: the script of [0-9A-F]{8} stage 90 came to its end, kept off our player' 90 -- the loop ended too
+wait 10
+dc vm stages $VSTORY
+expect reply 'done\([0-9]+\)=([0-9]+,)*90,95(,| )'
+dc vm status
+expect reply 'cell=00001E47' -- not moved
+dc vm net status
+expect reply 'leftOut=[1-9]' -- the controls, the screen and the move were left out
+expect vm none 'StoryShare: a script of [0-9A-F]{8} took the player.s controls'
+dc host console setstage F4MPTestStory 98
+wait 40
+dc vm status
+expect reply 'cell=0002A728' -- and the next live move brings them along
+
+step choice
+dc vm console setstage F4MPTestChoice 20
+wait 10
+set CHOICE host 'quests edid:F4MPTestChoice' '([0-9A-F]{8})'
+dc host stages $CHOICE
+expect reply 'done\([0-9]+\)=([0-9]+,)*20(,| )' -- the friend's choice counts for both
+
+final
+expect both none 'StoryShare: our player couldn.t be brought'
+expect both none 'QuestSync: .*F4MPTest.* offer to follow'

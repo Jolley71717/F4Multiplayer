@@ -17,8 +17,22 @@ namespace Startup
 	// lines (StartupCheck::Lines). Returns them for Allowed.
 	[[nodiscard]] StartupCheck::Facts LogFacts(const F4SE::QueryInterface* a_f4se);
 
+	// The same for the experimental core on old Fallout 4 (oldgame/OldGame.h), which has no box: the game, F4SE and the
+	// Address Library's file for that game, logged. False when the file is missing or damaged; otherwise it is read.
+	[[nodiscard]] bool OldGameReady(const F4SE::QueryInterface* a_f4se);
+
 	// After Text::Load (the box is in the player's language), before anything is installed: with a problem in the
 	// facts, the box is shown and false returned (the load returns false); otherwise the Address Library is opened
 	// now, so whatever CommonLib still finds wrong with it comes right after the lines that name the file.
+	// On an experimental game version the game's own code is checked too (EngineCheck.h), with a box when it won't do.
 	[[nodiscard]] bool Allowed(const StartupCheck::Facts& a_facts);
+
+	// The running game's version.
+	[[nodiscard]] StartupCheck::Version GetGameVersion();
+
+	// On an experimental game version: how many of the hooks' places were found so far, in one log line.
+	void LogSites();
+
+	// On an experimental game version: one notice in the game that says so, the first time a save is in play in this launch.
+	void TellExperimental();
 }

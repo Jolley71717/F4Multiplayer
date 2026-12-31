@@ -84,6 +84,14 @@ namespace FaceHeads
 		return std::isfinite(a_ours) && a_ours >= 0.0f ? a_ours : NO_BONE_STRENGTH;
 	}
 
+	// The race a player's face is sent as: the one their character was made with, also while a mod has put another race on
+	// them for a while. A friend's game makes no face of another race than the settler's it copies (Face::MakeBase), and the
+	// parts we send are the own ones. The race worn when the game names none from character creation (0).
+	constexpr std::uint32_t OwnRace(std::uint32_t a_worn, std::uint32_t a_made)
+	{
+		return a_made != 0 ? a_made : a_worn;
+	}
+
 	// A face's sculpting entries (morphs, bone regions), in one order and no more than a_max: sorted by a_key first and
 	// cut after, so what a full face leaves out is always its highest keys, not whichever the game's map listed last.
 	// Returns how many were left out.
@@ -97,6 +105,25 @@ namespace FaceHeads
 		const auto left = a_entries.size() - a_max;
 		a_entries.resize(a_max);
 		return left;
+	}
+
+	// A face's tint layers, in the order the game keeps them, cut to a_max with the ones that draw something kept
+	// first. A face edited in LooksMenu with a makeup mod (LooksMenu Customization Compendium) holds a layer for many
+	// templates at strength 0, which draw nothing, and the makeup it wears sits late in the list. Cut in the game's
+	// order, the first a_max went and the makeup was left out (a friend's makeup missing on their stand-in, with all
+	// Protocol::MAX_FACE_TINTS layers sent). Now the drawn layers go first, in their own order, then the rest while
+	// there is room, so a face within the limit is sent exactly as before. Returns how many drawn layers were still
+	// left out (a face with more than a_max layers that draw).
+	template <class T, class Draws>
+	std::size_t DrawnFirstAndCap(std::vector<T>& a_tints, std::size_t a_max, Draws a_draws)
+	{
+		if (a_tints.size() <= a_max) {
+			return 0;
+		}
+		std::ranges::stable_partition(a_tints, a_draws);
+		const auto drawn = static_cast<std::size_t>(std::ranges::count_if(a_tints, a_draws));
+		a_tints.resize(a_max);
+		return drawn > a_max ? drawn - a_max : 0;
 	}
 
 	// The class of a race's tint template entry, by its vtable (BGSCharacterTint::Template::Mask, Palette, TextureSet).

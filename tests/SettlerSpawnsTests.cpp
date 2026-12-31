@@ -8,6 +8,7 @@
 
 #include "game/SettlerSpawns.h"
 #include "game/SpawnBook.h"
+#include "game/SpawnPlaces.h"
 
 #include <set>
 #include <thread>
@@ -17,7 +18,7 @@ using namespace std::chrono_literals;
 using Protocol::SpawnKind;
 using SettlerSpawns::As;
 using SettlerSpawns::Facts;
-using SettlerSpawns::Held;
+using SpawnPlaces::Group;
 
 namespace
 {
@@ -121,10 +122,44 @@ TEST("settler spawns: the host's game shares its runtime settler of a workbench 
 	CHECK(BenchWith([](Facts& a_facts) { a_facts.companion = true; }) == 0);
 	CHECK(BenchWith([](Facts& a_facts) { a_facts.built = true; }) == 0);
 	// No command keyword on the live actor: a turret (a templated machinegun turret's base record says nothing of it), a
-	// brahmin, anything else linked to the workbench. Never a settler, whatever else is true of it.
+	// pack brahmin, anything else linked to the workbench that is no animal of the settlement's (below).
 	CHECK(BenchWith([](Facts& a_facts) { a_facts.commandable = false; }) == 0);
 	// Nothing known: nothing shared.
 	CHECK(SettlerSpawns::BenchToName(Facts{}) == 0);
+}
+
+TEST("settler spawns: a settlement's animal is shared as its settlers are, though nobody can command it")
+{
+	const auto with = [](auto a_change) {
+		return BenchWith([&](Facts& a_facts) {
+			a_facts.commandable = false;
+			a_facts.animal = true;
+			a_change(a_facts);
+		});
+	};
+	CHECK(with([](Facts&) {}) == BENCH);
+	CHECK(with([](Facts& a_facts) { a_facts.serves = false; }) == 0);
+	CHECK(with([](Facts& a_facts) { a_facts.bench = 0; }) == 0);  // linked to no workbench: no animal of a settlement's
+	CHECK(with([](Facts& a_facts) { a_facts.benchOurs = false; }) == 0);
+	CHECK(with([](Facts& a_facts) { a_facts.alive = false; }) == 0);
+	CHECK(with([](Facts& a_facts) { a_facts.companion = true; }) == 0);
+	CHECK(with([](Facts& a_facts) { a_facts.built = true; }) == 0);
+}
+
+TEST("settler spawns: which creature is an animal of a settlement's: no turret or robot, and none that walks with somebody")
+{
+	using SettlerSpawns::Animal;
+	using SettlerSpawns::AnimalFacts;
+	CHECK(Animal({ .creature = true }));
+	CHECK(!Animal({}));                                      // a person
+	CHECK(!Animal({ .creature = true, .vertibird = true }));
+	CHECK(!Animal({ .creature = true, .piece = true }));     // a turret's race may allow no dialogue either
+	CHECK(!Animal({ .creature = true, .led = true }));       // a supply line's pack brahmin: LedCreatures
+	// Bought of the vendor: led until the sale's scripts take that link off, then the settlement's.
+	AnimalFacts bought{ .creature = true, .led = true };
+	CHECK(!Animal(bought));
+	bought.led = false;
+	CHECK(Animal(bought));
 }
 
 TEST("settler spawns: with a settler's place free it goes as a settler; with none, as a fight's spawn or not at all")
@@ -142,13 +177,23 @@ TEST("settler spawns: the settlers' places and a fight's are counted apart")
 	constexpr auto S = Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER;
 	constexpr auto F = Protocol::MAX_SPAWNS_PER_PLAYER;
 	CHECK(S >= 20);  // a large settlement's settlers
-	CHECK(SettlerSpawns::MAX_IN_SESSION == S);  // one game runs the settlements
+	CHECK(SpawnPlaces::LimitOf(Group::kSettler).game == S && SpawnPlaces::LimitOf(Group::kSettler).session == S);  // one game runs the settlements
 
-	CHECK(SettlerSpawns::Room(true, Held{ 0, 0 }, S, F));
-	CHECK(SettlerSpawns::Room(true, Held{ S - 1, F }, S, F));   // a full fight takes no settler's place
-	CHECK(!SettlerSpawns::Room(true, Held{ S, 0 }, S, F));
-	CHECK(SettlerSpawns::Room(false, Held{ S, F - 1 }, S, F));  // a full settlement takes none of a fight's
-	CHECK(!SettlerSpawns::Room(false, Held{ 0, F }, S, F));
+	const auto room = [](Group a_group, std::size_t a_settlers, std::size_t a_others) {
+		SpawnPlaces::Held held;
+		for (std::size_t i = 0; i < a_settlers; ++i) {
+			held.Add(Group::kSettler, true);
+		}
+		for (std::size_t i = 0; i < a_others; ++i) {
+			held.Add(Group::kFight, true);
+		}
+		return SpawnPlaces::Room(a_group, held);
+	};
+	CHECK(room(Group::kSettler, 0, 0));
+	CHECK(room(Group::kSettler, S - 1, F));   // a full fight takes no settler's place
+	CHECK(!room(Group::kSettler, S, 0));
+	CHECK(room(Group::kFight, S, F - 1));  // a full settlement takes none of a fight's
+	CHECK(!room(Group::kFight, 0, F));
 
 	CHECK(SettlerSpawns::IsSettler(SpawnKind::kSettler));
 	CHECK(!SettlerSpawns::IsSettler(SpawnKind::kPlain) && !SettlerSpawns::IsSettler(SpawnKind::kQuestActor) && !SettlerSpawns::IsSettler(SpawnKind::kEncounter));
@@ -159,51 +204,53 @@ TEST("settler spawns: our book holds a settlement's settlers beside a fight's sp
 	const auto              T0 = SpawnBook::Clock::time_point{} + 1h;
 	const auto              none = [](std::uint32_t) { return false; };
 	constexpr std::uint32_t US = 1;
+	constexpr std::uint32_t HANDLE = 0x00100007;  // each spawn's own, never another reference under its ID here
 	SpawnBook::Ours         ours;
-	CHECK(SpawnBook::Ours::MAX_SETTLERS == Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER);
-	CHECK(ours.HasRoom(true) && ours.HasRoom(false));
+	constexpr auto          S = Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER;
+	constexpr auto          F = Protocol::MAX_SPAWNS_PER_PLAYER;
+	CHECK(ours.HasRoom(Group::kSettler) && ours.HasRoom(Group::kFight));
 
 	// A full settlement: every settler has a place, the next has none, and a fight still has its whole share.
-	const auto first = ours.Offer(0xFF010000, T0, none, true);
+	const auto first = ours.Offer(0xFF010000, HANDLE, T0, none, Group::kSettler);
 	REQUIRE(first);
-	for (std::uint32_t i = 1; i < SpawnBook::Ours::MAX_SETTLERS; ++i) {
-		CHECK(ours.Offer(0xFF010000 + i, T0, none, true));
+	for (std::uint32_t i = 1; i < S; ++i) {
+		CHECK(ours.Offer(0xFF010000 + i, HANDLE, T0, none, Group::kSettler));
 	}
-	CHECK(ours.Settlers() == SpawnBook::Ours::MAX_SETTLERS);
-	CHECK(!ours.HasRoom(true));
-	CHECK(!ours.Offer(0xFF01FFFF, T0, none, true));
-	CHECK(ours.HasRoom(false));
-	for (std::uint32_t i = 0; i < SpawnBook::Ours::MAX; ++i) {
-		CHECK(ours.Offer(0xFF020000 + i, T0, none));
+	CHECK(ours.Count(Group::kSettler) == S);
+	CHECK(!ours.HasRoom(Group::kSettler));
+	CHECK(!ours.Offer(0xFF01FFFF, HANDLE, T0, none, Group::kSettler));
+	CHECK(ours.HasRoom(Group::kFight));
+	for (std::uint32_t i = 0; i < F; ++i) {
+		CHECK(ours.Offer(0xFF020000 + i, HANDLE, T0, none));
 	}
-	CHECK(!ours.HasRoom(false));
-	CHECK(!ours.Offer(0xFF02FFFF, T0, none));
-	CHECK(ours.Size() == SpawnBook::Ours::MAX_SETTLERS + SpawnBook::Ours::MAX);
-	CHECK(ours.Settlers() == SpawnBook::Ours::MAX_SETTLERS);
+	CHECK(!ours.HasRoom(Group::kFight));
+	CHECK(!ours.Offer(0xFF02FFFF, HANDLE, T0, none));
+	CHECK(ours.Size() == S + F);
+	CHECK(ours.Count(Group::kSettler) == S);
 
 	// A granted settler is ours under its id as any spawn is, and keeps its place.
 	CHECK(ours.Answered(*first, US, US, T0 + 1s));
 	CHECK(ours.IdOf(0xFF010000) == *first);
-	CHECK(ours.Settlers() == SpawnBook::Ours::MAX_SETTLERS);
+	CHECK(ours.Count(Group::kSettler) == S);
 	// One the server refuses (nobody's) gives its place back: a settler's place, not a fight's.
-	const auto second = ours.Offer(0xFF010001, T0 + 6s, none, true);  // unanswered: asked again under its id
+	const auto second = ours.Offer(0xFF010001, HANDLE, T0 + 6s, none, Group::kSettler);  // unanswered: asked again under its id
 	REQUIRE(second);
 	CHECK(ours.Answered(*second, 0, US, T0 + 7s));
-	CHECK(ours.Settlers() == SpawnBook::Ours::MAX_SETTLERS - 1);
-	CHECK(ours.HasRoom(true) && !ours.HasRoom(false));
+	CHECK(ours.Count(Group::kSettler) == S - 1);
+	CHECK(ours.HasRoom(Group::kSettler) && !ours.HasRoom(Group::kFight));
 
 	// The other way round: a full fight first, and the settlers still have theirs.
 	SpawnBook::Ours fight;
-	for (std::uint32_t i = 0; i < SpawnBook::Ours::MAX; ++i) {
-		CHECK(fight.Offer(0xFF020000 + i, T0, none));
+	for (std::uint32_t i = 0; i < F; ++i) {
+		CHECK(fight.Offer(0xFF020000 + i, HANDLE, T0, none));
 	}
-	CHECK(fight.Settlers() == 0);
-	CHECK(!fight.HasRoom(false) && fight.HasRoom(true));
-	CHECK(fight.Offer(0xFF010000, T0, none, true));
-	CHECK(fight.Settlers() == 1);
+	CHECK(fight.Count(Group::kSettler) == 0);
+	CHECK(!fight.HasRoom(Group::kFight) && fight.HasRoom(Group::kSettler));
+	CHECK(fight.Offer(0xFF010000, HANDLE, T0, none, Group::kSettler));
+	CHECK(fight.Count(Group::kSettler) == 1);
 
 	// A friend's game's book has room for the server's spawns and the host's settlers beside them.
-	CHECK(SpawnBook::Theirs::MAX == 128 + Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER);
+	CHECK(SpawnBook::Theirs::MAX == 128 + S + 128);  // and the frames made during play
 }
 
 // ---- the wire ----------------------------------------------------------------------------------------------------
@@ -223,7 +270,7 @@ TEST("settler spawns: a settler names its workbench and no alias on the wire")
 		bad.alias = 1;  // a settler is in no alias
 		CHECK(!Protocol::DecodeSpawn(Protocol::Encode(bad, type)));
 		bad = Settler(SPAWN);
-		bad.kind = static_cast<SpawnKind>(4);  // a kind the protocol has not
+		bad.kind = static_cast<SpawnKind>(5);  // a kind the protocol has not
 		CHECK(!Protocol::DecodeSpawn(Protocol::Encode(bad, type)));
 	}
 }

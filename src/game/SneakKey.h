@@ -36,7 +36,8 @@ namespace SneakKey
 		bool          swimming = false;
 	};
 
-	// Whether the input enable manager lets a user event through (Fallout4.exe 1.11.240, BSInputEnableManager's check).
+	// Whether the input enable manager lets a user event through (Fallout4.exe 1.11.240, BSInputEnableManager's check,
+	// +1668C20, ID 2268248; the game side asks that one itself, InputLayers::Lets).
 	// A bit set in a layer's mask means the event is on in it. a_cached is the manager's cache: the layers in use ANDed
 	// together, all ones with none. a_forced is the mask Game.ForceEnablePlayerControls fills; any bit of the event in
 	// it lets the event through whatever the layers say. Reading the cache alone calls a forced event blocked.

@@ -1,0 +1,9 @@
+0.32 and 0.33 games can't join each other, so everyone in a session updates together.
+New. A Voice page in the settings, with voice volume, hearing range, the output device friends play on and a mic test your friends don't hear.
+New. A microphone shows on your HUD while you talk, in power armor too. You can turn it off on the Voice page. Voice page and icon were made by a player who sent them in on GitHub.
+A friend now climbs into power armor and out of it on your screen, with the game's own animations.
+A power armor frame placed during play shows its pieces in your friend's game. It used to be bare or missing there.
+While a friend goes through a loading screen, the people and creatures around them wait. They used to start walking off after a few seconds.
+If a companion you ask to join is already with a friend, the companion you had comes back to you.
+A companion you told to wait stays yours when you walk away.
+Playing at a friend's settlement no longer leaves invisible leftovers from their furniture in your save.

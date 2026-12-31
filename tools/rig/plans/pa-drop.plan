@@ -1,0 +1,11 @@
+# pa-drop.plan: a power armor helmet dropped from the Pip-Boy, plain, modded and damaged, both ways
+title   a dropped power armor piece keeps its mods, paint and damage
+pr      1194
+cell    SanctuaryExt
+restore latest
+
+step drop
+need vm 'net status' 'status=joined' rejoin
+run repro/dropped-power-armor.sh
+expect exit 0 -- plain, modded and damaged, both ways: gone, shown, taken, the same, once
+final

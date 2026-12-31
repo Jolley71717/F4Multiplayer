@@ -153,6 +153,12 @@ TEST("friend frame: the gate's word on the engine's seating thread keeps our pla
 	CHECK(Find(kept, PARKED)->owner == FRIEND);
 	CHECK(ChooseEnter(Find(kept, SHARED)) == Enter::kBorrow);
 	CHECK(Find(kept, SHARED)->spawnId == SPAWN);
+	// Our own under a friend's copy: the press goes to that copy. Lent out, it is that first.
+	const Kept under{ .frame = OUR_FRAME, .under = SHARED };
+	CHECK(ChooseEnter(&under) == Enter::kPassOn);
+	CHECK(Looked(&under));
+	const Kept lentUnder{ .frame = OUR_FRAME, .lentTo = FRIEND, .under = SHARED };
+	CHECK(ChooseEnter(&lentUnder) == Enter::kLent);
 	// Any other frame, or none, lets them in, and so does a word from before anything was put down.
 	CHECK(ChooseEnter(Find(kept, 0xFF000999)) == Enter::kIn);
 	CHECK(Find(kept, 0) == nullptr);

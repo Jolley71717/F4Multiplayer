@@ -1,0 +1,105 @@
+# 1091.plan: the rig recipe of the pull request "Share the stories of quest mods". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1091
+# Needs no add-on of the game. It needs the test plugin (tools/rig/testmod), any build of it. The first step stops as RIG at once
+# where a game hasn't loaded it.
+# 1140-ar2.plan shows with two games and a real mod: the same files on both sides, a stage of either player's reaching the other, near
+# and far, a mission's end that starts the next, a friend who leaves and joins late in the middle of one, and a job. This plan is what
+# that leaves: a friend whose connection drops. A quest that ended while they were in the session stays ended, and one that runs in both games is
+# still the same quest and goes on for both. And no quest of the game's own or of its add-ons is in the host's plan.
+# The plan turns bShareModQuests on, whatever the ini says, by the dev command `stories on`, for that run of the host's game alone, and
+# hosts again. Nothing is written, so there is nothing to put back.
+# Set-up by console, said so: the host's console sets the stages of F4MPTestStory (10 the start, 100 the end) and F4MPTestChoice (10 the
+# start, 20 one answer), and the friend is taken to Diamond City.
+# Not covered: a stage or a scene that moves the players (1091-moves.plan).
+
+title  a friend whose connection drops keeps the shared quests, one that ended and one that runs
+pr     1091
+cell   SanctuaryExt
+restore latest
+testmod
+timeline both 'StoryShare|F4MP test'
+
+# ---- 1. the host's plan reaches the friend, and both have the same files ---------------------------------------------------
+step plan
+need host 'quests edid:F4MPTestStory' 'F4MPTestStory .*running=false' -- the host's game has the test plugin, its story not begun
+need vm 'quests edid:F4MPTestStory' 'F4MPTestStory .*running=false' -- and the friend's
+need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
+dc host stories on
+expect reply 'set=on'
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
+set QUEST host 'quests edid:F4MPTestStory' '([0-9A-F]{8}) F4MPTestStory '
+set VQUEST vm 'quests edid:F4MPTestStory' '([0-9A-F]{8}) F4MPTestStory ' -- the friend's own number for it: the plugin can sit at another place in the load order there
+set NEXT host 'quests edid:F4MPTestChoice' '([0-9A-F]{8}) F4MPTestChoice '
+set VNEXT vm 'quests edid:F4MPTestChoice' '([0-9A-F]{8}) F4MPTestChoice ' -- the friend's own number for it: the plugin can sit at another place in the load order there
+dc host stages $QUEST
+expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
+dc host stages $NEXT
+expect reply 'shared=[^n]'
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+expect vm none 'StoryShare: [0-9A-F]{8} (.* )?of F4MPTest.esp (differs here|isn.t shared)' -- the same files, the same fingerprints
+expect host none 'StoryShare: shares [0-9A-F]{8} (Fallout4|DLCCoast|DLCRobot|DLCNukaWorld).esm' -- no quest with hand rows is in it
+wait 10
+dc vm net status
+expect reply 'stories: plan=[1-9][0-9]* .*shared=[1-9][0-9]* pending=0 differs=0'
+
+# ---- 2. set-up: one quest begins and ends for both, another runs in both ---------------------------------------------------
+step both
+coc vm DmndValentines01
+wait 5
+dc host console setstage F4MPTestStory 10 -- console set-up
+until vm 'stages $VQUEST' 'done\([0-9]+\)=([0-9]+,)*10(,| |$)' 30
+wait 1
+enduntil
+dc host console setstage F4MPTestStory 100 -- console set-up: its end
+until vm 'stages $VQUEST' 'done\([0-9]+\)=([0-9]+,)*100(,| |$)' 30 -- the friend, across the map, has its end
+wait 1
+enduntil
+dc host console setstage F4MPTestChoice 10 -- console set-up
+until vm 'stages $VNEXT' 'done\([0-9]+\)=([0-9]+,)*10(,| |$)' 30
+wait 1
+enduntil
+dc vm status
+expect reply 'cell=00001E47' -- nobody was moved
+
+# ---- 3. the friend's connection drops, and they join again -----------------------------------------------------------------
+step dropped
+need vm 'stages $VQUEST' 'done\([0-9]+\)=([0-9]+,)*100(,| |$)'
+need vm 'stages $VNEXT' 'done\([0-9]+\)=([0-9]+,)*10(,| |$)'
+need vm 'objectives $VNEXT' '; 10 state=1 '
+dc vm net drop
+wait 10
+need vm 'net status' 'status=joined' rejoin -- joined again
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+wait 10
+dc vm net status
+expect reply 'stories: plan=[1-9][0-9]* .*shared=[1-9][0-9]* pending=0 differs=0' -- in the middle of a running quest, the same fingerprints
+dc vm stages $VQUEST
+expect reply 'done\([0-9]+\)=10,100(,| |$)' -- the quest that ended is as it was
+dc vm objectives $VNEXT
+expect reply '; 10 state=1 ' -- the other's goal is still open
+
+# ---- 4. and the quest goes on for both, set by either ----------------------------------------------------------------------
+step goes-on
+need vm 'net status' 'status=joined' rejoin
+need vm 'objectives $VNEXT' '; 10 state=1 '
+dc vm console setstage F4MPTestChoice 20 -- the friend, back again, answers
+until host 'stages $NEXT' 'done\([0-9]+\)=10,20(,| |$)' 30 -- and that counts for the host
+wait 1
+enduntil
+wait 3
+dc host objectives $NEXT
+expect reply '; 10 state=[23] '
+dc vm objectives $VNEXT
+expect reply '; 10 state=[23] ' -- done in both games
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------
+final
+expect both none 'StoryShare: more than [0-9]+ stages came before'
+expect both none 'StoryShare: our player couldn.t be brought'
+expect both none 'QuestSync: .*stage.* given up'

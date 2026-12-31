@@ -212,7 +212,7 @@ TEST("workshop resources: a resource message names only pieces a game made, each
 	CHECK(!DecodeResourceStates(Encode(ResourceStates{ 4, { { 0xFF001234, Food(MAX_RESOURCE_VALUE * 2) } } }, MessageType::kWorkshopResources)));
 	CHECK(!DecodeResourceStates(Encode(ResourceStates{ 4, { { 0xFF001234, Food(std::numeric_limits<float>::infinity()) } } }, MessageType::kWorkshopResources)));
 	auto bytes = Encode(states, MessageType::kWorkshopResources);
-	bytes[1 + 4 + 1 + 4] = 0x40;  // the first entry's mask: a value past the last
+	bytes[1 + 4 + 1 + 4] = 0x80;  // the first entry's mask: a value past the last
 	CHECK(!DecodeResourceStates(bytes));
 	bytes = Encode(states, MessageType::kWorkshopResources);
 	bytes.pop_back();
@@ -855,4 +855,18 @@ TEST("workshop resources: a piece found again in the new world, away before the 
 	pieces.looks[CROP] = Away();
 	t += POLL;
 	CHECK(reporter.Poll(pieces, t).empty());
+}
+
+TEST("workshop resources: every kind but beds counts only while its piece can produce, and a bed by its base value")
+{
+	Piece piece{ { 1, 2, 3, 4, 5, 6 }, { 7, 7, 7, 2, 7, 7 }, true };
+	CHECK(Worth(piece) == (Values{ 1, 2, 3, 2, 5, 6 }));
+	piece.produces = false;
+	CHECK(Worth(piece) == (Values{ 0, 0, 0, 2, 0, 0 }));
+	CHECK(MayCount(piece));
+	// Which pieces are looked at: by the very values they would count for.
+	CHECK(MayCount({ {}, { 0, 0, 0, 1, 0, 0 }, false }));
+	CHECK(!MayCount({ { 0, 0, 0, 1, 0, 0 }, {}, false }));
+	CHECK(MayCount({ Food(0.5f), {}, false }));
+	CHECK(!MayCount({}));
 }

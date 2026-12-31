@@ -2,7 +2,6 @@
 
 #include "Protocol.h"
 
-#include <cstddef>
 #include <cstdint>
 
 // The settlers the host's game made at run time, seen by friends (the shared workshop, bSharedWorkshop). A settlement's
@@ -14,22 +13,40 @@
 // for any spawn. The host's game names it among its settlers under its spawn id (common/SettlerRoster.h), so a friend's
 // workshop mode offers Command on the copy, and a friend's job for it (SettlerRequests.h) names it by its spawn id.
 //
-// A settlement has twenty-odd settlers and a game shares at most Protocol::MAX_SPAWNS_PER_PLAYER spawns, a fight's worth.
+// A settlement has twenty settlers or more and a game shares at most Protocol::MAX_SPAWNS_PER_PLAYER spawns, a fight's worth.
 // So a settler takes none of those: the kind has Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER places of its own, counted apart
 // in the game's own book (SpawnBook::Ours) and by the server, and a fight at a full settlement still has its whole share.
-// Only the host's own game runs a settlement, so its share is the session's (MAX_IN_SESSION). What it costs: one Spawn
+// Only the host's own game runs a settlement, so its share is the session's (SpawnPlaces.h). What it costs: one Spawn
 // message (about 45 bytes) per settler when it is first shared and in each welcome, its states at the NPC stream's rate
 // while the host's game has it loaded, and one more actor in each friend's game near it.
 //
 // These are the rules of the three ends (the host's game, the server, a friend's game), game-free, for the tests.
 namespace SettlerSpawns
 {
-	// Settler spawns the session holds at once: the host's own game's share (no other game shares any).
-	inline constexpr std::size_t MAX_IN_SESSION = Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER;
-
 	[[nodiscard]] constexpr bool IsSettler(Protocol::SpawnKind a_kind)
 	{
 		return a_kind == Protocol::SpawnKind::kSettler;
+	}
+
+	// ---- A settlement's animals ------------------------------------------------------------------------------
+	//
+	// A brahmin the daily update brings with a recruit (WorkshopParentScript.CreateActor with bBrahmin), one bought of the
+	// travelling vendor, an animal let out of a cage or bought: each is made the workshop's own as a settler is
+	// (AddActorToWorkshop), and no script gives it the command keyword. Shared by the host's game as its settlers are, and a
+	// friend's own put away as theirs (PutAway.h). By its link and its race, never by a list of forms. Whether it is hostile
+	// is not asked: an untamed one turns from calm to hostile and back, and stays what it is.
+	struct AnimalFacts
+	{
+		bool creature = false;   // its live race allows no PC dialogue (QuestActors::RACE_ALLOWS_DIALOGUE)
+		bool vertibird = false;  // ...and is the vertibird's
+		bool piece = false;      // a turret, a robot or an armor rack: an actor workshop mode builds, its race may read as a creature
+		bool led = false;        // linked to a living actor: a supply line's pack brahmin (LedCreatures.h), one a vendor still leads.
+		                         // Asked anew at each look, for a sale takes that link off after the workshop's is on
+	};
+
+	[[nodiscard]] constexpr bool Animal(const AnimalFacts& a_facts)
+	{
+		return a_facts.creature && !a_facts.vertibird && !a_facts.piece && !a_facts.led;
 	}
 
 	// ---- The host's game: which of its runtime NPCs is a settler to share ------------------------------------
@@ -44,6 +61,7 @@ namespace SettlerSpawns
 		bool          companion = false;         // our player's companion now: the companion handling's, never a settler's
 		bool          commandable = false;       // our workshop mode offers Command on it: the engine's command keyword on the live
 		                                         // actor (the roster's test): no turret, brahmin or anything else linked there
+		bool          animal = false;            // ...or it is one of the settlement's animals (Animal)
 		bool          built = false;             // a robot (its live race's keyword): a piece workshop mode builds, shared as the pieces are
 	};
 
@@ -51,7 +69,7 @@ namespace SettlerSpawns
 	// (the same reference in every game): one made at run time names nothing a friend's game has.
 	[[nodiscard]] constexpr std::uint32_t BenchToName(const Facts& a_facts)
 	{
-		const bool settler = a_facts.serves && a_facts.alive && !a_facts.companion && a_facts.commandable && !a_facts.built && a_facts.benchIsWorkbench && a_facts.benchOurs &&
+		const bool settler = a_facts.serves && a_facts.alive && !a_facts.companion && (a_facts.commandable || a_facts.animal) && !a_facts.built && a_facts.benchIsWorkbench && a_facts.benchOurs &&
 		                     Protocol::IsShareableRef(a_facts.bench);
 		return settler ? a_facts.bench : 0;
 	}
@@ -68,25 +86,6 @@ namespace SettlerSpawns
 	[[nodiscard]] constexpr As OfferAs(bool a_settlerRoom, bool a_fights)
 	{
 		return a_settlerRoom ? As::kSettler : a_fights ? As::kFight : As::kWait;
-	}
-
-	// ---- Places and tokens: the settlers' and the others' are counted apart -------------------------------------
-
-	// The server's budget of settler spawns, apart from the fights' (Server.cpp's SPAWN_BURST): a settlement's recruits load
-	// together, all its places' worth at once, and a fight that starts there as they load still has its whole burst.
-	inline constexpr double SPAWN_BURST = static_cast<double>(Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER);
-	inline constexpr double SPAWNS_PER_SECOND = 2.0;
-
-	struct Held
-	{
-		std::size_t settlers = 0;
-		std::size_t others = 0;
-	};
-
-	// Whether one more of that kind has a place beside what is held.
-	[[nodiscard]] constexpr bool Room(bool a_settler, const Held& a_held, std::size_t a_maxSettlers, std::size_t a_maxOthers)
-	{
-		return a_settler ? a_held.settlers < a_maxSettlers : a_held.others < a_maxOthers;
 	}
 
 	// ---- The server and a friend's game: whose word a settler is ---------------------------------------------

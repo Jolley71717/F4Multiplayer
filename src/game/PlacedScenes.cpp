@@ -1,4 +1,5 @@
 #include "game/PlacedScenes.h"
+#include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 #include "game/EffectTasks.h"
 
@@ -292,7 +293,7 @@ namespace PlacedScenes
 				run.stopDue = false;
 				if (run.facts.running) {
 					OurActs::Note(run.quest, OurActs::By::kPlacedScenes, OurActs::Act::kStopped);
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", run.quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", run.quest));
 					++stopped;
 				}
 			}
@@ -321,7 +322,7 @@ namespace PlacedScenes
 				REX::INFO("PlacedScenes: {:08X} ({}): a friend's stand-in stands in the trigger's area for stage {}: set here, as the trigger would for our player",
 					run.quest, run.event->title, *claim);
 				OurActs::Note(run.quest, OurActs::By::kPlacedScenes, OurActs::Act::kStageSet, *claim);
-				RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", run.quest, *claim).c_str());
+				ConsoleQueue::Run(std::format("setstage {:08X} {}", run.quest, *claim));
 			}
 		}
 	}
@@ -374,7 +375,7 @@ namespace PlacedScenes
 			Refresh(run);
 			if (run.role == Role::kYielded && run.facts.running) {
 				OurActs::Note(run.quest, OurActs::By::kPlacedScenes, OurActs::Act::kStopped);
-				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", run.quest).c_str());
+				ConsoleQueue::Run(std::format("stopquest {:08X}", run.quest));
 				++stopped;
 				REX::INFO("PlacedScenes: {:08X} ({}): the session ended: our run that yielded stops", run.quest, run.event->title);
 			} else if (run.role == Role::kFollower) {

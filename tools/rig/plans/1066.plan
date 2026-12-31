@@ -1,0 +1,111 @@
+# 1066.plan: the rig recipe of the pull request "Rogue Robot: the Brotherhood's assault shared by its run". Run on the
+# Intel PC:
+#     bash tools/rig/runplan.sh 1066
+# Automatron's last Rogue Robot job, DLC01MQPostQuestRadiantAssault05_BOS (DLCRobot.esm 0x00AF51, 0100AF51 on the rig: its
+# load index is 01 there, as tools/rig/repro/rogue-robot.sh says), was each game's own: each game rolled its own job, its own
+# robots, its own vertibird and crew. It is now shared by its run as the other eight are: the host's job handed out (20),
+# the friend's game starts the same quest at the same trigger and follows the host's robots, Brotherhood soldiers and
+# vertibird (pilot and gunner too), its own made actors removed as they load. 15 and 16 (set by the flight scene as the
+# host's bird flies in) are the host's alone. Its 40 is held in the friend's game and set there without its script when the
+# host's comes; its 200 counts once in each game.
+# Set-up by console, said so (as rogue-robot.sh does): both games loaded at Drumlin Diner (the plan's cell), console
+# `set DLC01MQComplete to 1` (01004462, the jobs' story node's gate) and the trigger box 000574AB (an RETriggerAssault box at
+# Drumlin Diner, placed disabled) enabled in both, the quest reset in both. The host's game rolls the job by dev radiantstart,
+# its TRIGGER alias (1) forced to that box, standing for the giver's story event (no giver in the scene). The hand-out (20),
+# the assault begun (30) and the robots' end (40) are set by the host's console, said: standing for the giver's line, the
+# host's player coming near the box, and the host's fight. Both games are in god mode (the rig's load).
+# The job must not outrun the plan (2026-12-21: with both players at the box from the start, the host's 15 and 30 were done before the
+# friend's run began, and the fight was over, 200 and all, inside one wait). So the box is enabled at the diner, both players
+# are then put in Sanctuary (console coc, said) for the start and its checks, and back at the diner for the assault. The
+# friend's 20 may come late: a caught-up stage waits while its player is in combat, 60 s at most.
+# Not asserted:
+# - that the job starts at this box at all. Its VertibirdStartLocation (alias 78) is picked by conditions; where no location
+#   near this box passes them the quest doesn't start, and the start step's need stops the plan (RIG), to be run again at
+#   another assault box.
+# - how the vertibird looks in the air in the friend's game (a copy placed where the host's flies).
+
+title  Rogue Robot: the Brotherhood assault shared by its run, the host vertibird and crew in the friend game
+pr     1066
+cell   DrumlinDiner
+restore latest
+timeline both '0100AF51|Vertibird|RadiantSync: starting player'
+
+# ---- 1. set-up: both games at the box, Automatron done, no job of this kind running -----------------------------------------------
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host console set DLC01MQComplete to 1 -- console set-up: the gate the jobs' story node reads
+dc vm console set DLC01MQComplete to 1 -- the same in the friend's game
+dc host console 000574AB.enable -- console set-up: the assault box at Drumlin Diner (placed disabled)
+dc vm console 000574AB.enable
+dc host console resetquest 0100AF51 -- console set-up: no earlier run of the job in either game
+dc vm console resetquest 0100AF51
+wait 5
+coc host SanctuaryExt -- console set-up: both players away from the box, so its assault waits for the plan
+coc vm SanctuaryExt
+need host 'global 01004462' '^01004462 1' -- DLC01MQComplete is 1 in the host's game
+need vm 'global 01004462' '^01004462 1' -- and in the friend's
+
+# ---- 2. the host's game rolls the job and hands it out: the friend's game starts the same run ----------------------------------------
+step start
+dc host radiantstart 0100AF51 000574AB - 1=000574AB -- dev: standing for the giver's story event, its TRIGGER forced to the box
+wait 8
+need host 'stages 0100AF51' 'done\([0-9]+\)=([0-9]+,)*10(,| )' -- the job started in the host's game (its 10 done)
+dc host console setstage 0100AF51 20 -- console: standing for the giver's hand-out
+waitfor vm 'RadiantSync: starting player [0-9]+.s run [0-9]+ of 0100AF51' 60
+until vm 'stages 0100AF51' 'done\([0-9]+\)=([0-9]+,)*20(,| )' 40 -- the friend's game took the host's 20 (a stage caught up waits out a fight, 60 s at most)
+wait 2
+enduntil
+need host 'stages 0100AF51' '^stage=(10|20) ' -- the assault has not begun without the plan: the host's job stands at the hand-out
+dc vm aliases 0100AF51
+expect reply '\| [A-Za-z]+ 1 [^|]*here=000574AB' -- the friend's run holds the host's trigger box
+dc vm global 01002E14
+expect reply '^01002E14 1' -- DLC01PlayerOnRadiant is 1 in the friend's game too
+
+# ---- 3. the assault begins: the host's vertibird flies in, the friend's game shows the host's -------------------------------------
+step flight
+coc host DrumlinDiner -- console: both players to the box
+coc vm DrumlinDiner
+dc host console setstage 0100AF51 30 -- console: standing for the host's player coming near the box (the bird enabled, its scene started)
+until host 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=FF[0-9A-F]{6}' 20 -- the host's bird, read as soon as it is there: the fight can end the job within a minute
+wait 1
+enduntil
+set HBIRD host 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})'
+dc host sharewhy $HBIRD
+expect reply 'spawnId=[0-9A-F]*[1-9A-F]' -- the host's vertibird is shared as a spawn
+set VOWN vm 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})' -- the bird the friend's own game made for the job
+# The bird starts far off (36000 units on 2026-12-21) and flies in. The friend's game has no copy of it until it is near, and its own
+# bird stands in the alias, marked to go, until then: so the change is waited for, not read at once.
+waitfor vm 'RadiantSync: .* of 0100AF51 .*alias 80 forced onto our copy' 150 -- the host's bird has flown in, and the friend's alias takes the copy of it
+wait 5 -- a second ask, when the alias still names the friend's own deleted one, comes 2 s after the first
+set VBIRD vm 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})'
+dc vm sharewhy $VBIRD
+expect reply 'copyOf=[0-9A-F]*[1-9A-F]' -- the friend's Vertibird alias holds its copy of the host's bird, not its own
+expect differ VOWN VBIRD -- the friend's alias changed birds
+dc vm refinfo $VOWN
+expect reply 'deleted=true|disabled=true|^error|no such|not found' -- and their own bird does not stand there beside the host's: one bird, not two
+set VPILOT vm 'aliases 0100AF51' '\| [A-Za-z]+ 81 [^|]*here=(FF[0-9A-F]{6})'
+dc vm sharewhy $VPILOT
+expect reply 'copyOf=[0-9A-F]*[1-9A-F]' -- and the pilot is the host's
+dc vm net status
+expect reply 'followedActors=[1-9]' -- the friend's game follows the host's actors
+until host 'stages 0100AF51' 'done\([0-9]+\)=([0-9]+,)*15(,| )' 30 -- the host's flight scene set 15 (its passengers enabled)
+wait 3
+enduntil
+# last: the burst takes half a minute, in which the job can end and the bird fly off, and the reads above failed after it (2026-12-21)
+run repro/vm-look.sh $VBIRD friend-sees-the-bird $HBIRD -- a picture for a person, judged by nobody here
+report vm 'made by our game for 0100AF51'
+
+# ---- 4. the robots' end: the 40 held in the friend's game and set without its script, the 200 once in each ----------------------
+step end
+dc host console setstage 0100AF51 40 -- console: standing for the host's fight (the robots dead)
+until vm 'stages 0100AF51' 'done\([0-9]+\)=([0-9]+,)*200(,| )' 12
+wait 5
+enduntil
+need vm 'stages 0100AF51' 'done\([0-9]+\)=([0-9]+,)*40(,| )' -- 40 done in the friend's game
+need host 'stages 0100AF51' 'done\([0-9]+\)=([0-9]+,)*200(,| )' -- and in the host's
+
+# ---- the whole run: the fight may end the job before the plan's own 40 -----------------------------------------------------------
+final
+expect vm none 'QuestSync: set 0100AF51 .* stage 1[56] ' -- the host's 15 and 16 are never set in the friend's game
+expect vm has 'QuestSync: set 0100AF51 .* stage 40 .*without its script, the run.s owner.s' -- the friend's 40 ran no script
+expect vm count 'QuestSync: set 0100AF51 .* stage 40 ' <= 1 -- once

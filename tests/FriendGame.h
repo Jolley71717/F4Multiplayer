@@ -110,17 +110,17 @@ namespace TestServer
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kWelcome)) {
+				if (Protocol::PeekType(packet) == MT::kWelcome) {
 					const auto welcome = Protocol::DecodeWelcome(packet);
 					REQUIRE(welcome);
 					Welcome(*welcome);
 					++welcomes;
-				} else if (packet[0] == Type(MT::kWorldState)) {
+				} else if (Protocol::PeekType(packet) == MT::kWorldState) {
 					const auto state = Protocol::DecodeWorldState(packet);
 					REQUIRE(state);
 					++worldStates;
 					loot.CatchUp(state->containerFirstIndex, state->containerChanges, now, *this);
-				} else if (packet[0] == Type(MT::kContainerChanged)) {
+				} else if (Protocol::PeekType(packet) == MT::kContainerChanged) {
 					const auto change = Protocol::DecodeIndexedContainerChange(packet);
 					REQUIRE(change);
 					beforeWelcome += welcomes == 0;

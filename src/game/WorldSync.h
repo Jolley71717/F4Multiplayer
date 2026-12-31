@@ -4,11 +4,14 @@
 
 #include "game/FoundDead.h"
 #include "game/LootScope.h"
+#include "game/SavedIds.h"
 
 #include <map>
 #include <optional>
 #include <set>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace LootSync
 {
@@ -36,7 +39,9 @@ namespace WorldSync
 	// disconnected: its per-player loot rule no longer holds, so a move made before the next session's welcome (while
 	// loading into another host's) isn't judged by it (LootSync::SessionRule).
 	void OnSessionLeft();
-	// The host's friendly fire rule (bFriendlyFire), as the welcome said. Any thread.
+	// The host turned friendly fire on or off as the session runs (kSessionRules): the next hit is judged by it. False: it was so.
+	bool OnFriendlyFire(bool a_on);
+	// The host's friendly fire rule (bFriendlyFire), as the welcome said or the host changed it since. Any thread.
 	[[nodiscard]] bool FriendlyFire();
 
 	// The loot engine: which of the session's container changes our world holds (or waits to), and our IDs in
@@ -52,6 +57,10 @@ namespace WorldSync
 	// Whether the session shares a_item held in a_container (LootScope's kShared for a take of it, its quest alias aside).
 	[[nodiscard]] bool                                    Shares(std::uint32_t a_container, std::uint32_t a_item);
 	[[nodiscard]] std::optional<Protocol::StorageListing> StorageListing(std::uint32_t a_container);
+	// The one pile (Storage): a container of the host's world put right by the session's count, and how far our world has the
+	// session's container changes.
+	void                                                  CorrectStorage(const Protocol::ContainerChange& a_change);
+	[[nodiscard]] Protocol::PileDone                      StorageDone();
 	void                                                  QueueEvent(std::vector<std::uint8_t> a_packet);
 
 	// Another player's game reported a death, or the server replays one it knows (no player named): killed
@@ -60,19 +69,29 @@ namespace WorldSync
 	// was there to see it (DeathReports).
 	void ApplyRemoteDeath(const Protocol::ActorDeath& a_death);
 
+	// Ambush furniture (AmbushShare, the hole a creature lies in, with a graph of its own that opens as it comes out).
+	// Whether a loaded reference is one, its graph loaded. What the session last said of it (true for open, none if
+	// nothing). And, from the game that runs the creature, that it came out of one (a_open) or lies in one again, said
+	// to the others, whose games play it on the furniture's graph. Main thread.
+	[[nodiscard]] bool                IsAmbushFurniture(RE::TESObjectREFR* a_ref);
+	[[nodiscard]] std::optional<bool> AmbushSaid(std::uint32_t a_furniture);
+	void                              ReportAmbush(std::uint32_t a_furniture, bool a_open);
+
 	// What makes the actor a character of a player's own story (unique, essential or protected, in a quest's alias).
 	[[nodiscard]] FoundDead::Npc DescribeStory(RE::Actor* a_actor);
 	// A quest of the game's own that has never run here and names the actor in an alias that needs it alive to start (a unique
 	// actor or forced reference, neither optional nor allowing the dead: Automatron's caravan and its Porter and Hurtz), or null.
 	// Its kill waits, and so does switching on an enable parent that switches it (EnableChain::Verdict::kStartWaits). Main thread.
 	[[nodiscard]] RE::TESQuest* QuestWaitingToStart(RE::Actor* a_actor);
-	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId);  // another player pressed a button, switch or lever
+	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId, Protocol::LiftFloor a_floor);  // another player pressed a button, switch or lever
 	void ApplyWorldState(const Protocol::WorldState& a_state);
 	// A session's quest stage that opens a door only that stage opens (ScriptDoors: Vault 114's gear door), live or
 	// caught up: set here once the door is loaded. False for any other stage, which is QuestSync's.
 	[[nodiscard]] bool ApplyScriptDoor(const Protocol::QuestStage& a_stage);
 	// The game that runs the NPC said its health is a_health of its maximum, and that the maximum is a_maximum points
-	// there (0: not said; kept for the log only, CopyWatch::RunnersMaximum).
+	// there (0: not said; kept for the log only, CopyWatch::RunnersMaximum). On one our game runs, it is the word of the
+	// game our hit took it over from (the server sends no other): only what it lost there beyond our reading is taken
+	// off (HandOverWord), never set.
 	void ApplyRemoteHealth(std::uint32_t a_refId, float a_health, float a_maximum = 0.0f);
 	// Player a_from took a_damage (a fraction of the maximum) off their copy of an NPC, their hit numbered a_seq: taken off
 	// here if our game runs it (its health then goes to everyone, HealthShare), held until it can be, or refused; each
@@ -86,6 +105,13 @@ namespace WorldSync
 	// character: FoundDead::Shared). The server gives nobody a dead NPC, so a death we hold for one that now has
 	// an owner was undone (an older build's mistake, undone by the host's game): it is forgotten, our copy alive.
 	void OnActorOwners(const std::vector<Protocol::ActorOwner>& a_owners);
+	// The same owners message, before NpcSync takes it (its table still names who ran each NPC): one our game ran that
+	// another's hit took over gets our last reading reported at once (HealthShare::Book::Final), and one our hit took over
+	// from another game is booked so that game's last word on it is taken (HandOverWord).
+	void BeforeOwners(const std::vector<Protocol::ActorOwner>& a_owners);
+	// The NPCs (session ids) our game lets go of now (NpcSync: unloaded, handed to a nearer player): each one's last
+	// reading, where the friends don't have it, as health reports to go ahead of the release (HealthShare::Book::Final).
+	[[nodiscard]] std::vector<std::vector<std::uint8_t>> LastWords(const std::vector<std::uint32_t>& a_ids);
 	// Whether our game may offer to run this NPC (NpcSync): not one the session has dead, nor any until the session's
 	// world state has come after a load or a welcome (our game may have it alive from a save older than its death).
 	// One whose cell reset since our game killed it is ours to offer again (SessionDeaths). a_essential: our game
@@ -102,14 +128,23 @@ namespace WorldSync
 	[[nodiscard]] bool HealthWithoutEnd(RE::Actor* a_actor);
 	// Kills it with the console's `kill` (the engine's death path: animation, ragdoll, the quests' and scripts' death
 	// events), which names no killer: no experience, crime or kill of our player's. A protected one (only the player may
-	// kill it) has its protection overridden on the reference for this one kill and put back as it was at once (CopyKill.h);
-	// an essential one is left as the engine has it (only knocked down). a_mayLift false: never lifted (a protected one is
-	// only knocked down). Main thread. True when its protection was lifted.
+	// kill it) has its protection overridden on the reference for this one kill, held until the kill lands (it lies dying or
+	// dead) and put back as it was then (CopyKill::Lifts); an essential one is left as the engine has it (only knocked
+	// down). a_mayLift false: never lifted (a protected one is only knocked down). Main thread. True when its protection
+	// was lifted.
 	bool KillNamingNoKiller(RE::Actor* a_actor, bool a_mayLift = true);
+	// Every protection KillNamingNoKiller lifted and still holds, put back now: before a save or a load (no save holds a
+	// lift), and at the session's end. Main thread.
+	void PutBackProtections();
+	// Every NPC held still for a quest's start (StartHold.h) as it was: before a save or a load. One still held is made still
+	// again in the next frame. Main thread.
+	void PutBackHeldForStart();
 	// Whether we know a_refId dead from another game's word (its report, or the session's dead list), not from our own
 	// game's report: our copy of it was killed here for that word (SessionDeaths::Ledger::ToldDead).
 	[[nodiscard]] bool ToldDead(std::uint32_t a_refId);
 	void ApplyContainerChange(const Protocol::IndexedContainerChange& a_change);
+	// How many of each item the session has in a built piece machines moved things in (LootSync::Loot::Contents). Main thread.
+	void ApplyBuiltContents(const Protocol::BuiltContents& a_contents);
 	// Any thread (the container menu's show, on the UI's): our player opened a_container's menu. The other players' changes
 	// waiting for it go in on the main thread's next frame, as when it loads (LootSync::Loot::Opened), not at the slow
 	// sweep's turn: a chest our game held without its inventory makes its roll as it is opened.
@@ -129,6 +164,8 @@ namespace WorldSync
 	// now, while the world they were made in stands, and what is the session's joins what TakeOutgoing
 	// returns (ahead of a load's request, so the server numbers it before answering).
 	void FlushLoot();
+	// Whether anything was taken from or put into a container since, not yet looked at (an NPC may act on another thread).
+	[[nodiscard]] bool MovedSince(std::uint32_t a_container);
 
 	// WorkshopSync is about to remove our copy of a container someone built: what it shows of the session's loot of the piece
 	// comes out of it first (that is in the piece, in its builder's game), so only our player's own things go to their pockets.
@@ -142,11 +179,30 @@ namespace WorldSync
 	// A packet we were to send that the session's numbering couldn't carry (FormTranslate dropped it): a move of ours at a
 	// container a player built among them is undone the same way, as it never went. Main thread.
 	void Unsent(std::span<const std::uint8_t> a_packet);
+	// A packet goes to the server, as our game numbers it: the loot counts its container changes. Main thread.
+	void Sent(std::span<const std::uint8_t> a_packet);
+	// All our world's events so far have gone to the server. Main thread.
+	void AllSent();
 
 	// A put (a_count > 0) or a take (< 0) of ours at a workbench shared storage watches that the container watcher didn't
 	// see (Storage made it as one of its own changes: a build taken back returns what the workbench gave it, and takes out
 	// the leftover parts it put in). Reported with the frame's other moves. Any thread.
 	void ReportBenchMove(std::uint32_t a_bench, std::uint32_t a_item, std::int32_t a_count);
+
+	// A container our player built was scrapped or stored, and the engine put what it held into a_bench: a friend's move at it
+	// that comes later is made there (LootSync's Scrapped). Main thread.
+	void OwnPieceScrapped(std::uint32_t a_piece, std::uint32_t a_bench);
+
+	// While one lives, what changes in a built container on this thread is our own code's work (a new piece emptied), never
+	// a machine's: nothing of it is reported (MachineShare.h).
+	class OwnContainerWork
+	{
+	public:
+		OwnContainerWork();
+		~OwnContainerWork();
+		OwnContainerWork(const OwnContainerWork&) = delete;
+		OwnContainerWork& operator=(const OwnContainerWork&) = delete;
+	};
 
 	// How many actors the player killed since the last call (any actor, shared or not).
 	[[nodiscard]] std::uint32_t TakePlayerKills();
@@ -166,13 +222,18 @@ namespace WorldSync
 	// still lacks among them).
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
+	// Whether, since the last call, a character of a story the session had dead before our link went was heard alive in the
+	// host's game and left lying dead here: the session went back to before that death (WentBack::Notice).
+	[[nodiscard]] bool TakeStoryBodyLeft();
+
 	// Forget what we know about the world (on disconnect and after loading a save). The record of
 	// which container changes the world contains is kept: that belongs to the world, not the connection.
 	void Reset();
 
-	// Save-game record (F4SE co-save): which session container changes this save contains.
-	void SaveResyncPoint(const F4SE::SerializationInterface* a_intfc);
-	void LoadResyncPoint(const F4SE::SerializationInterface* a_intfc, std::uint32_t a_version, std::uint32_t a_length);
+	// Save-game record (F4SE co-save, SaveRecords.cpp): which session container changes this save contains. No bytes: none.
+	[[nodiscard]] std::pair<std::vector<std::uint8_t>, std::uint32_t> SaveResyncPoint();  // and their version
+	void LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
+	void ResyncPointUnread();  // the save has one that can't be read
 	void RevertResyncPoint();
 
 	// True when remote changes can be applied (in the world, no loading screen).

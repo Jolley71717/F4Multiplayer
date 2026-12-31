@@ -99,7 +99,7 @@ namespace MuzzleFlash
 		// The gun's muzzle in the actor's 3D (its loaded 3D only: a stand-in with none shows nothing).
 		RE::NiNode* MuzzleOf(RE::NiAVObject* a_root)
 		{
-			static const RE::BSFixedString name{ MuzzleFlashBook::MUZZLE_NODE };
+			static const RE::BSFixedString& name = *new RE::BSFixedString{ MuzzleFlashBook::MUZZLE_NODE };
 			const auto found = a_root ? a_root->GetObjectByName(name) : nullptr;
 			return found ? found->IsNode() : nullptr;
 		}
@@ -323,6 +323,19 @@ namespace MuzzleFlash
 	RE::BGSProjectile* GunProjectile(RE::Actor* a_actor)
 	{
 		return ProjectileOf(EquippedGun(a_actor));
+	}
+
+	float GunRate(RE::Actor* a_actor)
+	{
+		const auto gun = EquippedGun(a_actor, true);
+		if (!gun.weapon) {
+			return 0.0f;
+		}
+		// The rate the Pip-Boy shows ten times over (CombatFormulas::GetWeaponDisplayRateOfFire, +6CD960, ID 2209048): it only
+		// reads the gun's data and works it out, so any actor's gun can be asked (+4796D0, ID 2198956).
+		using Rate = float (*)(const RE::TESObjectWEAP*, const RE::TESObjectWEAP::InstanceData*);
+		static const REL::Relocation<Rate> rate{ REL::ID(2198956) };
+		return rate(gun.weapon, gun.instance);
 	}
 
 	Fires GunFires(RE::Actor* a_actor)

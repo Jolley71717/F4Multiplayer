@@ -1,7 +1,11 @@
 #include "game/Face.h"
+#include "Runtime.h"
 
 #include "Config.h"
+#include "game/BoneStrengths.h"
 #include "game/EngineRefs.h"
+#include "game/HookChain.h"
+#include "trace/Mark.h"
 
 namespace Face
 {
@@ -24,7 +28,7 @@ namespace Face
 		std::optional<std::uint32_t> parts;
 
 		// The engine's "prebuilt head?" check (FaceHeads.h), BSFaceGenManager's +6DF3A0, and the six calls to it.
-		constexpr REL::ID USES_PREPROCESSED_HEAD{ 2209308 };
+		constexpr REL::ID USES_PREPROCESSED_HEAD{ 969238, 2209308, 2209308 };
 
 		struct Site
 		{
@@ -32,12 +36,12 @@ namespace Face
 			std::ptrdiff_t offset;
 		};
 		constexpr std::array<Site, 6> SITES{ {
-			{ REL::ID(2192002), 0x191 },  // the head task's processing, QueuedHead +2CC280: a runtime head?
-			{ REL::ID(2207435), 0x3B },   // TESNPC's head part update +655910: skipped for a prebuilt head
-			{ REL::ID(2209307), 0xA7 },   // BSFaceGenManager's head data queue +6DED10: head part meshes, or FaceGen textures
-			{ REL::ID(2209326), 0x63 },   // BSFaceGenPendingHeadData::DoOnQueueMe +6E0E50: the FaceGen nif asked for, or not
-			{ REL::ID(2209355), 0x62 },   // the head build +6E25A0: the FaceGen nif loaded...
-			{ REL::ID(2209355), 0x88 },   // ... or, with none, no head at all; else the head built from its parts
+			{ REL::ID{ 0, 0, 2192002 }, 0x191 },           // the head task's processing, QueuedHead +2CC280: a runtime head?
+			{ REL::ID{ 134537, 2207435, 2207435 }, 0x3B },  // TESNPC's head part update +655910: skipped for a prebuilt head
+			{ REL::ID{ 0, 0, 2209307 }, 0xA7 },            // BSFaceGenManager's head data queue +6DED10: head part meshes, or FaceGen textures
+			{ REL::ID{ 0, 0, 2209326 }, 0x63 },            // BSFaceGenPendingHeadData::DoOnQueueMe +6E0E50: the FaceGen nif asked for, or not
+			{ REL::ID{ 0, 0, 2209355 }, 0x62 },            // the head build +6E25A0: the FaceGen nif loaded...
+			{ REL::ID{ 0, 0, 2209355 }, 0x88 },            // ... or, with none, no head at all; else the head built from its parts
 		} };
 
 		FaceHeads::Copies<512>       copies;  // our copies with their own head
@@ -61,6 +65,8 @@ namespace Face
 		}
 
 		std::atomic<std::uint32_t> tintsMisfit{ 0 };  // friends' tint layers left out: not of their template's class (the first logged)
+		std::atomic<std::uint32_t> tintsUnknown{ 0 };  // friends' tint layers that draw left out: their template is not in our race (a mod we lack; the first logged)
+		std::atomic<std::uint32_t> devTintPad{ 0 };  // dev: blank layers put ahead of our own (SetDevTintPad)
 
 		std::uint32_t IdOf(const RE::TESForm* a_form)
 		{
@@ -104,6 +110,50 @@ namespace Face
 			return FaceHeads::TintClass::kOther;
 		}
 
+		// Dev (SetDevTintPad): up to a_count blank layers ahead of a_tints, one on each of our race's templates (of the
+		// three classes a layer travels as) that a_tints does not use, in the race's own order.
+		std::uint32_t PadTints(RE::TESNPC* a_npc, std::vector<Protocol::FaceTint>& a_tints, std::uint32_t a_count)
+		{
+			const auto race = a_npc ? a_npc->GetFormRace() : nullptr;
+			const auto data = race ? race->faceRelatedData[a_npc->IsFemale() ? 1 : 0] : nullptr;
+			const auto groups = data && data->tintingTemplate ? &data->tintingTemplate->groups : nullptr;
+			if (!groups) {
+				return 0;
+			}
+			std::vector<Protocol::FaceTint> pad;
+			for (const auto group : *groups) {
+				if (!group) {
+					continue;
+				}
+				for (const auto entry : group->entries) {
+					if (pad.size() >= a_count) {
+						break;
+					}
+					const auto kind = entry ? ClassOf(entry) : FaceHeads::TintClass::kOther;
+					const auto used = [&](const Protocol::FaceTint& a_tint) { return a_tint.templateId == entry->uniqueID; };
+					if (kind == FaceHeads::TintClass::kOther || std::ranges::any_of(a_tints, used) || std::ranges::any_of(pad, used)) {
+						continue;
+					}
+					Protocol::FaceTint blank{ entry->uniqueID, static_cast<std::uint8_t>(kind), 0, 0, 0 };
+					if (kind == FaceHeads::TintClass::kPalette) {
+						// A palette layer names one of its template's own swatches (its default, as the face editor
+						// starts it), so the friend's game never looks up a swatch the template lacks. None: skipped.
+						const auto& swatches = static_cast<const Tint::Template::Palette*>(entry)->colorValues;
+						if (swatches.empty()) {
+							continue;
+						}
+						const auto  index = static_cast<const Tint::Template::Palette*>(entry)->defaultIndex;
+						const auto& swatch = swatches[index < swatches.size() ? index : 0];
+						blank.swatch = swatch.swatchID;
+						blank.color = swatch.color ? swatch.color->color : 0;
+					}
+					pad.push_back(blank);
+				}
+			}
+			a_tints.insert(a_tints.begin(), pad.begin(), pad.end());
+			return static_cast<std::uint32_t>(pad.size());
+		}
+
 		// A tint layer as the game would make it: the right class (by vtable), pointing at its template.
 		Tint::Entry* MakeTint(const Protocol::FaceTint& a_tint, Tint::Template::Entry* a_template)
 		{
@@ -118,7 +168,7 @@ namespace Face
 			                                         RE::VTABLE::BGSCharacterTint__TextureSetEntry;
 			*static_cast<std::uintptr_t*>(memory) = vtable[0].address();
 			const auto entry = static_cast<Tint::Entry*>(memory);
-			entry->templateEntry = reinterpret_cast<Tint::Entry*>(a_template);
+			entry->templateEntry = a_template;
 			entry->idLink = a_tint.templateId;
 			entry->tintingValue = a_tint.value;
 			if (palette) {
@@ -132,19 +182,35 @@ namespace Face
 
 	bool Install()
 	{
-		const auto target = USES_PREPROCESSED_HEAD.address();
+		// The offsets in SITES are 1.11.240's: a runtime given these IDs needs its calls read again too, not only the IDs.
+		static_assert(SITES.size() == 6);
+		static const Runtime::Feature feature{ "Face", { USES_PREPROCESSED_HEAD, SITES[0].function, SITES[1].function, SITES[2].function, SITES[3].function,
+			SITES[4].function, SITES[5].function } };
+		if (!feature.On()) {
+			return false;
+		}
+		const auto target = *Runtime::TryAddress(USES_PREPROCESSED_HEAD);
 		std::array<std::uintptr_t, SITES.size()>               at{};
 		std::array<std::array<std::uint8_t, 5>, SITES.size()> bytes{};
 		for (std::size_t i = 0; i < SITES.size(); ++i) {
-			at[i] = SITES[i].function.address() + SITES[i].offset;
+			at[i] = HookChain::Site(SITES[i].function.id(), SITES[i].offset, target);
 			std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 		}
+		// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in
+		// front of it at each and calls it (the calls share one original).
+		std::array<HookChain::Found, std::tuple_size_v<decltype(at)>> found{};
+		for (std::size_t i = 0; i < found.size(); ++i) {
+			found[i] = HookChain::AtCall(at[i], target);
+		}
 		const auto sites = FaceHeads::Check(bytes, at, target);
-		if (!sites.All()) {
+		if (!HookChain::Common(found)) {
 			REX::WARN("Face: {} of the {} calls to the engine's prebuilt-head check are not where 1.11.240 has them (another plugin's patch?); none patched, so friends wear the settler's face", sites.total - sites.calling, sites.total);
 			return false;
 		}
 		auto& trampoline = REL::GetTrampoline();
+		for (const auto& one : found) {
+			HookChain::Note(one, "Face: a call of the prebuilt-head check");
+		}
 		for (const auto site : at) {
 			// The same function at each site: the first patch's answer is the original.
 			const auto original = trampoline.write_call<5>(site, &UsesPreprocessedHead);
@@ -169,10 +235,28 @@ namespace Face
 			return face;
 		}
 		face.female = a_npc->IsFemale();
-		face.race = IdOf(a_npc->GetFormRace());
-		for (const auto part : a_npc->GetHeadParts(true)) {
-			if (part && face.headParts.size() < Protocol::MAX_FACE_HEAD_PARTS) {
+		// A mod can put another race on our character for a while (Workshop Plus does to let you fly in workshop mode). Friends
+		// go on seeing our own face: that switch (+6534F0, ID 2207385) leaves the character's own head parts as they are and
+		// lists the other race's apart, by NPC. So the own parts are read, never that list: CommonLibF4 has its address and
+		// its entries wrong (the engine's own look, +65EDE0, ID 2207500), and GetHeadParts(true) crashed the game there.
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		face.race = FaceHeads::OwnRace(IdOf(a_npc->GetFormRace()), player && player->GetNPC() == a_npc ? IdOf(player->charGenRace) : 0);
+		std::size_t partsLeft = 0;
+		for (const auto part : a_npc->GetHeadParts(false)) {
+			if (!part) {
+				continue;
+			}
+			if (face.headParts.size() < Protocol::MAX_FACE_HEAD_PARTS) {
 				face.headParts.push_back(part->GetFormID());
+			} else {
+				++partsLeft;
+			}
+		}
+		static std::size_t partsLeftOut = 0;
+		if (partsLeft != partsLeftOut) {
+			partsLeftOut = partsLeft;
+			if (partsLeft) {
+				REX::WARN("Face: {} head parts over the limit of {} are not sent", partsLeft, Protocol::MAX_FACE_HEAD_PARTS);
 			}
 		}
 		if (const auto head = a_npc->headRelatedData) {
@@ -233,7 +317,7 @@ namespace Face
 		}
 		if (const auto tints = a_npc->tintingData) {
 			for (const auto entry : tints->entriesA) {
-				if (!entry || face.tints.size() >= Protocol::MAX_FACE_TINTS) {
+				if (!entry) {
 					continue;
 				}
 				Protocol::FaceTint t;
@@ -247,6 +331,20 @@ namespace Face
 				}
 				if (t.type <= 2) {
 					face.tints.push_back(t);
+				}
+			}
+			if (const auto pad = devTintPad.load(); pad > 0) {
+				PadTints(a_npc, face.tints, pad);
+			}
+			// The layers that draw go first (FaceHeads::DrawnFirstAndCap): cut in the game's order, a makeup mod's layers
+			// past the first MAX_FACE_TINTS never reached a friend.
+			static std::size_t tintsLeftOut = 0;
+			const auto         all = face.tints.size();
+			const auto left = FaceHeads::DrawnFirstAndCap(face.tints, Protocol::MAX_FACE_TINTS, [](const Protocol::FaceTint& a_tint) { return a_tint.value > 0; });
+			if (left != tintsLeftOut) {
+				tintsLeftOut = left;
+				if (left) {
+					REX::WARN("Face: {} tint layers, {} of those that draw over the limit of {} are not sent", all, left, Protocol::MAX_FACE_TINTS);
 				}
 			}
 		}
@@ -285,6 +383,20 @@ namespace Face
 	void SetParts(std::uint32_t a_mask)
 	{
 		parts = a_mask;
+	}
+
+	std::uint32_t SetDevTintPad(std::uint32_t a_count)
+	{
+		devTintPad = 0;
+		if (a_count == 0) {
+			return 0;
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto npc = player ? player->GetNPC() : nullptr;
+		auto       tints = Read(npc).tints;
+		const auto added = PadTints(npc, tints, a_count);
+		devTintPad = added;
+		return added;
 	}
 
 	RE::TESNPC* MakeBase(RE::TESNPC* a_base, const Protocol::Face& a_face, std::uint32_t& a_parts)
@@ -398,14 +510,14 @@ namespace Face
 			// Drawn at the strength their own game draws them at, not the settler's the duplicate came with (FaceHeads.h).
 			const auto  player = RE::PlayerCharacter::GetSingleton();
 			const auto  ours = player ? player->GetNPC() : nullptr;
-			const float want = FaceHeads::BoneStrength(ours ? ours->GetFacialBoneMorphIntensity() : FaceHeads::NO_BONE_STRENGTH);
-			const float had = npc->GetFacialBoneMorphIntensity();
+			const float want = FaceHeads::BoneStrength(ours ? BoneStrengths::Of(*ours) : FaceHeads::NO_BONE_STRENGTH);
+			const float had = BoneStrengths::Of(*npc);
 			if (had != want) {
 				static REL::Relocation<void (*)(RE::TESNPC*, float)> setStrength{ SET_BONE_STRENGTH };
 				setStrength(npc, want);
 				++strengths;
 			}
-			strength = std::format(", bone sculpt drawn at strength {:.2f} (the copy came with {:.2f}, ours is {:.2f})", npc->GetFacialBoneMorphIntensity(), had, want);
+			strength = std::format(", bone sculpt drawn at strength {:.2f} (the copy came with {:.2f}, ours is {:.2f})", BoneStrengths::Of(*npc), had, want);
 		}
 
 		std::size_t tintCount = 0;
@@ -417,7 +529,11 @@ namespace Face
 			for (const auto& t : a_face.tints) {
 				const auto templ = FindTemplate(race, a_face.female, t.templateId);
 				if (!templ) {
-					continue;  // a template from a mod the receiver doesn't have
+					// A template from a mod our game lacks (a makeup mod only they have): left out, and said when it draws.
+					if (t.value > 0 && tintsUnknown++ < 10) {
+						REX::WARN("Face: a friend's tint layer names template {} (strength {}), which our race does not have (a mod they have and we lack?); left out", t.templateId, t.value);
+					}
+					continue;
 				}
 				if (const auto kind = ClassOf(templ); !FaceHeads::TintFits(t.type, kind)) {
 					// Its class isn't the template's (another mod's race here, a bad client): made on it, the head build
@@ -471,9 +587,14 @@ namespace Face
 			return;
 		}
 		++rebuilds;
-		// Everything built again on the engine's next update of it (queued, not from inside our frame), head included:
-		// LooksMenu asks the same after editing an NPC's face.
-		a_actor->Reset3D(true, 0, true, 0);
+		// Everything built again, head included (LooksMenu asks the same after editing an NPC's face), now, from our frame: not
+		// queued. Queued, it ran in the engine's task drain (+BD7240 -> +C35690), which removes all its parts (+CA2550 ->
+		// +358900) after letting go of the scene walk's references to its nodes and before waiting for that walk: a part
+		// freed under the walk. Our frame runs after the drain's wait. The parts' detaching is still queued from here (+358AB0 ->
+		// +C45C00, task 0x2E) and runs in the next drain: whoever asks holds the tree through it (Drop3D::Note, HeldTree.h).
+		// The engine trace's mark (when it records): extra 1 = built at once from our frame, not queued.
+		Trace::Mark(Trace::MarkId::kReset3DQueued, a_actor->GetFormID(), 1);
+		a_actor->Reset3D(true, 0, false, 0);
 	}
 
 	void Built(std::uint32_t a_playerId, std::uint32_t a_actorId)
@@ -502,6 +623,7 @@ namespace Face
 		++repairs;
 		REX::WARN("Face: our own player's head is still gone after the stand-in that took it went; asked the engine for it back");
 		constexpr auto head = static_cast<std::uint32_t>(std::to_underlying(RE::RESET_3D_FLAGS::kHead) | std::to_underlying(RE::RESET_3D_FLAGS::kFace));
+		Trace::Mark(Trace::MarkId::kReset3DQueued, player->GetFormID());
 		player->Reset3D(false, head, true, 0);
 	}
 

@@ -1,6 +1,7 @@
 #include "steam/SteamTransport.h"
 
 #include "Redact.h"
+#include "steam/MessageDrain.h"
 
 namespace SteamTransport
 {
@@ -16,7 +17,6 @@ namespace SteamTransport
 		constexpr auto CONNECT_TIMEOUT = 30s;    // includes waiting for the host to accept
 		constexpr auto CLOSE_DELAY = 2s;         // lets queued messages (a rejection) arrive before closing
 		constexpr std::size_t MAX_MESSAGE_SIZE = 512 * 1024;  // Steam's limit for one message
-		constexpr int BATCH = 64;
 
 		bool SendTo(const SteamApi::Api* a_api, SteamApi::SteamId a_to, int a_channel, std::span<const std::uint8_t> a_data, bool a_reliable)
 		{
@@ -29,24 +29,23 @@ namespace SteamTransport
 			return a_api->SendMessageToUser(a_api->messages, &identity, a_data.data(), static_cast<std::uint32_t>(a_data.size()), flags, a_channel) == 1;  // k_EResultOK
 		}
 
+		// Bytes sent reliably to a_to that it hasn't acknowledged; none when Steam can't say.
+		std::optional<std::size_t> UnackedBytes(const SteamApi::Api* a_api, SteamApi::SteamId a_to)
+		{
+			if (!a_api->GetSessionConnectionInfo) {
+				return std::nullopt;
+			}
+			const auto                 identity = SteamApi::IdentityOf(a_to);
+			SteamApi::ConnectionStatus now;
+			if (a_api->GetSessionConnectionInfo(a_api->messages, &identity, nullptr, &now) != SteamApi::CONNECTION_CONNECTED || now.pendingReliable < 0 || now.sentUnackedReliable < 0) {
+				return std::nullopt;
+			}
+			return static_cast<std::size_t>(now.pendingReliable) + static_cast<std::size_t>(now.sentUnackedReliable);
+		}
+
 		void SendControl(const SteamApi::Api* a_api, SteamApi::SteamId a_to, int a_channel, std::uint8_t a_control)
 		{
 			SendTo(a_api, a_to, a_channel, { &a_control, 1 }, true);
-		}
-
-		// Calls a_fn(message) for every waiting message on a channel, then releases them.
-		template <class Fn>
-		void Drain(const SteamApi::Api* a_api, int a_channel, Fn&& a_fn)
-		{
-			SteamApi::NetworkingMessage* messages[BATCH];
-			int                          count = 0;
-			do {
-				count = a_api->ReceiveMessagesOnChannel(a_api->messages, a_channel, messages, BATCH);
-				for (int i = 0; i < count; ++i) {
-					a_fn(*messages[i]);
-					a_api->ReleaseMessage(messages[i]);
-				}
-			} while (count == BATCH);
 		}
 
 		std::span<const std::uint8_t> Payload(const SteamApi::NetworkingMessage& a_message)
@@ -90,7 +89,7 @@ SteamServerTransport::~SteamServerTransport()
 void SteamServerTransport::Receive(int a_channel, Clock::time_point a_now, std::vector<TransportEvent>& a_out)
 {
 	const auto api = SteamApi::Loaded();
-	Drain(api, a_channel, [&](const SteamApi::NetworkingMessage& a_message) {
+	SteamApi::DrainMessages(api, a_channel, [&](const SteamApi::NetworkingMessage& a_message) {
 		const auto from = SteamApi::SteamIdOf(a_message.peer);
 		const auto payload = Payload(a_message);
 		if (!from || payload.empty()) {
@@ -251,11 +250,12 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 	const auto started = Clock::now();
 	auto       lastHeard = started;
 	auto       nextKeepAlive = started;
+	auto       nextQueued = started;
 	bool       connected = false;
 	bool       hostClosed = false;
 
 	const auto receiveData = [&](Clock::time_point a_now) {
-		Drain(api, CHANNEL_TO_CLIENT, [&](const SteamApi::NetworkingMessage& a_message) {
+		SteamApi::DrainMessages(api, CHANNEL_TO_CLIENT, [&](const SteamApi::NetworkingMessage& a_message) {
 			const auto payload = Payload(a_message);
 			if (SteamApi::SteamIdOf(a_message.peer) != host || payload.empty()) {
 				return;
@@ -276,6 +276,10 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 				SendTo(api, host, CHANNEL_TO_SERVER, packet.data, packet.reliable);
 			}
 		}
+		if (connected && now >= nextQueued && QueueWatched()) {
+			SetQueued(UnackedBytes(api, host));
+			nextQueued = now + 50ms;
+		}
 		if (now >= nextKeepAlive) {
 			SendControl(api, host, CHANNEL_CONTROL_TO_SERVER, CONTROL_KEEPALIVE);
 			nextKeepAlive = now + KEEPALIVE_INTERVAL;
@@ -283,7 +287,7 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 
 		// Data before control, so a rejection is shown before the goodbye that follows it.
 		receiveData(now);
-		Drain(api, CHANNEL_CONTROL_TO_CLIENT, [&](const SteamApi::NetworkingMessage& a_message) {
+		SteamApi::DrainMessages(api, CHANNEL_CONTROL_TO_CLIENT, [&](const SteamApi::NetworkingMessage& a_message) {
 			const auto payload = Payload(a_message);
 			if (SteamApi::SteamIdOf(a_message.peer) != host || payload.empty()) {
 				return;

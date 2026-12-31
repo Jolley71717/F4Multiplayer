@@ -1,0 +1,101 @@
+# A friend's press on a built switch reaches the builder's game, and the builder can still use the switch after it (the pull
+# request "Built pieces: a friend's press on the host's switch reaches the host's game"). The rig's 1014.plan failed at the
+# last part: the host's crosshair found nothing on its own switch once the friend had been there. This asks the crosshair
+# after every step, so the first step that loses it is the one that fails. The bot is the friend. About two minutes.
+#   tools\fastlane.ps1 switch
+# Stand in Sanctuary, the settlement yours, with open ground around you. 0011E2C5 a large generator, 00138BF4 the switch,
+# 000560DF a light, 000C01D0 the bell. The player stays in place and turns: the pieces stand 120 units off on four sides, so
+# none is in front of another, and no wire runs between the player and the switch: a wire is solid (its capsules, +512700, ID
+# 2201119) and nothing to activate, so a switch behind one is not under the crosshair, in the game itself too.
+title a friend presses the switch you built, and you can still press it yourself
+
+step build
+need game
+dev workshop enter 000250FE -- the settlement's workshop opened once, so its data exists (set-up)
+wait 8
+dev menu MessageBoxMenu hide -- the message workshop mode may open holds the game still
+dev workshop exit
+wait 4
+dev console 'player.setangle z 270' -- each piece goes where the player faces (set-up)
+wait 1
+set G 'wsreport place 0011E2C5 000250FE quiet' '([0-9A-F]{8})' -- a generator to the left
+wait 3
+dev wsfinish $G 000250FE
+expect reply '^finished'
+dev console 'player.setangle z 90'
+wait 1
+set L 'wsreport place 000560DF 000250FE quiet' '([0-9A-F]{8})' -- a light to the right
+wait 3
+dev wsfinish $L 000250FE
+expect reply '^finished'
+dev console 'player.setangle z 180'
+wait 1
+set B 'wsreport place 000C01D0 000250FE quiet' '([0-9A-F]{8})' -- a bell behind
+wait 3
+dev wsfinish $B 000250FE
+expect reply '^finished'
+dev console 'player.setangle z 0'
+wait 1
+set S 'wsreport place 00138BF4 000250FE quiet' '([0-9A-F]{8})' -- the switch in front
+wait 3
+dev wsfinish $S 000250FE
+expect reply '^finished'
+dev paused
+
+step aim-built
+need game
+aim $S -- the crosshair is on the switch as built
+
+step aim-wired
+need game
+dev wswire $G $S
+expect reply '^wire'
+dev wswire $S $L
+expect reply '^wire'
+wait 3
+dev wsuse $L
+expect reply 'powered=true' -- the switch lets the power through
+aim $S -- the crosshair is on it once it is wired
+
+step friend-near
+need game
+set SX 'refinfo $S' ' x=(-?[0-9.]+)'
+set SY 'refinfo $S' ' y=(-?[0-9.]+)'
+bot friend --x $SX --y $SY --radius 60 --seconds 60 --press-built 00138BF4:open:12,000C01D0:press:24
+wait until bot:friend 'built piece heard: player [0-9]+ ref $S ' 15 -- the friend hears of the switch
+wait until game 'stand-in FF[0-9A-F]{6}' 15 -- the friend's body is there
+aim $S -- the crosshair is on it with the friend beside it
+
+step friend-switch
+need game
+wait until bot:friend 'pressed built: .* ref $S want 1' 20 -- the friend presses the switch
+wait until game 'WorkshopSync: player [0-9]+.s press on our $S \(state\)' 10 -- the press reaches the builder's game
+wait 2
+dev wsuse $S
+expect reply 'open=yes' -- which turned the switch off
+aim $S -- the crosshair is on it after the friend's press
+
+step friend-bell
+need game
+wait until bot:friend 'pressed built: .* ref $B want 0' 20 -- the friend rings the bell
+wait 3
+aim $S -- the crosshair is on the switch after the friend's other press
+
+step own-press
+need game
+dev pad stick l 0 0 300 -- the pad is plugged in a moment before its first button, or the game misses it
+wait 1
+press $S pad button a -- the builder presses the switch
+wait 3
+dev pad unplug
+dev wsuse $S
+expect reply 'open=no' -- it is on again
+wait until bot:friend 'built state: .* ref $S closed' 10 -- and the friend hears of it
+
+step tidy
+need game
+expect exit bot:friend 0
+dev wsscrap $S
+dev wsscrap $B
+dev wsscrap $L
+dev wsscrap $G

@@ -1,0 +1,71 @@
+title Settlement goals: a friend reads the percent of the host at the host-owned Sanctuary (Min01 beds), and 100 once it is met
+pr 1106
+cell SanctuaryExt
+restore latest
+newsession -- the plan counts on quests no earlier run has touched
+# Min01's beds goal (0005DEE4, objective 1000, done stage 1010, target 5) at the host's Sanctuary (workbench 000250FE).
+# Set-up by console or the dev channel, said so: Sanctuary made the host's, and Min01 brought to the beds goal by its stage 250
+# in both games. The first steps put four beds on the host's workbench's base value (wsres mod), as the game's own recount sets
+# it: no script counts them, so the host's own percent stays 0 there and only the friend's reads the session's. The last step takes them off and
+# runs tools/rig/repro/sanctuary-beds.sh, which builds real beds with real input and compares the percent of both games after
+# each one, at the fifth and after the friend's own. Every step reads the goals command in both games.
+# Min01 must not be past its beds in the rig's save (a fresh coc character has not begun it). The host never saves.
+
+step set-up
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+dc host console setstage 0005DEE4 250 -- set-up: Preston's "help Sanctuary"
+dc vm console setstage 0005DEE4 250 -- the same in the friend's game, if the session's hasn't come yet
+wait 15
+need host goals '0005DEE4 objective=1000 bench=000250FE [^;]*started=true done=false' -- the host's game is at the beds goal
+need vm goals '0005DEE4 objective=1000 bench=000250FE [^;]*started=true done=false' -- so is the friend's
+
+step the-hosts-beds
+dc host wsres mod 000250FE beds base 4 -- set-up: four beds on the host's workbench
+waitfor vm 'SettlementGoals: 0005DEE4 .* objective 1000 reads 80% here now' 20
+dc vm goals
+expect reply '0005DEE4 objective=1000 [^;]*percent=80 ownPercent=0 count=0 target=5 fixed=true own=0 session=4' -- the friend reads 80%, its own count untouched
+dc host goals
+expect reply '0005DEE4 objective=1000 [^;]*done=false [^;]*target=5 fixed=true own=4 ' -- the host's own workbench has the four
+
+step a-save-keeps-its-own
+dc vm console save F4MPRigGoals -- the friend's throwaway save
+waitfor vm 'SettlementGoals: before the save or load: this game.s own percent back on [1-9]' 20
+wait 5
+dc vm goals
+expect reply '0005DEE4 objective=1000 [^;]*percent=80 ownPercent=0 ' -- the session's again after the save, its own still kept
+dc host goals
+expect reply '0005DEE4 objective=1000 [^;]*own=4 ' -- the host's unchanged
+
+step the-same-percent-by-chance
+dc vm console set Min01BedCount to 4 -- set-up: the friend's script has counted four beds of its own, which sets the same 80%
+wait 3
+dc vm goals
+expect reply '0005DEE4 objective=1000 [^;]*percent=80 ownPercent=80 count=4 ' -- a save now would hold the friend's own 80%, not the old 0%
+dc host goals
+expect reply '0005DEE4 objective=1000 [^;]*own=4 '
+dc vm console set Min01BedCount to 0 -- set-up: as it was
+dc host wsres mod 000250FE beds base -4 -- set-up: the four beds off again
+wait 5
+dc vm goals
+expect reply '0005DEE4 objective=1000 [^;]*done=false [^;]*percent=0 ownPercent=0 count=0 ' -- back at the start in the friend's game
+dc host goals
+expect reply '0005DEE4 objective=1000 [^;]*done=false [^;]*percent=0 ownPercent=0 count=0 [^;]*own=0 ' -- and in the host's
+
+step real-beds
+run repro/sanctuary-beds.sh host plan
+expect exit 0 -- both games read the same percent after each real bed, 100% once met, and after the friend's own bed (1 is a fault, 2 a step it could not do)
+# each bed the script clears away makes the game count again and open the goal; the mod closes it again within 10 s
+until host 'goals' '0005DEE4 objective=1000 [^;]*done=true open=false percent=100 ' 15
+wait 2
+enduntil
+until vm 'goals' '0005DEE4 objective=1000 [^;]*done=true open=false percent=100 ' 15
+wait 2
+enduntil
+dc vm goals
+expect reply '0005DEE4 objective=1000 [^;]*done=true open=false percent=100 ' -- met in the friend's game, 100% (Sturges' next line)
+dc host goals
+expect reply '0005DEE4 objective=1000 [^;]*done=true open=false percent=100 ' -- and in the host's
+
+final
+expect both none '\[E\].*SettlementGoals'
+report both 'SettlementGoals:'

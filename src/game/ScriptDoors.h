@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Protocol.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -22,14 +24,14 @@
 //
 // So the stage itself is shared, through the session's quest stages (kReportQuestStage, kept by the server and
 // replayed to a player who joins later or loads a save). QuestSync shares these quests only with the host's
-// sQuests = safe (QuestFilter::SILENT: dungeon quests, under no type with no objectives), but never these stages:
+// sQuests = safe (QuestFilter::SILENT: dungeon quests and Vault 118's intercom, under no type with no objectives), but never these stages:
 // they are shared here with either setting (Owns). Only stages listed here, each read off the game's
 // files and found to do nothing but open the way: no item, no XP, no scene, no other quest, nothing that moves
-// anyone. A stage of a quest the session shares otherwise is QuestSync's and isn't listed. Left out on purpose:
+// anyone (Vault 118's also ends what its intercom was for: see its row). A stage of a quest the session shares otherwise is QuestSync's and isn't listed. Left out on purpose:
 //   - Vault 81's console (VaultDoorConsoleScript_V81) sets V81_00_Intro's 15, which starts the intercom talk; that
 //     quest is a side quest with objectives, QuestSync's.
 //   - Vault 111's gear door: the opening (MQ101, MQ102), each player's own.
-//   - Vault 75's and Vault 95's gear doors are statics, already open; DLCCoast.esm (Vault 118) has no such console.
+//   - Vault 75's and Vault 95's gear doors are statics, already open.
 //   - The console's own lever animation: cosmetic, and the friend's console still works (once the stage is done,
 //     pulling it only plays the lever).
 //   - Every other stage that opens a way. docs/script-doors-survey.md read the whole game for them (2026-10-19)
@@ -48,20 +50,20 @@
 // quest doesn't run here (setting it would start the quest over). Kept free of the game so it can be tested.
 //
 // The same list shares the Prydwen (2026-10-27, a Nexus report on 0.9.2: a friend didn't see it arrive though both
-// left the place together). Read off Fallout4.esm and its scripts: the airship's arrival is the story's. Out of
-// Time's 130 (set when "Sanctuary" starts, Min01's 0, Preston's talk after the museum fight) enables a flyover
-// effect (MQ201FXPrydFlyoverRef 0019537C, persistent, full LOD, parked in the sky far west), whose script
+// left the place together). Read off Fallout4.esm and its scripts: the terminal on Fort Hagen's roof, after Kellogg
+// (000BF415), enables a flyover effect (MQ201FXPrydFlyoverRef 0019537C, persistent, full LOD, parked in the sky far
+// west) unless Shadow of Steel's 5 (BoS201) is done, then sets that stage. (Out of Time's 130 enables it too, but only
+// while the global DemoVSAirship is 1: a demo's.) The effect's script
 // (FXPrydwenFlyoverScript) plays once its 3D loads, flies the airship across the Commonwealth to Boston Airport
 // over some minutes, and at the end of the flight (or when the effect unloads, the player waits or travels) sets
 // BoSEnable's 15, which enables the airship moored at the airport (BoSPrydwen 00184FD9, a persistent, initially
 // disabled marker whose enable-parent children are the moored airship's parts, perches and markers), then disables
-// itself. With a shared story a friend's game sets Out of Time's 130 too (QuestSync) and plays its own flyover once
-// its player is outdoors; with each player's own story it doesn't; and either way the moored airship appears in a
-// game only when that game's own flight ends. So BoSEnable's 15 is shared here: BoSEnable is start-game-enabled and
+// itself. The moored airship appears in a game only when that game's own flight ends. So BoSEnable's 15 is shared here:
+// BoSEnable is start-game-enabled and
 // internal (type 0, no objectives: QuestSync's only as above), 15 does nothing but enable the marker, and a persistent
 // marker is enabled from anywhere (Door::loaded false: no wait for it to load, no settle). A friend whose story is
-// behind sees the airship moored before their own Brotherhood quests, as the game itself orders it: the flyover
-// follows Concord, long before Shadow of Steel (BoS201), whose scene and vertibird ride take the airship as there
+// behind sees the airship moored before their own Brotherhood quests, as the game itself orders it: the flyover opens
+// Shadow of Steel (BoS201), whose scene and vertibird ride take the airship as there
 // already; no script reads BoSEnable's stages (every script naming it sets them: the Brotherhood's, the Institute's
 // and the Railroad's quests, the destruction script's 200; DN165Exterior's fragment asks only whether it runs), the
 // marker is held only by its own 15 (enabled), RR304's fragment (enabled) and PrydwenDestructionScript (disabled),
@@ -70,10 +72,14 @@
 // which BoSEnable (no repeated stages) ignores. A game whose own flyover is on its way (the effect enabled: in the air, or
 // not loaded yet because the player is indoors; Door::effect, Look::busy) waits for it instead: its script sets 15 itself at the end of the flight, or
 // when the player waits, travels or goes indoors, and set sooner the moored airship would stand at the airport
-// while the flying one is still crossing (both players leaving Concord together, the report's case). The flyover
-// itself isn't shared: it is Out of Time's (its 130 also sends Preston's group off to Sanctuary), and the effect
-// plays only once in a game (its script never resets): enabled again after its flight it would hang, in full LOD,
-// where it stopped over the airport.
+// while the flying one is still crossing.
+//
+// The flight itself is shared too (Flight below; 2026-12-29, a Nexus report: the friend used the terminal and saw the
+// airship, the host didn't, and got nothing from the terminal afterwards). The terminal's script runs only in the game
+// of whoever uses it, while Shadow of Steel's 5 reaches the others through QuestSync, and with it done their own
+// terminal skips the flight. So a game that gets the stage without the effect enables the effect itself, once.
+// Never after the flight is over, here or in the session (BoSEnable's 15): the effect plays only once in a game (its
+// script never resets), and enabled again after its flight it would hang, in full LOD, where it stopped over the airport.
 namespace ScriptDoors
 {
 	using Clock = std::chrono::steady_clock;
@@ -88,6 +94,7 @@ namespace ScriptDoors
 		std::string_view state;  // what the stage leaves it as, for the log ("open")
 		bool             loaded = true;  // the stage animates it: set only once it is loaded (an enable needs no 3D)
 		std::uint32_t    effect = 0;     // a reference that is enabled (its 3D loaded, or not yet: the player indoors) means this game's own script is on its way to the stage (the flyover in the air): the session's stage waits for it
+		bool             starts = false;  // the quest isn't in every game from the start: where it never ran it is started for the session's stage
 	};
 
 	// Fallout4.esm's DN142 (Vault 114) 50: Fragment_Stage_0050 calls DN142QuestScript::OpenGearDoor, which plays
@@ -103,6 +110,62 @@ namespace ScriptDoors
 		// airship moored at Boston Airport, and nothing else (see above). Set by the flyover effect's script
 		// (MQ201FXPrydFlyoverRef 0019537C) at the end of its flight: while that effect is in the air here, waited for.
 		Door{ "Fallout4.esm", 0x001851A0, 15, 0x00184FD9, "the Prydwen", "moored at Boston Airport", false, 0x0019537C },
+		// DLC03_V118_Intro 100, the end of the talk at the intercom: its script plays "Stage2" on the alias VaultDoor
+		// (DLC03_V118GearDoorRef 000338E0, in the game only while its cell 000054D9 is loaded) and lights the klaxons. Besides:
+		// a piece of music, the intercom is out of use, Pearl's scene outside the door stops if it plays, and
+		// DLC03_V118_MiscObjectives' 41 ticks off those of its objectives that are shown (how to get in). No item, no XP, no
+		// scene begun, nobody moved; the quest goes on by who walks in, as for the player who talked. The rig, 2026-12-27
+		// (0.41.0, sQuests = story): the friend's door stayed shut beside the host's open one.
+		// The quest is not start-game-enabled. Only Pearl's (DLC03_V118_PearlHiring 200 and 600) starts it, by setting its 6,
+		// and that is each player's own: for a friend who never talked to Pearl it is started here, as hers would. Its first
+		// stage (5) shuts the door behind the front desk and locks it until a scene at the desk opens it (STORY_LOCKS).
+		Door{ "DLCCoast.esm", 0x0003389A, 100, 0x000338E0, "Vault 118's gear door", "open", true, 0, true },
+	};
+
+	// The stage that says the airship is on its way: the terminal enables the effect (DOORS' Prydwen: Door::effect) first,
+	// then sets this.
+	struct Arrival
+	{
+		std::string_view file;
+		std::uint32_t    quest;
+		std::uint16_t    stage;
+	};
+	inline constexpr Arrival     ARRIVAL{ "Fallout4.esm", 0x0002BF21, 5 };  // BoS201, Shadow of Steel
+	inline constexpr std::size_t PRYDWEN = 1;                               // its place in DOORS
+	static_assert(DOORS[PRYDWEN].quest == 0x001851A0 && DOORS[PRYDWEN].effect != 0);
+
+	// Whether this game's flyover has to be enabled for a friend who used the terminal.
+	class Flight
+	{
+	public:
+		struct Look
+		{
+			bool told = false;       // the arrival's stage is done here
+			bool effectOff = false;  // the effect is here and disabled: not in the air, nor on its way
+			bool over = false;       // the airship is moored, here or in the session (its stage waits to be set here)
+			bool canApply = false;   // in the world, no menu pausing scripts
+		};
+
+		// One look; true once, when the effect is to be enabled now.
+		bool See(const Look& a_look)
+		{
+			// The first look (after a load) is where the world stands: a stage done in the save is no news.
+			if (seenTold.has_value() && !*seenTold && a_look.told) {
+				wanted = true;
+			}
+			seenTold = a_look.told;
+			// Our own terminal enabled it before the stage, or there is nothing left to see.
+			if (!a_look.told || !a_look.effectOff || a_look.over) {
+				wanted = false;
+			}
+			return a_look.canApply && std::exchange(wanted, false);
+		}
+
+		void Clear() { *this = {}; }
+
+	private:
+		std::optional<bool> seenTold;  // at the last look; none before the first
+		bool                wanted = false;
 	};
 
 	// The door a quest's stage opens (by the IDs as this game has them: a_quests[i] is DOORS[i]'s quest), if it is one.
@@ -135,6 +198,7 @@ namespace ScriptDoors
 		bool done = false;        // the stage is done here
 		bool doorLoaded = false;  // the door is loaded (has its 3D), so its open animation plays
 		bool canApply = false;    // in the world, out of the opening, no menu pausing scripts
+		bool canStart = false;    // its quest is stopped here, never ran, and can be started (asked of a Door::starts only)
 		bool busy = false;        // this game's own script is on its way to the stage (Door::effect enabled, loaded or not yet): it sets it itself
 	};
 
@@ -142,6 +206,7 @@ namespace ScriptDoors
 	{
 		kNone,
 		kReport,  // done here, by this game's player: tell the session
+		kStart,   // the session's stage, whose quest never ran here: start the quest now, the stage follows once it runs
 		kSet,     // the session's stage: set it here now
 		kHold,    // the session's stage, but this game's own script is about to set it (Look::busy): waiting, said once
 		kGiveUp,  // set here, and still not done after TIMEOUT: left alone
@@ -202,7 +267,8 @@ namespace ScriptDoors
 				door.setAt.reset();
 				return Act::kGiveUp;
 			}
-			if (!a_look.running || !a_look.canApply || (DOORS[a_door].loaded && !a_look.doorLoaded)) {
+			const bool start = !a_look.running && DOORS[a_door].starts && a_look.canStart && !door.startAsked;
+			if ((!a_look.running && !start) || !a_look.canApply || (DOORS[a_door].loaded && !a_look.doorLoaded)) {
 				door.loadedSince.reset();
 				return Act::kNone;
 			}
@@ -221,10 +287,23 @@ namespace ScriptDoors
 					return Act::kNone;
 				}
 			}
+			if (start) {
+				door.startAsked = true;
+				door.loadedSince.reset();  // the stage waits as long again, for the quest's own first stage
+				return Act::kStart;
+			}
 			door.setAt = a_now;
 			door.setHere = true;
 			door.held = false;
 			return Act::kSet;
+		}
+
+		// The start asked for (Act::kStart) couldn't be made yet: asked again.
+		void StartAgain(std::size_t a_door)
+		{
+			if (a_door < DOORS.size()) {
+				doors[a_door].startAsked = false;
+			}
 		}
 
 		// Whether a session's stage waits to be set here.
@@ -249,10 +328,83 @@ namespace ScriptDoors
 			bool                             pending = false;
 			bool                             reportOpen = false;
 			bool                             setHere = false;  // this game set it as the session's
+			bool                             startAsked = false;  // its quest's start was asked, once a load
 			bool                             held = false;     // waiting for this game's own script (Look::busy), logged
 			std::optional<Clock::time_point> loadedSince;
 			std::optional<Clock::time_point> setAt;
 		};
 		std::array<State, DOORS.size()> doors{};
+	};
+
+	// A door a quest's start shuts and locks with no pick or key for it, until a scene of the same quest opens it. The scene
+	// plays in the game of whoever talks, so everybody else stands before the lock: the one word that counts is that it is
+	// open. So the lock is never told to anyone, nor taken from anyone, whoever's quest put it there and whoever tries the
+	// door; once it is open in one game the session has it so, and every game takes its own lock off, also one put on later
+	// (a quest that starts after, a save from before).
+	struct StoryLock
+	{
+		std::string_view             file;
+		std::uint32_t                door;  // the form ID in that file
+		std::uint32_t                quest;
+		std::array<std::uint16_t, 3> opened;  // its stages from which on the door is open, or opening: any of them done
+		std::string_view             what;    // for the log
+	};
+
+	// Vault 118: DLC03_V118_Intro 5 shuts and locks the door behind the front desk (level 255). The talk there sets 200, whose
+	// scene opens and unlocks it; 300 and 1000 end the quest, after it. Two other scenes of it open the door and leave the lock
+	// on it: one that stands open counts as unlocked. The rig, 2026-12-27: one player talked and went in, the other's
+	// door stayed locked, and their press on it locked the first one's too.
+	inline constexpr std::array STORY_LOCKS{
+		StoryLock{ "DLCCoast.esm", 0x0003BC31, 0x0003389A, { 200, 300, 1000 }, "the door behind Vault 118's front desk" },
+	};
+
+	// Whether a state someone tells of such a door is taken: never a locked one, whether from a player or the session's own.
+	[[nodiscard]] constexpr bool TakesStoryLock(const Protocol::RefState& a_told) { return a_told.locked == Protocol::RefState::kNo; }
+
+	class StoryDoor
+	{
+	public:
+		static constexpr auto SETTLE = std::chrono::seconds(2);  // its script locks it, then sets the level
+
+		struct Look
+		{
+			bool loaded = false;           // it is here (has its 3D)
+			bool locked = false;
+			bool open = false;
+			bool passed = false;           // the quest here is past the lock (StoryLock::opened)
+			bool sessionUnlocked = false;  // the session's last word is that it is not locked
+		};
+
+		enum class Do
+		{
+			kNothing,
+			kTell,    // open here, and the session doesn't have it so
+			kUnlock,  // locked here, and the session has it open: ours comes off
+		};
+
+		// Whether the door's state goes to the others as any door's does (its opening and shutting, once it is unlocked for all).
+		[[nodiscard]] static constexpr bool Shares(bool a_locked, bool a_sessionUnlocked) { return !a_locked && a_sessionUnlocked; }
+
+		Do See(const Look& a_look, Clock::time_point a_now)
+		{
+			if (!a_look.loaded || !a_look.locked || !a_look.sessionUnlocked) {
+				lockedSince.reset();
+				const bool way = !a_look.locked || a_look.open;
+				return a_look.loaded && !a_look.sessionUnlocked && a_look.passed && way ? Do::kTell : Do::kNothing;
+			}
+			if (!lockedSince) {
+				lockedSince = a_now;
+			}
+			if (a_now - *lockedSince < SETTLE) {
+				return Do::kNothing;
+			}
+			lockedSince.reset();
+			return Do::kUnlock;
+		}
+
+		void Clear() { lockedSince.reset(); }
+
+	private:
+		std::optional<Clock::time_point> lockedSince;
 	};
 }

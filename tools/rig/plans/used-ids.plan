@@ -1,0 +1,35 @@
+# used-ids.plan: the rig recipe of the pull requests "Creatures: a new one is never taken for the one that had its number" (1128)
+# and "Drops and the workshop: a new item or piece is never taken for the one that had its number" (1130), both merged:
+#     bash tools/rig/runplan.sh used-ids --release <version>
+# The creatures are repro/used-numbers.sh, which says how a number is used again. Then three drops, a few seconds apart.
+# Passed on 2026-12-22 on one build of both: 2 raiders with a gun's old number, 1 with a raider's, and the drops.
+# Set-up by console and dev channel, said there and here: god mode, the raiders, their kills and deletion, the drop (dev dropitem).
+# Not asserted: a workshop piece with a used number, and whether a drop had one.
+
+title  A creature or an item with a number used before is a new one to everyone
+cell   SanctuaryExt
+restore latest
+timeline both 'Spawns: |Drops: '
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+walkrel vm host 300 90 150 soft
+wait 3
+
+step creatures
+run repro/used-numbers.sh
+expect exit 0 -- shared as new ones, alive in the friend's game, and dead with it
+
+step drops
+dc host console 'player.additem 00023736 4' -- four Stimpaks (set-up)
+wait 1
+repeat 3
+dc host dropitem 00023736 1
+wait 6
+dc host drops
+expect reply 'lying=[1-9]' -- shared with the session
+endrepeat
+dc vm drops
+expect reply 'lying=3 copies=3' -- and all three lie in the friend's game

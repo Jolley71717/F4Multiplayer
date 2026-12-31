@@ -23,7 +23,7 @@ namespace Perf
 {
 	using Clock = std::chrono::steady_clock;
 
-	constexpr std::size_t MAX_ZONES = 32;
+	constexpr std::size_t MAX_ZONES = 64;
 	constexpr std::size_t FRAMES = 3600;                    // kept per part: a minute at 60 fps
 	constexpr auto        HITCH = std::chrono::milliseconds(100);  // as FrameStats counts one
 
@@ -105,9 +105,10 @@ namespace Perf
 		}
 
 		// "frames=N ours p50=0.21 p99=0.80 max=3.10ms worst_ever=12.0ms hitches=H ours_in_hitches=K | Story 0.01/0.02/0.10 | ..."
-		// (each part as p50/p99/max in ms; parts that never took a microsecond are left out).
+		// (each part as p50/p99/max in ms; parts that never took a microsecond are named at the end: " | under 0.001: Steam Racks").
 		std::string Describe() const
 		{
+			std::string idle;
 			const auto frame = Of(0);
 			auto       out = std::format("frames={} ours p50={:.2f} p99={:.2f} max={:.2f}ms worst_ever={:.1f}ms hitches={} ours_in_hitches={}", frame.frames, frame.p50,
 					  frame.p99, frame.worst, std::chrono::duration<float, std::milli>(worstEver).count(), hitches, oursInHitches);
@@ -115,9 +116,23 @@ namespace Perf
 				const auto part = Of(i);
 				if (part.worst > 0.0f) {
 					out += std::format(" | {} {:.2f}/{:.2f}/{:.2f}", names[i], part.p50, part.p99, part.worst);
+				} else {
+					idle += std::format(" {}", names[i]);
 				}
 			}
-			return out;
+			return idle.empty() ? out : out + " | under 0.001:" + idle;
+		}
+
+		// One part by its name, in microseconds, as a small one shows as 0.00 above. Empty: no such part has run.
+		std::string DescribePart(std::string_view a_name) const
+		{
+			for (std::size_t i = 1; i < count; ++i) {
+				if (std::string_view{ names[i] } == a_name) {
+					const auto part = Of(i);
+					return std::format("{} frames={} p50={:.0f} p99={:.0f} max={:.0f}us", names[i], part.frames, part.p50 * 1000.0f, part.p99 * 1000.0f, part.worst * 1000.0f);
+				}
+			}
+			return {};
 		}
 
 		// Starts the counts over; the parts stay known.
@@ -173,6 +188,16 @@ namespace Perf
 #endif
 	};
 
+	// A part by its name (a string literal), for a list of them (Session::Frame).
+	inline Part Named(const char* a_name)
+	{
+#ifdef F4MP_TRACY
+		return { Global().Zone(a_name), { a_name, a_name, __FILE__, __LINE__, 0 } };
+#else
+		return { Global().Zone(a_name) };
+#endif
+	}
+
 #ifdef F4MP_TRACY
 	// Called once, at load: Tracy's client starts listening on this machine only (port 8086), and sends only while a
 	// capture is connected.
@@ -212,49 +237,6 @@ namespace Perf
 	private:
 		std::size_t       zone;
 		Clock::time_point start;
-#ifdef F4MP_TRACY
-		TracyCZoneCtx tracy{};
-#endif
-	};
-
-	// Consecutive stretches of one function, each a part: Next ends the stretch before (if any) and starts the one
-	// named; the last ends with the function.
-	class Stretches
-	{
-	public:
-		Stretches() = default;
-		~Stretches() { End(); }
-
-		void Next(const Part& a_part)
-		{
-			End();
-			if (inFrame) {
-				zone = a_part.zone;
-				start = Clock::now();
-#ifdef F4MP_TRACY
-				tracy = ___tracy_emit_zone_begin(&a_part.where, 1);
-#endif
-			}
-		}
-
-		Stretches(const Stretches&) = delete;
-		Stretches& operator=(const Stretches&) = delete;
-
-	private:
-		void End()
-		{
-			if (start != Clock::time_point{}) {
-				const auto now = Clock::now();
-				Global().Add(zone, now - start);
-				start = {};
-#ifdef F4MP_TRACY
-				___tracy_emit_zone_end(tracy);
-#endif
-			}
-		}
-
-		std::size_t       zone = 0;
-		Clock::time_point start{};
 #ifdef F4MP_TRACY
 		TracyCZoneCtx tracy{};
 #endif
@@ -318,7 +300,3 @@ namespace Perf
 #define PERF_SCOPE(a_name) \
 	PERF_PART(a_name);     \
 	const ::Perf::Scope PERF_CONCAT(perfScope_, __LINE__) { PERF_CONCAT(perfPart_, __LINE__) }
-// Ends a_stretches' stretch before and starts the part a_name (a string literal).
-#define PERF_NEXT(a_stretches, a_name) \
-	PERF_PART(a_name);                 \
-	a_stretches.Next(PERF_CONCAT(perfPart_, __LINE__))

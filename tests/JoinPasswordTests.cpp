@@ -57,3 +57,13 @@ TEST("join password: right after reconnects, it stays")
 		CHECK(typed.For("198.51.100.7") == "hunter2");
 	}
 }
+
+TEST("join password: a server that never asked for it has it forgotten, another address's stays")
+{
+	JoinPassword typed;
+	typed.Set("hunter2", "198.51.100.7");
+	typed.NotAsked("203.0.113.9");
+	CHECK(typed.For("198.51.100.7") == "hunter2");
+	typed.NotAsked("198.51.100.7");
+	CHECK(typed.For("198.51.100.7").empty());
+}

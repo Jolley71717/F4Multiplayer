@@ -1,0 +1,77 @@
+# PR 1143: a friend fights the people our player is talking to, and that talk ends in both games.
+#
+# The host is in the talk and the joiner, who does not host, turns the room (1143.plan is the other way round).
+# Out of the Fire (DN121, 00026340), the Saugus Ironworks' Blast Furnace. The host's player walks into Slag's talk (scene
+# 00133D1E, which can't be left, only answered) and stays in it with the menu open. The vm's player stands at 001EC01D, on the
+# floor below Slag, outside the box that starts the talk. The vm's console sets 450, the stage that shooting Slag sets, which turns
+# the boss room on the player. The other game must set it through the talk about 2 s later, Slag must be hostile there, and the talk
+# must be over with the controls and the camera back, by the game's own way (Scene.Stop from us is only the net, and shown).
+# Stage 290 starts the same talk in the other game too (no conditions). Its people are run by the first game, so it is stopped there
+# if it takes that player in (ForeignScene). That is waited for and shown, and nothing below depends on it.
+# DN121 runs once in a game: this needs a fresh start of both games and a new session. Set-up by console: the placements, the objective shown, the stage.
+# Not asserted: a real shot, the fight itself, the picture.
+
+title  The host in a talk joins the fight a friend starts beside them
+pr     1143
+cell   SanctuaryExt
+restore latest
+newsession -- Out of the Fire runs once in a session
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+dc host console 'player.moveto 0002C07B' -- the host at the ironworks (set-up)
+dc vm console 'player.moveto 0002C07B' -- the VM too (set-up)
+wait 25
+dc host console 'setobjectivedisplayed DN121 1 1' -- the job taken in the host's game (set-up)
+dc vm console 'setobjectivedisplayed DN121 1 1' -- and in the VM's (set-up)
+until vm 'stages 00026340' 'this run shared' 10
+wait 3
+enduntil
+need vm 'stages 00026340' 'this run shared' -- set-up: the run is shared in the VM's game
+need host 'stages 00026340' 'this run shared' -- set-up: and in the host's
+
+step talk
+need host 'controls' ' movement=on ' -- set-up: the player can move before the talk
+set FLAGS host 'dialogue' 'inputFlags=(0*[1-9A-F][0-9A-F]*) ' -- the controls before the talk (all zeros is no reading)
+coc host SaugusIronworks02
+until host 'dialogue' 'dialogueMenu=true .*playerScene=00133D1E' 40
+wait 3
+enduntil
+need host 'dialogue' 'dialogueMenu=true .*playerScene=00133D1E' -- set-up: in Slag's talk, its menu open
+dc vm console 'player.moveto 001EC01D' -- the friend beside them, out of the box that starts the talk (set-up)
+wait 20
+until vm 'dialogue' 'dialogueMenu=false .*playerScene=00000000' 5 -- their own copy of the talk is stopped there, if it took them in
+wait 3
+enduntil
+need vm 'refinfo 0002AAB2' ' 3d=true ' -- set-up: Slag is loaded in the friend's game
+need host 'dialogue' 'dialogueMenu=true .*playerScene=00133D1E' -- set-up: still in the talk
+need host 'ghosts 0002AAB2' 'hostile=false .*dead=false' -- set-up: Slag is at peace
+dc host controls
+expect reply 'DialogueMenu Input Layer' -- the talk's own layer is on (the movement stays on in it, rig 2026-12-22)
+
+step fight
+dc vm console 'setstage DN121 450' -- the friend's stage that turns the boss room (set-up)
+waitfor host 'QuestSync: set 00026340 .* stage 450 ' 15
+expect host order 'QuestSync: a friend beside our player fights the people of their talk .scene 00133D1E' 'QuestSync: set 00026340 .* stage 450 '
+until host 'dialogue' 'dialogueMenu=false .*inDialogue=false .*playerScene=00000000' 10
+wait 2
+enduntil
+dc host dialogue
+expect reply 'dialogueMenu=false .*inDialogue=false .*playerScene=00000000' -- the talk is over
+expect reply 'inputFlags=$FLAGS ' -- and the controls are what they were before it
+dc host controls
+expect reply ' movement=on ' -- and the player can move again
+dc host ghosts 0002AAB2
+expect reply 'hostile=true|dead=true' -- the room is hostile here too
+dc host stages 00026340
+expect reply 'done\([0-9]+\)=([0-9]+,)*450[, ]'
+wait 10
+expect host count 'QuestSync: set 00026340 .* stage 450 ' == 1 -- set once
+expect host none 'the player has been in dialogue without the dialogue menu'
+
+final
+report host 'QuestSync: stopping scene'
+report vm 'Dialogue: stopping scene'
+report both 'QuestSync: .*00026340.* stage 450'

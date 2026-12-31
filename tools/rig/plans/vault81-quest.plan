@@ -1,0 +1,156 @@
+# vault81-quest.plan: Vault 81's opening quest from the first word at the intercom to its end, played by two games.
+# The host talks at the intercom, picks up three fusion cores, talks again, walks in through the gear door, hands the cores to the
+# Overseer and answers her until the quest ends. The friend walks in too, with four fusion cores of their own.
+# Set by command: both players in the entrance cave, the three cores on its floor, and the friend's four. Everything else is walked
+# and pressed with the pad.
+# Stage 400 takes three cores from whoever's game runs it: the friend's game must not, and marks it done with the reward.
+# The host wears the vault suit, so the Overseer asks about Vault 111 first.
+title  The opening quest of Vault 81, from the intercom to its end, in two games
+cell   SanctuaryExt
+restore latest
+newsession -- the quest must be untouched
+timeline both '000B8464|000A9B71'
+
+step session
+need vm 'net status' 'status=joined' rejoin
+dc host god on
+dc vm god on
+need host 'stages 000B8464' 'stage=0 '
+need vm 'stages 000B8464' 'stage=0 '
+coc host Vault81Entry
+coc vm Vault81Entry
+wait 8
+need host 'openstate 000A9B71' '3d=true.*r=776' -- the door shut
+need vm 'openstate 000A9B71' '3d=true.*r=776' -- the door shut
+need host 'count 14 75FE4' '^0'
+dc vm console player.additem 75FE4 4 -- set-up: the friend's own cores, before the errand
+need host 'count 14 F' '^0'
+need vm 'count 14 F' '^0'
+wait 3
+
+step errand
+walkto host 0015076A 0.8 170 40
+walkto vm 0015076A 0.8 260 40
+aim host 0015076A 9
+press host 0015076A pad button a 120 -- the intercom
+talk host pick '^vault 111$' 40
+talk host pick '^let me in$'
+talk host pick '^i.m interested$'
+talk host pick '^i.ll do it$'
+talk host over
+wait 10
+need host 'stages 000B8464' 'done\([0-9]+\)=.*100' -- the errand taken
+agree 000B8464 40 -- the errand in both games
+
+step cores
+walk host 5113 -5150 0.8 40 20 -- away from the intercom, where nothing else takes the aim
+repeat 3
+dc host console player.placeatme 75FE4 1 -- set-up: a core on the floor of the cave, one at a time: three together roll off
+wait 1
+set CORE host 'items 900' '([0-9A-F]{8}) .Fusion Core'
+dc host console $CORE.setpos x 5190
+dc host console $CORE.setpos y -5130
+dc host console $CORE.setpos z 275
+wait 2
+walkto host $CORE 0.6 80 20
+aim host $CORE 9
+press host $CORE pad button a 120 -- picked up (a longer press would grab it)
+wait 3
+endrepeat
+dc host count 14 75FE4
+expect reply '^3' -- the host has three
+need host 'stages 000B8464' 'done\([0-9]+\)=.*200' -- the third one counted
+agree 000B8464 40 -- the cores found, in both games
+dc vm count 14 75FE4
+expect reply '^4' -- the friend's own are untouched
+
+step door
+walkto host 0015076A 0.8 170 40
+wait 20
+aim host 0015076A 9
+press host 0015076A pad button a 120 -- the intercom again
+talk host pick '^yes$' 60
+talk host over
+wait 25
+dc host openstate 000A9B71
+expect reply 'r=810' -- the door stands open for the host
+dc vm openstate 000A9B71
+expect reply 'r=8[14][0-9]' -- and for the friend
+agree 000B8464 40 -- the open door
+
+step inside
+walk host 5224 -5152 0.8 60 20
+walk host 5330 -5270 0.8 60 20
+walk host 5318 -5388 0.8 60 20
+walk host 5143 -5376 0.8 60 20
+walk host 4893 -5438 0.8 60 20
+walk host 4790 -5510 0.8 60 20
+walk host 4667 -5463 0.8 60 20
+walk host 4530 -5390 0.8 50 20
+walk host 4396 -5388 0.8 50 20
+walk host 4175 -5420 0.8 60 20
+walk host 4127 -5318 0.8 60 20
+walk host 4117 -5225 0.8 60 20
+walk host 3987 -5230 0.8 60 20
+walk host 3750 -5267 0.8 60 20
+walk host 3597 -5267 0.8 60 20
+walk host 3291 -5230 0.8 60 20
+walk host 2950 -5225 0.8 60 20
+walk vm 5224 -5152 0.8 60 20
+walk vm 5330 -5270 0.8 60 20
+walk vm 5318 -5388 0.8 60 20
+walk vm 5143 -5376 0.8 60 20
+walk vm 4893 -5438 0.8 60 20
+walk vm 4790 -5510 0.8 60 20
+walk vm 4667 -5463 0.8 60 20
+walk vm 4530 -5390 0.8 50 20
+walk vm 4396 -5388 0.8 50 20
+walk vm 4175 -5420 0.8 60 20
+walk vm 4127 -5318 0.8 60 20
+walk vm 4117 -5225 0.8 60 20
+walk vm 3987 -5230 0.8 60 20
+walk vm 3750 -5267 0.8 60 20
+walk vm 3597 -5267 0.8 60 20
+walk vm 3291 -5230 0.8 60 20
+walk vm 3100 -5225 0.8 60 20
+need host 'stages 000B8464' 'done\([0-9]+\)=.*310' -- the scene behind the door has begun
+agree 000B8464 60 -- both players inside
+
+step overseer
+until host 'stages 000B8464' 'done\([0-9]+\)=.*320' 30 -- her words with the guard are over
+wait 2
+enduntil
+walkto host 0002A834 0.6 130 30
+talk host pick '^not anymore$' 60
+talk host pick '^cryo malfunction$' 60
+talk host pick '^vault is impressive$' 60
+talk host pick '^interaction is good$' 60
+dc vm dialogue
+expect reply 'dialogueMenu=false' -- the friend is in no talk of their own
+talk host pick '^of course$' 60
+talk host over 90
+wait 10
+need host 'stages 000B8464' 'stage=1000 ' -- the quest is over
+agree 000B8464 40 -- and in the friend's game
+
+step after
+dc host count 14 75FE4
+expect reply '^0' -- the host's three cores are handed over
+dc vm count 14 75FE4
+expect reply '^4' -- the friend still has all four of their own
+dc host count 14 F
+expect reply '^100' -- the host's caps, once
+dc vm count 14 F
+expect reply '^100' -- the friend's caps, once
+dc host refinfo 000A9B72
+expect reply 'locked=no' -- the way into the vault is unlocked for the host
+dc vm refinfo 000A9B72
+expect reply 'locked=no' -- and for the friend
+dc host stages 0003F244
+expect reply 'done\([0-9]+\)=101' -- the vault's people know the players
+agree 0003F244 20
+
+final
+expect vm has 'not setting 000B8464 .* stage 400: it takes' -- the friend's game never ran the handover
+expect host count 'our player turned in 000B8464' == 1
+expect vm count 'reward 1 \(000B8464 stage 400\) given here' == 1

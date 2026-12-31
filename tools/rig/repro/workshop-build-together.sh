@@ -16,6 +16,8 @@
 # Checks: a host piece: the friend's game holds a copy of it (dev `wspower copies`) within 10 s. A friend's piece: within 20 s either
 # the friend's game adopted it as its copy of a host piece the host's game has (the shared workshop), or the host's game holds a
 # copy of it (the friend's own piece): which one is printed.
+# After each phase's last piece, 30 and 60 s on: every piece still stands in both games as it was put down (lib.sh ws_look_again); one
+# that is gone, hidden or moved makes it YES.
 # REPRO: YES when any host piece never reached the friend's game; NO when every one did (a friend's piece missing is printed, and
 # also makes it YES: the report's other direction).
 # Run on 0.21.0 (2026-11-21): NO. together: host 5 of 5 reached the friend, the friend's 5 of 5 adopted as the host's; friend-owned:
@@ -34,7 +36,8 @@ say "workshop-build-together: phases $PHASES; out $REPRO_OUT"
 HOST_ID=$(dc host 'net status' | grep -oE 'id=[0-9]+' | head -1 | cut -d= -f2)
 say "host player id $HOST_ID; friend $(dc vm 'net status' | grep -oE 'id=[0-9]+' | head -1)"
 rmark host; rmark vm
-H_MISSED=0; H_TOTAL=0; F_MISSED=0; F_TOTAL=0; RESULTS=""
+H_MISSED=0; H_TOTAL=0; F_MISSED=0; F_TOTAL=0; LOOKED=0; LOST=0; RESULTS=""
+_look_again() { ws_look_again; LOOKED=$((LOOKED + WS_LOOKED)); LOST=$((LOST + WS_LOST)); }   # still in workshop mode
 
 _owned() { [ "$(field "$(dc "$1" "scriptvars $2 WorkshopScript OwnedByPlayer")" OwnedByPlayer)" = true ]; }
 _own() { dc "$1" "console $2.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 3; }
@@ -67,8 +70,8 @@ _host_copy() { [ -n "$(ws_copy_of vm "$1")" ]; }
 _friend_fate() {
 	local p=$1 a h
 	a=$(dc vm "wspower copies" | grep -oE "(^|[ :,])$p(\s\(not loaded\))?=[0-9]+:[0-9A-F]{8}" | grep -oE '[0-9A-F]{8}$' | head -1)
-	if [ -n "$a" ] && [ "$(field "$(dc host "refinfo $a")" deleted)" = false ]; then FATE="adopted as the host's $a"; return 0; fi
-	h=$(ws_copy_of host "$p"); [ -n "$h" ] && { FATE="the friend's own, the host's copy $h"; return 0; }
+	if [ -n "$a" ] && [ "$(field "$(dc host "refinfo $a")" deleted)" = false ]; then FATE="adopted as the host's $a"; FATE_REF=$a; return 0; fi
+	h=$(ws_copy_of host "$p"); [ -n "$h" ] && { FATE="the friend's own, the host's copy $h"; FATE_REF=$h; return 0; }
 	return 1
 }
 # _host_piece <phase> <kind> <path> [base]: the host puts one down; the friend's copy within 10 s
@@ -78,7 +81,7 @@ _host_piece() {
 	_put host || { say "$ph host $kind: $PUT_WHY"; RESULTS="$RESULTS $ph/host-$kind:void"; return 1; }
 	H_TOTAL=$((H_TOTAL + 1))
 	local fs; fs=$(ws_state vm | grep -oE 'menu=[a-z]+|held=[0-9A-F]+' | tr '\n' ' ')
-	if wait_for 10 _host_copy "$PUT"; then say "$ph host $kind: host $PUT -> friend's copy $(ws_copy_of vm "$PUT") (friend: $fs)"; RESULTS="$RESULTS $ph/host-$kind:ok"
+	if wait_for 10 _host_copy "$PUT"; then local c; c=$(ws_copy_of vm "$PUT"); ws_note host "$PUT" "$ph host $kind"; ws_note vm "$c" "$ph host $kind (copy)"; say "$ph host $kind: host $PUT -> friend's copy $c (friend: $fs)"; RESULTS="$RESULTS $ph/host-$kind:ok"
 	else H_MISSED=$((H_MISSED + 1)); say "$ph host $kind: host $PUT NOT in the friend's game after 10 s (friend: $fs); friend's net: $(dc vm 'net status' | grep -oE 'workshop: [^|]*' | cut -c1-260)"; RESULTS="$RESULTS $ph/host-$kind:MISSING"; fi
 }
 # _friend_put <phase> <kind>: the friend puts the ghost it holds down; its fate within 20 s
@@ -86,7 +89,7 @@ _friend_put() {
 	local ph=$1 kind=$2
 	_put vm || { say "$ph friend $kind: $PUT_WHY"; RESULTS="$RESULTS $ph/friend-$kind:void"; return 1; }
 	F_TOTAL=$((F_TOTAL + 1)); local p=$PUT
-	if wait_for 20 _friend_fate "$p"; then say "$ph friend $kind: friend's $p: $FATE"; RESULTS="$RESULTS $ph/friend-$kind:ok"
+	if wait_for 20 _friend_fate "$p"; then ws_note vm "$p" "$ph friend $kind"; ws_note host "$FATE_REF" "$ph friend $kind (the host's)"; say "$ph friend $kind: friend's $p: $FATE"; RESULTS="$RESULTS $ph/friend-$kind:ok"
 	else F_MISSED=$((F_MISSED + 1)); say "$ph friend $kind: friend's $p reached neither game's other side in 20 s; host net: $(dc host 'net status' | grep -oE 'workshop: [^|]*' | cut -c1-200)"; RESULTS="$RESULTS $ph/friend-$kind:MISSING"; fi
 }
 _friend_piece() {
@@ -118,6 +121,7 @@ for ph in $PHASES; do
 			_host_piece together "$kind" "$path" "$base"
 			if [ -n "$F_HOLD" ]; then GHOST=$F_HOLD; _friend_put together "$kind"; else RESULTS="$RESULTS together/friend-$kind:void"; fi
 		done
+		_look_again
 		ws_leave host; ws_leave vm ;;
 	friend-owned)
 		# RR_FROM_CLAIM=1: both at Red Rocket already and the friend built there (a run stopped at the host's claim): from the claim on
@@ -152,6 +156,7 @@ for ph in $PHASES; do
 			_host_piece friend-owned "$kind" "$path" "$base"
 			if [ -n "$F_HOLD" ]; then GHOST=$F_HOLD; _friend_put friend-owned "$kind"; else RESULTS="$RESULTS friend-owned/friend-$kind:void"; fi
 		done
+		_look_again
 		ws_leave host; ws_leave vm ;;
 	esac
 done
@@ -161,4 +166,5 @@ for w in host vm; do grep -E 'WorkshopSync: not placing|refused|not the host' "$
 [ "$H_TOTAL" -gt 0 ] || verdict VOID "no host piece was put down"
 say "host pieces: $((H_TOTAL - H_MISSED)) of $H_TOTAL reached the friend; friend's pieces: $((F_TOTAL - F_MISSED)) of $F_TOTAL reached the host"
 if [ "$H_MISSED" -gt 0 ] || [ "$F_MISSED" -gt 0 ]; then verdict YES "$H_MISSED of $H_TOTAL host pieces and $F_MISSED of $F_TOTAL friend's pieces, built together through the real menu, never reached the other game"; fi
-verdict NO "all $H_TOTAL host pieces and $F_TOTAL friend's pieces, built together through the real menu, reached the other game"
+[ "$LOST" -gt 0 ] && verdict YES "$LOST of $LOOKED pieces (each game's counted) were gone, hidden or moved at the second look"
+verdict NO "all $H_TOTAL host pieces and $F_TOTAL friend's pieces, built together through the real menu, reached the other game, and all $LOOKED (each game's counted) stood 60 s later"

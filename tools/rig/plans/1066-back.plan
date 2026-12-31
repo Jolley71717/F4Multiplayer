@@ -1,0 +1,78 @@
+# 1066-back.plan: the friend goes away while the host's vertibird is over the diner and comes back: their job's bird (alias 80) must be a
+# live copy of the host's again, not the deleted one. Left open by 1066.plan (2026-12-21: the job had ended before the bird was gone).
+# Set-up as 1066.plan's, and the host's combat AI off (console tcai) so the job goes on. The friend goes and comes by console coc.
+title  Rogue Robot: the friend leaves the vertibird and comes back to it
+pr     1066
+cell   DrumlinDiner
+restore latest
+timeline vm 'alias 80|Vertibird'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host console set DLC01MQComplete to 1 -- console set-up: the gate the jobs' story node reads
+dc vm console set DLC01MQComplete to 1 -- the same in the friend's game
+dc host console 000574AB.enable -- console set-up: the assault box at Drumlin Diner (placed disabled)
+dc vm console 000574AB.enable
+dc host console resetquest 0100AF51 -- console set-up: no earlier run of the job in either game
+dc vm console resetquest 0100AF51
+wait 5
+coc host SanctuaryExt -- console set-up: both players away from the box, so its assault waits for the plan
+coc vm SanctuaryExt
+need host 'global 01004462' '^01004462 1' -- DLC01MQComplete is 1 in the host's game
+need vm 'global 01004462' '^01004462 1' -- and in the friend's
+
+# ---- 2. the host's game rolls the job and hands it out: the friend's game starts the same run ----------------------------------------
+step start
+dc host radiantstart 0100AF51 000574AB - 1=000574AB -- dev: standing for the giver's story event, its TRIGGER forced to the box
+wait 8
+need host 'stages 0100AF51' 'done\([0-9]+\)=([0-9]+,)*10(,| )' -- the job started in the host's game (its 10 done)
+dc host console setstage 0100AF51 20 -- console: standing for the giver's hand-out
+waitfor vm 'RadiantSync: starting player [0-9]+.s run [0-9]+ of 0100AF51' 60
+until vm 'stages 0100AF51' 'done\([0-9]+\)=([0-9]+,)*20(,| )' 40 -- the friend's game took the host's 20 (a stage caught up waits out a fight, 60 s at most)
+wait 2
+enduntil
+need host 'stages 0100AF51' '^stage=(10|20) ' -- the assault has not begun without the plan: the host's job stands at the hand-out
+dc vm aliases 0100AF51
+expect reply '\| [A-Za-z]+ 1 [^|]*here=000574AB' -- the friend's run holds the host's trigger box
+dc vm global 01002E14
+expect reply '^01002E14 1' -- DLC01PlayerOnRadiant is 1 in the friend's game too
+
+# ---- 3. the assault begins: the host's vertibird flies in, the friend's game shows the host's -------------------------------------
+step flight
+coc host DrumlinDiner -- console: both players to the box
+coc vm DrumlinDiner
+dc host console tcai -- set-up: no fighting in the host's game, or the job ends within 35 s of the bird's coming (2026-12-21)
+dc host console setstage 0100AF51 30 -- console: standing for the host's player coming near the box (the bird enabled, its scene started)
+until host 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=FF[0-9A-F]{6}' 20 -- the host's bird, read as soon as it is there: the fight can end the job within a minute
+wait 1
+enduntil
+set HBIRD host 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})'
+dc host sharewhy $HBIRD
+expect reply 'spawnId=[0-9A-F]*[1-9A-F]' -- the host's vertibird is shared as a spawn
+set VOWN vm 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})' -- the bird the friend's own game made for the job
+# The bird starts far off (36000 units on 2026-12-21) and flies in. The friend's game has no copy of it until it is near, and its own
+# bird stands in the alias, marked to go, until then: so the change is waited for, not read at once.
+waitfor vm 'RadiantSync: .* of 0100AF51 .*alias 80 forced onto our copy' 150 -- the host's bird has flown in, and the friend's alias takes the copy of it
+wait 5 -- a second ask, when the alias still names the friend's own deleted one, comes 2 s after the first
+set VBIRD vm 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})'
+step away
+coc vm SanctuaryExt -- the friend goes: far out of the bird's sight
+wait 3
+dc vm refinfo $VBIRD
+report vm 'Drop3D: .*'
+dc vm aliases 0100AF51
+dc host sharewhy $HBIRD
+
+step back
+coc vm DrumlinDiner -- and comes back
+need host 'stages 0100AF51' '^stage=(30|15|16) ' -- set-up: the job still runs in the host's game
+dc host refinfo $HBIRD
+waitfor vm 'RadiantSync: .* of 0100AF51 .*alias 80 (forced|holds)' 90 -- the friend's alias is asked for again
+wait 5
+set AGAIN vm 'aliases 0100AF51' '\| [A-Za-z]+ 80 [^|]*here=(FF[0-9A-F]{6})'
+dc vm sharewhy $AGAIN
+expect reply 'copyOf=[0-9A-F]*[1-9A-F]' -- the friend's alias holds a copy of the host's bird again
+dc vm refinfo $AGAIN
+expect reply '3d=true deleted=false disabled=false' -- and a live one
+run repro/vm-look.sh $AGAIN second-sight $HBIRD
+dc host console tcai -- the host's combat AI on again

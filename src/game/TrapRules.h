@@ -333,6 +333,35 @@ namespace TrapRules
 		return full;
 	}
 
+	// The HUD's red mine and grenade warning. The game builds its list each frame from the live projectiles (+9C51C0, ID
+	// 2220413, called from the explosives data model's update, +9C4A20, ID 2220406): a grenade-type projectile (a mine is
+	// one) whose countdown runs (more than 0, less than FLT_MAX) and whose flags hold neither the killed bit (set by the
+	// projectile's kill, +E43740, ID 2236961, as it goes off) nor the turned-off bit (set by its TurnOff, +E471F0, ID
+	// 2237010, a disarm). It looks at nothing else, not whether the reference is disabled. A mine a friend's report spent
+	// here was only disabled (Traps): one whose countdown had started (the friend's stand-in walked onto our copy) stayed on
+	// the HUD with its countdown frozen until our player walked out of range (a GitHub report). So a spent mine is also
+	// turned off the engine's way.
+	inline constexpr std::uint64_t MINE_TURNED_OFF = 0x200;                                // Projectile::flags, set by +E471F0 (ID 2237010)
+	inline constexpr std::uint64_t MINE_KILLED = 0x2000000;                                // Projectile::flags, set by +E43740 (ID 2236961)
+	inline constexpr float         MINE_NOT_COUNTING = std::numeric_limits<float>::max();  // the countdown +E45860 (ID 2236984) resets to
+
+	// Whether the HUD warns of a grenade-type projectile with this countdown and these flags (+9C51C0's test).
+	constexpr bool HudWarns(float a_timer, std::uint64_t a_flags)
+	{
+		return (a_flags & (MINE_TURNED_OFF | MINE_KILLED)) == 0 && a_timer > 0.0f && a_timer < MINE_NOT_COUNTING;
+	}
+
+	// What a mine spent by a friend's report holds: turned off (the bit its own disarm sets), its countdown stopped.
+	struct SpentMine
+	{
+		float         timer;
+		std::uint64_t flags;
+	};
+	constexpr SpentMine Spend(std::uint64_t a_flags)
+	{
+		return { MINE_NOT_COUNTING, a_flags | MINE_TURNED_OFF };
+	}
+
 	// The session's state of the traps, as this game knows it: first come first kept, a take replacing a
 	// disarm (Protocol::TrapSupersedes), as the server keeps it.
 	struct Known

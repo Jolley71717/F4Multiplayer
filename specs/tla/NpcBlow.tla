@@ -32,7 +32,8 @@ CONSTANTS
     MaxHp,         \* the NPC's health, in blows of a hit
     GrenadeDmg,    \* what the grenade takes off, in the same blows
     Takeover,      \* TRUE: a hit's claim may take the NPC over (the 5 s cooldown since its grant has passed at the start)
-    Fixes          \* suggested fixes (README): a subset of {"ghostwait", "handoffhit", "handover"} ("ghostwait": PR 795); {} is main
+    Wear,          \* TRUE: the runner's own world may take a blow off the NPC once (an NPC's or a companion's blow, a burn)
+    Fixes          \* suggested fixes (README): a subset of {"ghostwait", "handoffhit", "handover", "lastword", "lateblast"} ("ghostwait": PR 795); {} is main
 
 NoHp == MaxHp + 1   \* "no health shared yet" (HealthShare's first report)
 
@@ -74,13 +75,23 @@ VARIABLES
     sTally,   \* the runner applied the hitter's damage since that health (fix "handover": HandOverBlows::Book)
     hoFrom,   \* the game a takeover took it from (fix "handover"), NoP: none
     hoHp,     \* ... and its health as the new runner's copy had it then, lowered by each stale report converted
+    \* ---- the runner's own blow, and the old runner's last word (fix "lastword")
+    worn,     \* the runner's own world took its blow off the NPC (Wear)
+    wFrom,    \* wFrom[g]: the game g's hit took the NPC over from, whose last word g waits for (HandOverWord), NoP: none
+    wBase,    \* wBase[g]: g's health as it took it over, plus g's hit that old runner never took off
+    sFrom,    \* the game the last takeover took it from: its report goes to the new runner alone (TakeoverWord), NoP: none
+    late,     \* late[g]: g's grenade went off at its copy while g's hit (and its claim) was on its way: the old runner
+              \* hears the owners before the blast's report and never deals it (CopyHealth's ownersBlow after a hit sent)
+    heard,    \* heard[g]: the runner's last health report g's copy took (CopyHealth's lastReport)
     \* ---- links (reliable, in order, one each way per game)
     c2s, s2c
 
 game  == <<inWorld, near, view, letGo, hp, dead, ghost, known, mine, held, shared, flight, dHeld, offered>>
 blows == <<hitBy, thrown, struck, refused, excused, leftTo, answers, dmgSent, loads, booked>>
 srv   == <<sOwner, sDead, sFight, routed, hops, cool, sHp, sTally, hoFrom, hoHp>>
-vars  == <<game, blows, srv, c2s, s2c>>
+lw    == <<worn, wFrom, wBase, sFrom>>
+cw    == <<late, heard>>
+vars  == <<game, blows, srv, lw, cw, c2s, s2c>>
 
 -----------------------------------------------------------------------------
 \* t: the type; p: a player; w: a reason or answer; h: a health
@@ -97,6 +108,7 @@ MDamaged(p)  == Msg("damaged", p, "", 0)    \* kActorDamaged: p's hit
 MDied        == Msg("died", NoP, "", 0)     \* kActorDied
 MDamageU(h)  == Msg("damageu", NoP, "", h)  \* kReportDamage, not numbered (seq 0): h blows (fix "handoffhit")
 MDamagedU(h) == Msg("damagedu", NoP, "", h) \* kActorDamaged, not numbered: h blows (fixes "handoffhit", "handover")
+MWord(p, h)  == Msg("word", p, "", h)       \* kActorHealth to the new runner alone: p's report after p's NPC was taken over (fix "lastword")
 
 Send(g, ms) == [c2s EXCEPT ![g] = @ \o ms]
 \* What the server sends: to one game, to all, to all but one.
@@ -128,6 +140,8 @@ Init ==
     /\ answers = 0 /\ dmgSent = FALSE /\ loads = 0 /\ booked = [g \in Games |-> FALSE]
     /\ sOwner = Runner /\ sDead = FALSE /\ sFight = {} /\ routed = NoP /\ hops = 0 /\ cool = ~Takeover
     /\ sHp = (IF Runner = NoP THEN NoHp ELSE MaxHp) /\ sTally = FALSE /\ hoFrom = NoP /\ hoHp = MaxHp
+    /\ worn = FALSE /\ wFrom = [g \in Games |-> NoP] /\ wBase = [g \in Games |-> 0] /\ sFrom = NoP
+    /\ late = [g \in Games |-> FALSE] /\ heard = [g \in Games |-> MaxHp]
     /\ c2s = [g \in Games |-> << >>]
     /\ s2c = [g \in Games |-> << >>]
 
@@ -187,9 +201,28 @@ Throw(g) ==
        IN /\ hp' = IF kept THEN [hp EXCEPT ![g] = Max0(@ - GrenadeDmg)] ELSE hp
           /\ c2s' = Send(g, <<MBlast>> \o (IF dies THEN <<MClaim("hit"), MDeath>> ELSE IF real THEN <<MClaim("hit")>> ELSE << >>))
           /\ IF dies THEN DiesHere(g) ELSE UNCHANGED <<dead, known, mine>>
+          \* The drop kept on a copy after our hit's claim went out (CopyHealth: ownersBlow later than a hit in flight).
+          /\ late' = IF Copy(g) /\ kept /\ flight[g] THEN [late EXCEPT ![g] = TRUE] ELSE late
+          /\ UNCHANGED heard
     /\ leftTo' = IF Copy(g) THEN view[g] ELSE NoP
     /\ UNCHANGED <<inWorld, near, view, letGo, ghost, held, shared, flight, dHeld, offered, hitBy, refused, excused,
                    answers, dmgSent, loads, booked, srv, s2c>>
+
+\* A blow in the runner's own world that no player struck (Wear): an NPC's or a companion's, a burn. Only the runner's
+\* game deals it; the copies follow its health reports (ShareHealth, at most every HealthShare::THROTTLE: here, any time
+\* later or never, as the owners message may come first). One that kills is reported as any death there.
+WearBlow(g) ==
+    /\ Wear /\ ~worn
+    /\ view[g] = g /\ inWorld[g] /\ near[g] /\ ~dead[g] /\ ~known[g] /\ ghost[g] = "off"
+    /\ worn' = TRUE
+    /\ struck' = Struck("wear")
+    /\ hp' = [hp EXCEPT ![g] = @ - 1]
+    /\ IF hp[g] = 1
+          THEN /\ DiesHere(g)
+               /\ c2s' = Send(g, <<MDeath>>)
+          ELSE UNCHANGED <<dead, known, mine, c2s>>
+    /\ UNCHANGED <<inWorld, near, view, letGo, ghost, held, shared, flight, dHeld, offered, hitBy, thrown, refused, excused,
+                   leftTo, answers, dmgSent, loads, booked, srv, wFrom, wBase, sFrom, s2c>>
 
 \* g's player goes through a door (a loading screen): g handles nothing until it is over, and comes out away from the NPC.
 \* The runner leaving with another game's blast still on its way to it: DESIGN.md's known limit ("an NPC whose game is in
@@ -219,8 +252,9 @@ EndLoad(g) ==
 \* The NPC g runs is not loaded in g's world: released (NpcSync, the owned NPCs not loaded: 873-893; not one dying,
 \* NpcHold), and forgotten here at once (letGoAt).
 CanRelease(g) == inWorld[g] /\ view[g] = g /\ ~near[g]
-\* Fix "handover": the game that stops running it reports the health it has not shared yet.
-FinalShare(g) == "handover" \in Fixes /\ view[g] = g /\ ~dead[g] /\ ~known[g] /\ hp[g] # shared[g]
+\* Fixes "handover" and "lastword": the game that stops running it reports the health it has not shared yet
+\* (HealthShare::Book::Final: WorldSync::BeforeOwners on a takeover, WorldSync::LastWords ahead of NpcSync's release).
+FinalShare(g) == ("handover" \in Fixes \/ "lastword" \in Fixes) /\ view[g] = g /\ ~dead[g] /\ ~known[g] /\ hp[g] # shared[g]
 Release(g) ==
     /\ CanRelease(g)
     /\ view' = [view EXCEPT ![g] = NoP]
@@ -365,6 +399,8 @@ Grant(g) ==
                /\ hoHp' = Max0(sHp - (IF sTally /\ g = hitBy THEN 1 ELSE 0))
           ELSE /\ hoFrom' = NoP
                /\ UNCHANGED hoHp
+    \* Fix "lastword" (TakeoverWord::Book::Granted): a takeover from a runner: its next reports go to the new runner alone.
+    /\ sFrom' = IF "lastword" \in Fixes /\ sOwner \notin {NoP, g} THEN sOwner ELSE NoP
     /\ UNCHANGED sHp
 
 \* kClaimActors (handleClaims, Server.cpp:3391-3533). A hit's claim notes the player fighting it (3487). The dead are
@@ -379,17 +415,17 @@ SrvClaim(g) ==
            fight == IF r = "hit" THEN sFight \cup {g} ELSE sFight IN
        IF sDead
           THEN /\ s2c' = IF r = "offer" /\ g # Host THEN To(g, <<MDied>>) ELSE s2c
-               /\ UNCHANGED <<sOwner, sFight, cool, sHp, sTally, hoFrom, hoHp>>
+               /\ UNCHANGED <<sOwner, sFight, cool, sHp, sTally, hoFrom, hoHp, sFrom>>
        ELSE IF sOwner = g
           THEN /\ sFight' = fight
                /\ cool' = (cool \/ r = "hit")
-               /\ UNCHANGED <<sOwner, s2c, sHp, sTally, hoFrom, hoHp>>
+               /\ UNCHANGED <<sOwner, s2c, sHp, sTally, hoFrom, hoHp, sFrom>>
        ELSE IF sOwner = NoP \/ (r = "hit" /\ ~cool)
           THEN Grant(g)
        ELSE /\ sFight' = fight
             /\ s2c' = To(g, <<MOwners(sOwner)>>)
-            /\ UNCHANGED <<sOwner, cool, sHp, sTally, hoFrom, hoHp>>
-    /\ UNCHANGED <<game, blows, sDead, routed, hops>>
+            /\ UNCHANGED <<sOwner, cool, sHp, sTally, hoFrom, hoHp, sFrom>>
+    /\ UNCHANGED <<game, blows, sDead, routed, hops, worn, wFrom, wBase>>
 
 \* kReleaseActors (handleRelease 4132-4156): only from the runner; noted fighting it; nobody's, told to everyone.
 SrvRelease(g) ==
@@ -464,10 +500,14 @@ SrvHealth(g) ==
     /\ SrvPop(g)
     /\ LET h == SrvHead(g).h
            stale == ~sDead /\ sOwner \notin {NoP, g}
-           convert == stale /\ "handover" \in Fixes /\ hoFrom = g IN
+           convert == stale /\ "handover" \in Fixes /\ hoFrom = g
+           word == stale /\ "lastword" \in Fixes /\ sFrom = g IN
        \* Fix "handover" (HandOverBlows::Book::Stale): a stale report from the game a takeover took it from is what it
        \* took off since: sent to the runner as damage, not numbered.
+       \* Fix "lastword" (TakeoverWord::Book::Forward, Server.cpp's handleHealth): a stale report from the game a takeover
+       \* took it from goes to the new runner alone, as that game's last word.
        /\ s2c' = IF sDead THEN s2c
+                 ELSE IF word THEN To(sOwner, <<MWord(g, h)>>)
                  ELSE IF stale THEN (IF convert /\ hoHp > h THEN To(sOwner, <<MDamagedU(hoHp - h)>>) ELSE s2c)
                  ELSE ToOthers(g, <<MHealth(h)>>)
        /\ hoHp' = IF convert /\ h < hoHp THEN h ELSE hoHp
@@ -532,8 +572,20 @@ RecvOwners(g) ==
               final == p # g /\ FinalShare(g) IN
           /\ booked' = IF booked[g] /\ p # NoP THEN [booked EXCEPT ![g] = FALSE] ELSE booked
           /\ c2s' = Send(g, (IF final THEN <<MHealth(hp[g])>> ELSE << >>) \o (IF sendHit THEN <<MDamageU(1)>> ELSE << >>))
+       \* Fix "lastword" (WorldSync::BeforeOwners, HandOverWord::Book::TookOver): ours now, taken over from the game our
+       \* table named: our health now and our hit's damage still unanswered (CopyWatch::OnWay), for that game's last word.
+       \* A grenade's drop our copy kept after our claim went out (late) is none that game dealt: then its last report
+       \* here, if higher (CopyWatch::WordBeforeLateBlow).
+       /\ IF "lastword" \in Fixes /\ p = g /\ view[g] \notin {g, NoP} /\ near[g] /\ ~dead[g] /\ ~known[g]
+             THEN LET own == hp[g] + (IF flight[g] THEN 1 ELSE 0) IN
+                  /\ wFrom' = [wFrom EXCEPT ![g] = view[g]]
+                  /\ wBase' = [wBase EXCEPT ![g] = IF late[g] /\ flight[g] /\ heard[g] > own THEN heard[g] ELSE own]
+             ELSE /\ wFrom' = [wFrom EXCEPT ![g] = NoP]
+                  /\ UNCHANGED wBase
+    \* Our claim is answered (granted, or refused with the owners): a blast of ours after it is late no longer.
+    /\ late' = [late EXCEPT ![g] = FALSE]
     /\ UNCHANGED <<inWorld, near, letGo, hp, dead, mine, dHeld, flight, hitBy, thrown, struck, refused, excused, leftTo, answers,
-                   dmgSent, loads, srv>>
+                   dmgSent, loads, srv, worn, sFrom, heard>>
 
 \* kActorDamaged not numbered (fixes "handoffhit", "handover"): taken off the NPC we run (WorldSync TakeDamage with seq
 \* 0: no answer), and its death reported; anywhere else it is lost.
@@ -569,16 +621,42 @@ RecvAnswer(g) ==
            give == ~keep /\ ~dead[g] IN   \* (dead here, it is owed and never seen alive again: the drop stands)
        /\ refused' = (refused \/ give)
        /\ hp' = IF give /\ near[g] /\ hp[g] < MaxHp THEN [hp EXCEPT ![g] = @ + 1] ELSE hp
+       \* Fix "lastword" (HandOverWord::Book::Applied): taken off by the old runner, the hit is in its last word.
+       /\ wBase' = IF w = "applied" /\ wFrom[g] # NoP THEN [wBase EXCEPT ![g] = Max0(@ - 1)] ELSE wBase
     /\ UNCHANGED <<inWorld, near, view, letGo, dead, ghost, known, mine, held, shared, dHeld, offered,
-                   hitBy, thrown, struck, excused, leftTo, dmgSent, loads, booked, srv, c2s>>
+                   hitBy, thrown, struck, excused, leftTo, dmgSent, loads, booked, srv, c2s, worn, wFrom, sFrom>>
+
+\* Fix "lastword": the old runner's word on the NPC our hit took over from it (WorldSync::TakeOldRunnersWord,
+\* HandOverWord::Book::Word). What it says beyond our health as we took it over (and our hit it never took off) is taken
+\* off, and can kill it (reported); it never raises ours. Anywhere else, or from another game, it is dropped.
+RecvWord(g) ==
+    /\ Hears(g, "word")
+    /\ Pop(g)
+    /\ LET h == Got(g).h
+           d == wBase[g] - h
+           take == view[g] = g /\ wFrom[g] = Got(g).p /\ near[g] /\ ~dead[g] /\ ~known[g] /\ wBase[g] > h IN
+       IF take
+          THEN /\ hp' = [hp EXCEPT ![g] = Max0(@ - d)]
+               /\ wBase' = [wBase EXCEPT ![g] = h]
+               /\ IF hp[g] <= d
+                     THEN /\ DiesHere(g)
+                          /\ c2s' = Send(g, <<MDeath>>)
+                     ELSE UNCHANGED <<dead, known, mine, c2s>>
+          ELSE UNCHANGED <<hp, dead, known, mine, c2s, wBase>>
+    /\ UNCHANGED <<inWorld, near, view, letGo, ghost, held, shared, flight, dHeld, offered, blows, srv, worn, wFrom, sFrom>>
 
 \* kActorHealth on a copy (WorldSync's health apply, CopyWatch::HealthToSet): the runner's word less our hits in flight
-\* (CopyHealth.h:36-38). Dropped for one we know dead (DropHealth) and for one we run.
+\* (CopyHealth.h:36-38). Dropped for one we know dead (DropHealth) and for one we run. Suggested fix "lateblast" (not in
+\* the code; README finding 5): our grenade's drop, kept on the copy after our hit's claim went out, stays off until the
+\* owners answer the claim (the runner deals the blast only if it refused it, and its reports after that have it).
 RecvHealth(g) ==
     /\ Hears(g, "health")
     /\ Pop(g)
-    /\ LET h == Got(g).h - (IF flight[g] THEN 1 ELSE 0) IN
-       hp' = IF Copy(g) /\ near[g] /\ ~dead[g] /\ ~known[g] THEN [hp EXCEPT ![g] = IF h >= 1 THEN h ELSE 1] ELSE hp
+    /\ LET h == Got(g).h - (IF flight[g] THEN 1 ELSE 0) - (IF "lateblast" \in Fixes /\ late[g] THEN GrenadeDmg ELSE 0)
+           takes == Copy(g) /\ near[g] /\ ~dead[g] /\ ~known[g] IN
+       /\ hp' = IF takes THEN [hp EXCEPT ![g] = IF h >= 1 THEN h ELSE 1] ELSE hp
+       /\ heard' = IF takes THEN [heard EXCEPT ![g] = Got(g).h] ELSE heard
+       /\ UNCHANGED late
     /\ UNCHANGED <<inWorld, near, view, letGo, dead, ghost, known, mine, held, shared, flight, dHeld, offered, blows, srv, c2s>>
 
 \* kActorDied (Session.cpp:772-781 -> WorldSync::ApplyRemoteDeath 3162, TakeDeath 580-610): news: known dead, and the
@@ -619,11 +697,17 @@ RecvBlast(g) ==
 -----------------------------------------------------------------------------
 Next ==
     \E g \in Games :
-        \/ Hit(g) \/ Throw(g) \/ Load(g) \/ EndLoad(g)
-        \/ Release(g) \/ Offer(g) \/ ShareHealth(g) \/ GhostEnds(g) \/ GhostLands(g)
-        \/ RetryDeath(g) \/ RetryDamage(g) \/ ExpireDamage(g) \/ StillRun(g) \/ Raise(g)
-        \/ SrvClaim(g) \/ SrvRelease(g) \/ SrvDamage(g) \/ SrvDamageU(g) \/ RecvDamagedU(g) \/ SrvAnswer(g) \/ SrvHealth(g) \/ SrvDeath(g) \/ SrvBlast(g)
-        \/ RecvOwners(g) \/ RecvDamaged(g) \/ RecvAnswer(g) \/ RecvHealth(g) \/ RecvDied(g) \/ RecvBlast(g)
+        \/ /\ \/ Hit(g) \/ Load(g) \/ EndLoad(g)
+              \/ Release(g) \/ Offer(g) \/ ShareHealth(g) \/ GhostEnds(g) \/ GhostLands(g)
+              \/ RetryDeath(g) \/ RetryDamage(g) \/ ExpireDamage(g) \/ StillRun(g) \/ Raise(g)
+              \/ SrvRelease(g) \/ SrvDamage(g) \/ SrvDamageU(g) \/ RecvDamagedU(g) \/ SrvAnswer(g) \/ SrvHealth(g) \/ SrvDeath(g) \/ SrvBlast(g)
+              \/ RecvDamaged(g) \/ RecvDied(g) \/ RecvBlast(g)
+           /\ UNCHANGED <<lw, cw>>
+        \/ /\ \/ WearBlow(g) \/ SrvClaim(g) \/ RecvAnswer(g) \/ RecvWord(g)
+           /\ UNCHANGED cw
+        \/ RecvOwners(g)
+        \/ /\ \/ Throw(g) \/ RecvHealth(g)
+           /\ UNCHANGED lw
 
 Spec == Init /\ [][Next]_vars
 
@@ -636,7 +720,10 @@ TypeOK ==
         /\ hp[g] \in 0..MaxHp /\ dead[g] \in BOOLEAN /\ ghost[g] \in {"off", "on", "ending"}
         /\ shared[g] \in 0..NoHp
     /\ sOwner \in Games \cup {NoP} /\ routed \in Games \cup {NoP}
-    /\ struck \subseteq {"hit", "grenade"} /\ answers \in 0..2
+    /\ struck \subseteq {"hit", "grenade", "wear"} /\ answers \in 0..2
+    /\ \A g \in Games : wFrom[g] \in Games \cup {NoP} /\ wBase[g] \in 0..NoHp
+    /\ sFrom \in Games \cup {NoP} /\ worn \in BOOLEAN
+    /\ \A g \in Games : late[g] \in BOOLEAN /\ heard[g] \in 0..NoHp
 
 \* Nothing is left to happen but the players' own moves: every message handled, no loading screen, no ghost, nothing held
 \* that could go on, no game with something to release, offer, share, forget or raise.
@@ -659,8 +746,9 @@ AliveAgreeAtRest == Quiescent => \A g \in Games : DeadIn(g) = sDead
 \* Every blow struck is dealt exactly once, or refused and given back: at rest the NPC's health in the game that runs it
 \* is its health less the blows the session took, and it is dead for the session exactly when they took it all. A grenade
 \* whose report came to its runner away through a loading screen (DESIGN.md's known limit) may be lost: it is owed at
-\* most, not at least (another game may still have dealt it, on an NPC nobody ran as it knew).
-HitOwed == IF "hit" \in struck /\ ~refused THEN 1 ELSE 0
+\* most, not at least (another game may still have dealt it, on an NPC nobody ran as it knew). The runner's own blow
+\* (Wear) is owed as a hit is.
+HitOwed == (IF "hit" \in struck /\ ~refused THEN 1 ELSE 0) + (IF "wear" \in struck THEN 1 ELSE 0)
 OwedLeast == HitOwed + (IF "grenade" \in struck /\ ~excused THEN GrenadeDmg ELSE 0)
 OwedMost == HitOwed + (IF "grenade" \in struck THEN GrenadeDmg ELSE 0)
 BlowOnceAtRest ==

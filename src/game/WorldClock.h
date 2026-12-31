@@ -18,6 +18,19 @@ namespace WorldClock
 
 	void Reset();
 
+	// Saves (WeatherFollow.h, "Saves"): the weather we force for the host is unforced just before a save is written
+	// (kPreSaveGame; the sky shows the same weather) and forced again right after (kPostSaveGame), so no save holds it.
+	void BeforeSave();
+	void AfterSave();
+
+	// The co-save's record (main.cpp 'WTHR'): the weather of ours a save holds forced, should BeforeSave not have unforced it
+	// (empty: none, the usual case). LoadRecord takes it back as the save loads (a_resolve: the save's form ID to ours, if
+	// any); AfterLoad, after the load, lets that lock go unless the session wants that very weather. RevertRecord: none.
+	[[nodiscard]] std::vector<std::uint8_t> SaveRecord();
+	void LoadRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve);
+	void RevertRecord();
+	void AfterLoad();
+
 	// The host's day count (GameDaysPassed) from its last report, while that is recent: it reports every few seconds, and
 	// we keep it whether or not our clock follows it (bSyncTime). Nothing for the clock's owner (the server never sends it
 	// its own) or before a report. Leveled items' respawn epochs are counted on the session's days (ItemRollHook::Frame).

@@ -1,0 +1,95 @@
+title  0.40.1 short final test: the crash steps, a save and a reload
+pr     1285
+cell   SanctuaryExt
+restore latest
+timeline vm 'WorkshopSync: [0-9A-F]{8} .*buried'
+
+step setup
+dc host console 000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1 -- Sanctuary the host's (console)
+run walkto.sh host 000250FE 1 400 90
+run walkto.sh vm 000250FE 1 600 90
+need host workshop 'inArea=true' -- the host stands in Sanctuary's build area
+dc host workshop enter
+until host workshop 'menu=true' 10
+wait 2
+enduntil
+dc host menu MessageBoxMenu hide
+dc host workshop exit
+until host workshop 'menu=false' 10
+wait 2
+enduntil
+
+step built
+set UNDER host 'wsreport place 00075314 000250FE quiet' '([0-9A-F]{8})'
+until host 'refinfo $UNDER' '3d=true' 10
+wait 1
+enduntil
+dc host wsfinish $UNDER 000250FE
+expect reply '^finished' -- the first piece placed with the engine's own steps
+set TOP host 'wsreport place 00075314 000250FE quiet' '([0-9A-F]{8})'
+until host 'refinfo $TOP' '3d=true' 10
+wait 1
+enduntil
+dc host wsfinish $TOP 000250FE
+expect reply '^finished' -- the second piece too
+until vm 'wspower copies' '[0-9A-F]{8}( \(not loaded\))?=[0-9]+:$TOP' 15
+wait 2
+enduntil
+set LOW vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=[0-9]+:$UNDER'
+set HIGH vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=[0-9]+:$TOP'
+until vm 'refinfo $HIGH' '3d=true' 15
+wait 1
+enduntil
+
+step scrapped
+dc vm wsstack $HIGH $LOW
+expect reply 'stands on $LOW now: the parent has 1 stack children' -- the engine's link under its stacked-piece keyword
+dc vm wsinfo $HIGH
+expect reply '001C5EDD=$LOW' -- the copy's link names the other copy
+dc host wsscrap $TOP engine
+waitfor vm 'WorkshopSync: $HIGH \(base 00075314\) buried' 30
+wait 3
+dc vm refinfo $HIGH
+expect reply 'deleted=true|no such reference' -- the scrapped piece's copy is gone
+need vm 'refinfo $LOW' 'deleted=false' -- the copy it stood on stays
+dc host wsscrap $UNDER engine
+waitfor vm 'WorkshopSync: $LOW \(base 00075314\) buried' 30
+
+step reload
+set UNDER2 host 'wsreport place 00075314 000250FE quiet' '([0-9A-F]{8})'
+until host 'refinfo $UNDER2' '3d=true' 10
+wait 1
+enduntil
+dc host wsfinish $UNDER2 000250FE
+expect reply '^finished'
+set TOP2 host 'wsreport place 00075314 000250FE quiet' '([0-9A-F]{8})'
+until host 'refinfo $TOP2' '3d=true' 10
+wait 1
+enduntil
+dc host wsfinish $TOP2 000250FE
+expect reply '^finished'
+until vm 'wspower copies' '[0-9A-F]{8}( \(not loaded\))?=[0-9]+:$TOP2' 15
+wait 2
+enduntil
+set LOW2 vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=[0-9]+:$UNDER2'
+set HIGH2 vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=[0-9]+:$TOP2'
+until vm 'refinfo $HIGH2' '3d=true' 15
+wait 1
+enduntil
+dc vm wsstack $HIGH2 $LOW2
+expect reply 'stands on $LOW2 now'
+dc vm console save F4MPRigScriptBuilt -- the friend's throwaway save, with the stacked copies around them
+wait 5
+load vm F4MPRigScriptBuilt
+need vm 'net status' 'status=joined' rejoin
+until vm 'wspower copies' '[0-9A-F]{8}( \(not loaded\))?=[0-9]+:$TOP2' 30
+wait 2
+enduntil
+dc host wsscrap $TOP2 engine
+wait 8
+dc vm net status
+report vm 'WorkshopSync: '
+need vm 'pos' '[0-9]' -- the friend's game runs on after the reload and the scrap
+need host 'pos' '[0-9]' -- and the host's
+
+final

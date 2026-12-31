@@ -1,0 +1,45 @@
+# America Rising 2's AR_MQ304 110 for one who joins late (docs/MOD-QUEST-SHARING.md): the stage takes the controls, fades out, holds
+# the screen black, moves the player and waits for a vertibird that never loads for someone who wasn't taken there. Bots do it
+# while the game is away. About three minutes.
+#   tools\fastlane.ps1 ar2late
+# Needs America Rising 2 (AmericaRising2.esm) in the game's load order; nothing of it is in this repository. Before the game
+# starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A save out of the opening where the mod's
+# quests haven't begun, so the quest starts here by this stage: set-up, not how a player gets there.
+title a mission of America Rising 2 done while our player was away leaves them where they are, with their screen and controls
+server --shared-story
+
+step plan
+need game
+dev stories on
+expect reply 'set=on'
+dev net leave
+wait 3
+dev net connect 127.0.0.1:$PORT
+wait until server 'server: player [0-9]+ shares [1-9][0-9]* quest' 120 -- the server's plan is made by our game
+set STORY 'quests edid:AR_MQ304' '([0-9A-F]{8}) AR_MQ304 '
+set STORYLOW 'quests edid:AR_MQ304' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_MQ304 '
+bot kay --seconds 900
+wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
+log SSTORY bot:kay 'story plan [0-9]+: ([0-9a-f]{1,2}0*$STORYLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+
+step late
+need game
+dev console coc DmndValentines01
+wait 12
+dev net leave
+wait 5
+bot max --quest $SSTORY:110
+wait 10
+dev net connect 127.0.0.1:$PORT
+wait until game 'the script of [0-9A-F]{8} stage 110 came to its end, kept off our player' 150 -- its loop on the vertibird ended
+dev stages $STORY
+expect reply 'done\([0-9]+\)=([0-9]+,)*110(,| )' -- the stage is done
+dev status
+expect reply 'cell=00001E47' -- our player wasn't moved
+dev net status
+expect reply 'leftOut=[1-9]'
+expect game none 'StoryShare: a script of [0-9A-F]{8} took the player.s controls'
+dev fade
+expect reply 'faderMenu=false' -- and no fade holds the screen
+wait 100
+expect game none 'nothing has given them back' -- nor were they taken and had to be given back

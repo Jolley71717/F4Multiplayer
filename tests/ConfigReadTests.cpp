@@ -112,10 +112,18 @@ TEST("Config: the settings file is read line by line, the last line of a key cou
 	CHECK(said.warnings.size() == 3);  // sStory, the unknown key, the percent past its ceiling
 	CHECK(said.notes.size() == 1);
 
+	// The old game's switch is read elsewhere (OldGame::Wanted), and is no unknown key.
+	said = {};
+	CHECK(ReadText("bExperimentalOldGame = true\n", &said) == Config::Settings{});
+	CHECK(said.warnings.empty());
+
 	// The last line of a key counts.
 	CHECK(ReadText("bHost = true\nbHost = false\n").host == false);
 	CHECK(ReadText("bHost = false\nbHost = true\n").host == true);
 	CHECK(ReadText("sIgnoredPlugins = a.esp, b.esp\nsIgnoredPlugins =\n").ignoredPlugins.empty());
+	CHECK(ReadText("").questModsLeftOut.empty());
+	CHECK((ReadText("sQuestModsLeftOut = My Quests.esp , b.esm\n").questModsLeftOut == std::vector<std::string>{ "My Quests.esp", "b.esm" }));
+	CHECK(ReadText("sQuestModsLeftOut = b.esm\n").ignoredPlugins.empty());
 	CHECK((ReadText("sIgnoredPlugins = a.esp , b.esp\n").ignoredPlugins == std::vector<std::string>{ "a.esp", "b.esp" }));
 }
 

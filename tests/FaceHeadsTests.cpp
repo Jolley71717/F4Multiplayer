@@ -1,8 +1,11 @@
+#include "SourceTree.h"
 #include "Test.h"
 
 #include "game/FaceHeads.h"
 
+#include <filesystem>
 #include <limits>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -67,6 +70,60 @@ TEST("face heads: a face over the sculpt limit keeps the same lowest ids whateve
 	CHECK(FaceHeads::SortAndCap(few, 256, &Entry::id) == 0);
 	CHECK(few.size() == 2);
 	CHECK(few.front().id == 3);
+}
+
+namespace
+{
+	struct Layer
+	{
+		std::uint16_t id;
+		std::uint8_t  value;
+	};
+	constexpr auto LAYER_DRAWS = [](const Layer& a_layer) { return a_layer.value > 0; };
+}
+
+TEST("face heads: a makeup mod's face over the tint limit keeps the layers that draw, late in the list")
+{
+	// A face edited with a makeup mod: 150 layers at strength 0 first, then its makeup.
+	std::vector<Layer> face;
+	for (std::uint16_t i = 0; i < 150; ++i) {
+		face.push_back({ i, 0 });
+	}
+	face.push_back({ 1001, 80 });
+	face.push_back({ 1002, 100 });
+	face.push_back({ 1003, 40 });
+	CHECK(FaceHeads::DrawnFirstAndCap(face, 96, LAYER_DRAWS) == 0);
+	CHECK(face.size() == 96);
+	// The makeup goes first, in its own order, then the blank layers in theirs.
+	CHECK(face[0].id == 1001);
+	CHECK(face[1].id == 1002);
+	CHECK(face[2].id == 1003);
+	CHECK(face[3].id == 0);
+	CHECK(face[95].id == 92);
+}
+
+TEST("face heads: a face within the tint limit is sent exactly as the game keeps it")
+{
+	std::vector<Layer> face{ { 5, 0 }, { 6, 30 }, { 7, 0 }, { 8, 100 } };
+	const auto         before = face;
+	CHECK(FaceHeads::DrawnFirstAndCap(face, 96, LAYER_DRAWS) == 0);
+	CHECK(face.size() == before.size());
+	for (std::size_t i = 0; i < face.size(); ++i) {
+		CHECK(face[i].id == before[i].id);
+	}
+}
+
+TEST("face heads: more layers that draw than the tint limit says how many are left out")
+{
+	std::vector<Layer> face;
+	for (std::uint16_t i = 0; i < 110; ++i) {
+		face.push_back({ i, 50 });
+	}
+	face.push_back({ 999, 0 });
+	CHECK(FaceHeads::DrawnFirstAndCap(face, 96, LAYER_DRAWS) == 14);
+	CHECK(face.size() == 96);
+	CHECK(face.front().id == 0);
+	CHECK(face.back().id == 95);
 }
 
 TEST("face heads: the dev's facemask wins whatever the ini and the patch, within the known pieces")
@@ -248,4 +305,45 @@ TEST("face heads: a friend's tint layer is made only on a template of its own cl
 	}
 	CHECK(!TintFits(3, TintClass::kTextureSet));
 	CHECK(!TintFits(static_cast<std::uint8_t>(TintClass::kOther), TintClass::kOther));
+}
+
+TEST("face heads: a player whose race a mod has swapped for a while keeps their own face at their friends'")
+{
+	constexpr std::uint32_t HUMAN = 0x00013746;
+	constexpr std::uint32_t FLYING = 0x05000F99;
+	CHECK(FaceHeads::OwnRace(HUMAN, HUMAN) == HUMAN);
+	// The flying race of Workshop Plus: the face stays the same, so nothing is sent again, into it or out of it.
+	CHECK(FaceHeads::OwnRace(FLYING, HUMAN) == HUMAN);
+	// A character made in a race of a mod: that one.
+	CHECK(FaceHeads::OwnRace(FLYING, FLYING) == FLYING);
+	// No race known from character creation: the one worn, and none at all stays none (no face is sent then).
+	CHECK(FaceHeads::OwnRace(HUMAN, 0) == HUMAN);
+	CHECK(FaceHeads::OwnRace(0, 0) == 0);
+}
+
+// CommonLibF4 reads the engine's list of a swapped race's head parts at a wrong address and with a wrong entry (Face::Read
+// says more): any call that gets there crashes the game of a player whose race a mod has swapped.
+TEST("face heads: nothing in the plugin reads the library's list of a swapped race's head parts")
+{
+	const auto root = SourceTree::Root();
+	CHECK(root.has_value());
+	if (!root) {
+		return;
+	}
+	std::size_t own = 0;
+	for (const auto& entry : std::filesystem::recursive_directory_iterator{ *root / "src" }) {
+		const auto extension = entry.path().extension();
+		if (!entry.is_regular_file() || (extension != ".cpp" && extension != ".h")) {
+			continue;
+		}
+		const auto code = SourceTree::CodeOnly(SourceTree::Read(entry.path()));
+		CHECK(code.find("UsingAlternateHeadPartList") == std::string::npos);
+		CHECK(code.find("GetAlternateHeadPartListMap") == std::string::npos);
+		// Its argument is true when none is given.
+		for (auto at = code.find("GetHeadParts("); at != std::string::npos; at = code.find("GetHeadParts(", at + 1)) {
+			CHECK(code.compare(at, 19, "GetHeadParts(false)") == 0);
+			++own;
+		}
+	}
+	CHECK(own > 0);
 }

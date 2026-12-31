@@ -13,11 +13,30 @@ work, DevCommands, Background, Menu). `src/game/Perf.h` keeps the last 3600 fram
 
 in milliseconds: `ours` is the whole of our frame; `hitches` counts the game's frames over 100 ms (as `frames` does)
 and `ours_in_hitches` those where our work took at least half of the frame, which is the number that says whether a
-stutter is ours. `perf reset` starts over. Parts that never took a microsecond are left out.
+stutter is ours. `perf reset` starts over. Parts that never took a microsecond are named at the end
+(`under 0.001:`), and `perf <part>` answers for one of them in microseconds.
 
-A frame of ours is marked with `PERF_SCOPE("Name")` (the rest of the block) or, inside `Session::Frame`, with
-`PERF_NEXT(perf, "Name")` (the stretch up to the next one). The recording is pure and unit-tested
-(tests/PerfTests.cpp).
+A part is a row of `FrameParts` in src/net/Session.cpp, or a `RunPart("Name", ...)` in `RunFrame`. `Session` is the whole
+of `Session::Frame`, so it holds the parts of that list too. `PERF_SCOPE("Name")` marks the rest of a block inside one of
+them, for a closer look. The recording is pure and unit-tested (tests/PerfTests.cpp).
+
+## One part failing
+
+Each part runs under a guard of its own (`src/game/PartGuard.h`): one that throws a C++ exception is logged by its name,
+once a minute at most, and the parts after it still run. So does each message a game receives. A part the session can't
+do without (`kEndsSession` in the list: storage, quests, NPCs...) that fails every time for 5 seconds ends the session in
+that game, the usual way, and the player is told. The others are tried again each frame. What
+losing a message asks for is in `PartGuard::LossOf`: a friend's game joins again for the whole world, once a session for a
+quest stage, a death or a settlement piece, and leaves if the rules or who holds which items fail again soon after.
+A guard doesn't stop an access violation: that still ends the game, and the crash report says where.
+
+The server guards each message and each timed step the same way. A message about items or the world that it can't take in
+closes that player's connection, and their game joins again by itself (`PartGuard::ServerLossOf`). The fourth time in two
+minutes they are refused, and their game leaves. For the host's own game the server stops, saved. Failing every time for 5
+seconds, shared storage or the connections stop the server, with the session saved.
+
+To find a fault: search the log for `failed (` or `could not be taken in`. The part's name is its function in Session.cpp,
+`Do` and the name.
 
 ## Baselines
 

@@ -5,17 +5,18 @@
 #include "Config.h"
 #include "game/Compass.h"
 #include "game/Hud.h"
+#include "game/HookChain.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
 #include "MainThread.h"
 #include "Protocol.h"
 
-// Compass.cpp's: a player's shape on the compass, about 13 px across and centered on (0, 0), into a Flash Graphics with
-// its line and fill already begun. Declared here, not in Compass.h, which would then write to the UI by the UI-hold
+// Compass.cpp's: a player's mark on the compass, about 13 px across and centered on (0, 0), with its height arrow over or
+// under it, into a Flash Graphics it clears first. Declared here, not in Compass.h, which would then write to the UI by the UI-hold
 // test's count (a header names the Scaleform value; the guard looks for the files that use it).
 namespace Compass
 {
-	void DrawPlayerShape(Scaleform::GFx::Value& a_graphics, std::uint32_t a_playerId);
+	void DrawPlayerMark(Scaleform::GFx::Value& a_graphics, std::uint32_t a_playerId, PingGestures::Level a_arrow);
 }
 
 namespace FriendMap
@@ -50,6 +51,7 @@ namespace FriendMap
 			MapSpot       world;   // on the world map
 			MapSpot       local;   // on the local map
 			bool          inside = false;  // in an interior: the world map shows its way out
+			PingGestures::Level arrow = PingGestures::Level::kSame;  // above or below us, in our interior or land
 		};
 
 		std::mutex          targetsLock;
@@ -66,6 +68,7 @@ namespace FriendMap
 			double scale = 0.0;
 			double alpha = 0.0;
 			bool   visible = false;
+			PingGestures::Level arrow = PingGestures::Level::kSame;
 		};
 		struct MapBook
 		{
@@ -347,6 +350,7 @@ namespace FriendMap
 					target.local = { !inside && theirs == world(), { state.x, state.y } };
 				}
 				if (target.world.shown || target.local.shown) {
+					target.arrow = Compass::FriendArrow(info.id, state.cell, state.worldspace, state.z);
 					targets.push_back(std::move(target));
 				}
 			}
@@ -364,11 +368,6 @@ namespace FriendMap
 		}
 
 		// ---- the menu's own update ----
-
-		bool Draw(GValue& a_graphics, const char* a_method, std::initializer_list<GValue> a_args)
-		{
-			return a_graphics.Invoke(a_method, nullptr, a_args.begin(), a_args.size());
-		}
 
 		std::string ChildName(std::uint32_t a_id)
 		{
@@ -437,10 +436,7 @@ namespace FriendMap
 			clip.SetMember("name", GValue(ChildName(a_target.id).c_str()));
 			clip.SetMember("mouseEnabled", GValue(false));
 			clip.SetMember("mouseChildren", GValue(false));
-			Draw(graphics, "lineStyle", { GValue(1.5), GValue(0x101010u), GValue(0.9) });
-			Draw(graphics, "beginFill", { GValue(color), GValue(1.0) });
-			Compass::DrawPlayerShape(graphics, a_target.id);
-			Draw(graphics, "endFill", {});
+			Compass::DrawPlayerMark(graphics, a_target.id, a_target.arrow);
 			if (Config::Get().friendsOnMapNames) {
 				AddName(a_movie, clip, a_target.name, color);
 			}
@@ -623,9 +619,16 @@ namespace FriendMap
 					}
 					book.made.insert(target.id);
 					book.placed.erase(target.id);
+					book.placed[target.id].arrow = target.arrow;
 					fresh = true;
 				}
 				auto& was = book.placed[target.id];
+				if (was.arrow != target.arrow) {
+					if (GValue graphics; mark->GetMember("graphics", &graphics)) {
+						Compass::DrawPlayerMark(graphics, target.id, target.arrow);
+					}
+					was.arrow = target.arrow;
+				}
 				if (was.x != at.x) {
 					mark->SetMember("x", GValue(at.x));
 					was.x = at.x;
@@ -776,6 +779,7 @@ namespace FriendMap
 			MainThread::Assert("FriendMap::HookPipboy");
 			const auto vtable = RE::VTABLE::PipboyMenu[0].address();
 			const auto slot = vtable + sizeof(void*) * ADVANCE_MOVIE_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "FriendMap: the Pip-Boy's update");
 			originalAdvance = *reinterpret_cast<AdvanceFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&PipboyAdvance));
 			hookedVtable = vtable;

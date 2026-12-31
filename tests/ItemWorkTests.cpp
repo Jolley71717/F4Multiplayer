@@ -192,3 +192,15 @@ TEST("item work book: many threads asking at once about new and shared actors lo
 	CHECK(book.Size() == THREADS * EACH + SHARED);
 	CHECK(book.Deferred() == 2 * THREADS * EACH);  // every one of them still settling
 }
+
+TEST("item work: after a load every actor settles again, even with its 3D at the same address")
+{
+	ItemWork::Book book;
+	const auto     facts = Loaded();
+	book.Judge(1, facts, t0, false);
+	CHECK(book.Judge(1, facts, t0 + 1s, false).ready);
+	book.Forget();
+	CHECK(!book.Judge(1, facts, t0 + 2s, false).ready);
+	CHECK(book.Judge(1, facts, t0 + 2s + ItemWork::SETTLE, false).ready);
+	CHECK(book.Deferred() == 2);  // the first settle and the one after the load: the count stays for the status line
+}

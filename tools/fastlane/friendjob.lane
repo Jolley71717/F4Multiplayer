@@ -1,0 +1,35 @@
+# A friend starts a quest mod's repeatable job and it begins in the host's game with the friend's picks (docs/MOD-QUEST-SHARING.md):
+# America Rising 2's AR_RQ01. Bots are the friends: dan, who gives the job, and lee, who only watches. About a minute and a half.
+#   tools\fastlane.ps1 friendjob
+# Needs what modjobs.lane needs, and AR_RQ01 not running. Played after it, this is the job's third run in one game.
+# The picks are a set a real game made, whole. The dungeon (alias 1) is never filled by itself: the one of the aliases 9 to 12 that
+# finds a place writes it there, so a set where the two differ is one no game sends, and it is rightly stopped.
+title a quest mod's repeatable job that a friend starts begins here, with the friend's picks
+host game
+
+step friends-run
+need game
+dev stories on
+expect reply 'set=on'
+dev net stophost
+wait 3
+dev net host
+expect reply 'hosting'
+wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
+set JOB 'quests edid:AR_RQ01' '([0-9A-F]{8}) AR_RQ01 '
+set JOBLOW 'quests edid:AR_RQ01' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_RQ01 '
+bot lee
+gate
+wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
+log SJOB bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$JOBLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+bot dan --run-give $SJOB:1=L000233C3,8=R0002B921,9=L0,10=L0,11=L0,12=L000233C3
+wait until bot:dan 'job 0*$SJOB: given by the bot' 30
+wait until game 'RadiantSync: sharing player [0-9]+.s run 1 of $JOB' 60 -- a friend's job begins in our game
+wait until bot:lee 'job 0*$SJOB run [0-9]+/1: picks 1=000233C3' 10 -- and the other friend is told of it
+dev aliases $JOB
+expect reply ' 1 Dungeon [^|]*here=000233C3' -- with the friend's dungeon, not one of its own
+dev stages $JOB
+expect reply 'done\([0-9]+\)=(?!([0-9]+,)*1000)' -- and no end of an earlier run in it
+dev console setstage AR_RQ01 1000 -- set-up: the host ends it
+wait until bot:dan 'job 0*$SJOB run [0-9]+/1 stage 1000 by player' 30 -- ended here, it is ended for the friend who gave it
+wait until bot:lee 'job 0*$SJOB run [0-9]+/1 stage 1000 by player' 30 -- and for the other

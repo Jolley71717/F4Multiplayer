@@ -1,7 +1,14 @@
 #include "game/TextureWait.h"
+#include "Runtime.h"
 
+#include "EngineCheck.h"
 #include "HangWatch.h"
+#include "game/Drops.h"
+#include "game/ConsoleQueue.h"
+#include "game/HookChain.h"
+#include "game/LoadStart.h"
 #include "game/TextureFlush.h"
+#include "game/Trades.h"
 
 #include <array>
 #include <atomic>
@@ -18,7 +25,7 @@ namespace TextureWait
 		// A batch (BSTextureStreamer::TextureModifyBatch): a vtable, then a singly linked list of requests (head, and the
 		// address of the last link). A request's next link is at +B8.
 		constexpr std::uintptr_t BATCH_HEAD = 0x8;
-		constexpr std::uintptr_t REQUEST_NEXT = 0xB8;
+		constexpr std::uintptr_t REQUEST_NEXT = 0xB8;  // 1.11.240's
 		constexpr std::uint32_t  LIST_LIMIT = 100000;  // a walk along a list stops here (a pool holds far fewer)
 
 		// NiTexture's flags: 0x10 while a request for it is in a batch (the walk sets it, ReleaseBatch clears it); the walk
@@ -32,26 +39,56 @@ namespace TextureWait
 		constexpr std::uintptr_t WAIT_LENGTH = 0x310;  // the texture update's blocking wait, to its last ret
 		constexpr std::size_t    LOOK_CALLERS = 64;
 
+		// The texture update's state and functions by Address Library ID (1.11.240; old-gen and next-gen not read yet).
+		constexpr REL::ID PENDING{ 0, 0, 2698346 };
+		constexpr REL::ID DONE{ 0, 0, 2698349 };
+		constexpr REL::ID SECOND{ 0, 0, 2698350 };
+		constexpr REL::ID CURRENT{ 0, 0, 2698351 };
+		constexpr REL::ID MAIN_BATCH{ 0, 0, 2698368 };
+		constexpr REL::ID TOTAL{ 0, 0, 2698352 };
+		constexpr REL::ID STAGE{ 0, 0, 2698354 };
+		constexpr REL::ID OWNER{ 0, 0, 2698358 };
+		constexpr REL::ID COUNT{ 0, 0, 2698359 };
+		constexpr REL::ID TEXTURES{ 0, 0, 2703490 };
+		constexpr REL::ID PUMP{ 0, 0, 2228998 };
+		constexpr REL::ID WAIT{ 0, 0, 2229488 };
+		constexpr REL::ID SUBMIT_BATCH{ 0, 0, 2275477 };
+		constexpr REL::ID ADD_TO_BATCH{ 0, 0, 2275476 };
+		constexpr REL::ID ON_IDLE{ 633524, 2228917, 2228917 };  // Main::OnIdle
+
+		// Every part of this file asks first: off on a runtime without all of them (said once in the log).
+		bool Available()
+		{
+			static const Runtime::Feature feature{ "Texture wait", { PENDING, DONE, SECOND, CURRENT, MAIN_BATCH, TOTAL, STAGE, OWNER, COUNT, TEXTURES, PUMP, WAIT,
+				SUBMIT_BATCH, ADD_TO_BATCH, ON_IDLE } };
+			return feature.On();
+		}
+
+		std::uintptr_t Address(const REL::ID& a_id)
+		{
+			return Runtime::TryAddress(a_id).value_or(0);
+		}
+
 		struct Engine
 		{
-			std::uint8_t*  pending = reinterpret_cast<std::uint8_t*>(REL::ID(2698346).address());
-			std::uint32_t* done = reinterpret_cast<std::uint32_t*>(REL::ID(2698349).address());
-			void**         second = reinterpret_cast<void**>(REL::ID(2698350).address());
-			void**         current = reinterpret_cast<void**>(REL::ID(2698351).address());
-			std::uintptr_t mainBatch = REL::ID(2698368).address();  // the main thread's batch (a static one): current but while the wait runs
-			std::uint32_t* total = reinterpret_cast<std::uint32_t*>(REL::ID(2698352).address());
-			std::uint32_t* stage = reinterpret_cast<std::uint32_t*>(REL::ID(2698354).address());
-			std::uint32_t* owner = reinterpret_cast<std::uint32_t*>(REL::ID(2698358).address());  // the lock's owner thread
-			std::uint32_t* count = reinterpret_cast<std::uint32_t*>(REL::ID(2698359).address());  // and its count
-			RE::NiTexture** textures = reinterpret_cast<RE::NiTexture**>(REL::ID(2703490).address());  // every NiTexture, linked by next
-			std::uintptr_t pump = REL::ID(2228998).address();
-			std::uintptr_t wait = REL::ID(2229488).address();
+			std::uint8_t*  pending = reinterpret_cast<std::uint8_t*>(Address(PENDING));
+			std::uint32_t* done = reinterpret_cast<std::uint32_t*>(Address(DONE));
+			void**         second = reinterpret_cast<void**>(Address(SECOND));
+			void**         current = reinterpret_cast<void**>(Address(CURRENT));
+			std::uintptr_t mainBatch = Address(MAIN_BATCH);  // the main thread's batch (a static one): current but while the wait runs
+			std::uint32_t* total = reinterpret_cast<std::uint32_t*>(Address(TOTAL));
+			std::uint32_t* stage = reinterpret_cast<std::uint32_t*>(Address(STAGE));
+			std::uint32_t* owner = reinterpret_cast<std::uint32_t*>(Address(OWNER));  // the lock's owner thread
+			std::uint32_t* count = reinterpret_cast<std::uint32_t*>(Address(COUNT));  // and its count
+			RE::NiTexture** textures = reinterpret_cast<RE::NiTexture**>(Address(TEXTURES));  // every NiTexture, linked by next
+			std::uintptr_t pump = Address(PUMP);
+			std::uintptr_t wait = Address(WAIT);
 
 			// SubmitBatch: hands the batch's list to the streamer, empties it and wakes the streamer.
 			bool Submit(void* a_batch) const
 			{
 				using Fn = bool (*)(void*);
-				static REL::Relocation<Fn> fn{ REL::ID(2275477) };
+				static Runtime::Relocation<Fn> fn{ SUBMIT_BATCH };
 				return fn(a_batch);
 			}
 
@@ -60,7 +97,7 @@ namespace TextureWait
 			bool Add(void* a_batch, RE::NiTexture* a_texture, std::uint32_t a_level) const
 			{
 				using Fn = bool (*)(void*, RE::NiTexture*, std::uint32_t*, std::uint32_t*, std::uint32_t);
-				static REL::Relocation<Fn> fn{ REL::ID(2275476) };
+				static Runtime::Relocation<Fn> fn{ ADD_TO_BATCH };
 				return fn(a_batch, a_texture, done, total, a_level);
 			}
 		};
@@ -94,6 +131,25 @@ namespace TextureWait
 			return std::format("pending={} done={} total={}", a_counters.pending ? 1 : 0, a_counters.done, a_counters.total);
 		}
 
+		// Where a request's next link is in the running game. An older version's is read from its AddToBatch, which ends in
+		// `batch.last = &request.next` (lea rax, [rbx+disp32], +B0 in 1.11.191). None when that is not there once.
+		std::optional<std::uintptr_t> RequestNext()
+		{
+			static const auto next = []() -> std::optional<std::uintptr_t> {
+				if (!EngineCheck::Experimental()) {
+					return REQUEST_NEXT;
+				}
+				const auto found = TextureFlush::LinkOffset(EngineCheck::CodeAt(Address(ADD_TO_BATCH)));
+				if (found) {
+					REX::INFO("Texture wait: a request's link is at +{:X} in this game version", *found);
+				} else {
+					REX::WARN("Texture wait: a request's link was not found in this game version; a list counts as one request");
+				}
+				return found;
+			}();
+			return next;
+		}
+
 		// Requests linked into a batch's list, read through ReadMemory (another thread may own the list): none when the
 		// batch can't be read.
 		std::optional<std::uint32_t> Owed(std::uintptr_t a_batch)
@@ -105,7 +161,7 @@ namespace TextureWait
 			std::uint32_t owed = 0;
 			while (at != 0 && owed < LIST_LIMIT) {
 				++owed;
-				if (!HangWatch::ReadMemory(at + REQUEST_NEXT, &at, sizeof(at))) {
+				if (const auto next = RequestNext(); !next || !HangWatch::ReadMemory(at + *next, &at, sizeof(at))) {
 					break;
 				}
 			}
@@ -350,17 +406,34 @@ namespace TextureWait
 			} catch (...) {
 				REX::ERROR("Texture wait: the hand-over before a move failed");
 			}
+			// Our drops the server hasn't answered make way while the cells a move clears are still there (it checks that this call
+			// moves the player: it runs every frame).
+			try {
+				Drops::BeforeMove();
+				Trades::BeforeMove();  // the window our player gives a friend something in: its things back with them first
+			} catch (...) {
+				REX::ERROR("Texture wait: our drops before a move failed");
+			}
+			// A move the engine makes now (a door, a fast travel, a coc) stops the main thread in runPump: the others are
+			// told first (LoadingNotice.h).
+			try {
+				LoadStart::BeforeMove();
+			} catch (...) {
+				REX::ERROR("Texture wait: telling the others of a move before it failed");
+			}
 			return runPump();
 		}
 	}
 
 	bool Install()
 	{
+		if (!Available()) {
+			return false;
+		}
 		const auto& e = Game();
-		const auto  site = REL::ID(2228917).address() + PUMP_CALL;  // Main::OnIdle
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != e.pump) {
+		const auto  site = HookChain::Site(ON_IDLE.id(), PUMP_CALL, e.pump);  // Main::OnIdle
+		// The game's PositionPlayerJob::Run, or another plugin's hook of the call (ours goes in front of it and calls it).
+		if (!HookChain::Note(HookChain::AtCall(site, e.pump), "Texture wait: Main::OnIdle's PositionPlayerJob::Run")) {
 			REX::WARN("Texture wait: Main::OnIdle doesn't call PositionPlayerJob::Run where 1.11.240 does (another plugin's patch?); no hand-over before a move");
 			return false;
 		}
@@ -371,6 +444,9 @@ namespace TextureWait
 
 	std::string DescribePump(void* a_window)
 	{
+		if (!Available()) {
+			return {};
+		}
 		const auto& e = Game();
 		const auto  mainThread = HangWatch::WindowThread(a_window);
 		const auto  main = HangWatch::LookAtThread(mainThread, LOOK_CALLERS);
@@ -412,6 +488,9 @@ namespace TextureWait
 		const auto split = a_args.find(' ');
 		const auto verb = a_args.substr(0, split);
 		const auto rest = split == std::string_view::npos ? std::string_view{} : a_args.substr(split + 1);
+		if (!Available()) {
+			return std::format("error: the texture update's addresses are not known on {}", Runtime::Describe());
+		}
 		if (verb.empty() || verb == "status") {
 			return Status();
 		}
@@ -425,7 +504,7 @@ namespace TextureWait
 			if (!rest.empty() && !out.starts_with("error")) {
 				const std::string command{ rest };
 				REX::INFO("Texture wait: strand, then console {} (dev)", command);
-				RE::Console::ExecuteCommand(command.c_str());
+				ConsoleQueue::Run(command);
 				out += "; then " + command;
 			}
 			return out;

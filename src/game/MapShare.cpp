@@ -1,5 +1,7 @@
 #include "game/MapShare.h"
 
+#include "game/ConsoleQueue.h"
+#include "game/MapFlags.h"
 #include "game/MapMarkerLayout.h"
 
 #include "Config.h"
@@ -9,6 +11,7 @@
 #include "game/Story.h"
 #include "game/WorldSync.h"
 #include "Text.h"
+#include "trace/Mark.h"
 
 namespace MapShare
 {
@@ -17,13 +20,13 @@ namespace MapShare
 		using Clock = std::chrono::steady_clock;
 
 		constexpr auto POLL_INTERVAL = 2s;
-		constexpr std::uint8_t VISIBLE = 0x01;
-		constexpr std::uint8_t CAN_TRAVEL = 0x02;  // discovered
-		constexpr std::uint8_t SHARED = VISIBLE | CAN_TRAVEL;
+		using MapFlags::CAN_TRAVEL;
+		using MapFlags::SHARED;
 
 		std::vector<std::uint32_t>                       markerIds;  // every map marker, found once
 		bool                                             scanned = false;
 		std::unordered_map<std::uint32_t, std::uint8_t>  known;      // flags last seen
+		std::unordered_map<std::uint32_t, std::uint8_t>  landing;    // a friend's showmap on its way: the flags it leaves (MapFlags)
 		bool                                             baselined = false;
 		std::vector<Protocol::MarkersFound>              waiting;    // until we're in the world
 		std::vector<std::vector<std::uint8_t>>           outgoing;
@@ -80,9 +83,14 @@ namespace MapShare
 				if (!flags) {
 					continue;
 				}
-				auto& last = known[id];
-				const std::uint8_t gained = *flags & ~last;
-				last = *flags;
+				const auto on = landing.find(id);
+				const auto counted = MapFlags::Count(*flags, on != landing.end() ? std::optional<std::uint8_t>{ on->second } : std::optional<std::uint8_t>{});
+				if (on != landing.end() && counted.landed) {
+					landing.erase(on);
+				}
+				auto&              last = known[id];
+				const std::uint8_t gained = MapFlags::Gained(counted.flags, last);
+				last = counted.flags;
 				if (baselined && gained != 0) {
 					found.markers.push_back({ id, *flags });
 					lastDiscovery = Clock::now();
@@ -106,8 +114,13 @@ namespace MapShare
 					continue;
 				}
 				// The console command records the change for the save (writing the flags wouldn't).
-				RE::Console::ExecuteCommand(std::format("showmap {:08X}{}", marker.refId, (want & CAN_TRAVEL) ? " 1" : "").c_str());
-				known[marker.refId] = Flags(marker.refId).value_or(want);  // not our discovery
+				Trace::Mark(Trace::MarkId::kMapApply, marker.refId, want);  // the engine trace's ring, when it records
+				ConsoleQueue::Run(std::format("showmap {:08X}{}", marker.refId, (want & CAN_TRAVEL) ? " 1" : ""));
+				// Not our discovery. The command is queued (it runs in the walk of the console queue, after this frame's work:
+				// ConsoleQueue), so the marker reads its old flags until then: what it will leave is written down, for Poll.
+				const auto expected = MapFlags::AfterShowMap(*flags, (want & CAN_TRAVEL) != 0);
+				landing[marker.refId] = expected;
+				known[marker.refId] = expected;
 				++applied;
 				if ((want & CAN_TRAVEL) && !(*flags & CAN_TRAVEL)) {
 					discovered.push_back(NameOf(marker.refId));
@@ -177,6 +190,7 @@ namespace MapShare
 	void Rebaseline()
 	{
 		known.clear();
+		landing.clear();  // a load drops what the console still held of ours (ConsoleQueue)
 		baselined = false;
 	}
 

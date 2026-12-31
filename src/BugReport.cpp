@@ -1,10 +1,12 @@
 #include "BugReport.h"
 
 #include "Log.h"
+#include "Protocol.h"
 #include "ReportBundle.h"
 #include "ReportScrub.h"
 #include "Text.h"
 #include "game/Hud.h"
+#include "game/WorldSync.h"
 #include "steam/Steam.h"
 
 #include <Windows.h>
@@ -14,6 +16,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // wingdi.h defines ERROR, which collides with REX::ERROR.
@@ -32,6 +35,11 @@ namespace BugReport
 
 		std::optional<std::chrono::steady_clock::time_point> dataReadyAt;
 		bool                                                 startupChecked = false;
+
+		// The notice about the launch before, until our player is in the world: written while the game starts, it was gone
+		// before anyone looked (GitHub #817).
+		std::mutex  noticeLock;
+		std::string notice;
 
 		constexpr auto STEAM_WAIT = std::chrono::seconds{ 20 };
 
@@ -105,6 +113,29 @@ namespace BugReport
 			default:
 				return "right after a hang report";
 			}
+		}
+	}
+
+	namespace
+	{
+		// What a report says of itself, and its stamp.
+		std::pair<ReportBundle::Facts, std::string> Now(std::string a_why)
+		{
+			SYSTEMTIME time{};
+			GetLocalTime(&time);
+			return { ReportBundle::Facts{
+						 .version = std::format("{}", F4SE::GetPluginVersion()),
+						 .time = std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond),
+						 .why = std::move(a_why),
+					 },
+				std::format("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond) };
+		}
+
+		void Done(Result& a_result, const std::filesystem::path& a_path, const ReportScrub::Known& a_known)
+		{
+			a_result.written = true;
+			a_result.file = Convert(a_path.filename().wstring(), CP_UTF8);
+			a_result.shown = ReportScrub::Line(Convert(a_path.wstring(), CP_UTF8), a_known);
 		}
 	}
 
@@ -199,14 +230,7 @@ namespace BugReport
 		}
 		Log::Flush();  // the log's last lines are in the report too
 		const auto known = Snapshot();
-		SYSTEMTIME time{};
-		GetLocalTime(&time);
-		const ReportBundle::Facts facts{
-			.version = std::format("{}", F4SE::GetPluginVersion()),
-			.time = std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond),
-			.why = std::string{ WhyText(a_why) },
-		};
-		const auto stamp = std::format("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond);
+		const auto [facts, stamp] = Now(std::string{ WhyText(a_why) });
 		ReportBundle::Written written;
 		try {
 			written = ReportBundle::Write(log.parent_path(), Convert(log.filename().wstring(), CP_UTF8), stamp, facts, known);
@@ -219,12 +243,70 @@ namespace BugReport
 			Hud::Notify(Text::Get("report.failed"));
 			return result;
 		}
-		result.written = true;
-		result.file = Convert(written.path.filename().wstring(), CP_UTF8);
-		result.shown = ReportScrub::Line(Convert(written.path.wstring(), CP_UTF8), known);
+		Done(result, written.path, known);
+		result.stamp = stamp;
 		REX::INFO("Bug report: wrote {} ({})", result.shown, WhyText(a_why));
 		const bool afterProblem = a_why == Why::kAfterCrash || a_why == Why::kHang;
-		Hud::Notify(Text::Format(afterProblem ? "report.after_problem" : "report.written", { { "file", result.file } }));
+		if (afterProblem) {
+			std::scoped_lock l{ noticeLock };
+			notice = Text::Format("report.after_problem", { { "file", result.file } });  // shown by Frame
+		} else {
+			Hud::Notify(Text::Format("report.written", { { "file", result.file } }));
+		}
+		return result;
+	}
+
+	Result WriteForFriend(std::uint32_t a_player, std::string& a_text)
+	{
+		Result           result;
+		std::scoped_lock lock{ writing };
+		a_text.clear();
+		const auto& log = Log::Path();
+		if (log.empty()) {
+			result.error = "the log's folder is unknown";
+			REX::WARN("Bug report: ours for player {}'s not written: {}", a_player, result.error);
+			return result;
+		}
+		Log::Flush();
+		const auto known = Snapshot();
+		auto [facts, stamp] = Now(std::format("for player {}'s bug report", a_player));
+		facts.sent = true;
+		ReportBundle::Sent sent;
+		try {
+			sent = ReportBundle::WriteSent(log.parent_path(), Convert(log.filename().wstring(), CP_UTF8), stamp, facts, known, Protocol::MAX_REPORT_BYTES);
+		} catch (const std::exception& e) {
+			sent = { { {}, e.what() }, {} };
+		}
+		if (sent.written.path.empty()) {
+			result.error = ReportScrub::Line(sent.written.error, known);
+			REX::WARN("Bug report: ours for player {}'s not written: {}", a_player, result.error);
+			return result;
+		}
+		Done(result, sent.written.path, known);
+		result.stamp = stamp;
+		a_text = std::move(sent.text);
+		REX::INFO("Bug report: wrote {} ({} bytes), what player {} is sent for theirs", result.shown, a_text.size(), a_player);
+		return result;
+	}
+
+	Result SaveFriend(const std::string& a_stamp, std::uint32_t a_player, std::string_view a_text)
+	{
+		Result           result;
+		std::scoped_lock lock{ writing };
+		const auto       known = Snapshot();
+		ReportBundle::Written written;
+		try {
+			written = ReportBundle::SaveFriend(Log::Path().parent_path(), a_stamp, a_player, a_text, known);
+		} catch (const std::exception& e) {
+			written = { {}, e.what() };
+		}
+		if (written.path.empty()) {
+			result.error = ReportScrub::Line(written.error, known);
+			REX::WARN("Bug report: player {}'s not saved: {}", a_player, result.error);
+			return result;
+		}
+		Done(result, written.path, known);
+		REX::INFO("Bug report: player {}'s saved as {}", a_player, result.shown);
 		return result;
 	}
 
@@ -235,6 +317,9 @@ namespace BugReport
 
 	void Frame()
 	{
+		if (std::scoped_lock l{ noticeLock }; !notice.empty() && WorldSync::InWorld() && Hud::IsSettled()) {
+			Hud::NotifyToRead(std::exchange(notice, {}));
+		}
 		if (startupChecked || !dataReadyAt) {
 			return;
 		}

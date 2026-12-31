@@ -57,7 +57,7 @@ if [ -n "$soak_min" ]; then   # --soak repeats the loop steps: with --only/--ski
 	n=0; for s in $LOOP; do case " $skip " in *" $s "*) continue;; esac; case " $steps " in *" $s "*) n=1;; esac; done
 	[ $n = 1 ] || { echo "--soak: --only/--skip leave none of the loop steps ($LOOP) to repeat"; exit 2; }
 fi
-rig_guard || exit 2
+rig_start || exit 2
 a_init "$([ -n "$soak_min" ] && echo soak || echo smoke)"; A_NOTE=""
 # Ctrl-C or TERM: the virtual pads are unplugged first (a pad left plugged takes the keyboard and mouse from the next run), once: a second
 # signal while a game is slow to answer goes straight to the verdict.

@@ -1,0 +1,36 @@
+# 1051.plan: the rig recipe of the pull request "Voice HUD and menu" (a contributor's #307, on our branch). The voice chat's page
+# in Settings, the talk icon, the mic test and the voice itself from the friend's game to the host's.
+# The friend's game talks by the dev channel's `voice talk on` in place of the held key, its microphone hearing a spoken text
+# through the VM's virtual cable. The menu is driven by its own buttons (dev `mpmenu press`). The host's microphone is never opened.
+# Not checked: how it sounds. The host's playback is counted, not recorded. The pictures (the greyed rows, the icon, the icon in
+# power armor, the level bar) are kept in the repro folder for a person to look at.
+title  Voice chat: its Settings page, the talk icon, the mic test, and a friend heard
+pr     1051
+cell   SanctuaryExt
+restore latest
+
+step page
+need vm 'net status' 'status=joined' rejoin
+run repro/voice-hud.sh page vm
+expect exit 0 -- the page opens in the friend's game, and with Voice chat off its other rows take no press (1: a check failed, 2: VOID)
+run repro/voice-hud.sh page host
+expect exit 0 -- the same in the host's game
+
+step talk
+need vm 'net status' 'status=joined' rejoin
+run repro/voice-hud.sh talk
+expect exit 0 -- the host hears and plays the friend, the icon is up while they talk and goes with it
+
+step mictest
+need vm 'net status' 'status=joined' rejoin
+run repro/voice-hud.sh mictest
+expect exit 0 -- the host hears nothing of the friend's mic test, and hears them again after it
+
+step suit
+need vm 'net status' 'status=joined' rejoin
+run repro/voice-hud.sh suit
+expect exit 0 -- the icon is up in power armor too
+
+step save
+run repro/voice-hud.sh save
+expect exit 0 -- the volume and the output device picked are in the friend's ini

@@ -250,13 +250,13 @@ namespace GraphProbe
 
 		const std::vector<RE::BSFixedString>& VarNames()
 		{
-			static const std::vector<RE::BSFixedString> names = [] {
+			static const auto& names = *new std::vector<RE::BSFixedString>([] {
 				std::vector<RE::BSFixedString> out;
 				for (const auto& var : GraphProbeRules::VARS) {
 					out.emplace_back(var.name);
 				}
 				return out;
-			}();
+			}());
 			return names;
 		}
 

@@ -11,7 +11,8 @@
 #include "game/PadPlan.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
-#include "game/TextureFlush.h"
+#include "game/TripPlan.h"
+#include "game/HookChain.h"
 #include "game/VirtualPad.h"
 
 #include <array>
@@ -116,6 +117,7 @@ namespace FriendBot
 		// ---- the bot ----
 
 		Plan                                bot;
+		TripPlan::Trip                      trip;                    // `travelto`: never on together with the bot
 		std::atomic<bool>                   aiDriven{ false };       // we set the player AI-driven and have not let go (the hook reads it off the main thread)
 		std::uint32_t                       madePackage = 0;         // the form id of the package we gave the player
 		std::uint32_t                       drivenTarget = 0;        // the package's target (the host's stand-in), or 0
@@ -136,6 +138,13 @@ namespace FriendBot
 		constexpr auto STATUS_EVERY = std::chrono::seconds(5);
 		constexpr float EYE_HEIGHT = 120.0f;   // the player's eyes above their feet (DevCommands' turnto)
 		constexpr float CHEST_HEIGHT = 60.0f;  // what is aimed at above the target's feet
+
+		void LogTrip(std::string_view a_line)
+		{
+			if (!a_line.empty()) {
+				REX::INFO("Travel: {}", a_line);
+			}
+		}
 
 		void Log(std::string a_line)
 		{
@@ -262,6 +271,16 @@ namespace FriendBot
 			return true;
 		}
 
+		// The engine asked whether the player is AI-driven: whichever of the two drives makes no package for a while.
+		void HoldOff(Clock::time_point a_now, const std::string& a_why)
+		{
+			if (trip.On()) {
+				trip.LetGoFor(a_now, FriendBotPlan::LET_GO_HOLD);
+			} else {
+				bot.LetGoFor(a_now, FriendBotPlan::LET_GO_HOLD, a_why);
+			}
+		}
+
 		// ---- the engine's questions: a save, the Pip-Boy key (FriendBotPlan.h: where it asks) ----
 
 		constexpr REL::ID     IS_SAVING_ALLOWED{ 2228045 };  // BGSSaveLoadManager::IsSavingAllowed (+BFB3A0)
@@ -272,6 +291,7 @@ namespace FriendBot
 
 		using UnderAIFn = bool (*)(RE::PlayerCharacter*);
 		UnderAIFn                  originalUnderAI = nullptr;
+		std::uintptr_t             underAIFunction = 0;  // what originalUnderAI reaches, which the other ask must reach too
 		std::uintptr_t             saveReturn = 0;  // where the save check's call returns to: the hook tells the two askers apart by it
 		bool                       installed = false;
 		std::atomic<std::uint32_t> askedOffMain{ 0 };  // FriendBotPlan::ASKED_* bits: asked off the main thread while driving, let go next frame
@@ -291,7 +311,7 @@ namespace FriendBot
 				{
 					const std::string why = FriendBotPlan::AskedWhy(save ? FriendBotPlan::ASKED_SAVE : FriendBotPlan::ASKED_PIPBOY);
 					Release(why);
-					bot.LetGoFor(Clock::now(), FriendBotPlan::LET_GO_HOLD, why);
+					HoldOff(Clock::now(), why);
 					target.reset();
 					++engineLetGoes;
 					break;
@@ -304,17 +324,23 @@ namespace FriendBot
 			return originalUnderAI(a_player);
 		}
 
+		// Both asks share the hook and so one original. Both must reach one function (HookChain::Pick), the game's while
+		// either still calls it, or another plugin's hook of it when that plugin has both (ours then calls it).
 		bool HookAsk(const REL::ID& a_function, std::size_t a_call, const char* a_what)
 		{
-			const auto                  site = a_function.address() + a_call;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-			if (TextureFlush::CallTarget(bytes, site) != UNDER_AI_CONTROL.address()) {
+			const auto                            site = HookChain::Site(a_function.id(), a_call, UNDER_AI_CONTROL.address());
+			const auto                            found = HookChain::AtCall(site, UNDER_AI_CONTROL.address());
+			const std::array<HookChain::Found, 2> both{ HookChain::AtCall(HookChain::Site(IS_SAVING_ALLOWED.id(), SAVE_ASKS, UNDER_AI_CONTROL.address()), UNDER_AI_CONTROL.address()),
+				HookChain::AtCall(HookChain::Site(PIPBOY_KEY.id(), PIPBOY_ASKS, UNDER_AI_CONTROL.address()), UNDER_AI_CONTROL.address()) };
+			const auto                            pick = originalUnderAI ? std::optional<std::uintptr_t>{ underAIFunction } : HookChain::Pick(both, UNDER_AI_CONTROL.address());
+			if (!HookChain::Joins(found, pick)) {
 				REX::WARN("FriendBot: {} does not ask GetUnderAIControl where 1.11.240 does (another plugin's patch?); left as it is", a_what);
 				return false;
 			}
+			HookChain::Note(found, std::format("FriendBot: {}", a_what));
 			const auto original = reinterpret_cast<UnderAIFn>(REL::GetTrampoline().write_call<5>(site, &UnderAIHook));
 			if (!originalUnderAI) {
+				underAIFunction = found.function;
 				originalUnderAI = original;
 			}
 			REX::INFO("FriendBot: {} (+{:X}+{:X}) lets the bot let go of the player first", a_what, a_function.offset(), a_call);
@@ -462,6 +488,65 @@ namespace FriendBot
 			}
 		}
 
+		// What our player is doing, for a trip that doesn't get on: read before the trip lets go of them.
+		std::string DescribePlayer(RE::PlayerCharacter* a_player)
+		{
+			if (!a_player) {
+				return "no player";
+			}
+			const auto& at = a_player->data.location;
+			const auto  cell = a_player->GetParentCell();
+			const auto& state = static_cast<const RE::ActorState&>(*a_player);
+			const auto  process = a_player->currentProcess;
+			const auto  package = process ? process->currentPackage.package : nullptr;
+			return std::format("our player at {:.0f} {:.0f} {:.0f}, cell {:08X}, 3d={} disabled={} deleted={} package={:08X} (ours {:08X}) aiDriven={} knock={} life={} sit={} interacting={} staggered={} syncAnim={} moveMode={:X}",
+				at.x, at.y, at.z, cell ? cell->GetFormID() : 0, a_player->Get3D() != nullptr, a_player->IsDisabled(), a_player->IsDeleted(), package ? package->GetFormID() : 0,
+				madePackage, aiDriven.load(), static_cast<std::uint32_t>(state.knockState), static_cast<std::uint32_t>(state.lifeState),
+				static_cast<std::int32_t>(state.GetSitSleepState()), static_cast<std::uint32_t>(state.GetInteractingState()), static_cast<std::uint32_t>(state.staggered),
+				static_cast<std::uint32_t>(state.inSyncAnim), static_cast<std::uint32_t>(state.moveMode));
+		}
+
+		// One frame of `travelto`, on what Frame read.
+		void StepTrip(Clock::time_point a_now, RE::PlayerCharacter* a_player, const FriendBotPlan::Facts& a_facts)
+		{
+			const auto      goal = SaveGuard::LookUp<RE::TESObjectREFR>(trip.Ref());
+			TripPlan::Facts facts{ .player = a_facts };
+			if (goal && !goal->IsDeleted() && !goal->IsDisabled()) {
+				facts.goalThere = true;
+				facts.goalPlace = PlaceOf(CellOf(*goal));
+				facts.goalAt = PointOf(goal->data.location);
+			}
+			const auto decision = trip.Step(a_now, facts);
+			LogTrip(decision.log);
+			if (decision.describe) {
+				LogTrip(DescribePlayer(a_player));
+			}
+			switch (decision.action) {
+			case TripPlan::Action::kNone:
+				break;
+			case TripPlan::Action::kRelease:
+				Release("travelto");
+				break;
+			case TripPlan::Action::kTravel:
+				if (!Drive(PROCEDURE_TRAVEL, goal, nullptr, "travelto")) {
+					trip.Renew();
+				}
+				break;
+			case TripPlan::Action::kFight:
+				if (aiDriven) {
+					Release("a fight");
+				}
+				if (a_player) {
+					Aim(a_player);
+				}
+				break;
+			}
+			if (a_now >= nextStatus) {
+				nextStatus = a_now + STATUS_EVERY;
+				LogTrip(trip.Status(a_now));
+			}
+		}
+
 		std::string Status()
 		{
 			const auto host = Host();
@@ -496,6 +581,9 @@ namespace FriendBot
 		case Kind::kStatus:
 			return Status();
 		case Kind::kOn:
+			if (trip.On()) {
+				return "error: the player is on a trip; travelto stop first";
+			}
 			Log(bot.TurnOn(command.player));
 			break;
 		case Kind::kOff:
@@ -517,6 +605,46 @@ namespace FriendBot
 		return Status();
 	}
 
+	std::string Travel(std::string_view a_args)
+	{
+		if (!Config::Get().devChannel) {
+			return "error: travelto is dev channel only";
+		}
+		auto parsed = TripPlan::Parse(a_args);
+		if (const auto error = std::get_if<std::string>(&parsed)) {
+			return *error;
+		}
+		const auto& command = std::get<TripPlan::Command>(parsed);
+		using Kind = TripPlan::Command::Kind;
+		const auto now = Clock::now();
+		if (command.kind == Kind::kStop && trip.On()) {
+			LogTrip(trip.End("stopped"));
+			Release("travelto stop");
+			target.reset();
+		} else if (command.kind == Kind::kGo) {
+			if (bot.On()) {
+				return "error: the friend bot is on; friendbot off first";
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto goal = SaveGuard::LookUp<RE::TESObjectREFR>(command.ref);
+			if (!player || !player->GetParentCell()) {
+				return "error: not in a game";
+			}
+			if (!goal || goal->IsDeleted() || goal->IsDisabled()) {
+				return std::format("error: there is no reference {:08X} here (one that is not persistent exists only near the player)", command.ref);
+			}
+			if (!(PlaceOf(CellOf(*goal)) == PlaceOf(player->GetParentCell()))) {
+				return std::format("error: {:08X} is in another place; travel to the load door and use it", command.ref);
+			}
+			if (aiDriven) {
+				Release("a new trip");
+			}
+			target.reset();
+			LogTrip(trip.Start(now, command));
+		}
+		return trip.Status(now);
+	}
+
 	void Install()
 	{
 		mainThread = std::this_thread::get_id();  // the plugin loads on the game's main thread, where Frame runs
@@ -529,7 +657,7 @@ namespace FriendBot
 				REL::GetTrampoline().free_size());
 			return;
 		}
-		saveReturn = IS_SAVING_ALLOWED.address() + SAVE_ASKS + 5;
+		saveReturn = HookChain::Site(IS_SAVING_ALLOWED.id(), SAVE_ASKS, UNDER_AI_CONTROL.address()) + 5;
 		const bool save = HookAsk(IS_SAVING_ALLOWED, SAVE_ASKS, "the save check");
 		const bool pipboy = HookAsk(PIPBOY_KEY, PIPBOY_ASKS, "the Pip-Boy key");
 		installed = save || pipboy;
@@ -541,6 +669,7 @@ namespace FriendBot
 			Release("before a save or load");
 		}
 		bot.Renew();
+		trip.Renew();
 		pendingDoor.reset();
 		target.reset();
 	}
@@ -550,12 +679,13 @@ namespace FriendBot
 		if (a_ref && FriendBotPlan::LetGoBefore(aiDriven, drivenTarget, drivenNear, a_ref->GetFormID())) {
 			Release(std::format("{:08X}, which its package names, is going", a_ref->GetFormID()));
 			bot.Renew();
+			trip.Renew();
 		}
 	}
 
 	void Frame()
 	{
-		if (!bot.On() && !aiDriven) {
+		if (!bot.On() && !trip.On() && !aiDriven) {
 			return;
 		}
 		const auto now = Clock::now();
@@ -599,14 +729,20 @@ namespace FriendBot
 			REX::INFO("FriendBot: the engine asked off the main thread whether the player is AI-driven ({}; {} asks so far): told no, let go now", why,
 				offMainAsks.load(std::memory_order_relaxed));
 			Release(why);
-			bot.LetGoFor(now, FriendBotPlan::LET_GO_HOLD, why);
+			HoldOff(now, why);
 			target.reset();
 			facts.target.reset();
 			++engineLetGoes;
 		}
 
 		// One of the game's keys pressed by the person playing, while the bot drives with no menu up: the player is theirs again.
-		if (const auto key = KeyTakingOver(now, bot.WatchesKeys() && facts.inGame && !facts.loading && !facts.menu && !facts.dialogue)) {
+		if (const auto key = KeyTakingOver(now, (bot.WatchesKeys() || trip.On()) && facts.inGame && !facts.loading && !facts.menu && !facts.dialogue)) {
+			if (trip.On()) {
+				LogTrip(trip.End(std::format("the player took over ({})", *key)));
+				Release("the player took over");
+				target.reset();
+				return;
+			}
 			const auto line = bot.TakeOver(*key);
 			if (!line.empty()) {
 				Log(line);
@@ -614,6 +750,11 @@ namespace FriendBot
 				pendingDoor.reset();
 				target.reset();
 			}
+		}
+
+		if (trip.On()) {
+			StepTrip(now, player, facts);
+			return;
 		}
 
 		const auto decision = bot.Step(now, facts);

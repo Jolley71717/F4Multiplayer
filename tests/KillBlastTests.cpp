@@ -48,7 +48,7 @@ TEST("kill blast: a torso that always explodes and names its limb value is the e
 TEST("kill blast: only both flags together make the command blast; a torso with one of them never reaches the value")
 {
 	// With no limb value either: the command stops at its flag test, so nothing crashes and nothing is skipped.
-	for (const std::uint8_t flags : { std::uint8_t{ 0x00 }, KillBlast::EXPLODABLE, KillBlast::ABSOLUTE_CHANCE, std::uint8_t{ 0x14 }, std::uint8_t{ 0xB7 } }) {
+	for (const std::uint8_t flags : std::initializer_list<std::uint8_t>{ std::uint8_t{ 0x00 }, KillBlast::EXPLODABLE, KillBlast::ABSOLUTE_CHANCE, std::uint8_t{ 0x14 }, std::uint8_t{ 0xB7 } }) {
 		const Torso torso{ .flags = flags, .value = false };
 		CHECK(!KillBlast::Blasts(torso));
 		CHECK(!KillBlast::Crashes(torso));

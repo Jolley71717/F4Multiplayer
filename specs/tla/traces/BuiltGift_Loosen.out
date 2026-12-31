@@ -1,0 +1,125 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 76 and seed -2842356703110135197 with 2 workers on 16 cores with 14546MB heap and 64MB offheap memory [pid: 83644] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-feat-builtgifts\specs\tla\BuiltGift.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module BuiltGift
+Starting... (2026-12-05 00:30:40)
+Computing initial states...
+Finished computing initial states: 2 distinct states generated at 2026-12-05 00:30:41.
+Error: Invariant NoDupeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ gClaim = (b :> FALSE @@ f :> FALSE)
+/\ gLying = (b :> FALSE @@ f :> FALSE)
+/\ copyUp = (b :> TRUE @@ f :> TRUE)
+/\ view = (b :> FALSE @@ f :> FALSE)
+/\ inChest = (b :> 0 @@ f :> 0)
+/\ copies = (b :> 0 @@ f :> 0)
+/\ book = "none"
+/\ taker = NoP
+/\ dLoose = (b :> FALSE @@ f :> FALSE)
+/\ c2s = (b :> <<>> @@ f :> <<>>)
+/\ scrapped = FALSE
+/\ put = FALSE
+/\ real = (b :> 0 @@ f :> 1)
+/\ s2c = (b :> <<>> @@ f :> <<>>)
+/\ dClaim = (b :> FALSE @@ f :> FALSE)
+/\ srvUp = TRUE
+
+State 2: <Scrap line 143, col 5 to line 150, col 95 of module BuiltGift>
+/\ copyUp = (b :> FALSE @@ f :> TRUE)
+/\ c2s = (b :> <<[t |-> "scrap", who |-> NoP]>> @@ f :> <<>>)
+/\ scrapped = TRUE
+
+State 3: <Open line 95, col 5 to line 98, col 119 of module BuiltGift>
+/\ view = (b :> FALSE @@ f :> TRUE)
+
+State 4: <Put line 109, col 5 to line 115, col 108 of module BuiltGift>
+/\ inChest = (b :> 0 @@ f :> 1)
+/\ c2s = ( b :> <<[t |-> "scrap", who |-> NoP]>> @@
+  f :> <<[t |-> "report", who |-> NoP]>> )
+/\ put = TRUE
+/\ real = (b :> 0 @@ f :> 0)
+
+State 5: <SrvReport line 230, col 5 to line 237, col 117 of module BuiltGift>
+/\ book = "offer"
+/\ c2s = (b :> <<[t |-> "scrap", who |-> NoP]>> @@ f :> <<>>)
+/\ s2c = (b :> <<>> @@ f :> <<[t |-> "offer", who |-> NoP]>>)
+
+State 6: <SrvScrap line 276, col 5 to line 285, col 110 of module BuiltGift>
+/\ c2s = (b :> <<>> @@ f :> <<>>)
+/\ s2c = ( b :> <<>> @@
+  f :> <<[t |-> "offer", who |-> NoP], [t |-> "scrapped", who |-> NoP]>> )
+/\ srvUp = FALSE
+
+State 7: <RecvOffer line 155, col 5 to line 164, col 98 of module BuiltGift>
+/\ gLying = (b :> FALSE @@ f :> TRUE)
+/\ inChest = (b :> 0 @@ f :> 0)
+/\ copies = (b :> 0 @@ f :> 1)
+/\ c2s = (b :> <<>> @@ f :> <<[t |-> "placed", who |-> NoP]>>)
+/\ s2c = (b :> <<>> @@ f :> <<[t |-> "scrapped", who |-> NoP]>>)
+
+State 8: <TakeCopy line 119, col 5 to line 123, col 112 of module BuiltGift>
+/\ gClaim = (b :> FALSE @@ f :> TRUE)
+/\ copies = (b :> 0 @@ f :> 0)
+/\ c2s = ( b :> <<>> @@
+  f :> <<[t |-> "placed", who |-> NoP], [t |-> "take", who |-> NoP]>> )
+
+State 9: <SrvPlaced line 242, col 5 to line 251, col 117 of module BuiltGift>
+/\ book = "loose"
+/\ c2s = (b :> <<>> @@ f :> <<[t |-> "take", who |-> NoP]>>)
+/\ s2c = ( b :> <<[t |-> "loose", who |-> NoP]>> @@
+  f :> <<[t |-> "scrapped", who |-> NoP], [t |-> "loose", who |-> NoP]>> )
+
+State 10: <RecvScrapped line 209, col 5 to line 217, col 91 of module BuiltGift>
+/\ copyUp = (b :> FALSE @@ f :> FALSE)
+/\ view = (b :> FALSE @@ f :> FALSE)
+/\ s2c = (b :> <<[t |-> "loose", who |-> NoP]>> @@ f :> <<[t |-> "loose", who |-> NoP]>>)
+
+State 11: <RecvLoose line 178, col 5 to line 186, col 104 of module BuiltGift>
+/\ dLoose = (b :> TRUE @@ f :> FALSE)
+/\ s2c = (b :> <<>> @@ f :> <<[t |-> "loose", who |-> NoP]>>)
+
+State 12: <RecvLoose line 178, col 5 to line 186, col 104 of module BuiltGift>
+/\ dLoose = (b :> TRUE @@ f :> TRUE)
+/\ s2c = (b :> <<>> @@ f :> <<>>)
+
+State 13: <SrvTake line 263, col 5 to line 271, col 110 of module BuiltGift>
+/\ book = "taken"
+/\ taker = f
+/\ c2s = (b :> <<>> @@ f :> <<>>)
+/\ s2c = (b :> <<[t |-> "gone", who |-> f]>> @@ f :> <<[t |-> "gone", who |-> f]>>)
+
+State 14: <RecvGone line 191, col 5 to line 204, col 82 of module BuiltGift>
+/\ dLoose = (b :> FALSE @@ f :> TRUE)
+/\ s2c = (b :> <<>> @@ f :> <<[t |-> "gone", who |-> f]>>)
+
+State 15: <RecvGone line 191, col 5 to line 204, col 82 of module BuiltGift>
+/\ gClaim = (b :> FALSE @@ f :> FALSE)
+/\ gLying = (b :> FALSE @@ f :> FALSE)
+/\ copyUp = (b :> FALSE @@ f :> FALSE)
+/\ view = (b :> FALSE @@ f :> FALSE)
+/\ inChest = (b :> 0 @@ f :> 0)
+/\ copies = (b :> 0 @@ f :> 0)
+/\ book = "taken"
+/\ taker = f
+/\ dLoose = (b :> FALSE @@ f :> TRUE)
+/\ c2s = (b :> <<>> @@ f :> <<>>)
+/\ scrapped = TRUE
+/\ put = TRUE
+/\ real = (b :> 0 @@ f :> 1)
+/\ s2c = (b :> <<>> @@ f :> <<>>)
+/\ dClaim = (b :> FALSE @@ f :> FALSE)
+/\ srvUp = FALSE
+
+2126 states generated, 723 distinct states found, 133 states left on queue.
+The depth of the complete state graph search is 15.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
+Finished in 01s at (2026-12-05 00:30:41)

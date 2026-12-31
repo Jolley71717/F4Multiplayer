@@ -1,0 +1,27 @@
+# 1094.plan: the rig recipe of the pull request "a friend's defend marker follows the real attackers".
+# Step castle: the Castle's siege with the garrison and the marker judged by repro/castle-siege.sh. Its own set-up clears the
+# Castle in both games before the quest starts, by console, said in its output. Without that the friend's defenders fight the
+# mirelurks, aren't put away, and the host's game gets a second garrison: a fault of the set-up, not of the build.
+# On a build without the fix the marker checks are meant to fail: there the marker goes out while the wave stands at the Castle.
+# Step raiders: an ordinary attack on a settlement of the host's (smoke.sh's attacks), whose marker asks the same question.
+# Both change the saves, which runplan.sh puts back.
+title  Castle siege: the friend sees one garrison, and the defend marker stays while attackers are there
+pr     1094
+cell   SanctuaryExt
+restore latest
+timeline vm 'SettlementAttacks: .*objective'
+
+step castle
+need vm 'net status' 'status=joined' rejoin
+run repro/castle-siege.sh setup
+expect exit 0 -- the siege is the host's in both games, one garrison, the marker with the attackers
+expect vm has 'SettlementAttacks: our player is at 00066EB6 during the host.s siege, its attackers there: our objective 30 is shown'
+expect vm none 'SettlementAttacks: our own siege .* began before the host.s word'
+report vm 'WorkshopSync: [0-9]+ of our own settlers made at run time put away'
+report vm 'SettlementAttacks: .*objective 30'
+
+step raiders
+need vm 'net status' 'status=joined' rejoin
+run smoke.sh --only attacks
+expect exit 0 -- an ordinary attack still shows its marker with the host's attackers there and completes it with the defence
+report vm 'SettlementAttacks: .*objective 10'

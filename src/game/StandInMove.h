@@ -5,7 +5,9 @@
 #include <cstdint>
 
 // The engine's own movement of a puppet between our updates (public issue #679). Our update puts a puppet on its path
-// (Actor::SetPosition, the character controller with it), and then, before the frame is drawn, the engine moves it again:
+// (Actor::SetPosition, the character controller with it), and then, before our next update, the engine moves it again (in
+// each actor's job, +DB9C00, the engine's movement step +C66910 comes first and our update, Actor::Update, last: so this is
+// the next frame's step; EngineDrive.h has the order, and a mode that lets that step move the body with our step instead):
 // its movement controller (Actor+318, MovementControllerNPC) takes the desired speed we give it for its legs
 // (MiddleHighProcessData::desiredSpeed) and walks it forward along its heading, whatever way its path goes. The rig's probe
 // (2026-11-29, trace probe rows: found less put) saw it on every kind of move: always forward along the heading, never back
@@ -66,14 +68,23 @@ namespace StandInMove
 	// Its friend off the ground by their states, or landed less than LANDED ago (Mode::kAir).
 	inline constexpr auto LANDED = std::chrono::milliseconds(150);
 
+	// Whether a puppet's height is ours alone, with no footing on our ground (Mode::kAir): its friend is off the ground by their
+	// states, or what puts it says so (Puppets::Motion::ownHeight: a driver on the seat of the vehicle shown here). Let through
+	// there, the character controller's fall pulled the seated body down between two of our updates and the next lifted it back.
+	[[nodiscard]] constexpr bool OwnsHeight(bool a_inAir, bool a_ownHeight) { return a_inAir || a_ownHeight; }
+
+	// Whether the engine is kept from writing where a puppet's body got to in a step of the physics (Puppets::ControllerPlaceHook): one
+	// whose height is given to it (a driver on their seat), while our update is what puts it somewhere.
+	[[nodiscard]] constexpr bool KeepsPlace(bool a_ownHeight, bool a_placedByUs, bool a_aiAllowed, bool a_held) { return a_ownHeight && a_placedByUs && !a_aiAllowed && !a_held; }
+
 	struct Air
 	{
 		std::chrono::steady_clock::time_point until{};
 
-		// Each of our updates: whether the state it is drawn from says its friend is in the air.
-		void Saw(bool a_inAir, std::chrono::steady_clock::time_point a_now)
+		// Each of our updates: whether its height is ours alone (OwnsHeight).
+		void Saw(bool a_owns, std::chrono::steady_clock::time_point a_now)
 		{
-			if (a_inAir) {
+			if (a_owns) {
 				until = a_now + LANDED;
 			}
 		}

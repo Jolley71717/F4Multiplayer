@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/UsedIds.h"
 #include "game/WorkshopMove.h"
 
 #include <array>
@@ -17,6 +18,7 @@
 //
 // The engine is behind Engine (WorkshopSync.cpp's, or a test's stand-in). An Engine gives:
 //
+//   UsedIds::Reference ReferenceOf(std::uint32_t ref)                       what has the ID now: not the piece, once it's gone
 //   std::optional<WorkshopMove::Transform> TransformOf(std::uint32_t ref)   none once it's gone
 //   bool Report(std::uint32_t ref, std::uint32_t workshop)                  reported again as placed
 namespace WorkshopSettle
@@ -44,9 +46,9 @@ namespace WorkshopSettle
 	{
 	public:
 		// The piece was reported standing there (placed or moved).
-		void Reported(std::uint32_t a_ref, std::uint32_t a_workshop, const WorkshopMove::Transform& a_at, Clock::time_point a_now)
+		void Reported(UsedIds::Reference a_ref, std::uint32_t a_workshop, const WorkshopMove::Transform& a_at, Clock::time_point a_now)
 		{
-			std::erase_if(watched, [&](const Entry& a_entry) { return a_entry.ref == a_ref; });
+			std::erase_if(watched, [&](const Entry& a_entry) { return a_entry.ref.id == a_ref.id; });
 			if (watched.size() >= MAX_WATCHED) {
 				watched.erase(watched.begin());
 			}
@@ -63,11 +65,14 @@ namespace WorkshopSettle
 				if (a_now < a_entry.since + AFTER[a_entry.step]) {
 					return false;
 				}
-				const auto now = a_engine.TransformOf(a_entry.ref);
+				if (a_engine.ReferenceOf(a_entry.ref.id) != a_entry.ref) {
+					return true;  // gone, and its ID another's (the build menu's preview of the next piece): never told as this one
+				}
+				const auto now = a_engine.TransformOf(a_entry.ref.id);
 				if (!now) {
 					return true;  // scrapped or stored: its own report tells of that
 				}
-				if (!WorkshopMove::Same(*now, a_entry.at) && a_engine.Report(a_entry.ref, a_entry.workshop)) {
+				if (!WorkshopMove::Same(*now, a_entry.at) && a_engine.Report(a_entry.ref.id, a_entry.workshop)) {
 					++again;
 					a_entry.at = *now;
 					a_entry.since = a_now;  // it may not be done moving: watched as long again
@@ -79,6 +84,12 @@ namespace WorkshopSettle
 			return again;
 		}
 
+		// Someone else moved or scrapped it since: where it stands now is theirs to say.
+		void Forget(std::uint32_t a_ref)
+		{
+			std::erase_if(watched, [&](const Entry& a_entry) { return a_entry.ref.id == a_ref; });
+		}
+
 		[[nodiscard]] std::size_t Watched() const { return watched.size(); }
 
 		void Clear() { watched.clear(); }
@@ -86,7 +97,7 @@ namespace WorkshopSettle
 	private:
 		struct Entry
 		{
-			std::uint32_t           ref;
+			UsedIds::Reference      ref;
 			std::uint32_t           workshop;
 			WorkshopMove::Transform at;     // where it was reported standing
 			Clock::time_point       since;  // when

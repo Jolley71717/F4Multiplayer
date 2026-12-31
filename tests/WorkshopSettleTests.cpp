@@ -19,11 +19,22 @@ namespace
 		return { { a_x, 89000.0f, 7800.0f }, { 0.0f, 0.0f, a_rotZ }, 1.0f };
 	}
 
+	constexpr std::uint32_t HANDLE = 0x00100007;
+
+	UsedIds::Reference Piece(std::uint32_t a_ref, std::uint32_t a_handle = HANDLE) { return UsedIds::Of(a_ref, a_handle); }
+
 	struct FakeGame
 	{
+		std::map<std::uint32_t, std::uint32_t>           handles;  // of the references that aren't the first to have their ID
 		std::map<std::uint32_t, WorkshopMove::Transform> standing;
 		std::vector<std::uint32_t>                       reported;
 		bool                                             full = false;
+
+		UsedIds::Reference ReferenceOf(std::uint32_t a_ref)
+		{
+			const auto it = handles.find(a_ref);
+			return Piece(a_ref, it == handles.end() ? HANDLE : it->second);
+		}
 
 		std::optional<WorkshopMove::Transform> TransformOf(std::uint32_t a_ref)
 		{
@@ -48,7 +59,7 @@ TEST("settle: a piece the game set somewhere else after it was placed is reporte
 	FakeGame              game;
 	const auto            t0 = Clock::now();
 	game.standing[BED] = At(-80342.0f);
-	watch.Reported(BED, BENCH, At(-80342.0f), t0);
+	watch.Reported(Piece(BED), BENCH, At(-80342.0f), t0);
 	CHECK(watch.Check(game, t0 + 100ms) == 0);  // not due yet
 	game.standing[BED] = At(-80202.0f);          // the game put it down where the player saw it
 	CHECK(watch.Check(game, t0 + AFTER[0]) == 1);
@@ -62,7 +73,7 @@ TEST("settle: a turn alone is reported again too")
 	WorkshopSettle::Watch watch;
 	FakeGame              game;
 	const auto            t0 = Clock::now();
-	watch.Reported(BED, BENCH, At(-80342.0f), t0);
+	watch.Reported(Piece(BED), BENCH, At(-80342.0f), t0);
 	game.standing[BED] = At(-80342.0f, 1.5f);
 	CHECK(watch.Check(game, t0 + AFTER[0]) == 1);
 }
@@ -73,7 +84,7 @@ TEST("settle: a piece that stays put is looked at a few times, then let go")
 	FakeGame              game;
 	const auto            t0 = Clock::now();
 	game.standing[BED] = At(-80342.0f);
-	watch.Reported(BED, BENCH, At(-80342.0f), t0);
+	watch.Reported(Piece(BED), BENCH, At(-80342.0f), t0);
 	for (const auto after : AFTER) {
 		CHECK(watch.Watched() == 1);
 		CHECK(watch.Check(game, t0 + after) == 0);
@@ -87,13 +98,13 @@ TEST("settle: a piece scrapped or stored meanwhile is let go, and one moved agai
 	WorkshopSettle::Watch watch;
 	FakeGame              game;
 	const auto            t0 = Clock::now();
-	watch.Reported(BED, BENCH, At(-80342.0f), t0);
+	watch.Reported(Piece(BED), BENCH, At(-80342.0f), t0);
 	CHECK(watch.Check(game, t0 + AFTER[0]) == 0);  // not standing any more
 	CHECK(watch.Watched() == 0);
 
 	game.standing[BED] = At(-80100.0f);
-	watch.Reported(BED, BENCH, At(-80342.0f), t0);
-	watch.Reported(BED, BENCH, At(-80100.0f), t0 + 1s);  // the player moved it: one entry, from the move
+	watch.Reported(Piece(BED), BENCH, At(-80342.0f), t0);
+	watch.Reported(Piece(BED), BENCH, At(-80100.0f), t0 + 1s);  // the player moved it: one entry, from the move
 	CHECK(watch.Watched() == 1);
 	CHECK(watch.Check(game, t0 + 1s + AFTER[0]) == 0);
 	CHECK(game.reported.empty());
@@ -104,7 +115,7 @@ TEST("settle: a report the send queue had no room for is tried at the next look,
 	WorkshopSettle::Watch watch;
 	FakeGame              game;
 	const auto            t0 = Clock::now();
-	watch.Reported(BED, BENCH, At(-80342.0f), t0);
+	watch.Reported(Piece(BED), BENCH, At(-80342.0f), t0);
 	game.standing[BED] = At(-80202.0f);
 	game.full = true;
 	CHECK(watch.Check(game, t0 + AFTER[0]) == 0);
@@ -112,7 +123,7 @@ TEST("settle: a report the send queue had no room for is tried at the next look,
 	CHECK(watch.Check(game, t0 + AFTER[1]) == 1);
 
 	for (std::uint32_t i = 0; i < WorkshopSettle::MAX_WATCHED + 5; ++i) {
-		watch.Reported(0xFF100000 + i, BENCH, At(0.0f), t0);
+		watch.Reported(Piece(0xFF100000 + i), BENCH, At(0.0f), t0);
 	}
 	CHECK(watch.Watched() == WorkshopSettle::MAX_WATCHED);
 }
@@ -124,4 +135,21 @@ TEST("settle: a piece left drawn where it was held when workshop mode closed is 
 	CHECK(!WorkshopSettle::PutBack(145.0f, false, true));   // a loose object the physics moves
 	CHECK(!WorkshopSettle::PutBack(0.0f, false, false));    // drawn where it stands
 	CHECK(!WorkshopSettle::PutBack(WorkshopSettle::DRAWN_ELSEWHERE, false, false));
+}
+
+TEST("settle: what has a scrapped piece's ID next (the build menu's preview) is never reported as that piece")
+{
+	WorkshopSettle::Watch watch;
+	FakeGame              game;
+	const auto            t0 = Clock::now();
+	game.standing[BED] = At(-80342.0f);
+	watch.Reported(Piece(BED), BENCH, At(-80342.0f), t0);
+	game.handles[BED] = 0x00200007;      // scrapped, and another reference has its ID between two looks
+	game.standing[BED] = At(-70000.0f);  // which stands elsewhere
+	CHECK(watch.Check(game, t0 + AFTER[0]) == 0);
+	CHECK(game.reported.empty());
+	CHECK(watch.Watched() == 0);
+	watch.Reported(Piece(BED, 0x00200007), BENCH, At(-70000.0f), t0 + 1s);  // placed: watched as itself
+	game.standing[BED] = At(-70010.0f);
+	CHECK(watch.Check(game, t0 + 1s + AFTER[0]) == 1);
 }

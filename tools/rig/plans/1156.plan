@@ -1,0 +1,106 @@
+# 1156.plan: furniture a settlement came with (Sanctuary's patio chairs, dog house, dog bowl), moved and scrapped by either player
+# with the workshop's own keys. The grabs, put-downs and scraps are real: highlighted by the look, then the game's Accept and Scrap keys.
+# Set-up by console: Sanctuary is made both games' own (settle-trace.sh setup says so).
+title  furniture a settlement came with moves and scraps for both players, whoever does it
+pr     1156
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'WorkshopSync: .*(linked to workbench|is not made here|\(scrap\)|no such piece)'
+
+step setup
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true .*sharedWorkshopEdit=true|sharedWorkshopEdit=true .*sharedWorkshop=true'
+run repro/settle-trace.sh setup
+expect exit 0
+dc host refs 42 6000 Chair -- for the reader: what stands there
+dc host refs 42 6000 Dog
+dc host refs 36 6000 Dog
+dc host refs 35 6000 Dog
+dc host refs 34 6000 Dog
+need host 'refinfo 0005E2B9' 'disabled=false' -- the patio chair stands in both games
+need vm 'refinfo 0005E2B9' 'disabled=false'
+set BASE host 'refs 42 8000' '0005E2B9 base=([0-9A-F]{8})'
+report both 'WorkshopSync: .*0005E2B9'
+run repro/settle-trace.sh enter host
+expect exit 0 -- the host is in workshop mode by a real E
+run repro/settle-trace.sh enter vm
+expect exit 0 -- and the friend
+
+step friend-moves
+run repro/settle-trace.sh grab vm 0005E2B9
+expect exit 0 -- the friend picks the patio chair up
+run repro/settle-trace.sh drop vm
+expect exit 0 -- and puts it down elsewhere
+run repro/settle-trace.sh same 0005E2B9 moved
+expect exit 0 -- it moved for the host too
+expect host has 'WorkshopSync: 0005E2B9, a piece the settlement came with, linked to workbench 000250FE here too'
+expect host none 'move of 0005E2B9 .* is not made here'
+
+step friend-scraps
+run repro/settle-trace.sh scrap vm 0005E2B9
+expect exit 0 -- the friend scraps it with the Scrap key
+run repro/settle-trace.sh same 0005E2B9 gone
+expect exit 0 -- it is gone for both
+expect both none 'no such piece'
+
+step host-moves
+set CHAIR2 host 'refs 42 8000' '(0005E2B7) base=$BASE' -- another patio chair of the same kind; the first is gone from the list
+run repro/settle-trace.sh grab host $CHAIR2
+expect exit 0 -- the host picks another up
+run repro/settle-trace.sh drop host
+expect exit 0
+run repro/settle-trace.sh body host $CHAIR2
+expect exit 0 -- it has its collision where the host put it down
+run repro/settle-trace.sh same $CHAIR2 moved
+expect exit 0 -- it moved for the friend too
+expect vm none 'move of $CHAIR2 .* is not made here'
+run repro/settle-trace.sh scrap host $CHAIR2
+expect exit 0
+run repro/settle-trace.sh same $CHAIR2 gone
+expect exit 0 -- and the host's scrap takes it from both
+
+step held
+set CHAIR3 host 'refs 42 8000' '(0005E2C0) base=$BASE' -- a third one
+run repro/settle-trace.sh grab vm $CHAIR3
+expect exit 0 -- the friend holds it
+run repro/settle-trace.sh scrap host $CHAIR3
+expect exit 0 -- the host scraps it meanwhile
+wait 5
+run repro/settle-trace.sh drop vm
+run repro/settle-trace.sh same $CHAIR3 gone
+expect exit 0 -- it goes once the friend has put it down
+
+step doghouse
+run repro/settle-trace.sh scrap host 0018C32D
+expect exit 0 -- the host scraps the dog house nobody has moved
+run repro/settle-trace.sh same 0018C32D gone
+expect exit 0 -- it goes for the friend too
+
+step bowl
+run repro/settle-trace.sh grab vm 00046AED
+expect exit 0 -- the friend picks the dog bowl up
+run repro/settle-trace.sh drop vm
+expect exit 0
+run repro/settle-trace.sh same 00046AED moved
+expect exit 0 -- it moved for the host too
+run repro/settle-trace.sh scrap vm 00046AED
+expect exit 0
+run repro/settle-trace.sh same 00046AED gone
+expect exit 0 -- and the friend's scrap takes it from both
+
+step rejoin
+run repro/settle-trace.sh leave vm
+dc vm net drop
+wait 10
+need vm 'net status' 'status=joined' rejoin
+wait 10
+run repro/settle-trace.sh same 0005E2B9 gone
+expect exit 0 -- a friend back in the session has it as it is
+run repro/settle-trace.sh same $CHAIR2 gone
+expect exit 0
+dc vm net status
+report both 'ownLinked='
+
+final
+expect both none 'WorkshopSync: .*no such piece'

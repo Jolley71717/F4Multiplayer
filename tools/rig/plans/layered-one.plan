@@ -1,0 +1,33 @@
+# layered-one.plan: a layering mod in the friend's game only: the host sees the coat on the friend, without the pieces that clash.
+# Run on the Intel PC with NEO (New Equipment Overhaul 3.1.3, Dank_ArmorOverrides.esp) in the friend's game and NOT in the host's:
+#     bash tools/rig/runplan.sh layered-one --pr <n>
+# In the host's game the leather chest piece and the lab coat want the same slot, so the piece took the coat off and the friend
+# stood there bare. Set-up by console, said so: the items given and put on. No save.
+
+title  With a layering mod in one game only the host sees the friend in their coat, never bare
+cell   SanctuaryExt
+restore latest
+
+step friend-dresses
+need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
+set P host 'net status' 'puppet=(FF[0-9A-F]{6})'
+dc vm console player.additem 00068CF3 1 -- set-up: the coat
+dc vm console player.additem 0007B9C6 1 -- set-up: the leather chest piece
+wait 1
+dc vm console player.equipitem 00068CF3
+until host 'equipped $P' ' 00068CF3 ' 10
+wait 1
+enduntil
+dc vm console player.equipitem 0007B9C6
+wait 2
+need vm 'equipped 14' ' 00068CF3 ' -- the wearer keeps the coat: NEO is active in the friend's game
+need vm 'equipped 14' ' 0007B9C6 '
+waitfor host 'keeps the outfit and goes without 0007B9C6' 15 -- the host's game knows it can't wear both
+wait 20
+dc host equipped $P
+expect reply ' 00068CF3 ' -- never bare
+dc host biped $P
+expect reply ' 33=00068CF3/[0-9A-F]{8}/model' -- and the coat is what is drawn
+
+final
+expect host none 'stand-in isn''t wearing their gear' -- and it isn't dressed over and over

@@ -2,7 +2,7 @@
 
 #include "Config.h"
 #include "game/SaveGuard.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 
 #include <array>
 #include <atomic>
@@ -208,13 +208,19 @@ namespace SyncAnimProbe
 		};
 		const std::array<Site, 2> SITES{ Site{ IDLE_START, FIRST_CALL }, Site{ IDLE_RESTART, SECOND_CALL } };
 
-		// Whether the call at the site is 1.11.240's call of the paired start.
+		// What the call at the site holds, 1.11.240's call of the paired start or another plugin's hook of it.
+		HookChain::Found Found(const Site& a_site)
+		{
+			return HookChain::AtCall(HookChain::Site(a_site.function.id(), a_site.call, PAIR_START.address()), PAIR_START.address());
+		}
+
+		// Whether the call at the site goes in. It must reach what the other site reaches (both share the hook's one original),
+		// the game's start or one plugin's hook of it (ours then goes in front of it and calls it).
 		bool Checked(const Site& a_site)
 		{
-			const auto                  at = a_site.function.address() + a_site.call;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(at), bytes.size());
-			if (TextureFlush::CallTarget(bytes, at) == PAIR_START.address()) {
+			const std::array<HookChain::Found, 2> both{ Found(SITES[0]), Found(SITES[1]) };
+			const auto                            found = Found(a_site);
+			if (HookChain::Common(both) && HookChain::Note(found, std::format("SyncAnimProbe: +{:X}+{:X}", a_site.function.offset(), a_site.call))) {
 				return true;
 			}
 			REX::WARN("SyncAnimProbe: +{:X}+{:X} doesn't call the paired start where 1.11.240 does (another plugin's patch?); left as it is",
@@ -224,7 +230,7 @@ namespace SyncAnimProbe
 
 		void HookSite(const Site& a_site)
 		{
-			const auto original = reinterpret_cast<StartFn>(REL::GetTrampoline().write_call<5>(a_site.function.address() + a_site.call, &StartHook));
+			const auto original = reinterpret_cast<StartFn>(REL::GetTrampoline().write_call<5>(HookChain::Site(a_site.function.id(), a_site.call, PAIR_START.address()), &StartHook));
 			if (!originalStart) {
 				originalStart = original;  // both sites call the same start
 			}
@@ -309,13 +315,13 @@ namespace SyncAnimProbe
 		return out;
 	}
 
-	std::string PlayPaired(RE::Actor* a_actor, RE::TESIdleForm* a_idle, RE::TESObjectREFR* a_target)
+	std::string PlayPaired(RE::Actor* a_actor, RE::TESIdleForm* a_idle, RE::TESObjectREFR* a_target, bool a_test)
 	{
 		const auto process = a_actor ? a_actor->currentProcess : nullptr;
 		if (!process || !a_idle) {
 			return "error: no actor with a process, or no idle";
 		}
-		const bool ok = process->PlayIdle(*a_actor, a_idle, a_target);
+		const bool ok = process->SetupSpecialIdle(*a_actor, RE::DEFAULT_OBJECT::kActionIdle, a_idle, a_test, a_target);
 		return std::format("{} ({} on {:08X} with {:08X})", ok ? "playing" : "refused", IdleText(a_idle), a_actor->GetFormID(), IdOf(a_target));
 	}
 }

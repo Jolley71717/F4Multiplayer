@@ -53,6 +53,13 @@ namespace FormIds
 		return Place{ false, static_cast<std::uint16_t>(top) };
 	}
 
+	// Whether one plugin numbers both.
+	[[nodiscard]] constexpr bool SamePlugin(std::uint32_t a_a, std::uint32_t a_b)
+	{
+		const auto place = PlaceOf(a_a);
+		return place && place == PlaceOf(a_b);
+	}
+
 	// The form's number within its plugin.
 	[[nodiscard]] constexpr std::uint32_t LocalPart(std::uint32_t a_id)
 	{

@@ -1,0 +1,6 @@
+Your friend's character now drinks from water (a sink, a fountain, a river) when your friend does.
+An enemy now fights back when your friend shoots it, and an enemy hostile to you no longer offers "Talk".
+The mod now works alongside other mods that change the same parts of the game, instead of switching the matching feature off.
+A protected character killed in your friend's game now dies in yours too.
+A map location your friend discovers is added to your map once, and no longer sent back to everyone.
+A grenade or other throw your friend makes now shows in your game every time.

@@ -25,10 +25,21 @@ and ask.
   `git branch -d <branch>`). Each holds a ~2 GB build; leftovers once filled 112 GB. Never remove one with
   uncommitted changes, untracked source files or unmerged commits: report it instead.
 
+### Testing
+
+- Cheapest proof first: read the game's code, then a unit test or a model, then the fast lane (docs/FASTLANE.md, one real
+  game), and two real games only when it matters what the other player sees (docs/TWO-PLAYER-TESTING.md).
+- Test once, by impact. What a change didn't touch gets no test of its own, a small change gets one test of that part, a
+  new feature is played once in a real game. Changed code that could lose gear, hurt a save, leave a player stuck or crash
+  the game is always proven once.
+- A test that fails through its own fault is mended or dropped, never run again until it passes. A fault of timing gets a
+  test that forces the order, not many repeats.
+- Settlement pieces are placed through the real build menu, and quests that turn on a conversation are proven by playing it.
+
 ### Releases (docs/RELEASING.md)
 
 - A GitHub pre-release `vX.Y.Z-rcN` first, then the test docs/RELEASING.md sets for that rc's zip (the zip's DLL, not
-  a rebuild): the gate for a patch release, the gate and the 90-minute soak for a minor or major one. Then
+  a rebuild): the gate, and for a minor or major release each rig plan for what it changes, once. Then
   `tools/promote.ps1 -Rc vX.Y.Z-rcN`. Never publish a release whose rc hasn't passed that test.
 - Release notes go to the maintainer before anything is published. Notes are for players: no issue-tracker ids or
   internal tooling.
@@ -50,6 +61,11 @@ and ask.
 
 ### The test rig (host PC and the Hyper-V VM)
 
+- Only a DLL this repository's own GitHub builds made goes on the rig. That means a `build.yml` build of one of the
+  maintainer's own pull requests, or a release in `tools/rig/releases.lock`. Never a file from anywhere else: not one
+  uploaded or attached by someone, not a local build, not a DLL from an outside PR, even a vetted one. To test an outside
+  PR on the rig, the maintainer opens it as a pull request of their own first. `tools/rig/runplan.sh` and `rigops.sh`
+  check each DLL's sha256 against the hashes its build printed or `releases.lock`, and refuse any other.
 - One user at a time: take and free `rig.lock`. Back up the ini and session files first and restore them byte for
   byte after; put main's build back on both machines.
 - Exercise real movement. Never teleport or inject movement to make a test pass. Console placement to reach a scene
@@ -57,12 +73,18 @@ and ask.
 - Don't steer the game by screenshots (too slow and unreliable); script input and read the plugin log.
 - Never run two traces or soaks at once on the same machines.
 
-### Cost and scale
+### Engine work
 
-- Routine work (merges, builds, gates, rig batches, soaks, releases, replies) runs on Sonnet. Opus is for engine
-  reverse engineering, crashes, and changes that could crash the game or touch the protocol or saves. Fable only when
-  the maintainer asks.
-- A few agents at a time, not a fleet, unless the maintainer asks for one.
+- Read what the game does in its own code before writing or changing a hook, an engine call, a struct offset or a
+  workaround, and cite `+RVA` and the Address Library ID in comments and PRs (tools/engine-audit/README.md says how to get
+  the decompiled text; it never goes in the repo or anywhere public).
+- A fix that maps a game structure CommonLibF4 lacks also adds it to `tools/engine-audit/types/F4MPTypes.h` (rules in
+  its header), so the typed decompile grows where the plugin works.
+
+### Models
+
+- Use a top model for the work here: Claude Opus, or the model of that class from another maker (OpenAI's GPT, Google's
+  Gemini and so on). Small, cheap models get the game's engine wrong too often.
 
 ### Product constraints
 

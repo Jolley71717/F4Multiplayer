@@ -69,6 +69,7 @@ TEST("supply lines: no more lines go out for a workbench than the wire carries")
 	const auto report = reporter.Update(BENCH, many);
 	REQUIRE(report);
 	CHECK(report->links.size() == Protocol::MAX_BENCH_LINKS);
+	CHECK(Protocol::MAX_BENCH_LINKS > 255);  // past a one-byte count: the round trip below checks every entry
 	const auto packet = Protocol::Encode(*report, Protocol::MessageType::kReportBenchLinks);
 	const auto back = Protocol::DecodeBenchLinks(packet);
 	REQUIRE(back);

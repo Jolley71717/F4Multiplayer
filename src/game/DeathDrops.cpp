@@ -171,11 +171,11 @@ namespace DeathDrops
 			if (!Equipment::MayChange(a_actor, OwnGear::Change::kDeathDrop) || !Equipment::ReadyForItems(a_actor, "DeathDrops give-back")) {
 				return false;
 			}
-			const auto held = InventoryOf(a_actor);
+			const auto bodyHas = InventoryOf(a_actor);
 			for (const auto& extra : owed) {
 				const auto object = RE::TESForm::GetFormByID<RE::TESBoundObject>(extra.item);
 				// never more than the body holds of it now (a player may have taken some since)
-				const auto count = (std::min)(extra.count, DeathDropRules::Total(held, extra.item));
+				const auto count = (std::min)(extra.count, DeathDropRules::Total(bodyHas, extra.item));
 				if (!object || count <= 0) {
 					continue;
 				}

@@ -1,0 +1,53 @@
+# 1181.plan: do two players on one station hear the same songs and the same DJ's lines, at the same place in them? One look at the
+# feature as a whole, once: three songs with the DJ between them, tuning in late, the leader switching off, and a load.
+#
+# Before it: the station's quest runs in both games (step station starts it) and both Pip-Boys are tuned to Diamond City Radio (the
+# plan switches the radios on, it does not tune: run the plan's first step, tune, then the rest), and the
+# host's bSharedRadio is as shipped (on). The readings are the "RADIO:" lines of each step's output in the run folder; what each game
+# did is in its log under "RadioTogether:" and "RadioHold:". SONGS and APART are the script's settings.
+title  Everyone hears the same radio
+pr     1181
+cell   SanctuaryExt
+restore latest
+
+step station
+dc host console startquest RadioDiamondCity
+dc vm console startquest RadioDiamondCity
+dc host console set timescale to 10000
+wait 25
+dc host console set timescale to 20
+wait 10
+dc vm radio stations
+expect reply 'quest=00067FF9 [^;]*others=true' -- Radio Freedom is known to offer other quests' jobs
+expect reply 'quest=0001FA58 [^;]*others=false' -- Diamond City Radio is not
+
+step tune
+need vm 'net status' 'status=joined' rejoin
+run repro/radio-tune.sh host
+expect exit 0 -- the host is on Diamond City Radio
+run repro/radio-tune.sh vm
+expect exit 0 -- the VM is on Diamond City Radio
+
+step together
+need vm 'net status' 'status=joined' rejoin
+need vm 'radio shared' 'shared=' -- the build has the feature
+dc host god on
+dc vm god on
+run repro/radio-share.sh together
+expect exit 0 -- three songs and the lines between them, the same for both
+
+step pause
+run repro/radio-share.sh pause
+expect exit 0 -- a player who paused is back at the same place in the song
+
+step late
+run repro/radio-share.sh late
+expect exit 0 -- the one who tunes in late hears the song from where it is
+
+step leave
+run repro/radio-share.sh leave
+expect exit 0 -- the leader switches off, the song goes on and the station with it
+
+step load
+run repro/radio-share.sh load
+expect exit 0 -- after a load both hear the same again

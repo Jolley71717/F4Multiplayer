@@ -164,6 +164,7 @@ compare() {
 			case "$(field "$frep" match)" in
 				yes) ;;
 				unloaded) diffs+=" the copy has no 3D (not dressed);" ;;
+				own) notes+=" keeps its own gear (a settler or our companion, never dressed);" ;;
 				*) diffs+=" match=$(grep -oE 'match=no \([^)]*\)' <<<"$frep");" ;;
 			esac
 			[ "$(field "$frep" givenUp)" = true ] && diffs+=" given up;"

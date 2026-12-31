@@ -1,6 +1,8 @@
 #include "game/WorkshopResources.h"
 
+#include "game/PutAwayCount.h"
 #include "game/SaveGuard.h"
+#include "game/Spawns.h"
 #include "game/WorkshopSync.h"
 
 #include <algorithm>
@@ -203,13 +205,32 @@ namespace WorkshopResources
 	{
 		constexpr std::uint32_t WORKSHOP_ITEM_KEYWORD = 0x00054BA6;
 
-		// The ActorValue member of each kind, in ResourceMirror::Kind's order.
-		constexpr std::array<RE::ActorValueInfo* RE::ActorValue::*, ResourceMirror::KINDS> KIND_VALUES{ &RE::ActorValue::resourceFood, &RE::ActorValue::resourceWater,
+		constexpr std::uint32_t ARTILLERY = 0x00000336;  // the actor value "Artillery", WorkshopParent's WorkshopRatings[21]
+
+		// The ActorValue member of each kind, in ResourceMirror::Kind's order. Not artillery's: the engine keeps none.
+		constexpr std::array<RE::ActorValueInfo* RE::ActorValue::*, ResourceMirror::kArtillery> KIND_VALUES{ &RE::ActorValue::resourceFood, &RE::ActorValue::resourceWater,
 			&RE::ActorValue::resourceSafety, &RE::ActorValue::resourceBed, &RE::ActorValue::powerGenerated, &RE::ActorValue::powerRequired };
+
+		// The piece's values. Whether it can produce is left to the caller: the engine's test costs more than the reads.
+		ResourceMirror::Piece ReadPiece(RE::TESObjectREFR& a_ref)
+		{
+			ResourceMirror::Piece out;
+			const auto&           owner = static_cast<const RE::ActorValueOwner&>(a_ref);
+			for (std::size_t k = 0; k < ResourceMirror::KINDS; ++k) {
+				if (const auto av = ValueOf(static_cast<ResourceMirror::Kind>(k))) {
+					out.now[k] = owner.GetActorValue(*av);
+					out.base[k] = owner.GetBaseActorValue(*av);
+				}
+			}
+			return out;
+		}
 	}
 
 	RE::ActorValueInfo* ValueOf(ResourceMirror::Kind a_kind)
 	{
+		if (a_kind == ResourceMirror::kArtillery) {
+			return RE::TESForm::GetFormByID<RE::ActorValueInfo>(ARTILLERY);
+		}
 		const auto values = RE::ActorValue::GetSingleton();
 		return values && a_kind < KIND_VALUES.size() ? values->*KIND_VALUES[a_kind] : nullptr;
 	}
@@ -230,28 +251,14 @@ namespace WorkshopResources
 
 	ResourceMirror::Values Counts(RE::TESObjectREFR& a_ref)
 	{
-		ResourceMirror::Values out{};
-		if (!CanProduce(a_ref).value_or(false)) {
-			return out;
-		}
-		const auto& owner = static_cast<const RE::ActorValueOwner&>(a_ref);
-		for (std::size_t k = 0; k < ResourceMirror::KINDS; ++k) {
-			if (const auto av = ValueOf(static_cast<ResourceMirror::Kind>(k))) {
-				out[k] = owner.GetActorValue(*av);
-			}
-		}
-		return ResourceMirror::Clean(out);
+		auto piece = ReadPiece(a_ref);
+		piece.produces = CanProduce(a_ref).value_or(false);
+		return ResourceMirror::Worth(piece);
 	}
 
 	bool CountsForAnything(RE::TESObjectREFR& a_ref)
 	{
-		const auto& owner = static_cast<const RE::ActorValueOwner&>(a_ref);
-		for (std::size_t k = 0; k < ResourceMirror::KINDS; ++k) {
-			if (const auto av = ValueOf(static_cast<ResourceMirror::Kind>(k)); av && owner.GetActorValue(*av) > 0.0f) {
-				return true;
-			}
-		}
-		return false;
+		return ResourceMirror::MayCount(ReadPiece(a_ref));
 	}
 
 	bool AddToBench(std::uint32_t a_bench, ResourceMirror::Kind a_kind, float a_delta)
@@ -366,6 +373,50 @@ namespace WorkshopResources
 			out += std::format(" {}: all={:.2f} producing={:.2f} bench={}", NAMED[k].name, all[k], producing[k], av ? Values(*a_bench, *av) : "?");
 		}
 		return out + pieces;
+	}
+
+	std::string DescribeCounted(RE::TESObjectREFR* a_ref)
+	{
+		const auto data = RE::TESDataHandler::GetSingleton();
+		if (!a_ref || !data) {
+			return "error: no reference";
+		}
+		const auto& owner = static_cast<const RE::ActorValueOwner&>(*a_ref);
+		std::string out = std::format("{:08X}:", a_ref->GetFormID());
+		for (const auto av : data->GetFormArray<RE::ActorValueInfo>()) {
+			if (!av || !PutAwayCount::CountsValue(static_cast<std::int32_t>(av->avType.underlying()), static_cast<std::uint32_t>(av->flags.underlying()))) {
+				continue;
+			}
+			if (const auto now = owner.GetActorValue(*av); now != 0.0f) {
+				const char* name = av->formEditorID.c_str();
+				out += std::format(" {}[{:08X}]={:.2f}", name && *name ? name : "?", av->GetFormID(), now);
+			}
+		}
+		return out;
+	}
+
+	std::string DescribePeople(RE::TESObjectREFR* a_bench)
+	{
+		const auto children = a_bench && a_bench->extraList ? a_bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+		if (!children) {
+			return "error: no workbench with workshop items";
+		}
+		std::string out;
+		std::size_t people = 0;
+		for (const auto& child : children->linkedChildren) {
+			const auto ref = child.REFR.get();
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor || !child.keyword || child.keyword->GetFormID() != WORKSHOP_ITEM_KEYWORD) {
+				continue;
+			}
+			++people;
+			const auto base = actor->GetObjectReference();
+			const bool theirs = Spawns::CopyIdOf(actor->GetFormID()) != 0 || WorkshopSync::IsCopyMarked(*actor);
+			out += std::format("; {:08X} base={:08X} copy={} disabled={} deleted={} persistent={} dead={} 3d={} '{}'", actor->GetFormID(), base ? base->GetFormID() : 0,
+				theirs, actor->IsDisabled(), actor->IsDeleted(), (actor->GetFormFlags() & 0x400) != 0, actor->IsDead(false), actor->Get3D() != nullptr,
+				base ? RE::TESFullName::GetFullName(*base) : std::string_view{});
+		}
+		return std::format("{:08X} people={}", a_bench->GetFormID(), people) + out;
 	}
 
 	std::string FindBuildable(std::string_view a_text)

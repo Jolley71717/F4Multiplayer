@@ -28,6 +28,9 @@ on:
     # ci-tmp: snapshots that tools build by hand; vet-runner: main's commit, for vet.yml (as in build.yml)
     branches-ignore: ["ci-tmp/**", vet-runner]
 
+# GitHub gives these jobs a token that can neither read nor write a cache (build.yml says why).
+cache-mode: none
+
 permissions: {}
 
 concurrency:
@@ -70,7 +73,7 @@ jobs:
       !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' &&
       github.actor == github.repository_owner && needs.gate.outputs.open_pr != 'true'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -85,10 +88,13 @@ jobs:
         with:
           xmake-version: '3.1.1'
 
-      - name: Install g++ 14, gcovr and gawk (Ubuntu's packages)
+      - name: Install g++ 14, gcovr, gawk and the autotools libsodium configures with (Ubuntu's packages)
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends g++-14 gcovr python3-yaml gawk
+          sudo apt-get install -y -q --no-install-recommends g++-14 gcovr python3-yaml gawk autoconf automake libtool libtool-bin pkg-config
+          # xmake takes each of these from the system only if it finds the program itself (libtool's is in libtool-bin); one it
+          # doesn't find it downloads from GNU's servers, which can be down.
+          for tool in autoconf automake libtool pkg-config; do "$tool" --version | head -n 1; done
 
       # Every config and script file must parse (YAML, JSON, TOML, shell, PowerShell; issue forms complete): GitHub
       # hides an issue form that isn't valid YAML, with no error anywhere (the bug form was missing for a month).
@@ -96,7 +102,7 @@ jobs:
         run: bash tools/check-files.sh
 
       - name: tools/coverage.sh
-        timeout-minutes: 40
+        timeout-minutes: 55
         run: bash tools/coverage.sh
 
       - name: Summary

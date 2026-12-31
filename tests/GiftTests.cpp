@@ -6,10 +6,12 @@
 
 #include "GiftGame.h"
 
+#include "DropStore.h"
 #include "SessionFile.h"
 
 #include <cstring>
 #include <fstream>
+#include <iterator>
 
 using namespace GiftTest;
 using namespace std::chrono_literals;
@@ -179,6 +181,205 @@ TEST("gifts: a gun put in a chest lies there for a friend, who takes it once, an
 	NoFailures({ &alice, &bob });
 }
 
+TEST("gifts: the quick list shows a gift and it is taken from there once, and a look at any other chest reads nothing")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+
+	// Nothing given yet: no inventory is read, and nothing is viewed.
+	auto read = bob.stacksRead;
+	CHECK(!bob.Look(f, CHEST));
+	CHECK(bob.stacksRead == read);
+
+	GiveGun(f, alice, { &alice, &bob });
+
+	// A chest no gift lies in, and a workbench: the same.
+	read = bob.stacksRead;
+	CHECK(!bob.Look(f, CHEST + 1));
+	CHECK(!bob.Look(f, BENCH));
+	CHECK(bob.stacksRead == read);
+
+	// The chest shows it, and it is gone again as Bob looks away: no copy is left.
+	REQUIRE(bob.Look(f, CHEST));
+	CHECK(bob.gifts.Copies() == 1);
+	CHECK(bob.HoldsBase(GUN) == 1);
+	bob.Close(f);
+	CHECK(bob.HoldsBase(GUN) == 0);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+
+	// Both take it from the list: the first gets it, the other gets none.
+	REQUIRE(bob.Look(f, CHEST));
+	REQUIRE(alice.Look(f, CHEST));
+	REQUIRE(bob.Take(f, CHEST, gun));
+	REQUIRE(alice.Take(f, CHEST, gun));
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	alice.Close(f);
+	CHECK(bob.Carried(gun) == 1);
+	CHECK(alice.Carried(gun) == 0);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a player who travels with the quick list up leaves no copy behind, and what they took is theirs once")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+	GiveGun(f, alice, { &alice, &bob });
+
+	// The chest is out of memory before the view closes: the copy in it goes as soon as it is back, before any look counts it.
+	REQUIRE(bob.Look(f, CHEST));
+	CHECK(bob.HoldsBase(GUN) == 1);
+	bob.away.insert(CHEST);
+	bob.Close(f);
+	CHECK(bob.gifts.Counters().strays == 1);
+	bob.gifts.Frame();
+	CHECK(bob.gifts.Counters().straysOut == 0);
+	bob.away.erase(CHEST);
+	bob.gifts.Frame();
+	CHECK(bob.gifts.Counters().straysOut == 1);
+	CHECK(bob.HoldsBase(GUN) == 0);
+	REQUIRE(bob.Look(f, CHEST));
+	CHECK(bob.HoldsBase(GUN) == 1);
+
+	// Taken, and gone from there at once: the take is asked for all the same.
+	REQUIRE(bob.Take(f, CHEST, gun, false));
+	bob.away.insert(CHEST);
+	bob.Close(f);
+	SettleAll(f, { &alice, &bob });
+	bob.away.erase(CHEST);
+	bob.gifts.Frame();
+	CHECK(bob.Carried(gun) == 1);
+	CHECK(bob.HoldsBase(GUN) == 1);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a copy that left a chest out of memory is never paid for with the chest's own gun")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+	bob.Give(CHEST, Gun());
+	GiveGun(f, alice, { &alice, &bob });
+	REQUIRE(bob.Look(f, CHEST));
+	REQUIRE(bob.HoldsBase(GUN) == 2);
+	bob.away.insert(CHEST);
+	bob.Close(f);
+	REQUIRE(bob.gifts.Counters().strays == 1);
+	REQUIRE(bob.ScriptMove(CHEST, NPC, gun));  // with no view of ours to see it
+	bob.away.erase(CHEST);
+	bob.gifts.Frame();
+	CHECK(bob.In(CHEST, gun) == 1);
+	CHECK(bob.gifts.Counters().straysOut == 0);
+	CHECK(bob.gifts.Counters().copyMissing == 1);
+}
+
+TEST("gifts: our player and a companion take two kinds of one gun in the same frame, and each has their own")
+{
+	auto other = Gun();
+	other.mods.clear();
+	REQUIRE(ClassOf(other) != ClassOf(Gun()));
+	for (const bool swap : { false, true }) {  // whichever of the two is looked at first
+		Fixture    f{ Gifts() };
+		Game       alice{ 1, ALICE_ID };
+		Game       bob{ 2, BOB_ID };
+		alice.Join(f, "Alice");
+		bob.Join(f, "Bob");
+		const auto mine = ClassOf(swap ? other : Gun());
+		const auto theirs = ClassOf(swap ? Gun() : other);
+		GiveGun(f, alice, { &alice, &bob });
+		GiveGun(f, alice, { &alice, &bob }, other);
+		REQUIRE(bob.Look(f, CHEST));
+		REQUIRE(bob.HoldsBase(GUN) == 2);
+		REQUIRE(bob.Take(f, CHEST, mine, false));
+		REQUIRE(bob.ScriptMove(CHEST, NPC, theirs));
+		bob.gifts.MovedAway(CHEST, GUN, 1);
+		SettleAll(f, { &alice, &bob });
+		bob.Close(f);
+		CHECK(bob.Carried(mine) == 1);
+		CHECK(bob.Carried(theirs) == 0);
+		CHECK(bob.In(NPC, theirs) == 1);
+		CHECK(bob.gifts.Counters().taken == 1);
+		CHECK(bob.gifts.Counters().takenByNpc == 1);
+		CHECK(alice.gifts.Lying().empty());
+		NoFailures({ &alice, &bob });
+	}
+}
+
+TEST("gifts: a companion who loots the chest our player looks at has the gift, once, and it lies there no more")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+	bob.Give(CHEST, Gun());  // and one of the chest's own, of the same kind
+	const auto id = GiveGun(f, alice, { &alice, &bob });
+	REQUIRE(bob.Look(f, CHEST));
+	REQUIRE(bob.HoldsBase(GUN) == 2);
+	for (int i = 0; i < 2; ++i) {
+		REQUIRE(bob.ScriptMove(CHEST, NPC, gun));
+		bob.gifts.MovedAway(CHEST, GUN, 1);
+	}
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	CHECK(bob.In(NPC, gun) == 2);
+	CHECK(bob.HoldsBase(GUN) == 2);
+	CHECK(bob.Carried(gun) == 0);
+	CHECK(bob.gifts.Counters().takenByNpc == 1);
+	CHECK(!alice.gifts.Lying().contains(id));
+	CHECK(!bob.gifts.Lying().contains(id));
+	CHECK(!bob.Look(f, CHEST));
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: the chest a player looks at and then opens gives what they put in, and looking away before the answer keeps their take")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+	GiveGun(f, alice, { &alice, &bob });
+
+	// The menu opens on the chest the list showed: the same view, and a second gun put in is given.
+	const auto second = Gun("Second");
+	bob.Give(PLAYER, second);
+	REQUIRE(bob.Look(f, CHEST));
+	bob.Open(f, CHEST);
+	CHECK(bob.gifts.Copies() == 1);
+	REQUIRE(bob.Put(f, CHEST, ClassOf(second)));
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	CHECK(alice.Lying(ClassOf(second)) == 1);
+	CHECK(Total(ClassOf(second), { &alice, &bob }, alice) == 1);
+
+	// Taken from the list, and the list gone before the server answered.
+	REQUIRE(bob.Look(f, CHEST));
+	REQUIRE(bob.Take(f, CHEST, gun));
+	bob.Close(f);
+	CHECK(bob.Carried(gun) == 0);  // held back until it is granted
+	SettleAll(f, { &alice, &bob });
+	CHECK(bob.Carried(gun) == 1);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+	CHECK(bob.HoldsBase(GUN) == 1);
+	NoFailures({ &alice, &bob });
+}
+
 TEST("gifts: the giver sees their own gift in the chest and can take it back, through the server like anyone")
 {
 	Fixture    f{ Gifts() };
@@ -210,6 +411,136 @@ TEST("gifts: the giver sees their own gift in the chest and can take it back, th
 	CHECK(!bob.gifts.Lying().contains(again));
 	CHECK(Total(gun, { &alice, &bob }, bob) == 2);
 	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a giver takes home all they gave, from no chest's menu, and a friend's own gift stays")
+{
+	Fixture f{ Gifts() };
+	Game    alice{ 1, ALICE_ID };
+	Game    bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto first = ClassOf(Gun("First"));
+	const auto second = ClassOf(Gun("Second"));
+	const auto bobs = ClassOf(Gun("Bob's"));
+	GiveGun(f, alice, { &alice, &bob }, Gun("First"));
+	GiveGun(f, alice, { &alice, &bob }, Gun("Second"));
+	GiveGun(f, bob, { &alice, &bob }, Gun("Bob's"));
+	CHECK(alice.gifts.Own().size() == 2);
+	CHECK(bob.gifts.Own().size() == 1);
+
+	alice.gifts.TakeHome();
+	CHECK(alice.Carried(first) == 0);  // the server's to say
+	CHECK(alice.gifts.Own().empty());  // and no more to ask for meanwhile
+	alice.gifts.TakeHome();            // pressed again
+	SettleAll(f, { &alice, &bob });
+	CHECK(alice.Carried(first) == 1);
+	CHECK(alice.Carried(second) == 1);
+	CHECK(alice.Lying(bobs) == 1);
+	CHECK((alice.home == std::vector<std::size_t>{ 2 }));
+	for (const auto& gun : { first, second, bobs }) {
+		CHECK(Total(gun, { &alice, &bob }, bob) == 1);
+	}
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a giver takes home while a friend takes one of them: it is one player's, and the giver is told what came")
+{
+	Fixture f{ Gifts() };
+	Game    alice{ 1, ALICE_ID };
+	Game    bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto first = ClassOf(Gun("First"));
+	const auto second = ClassOf(Gun("Second"));
+	GiveGun(f, alice, { &alice, &bob }, Gun("First"));
+	GiveGun(f, alice, { &alice, &bob }, Gun("Second"));
+	bob.Open(f, CHEST);
+	REQUIRE(bob.Take(f, CHEST, first));  // his claim reaches the server first
+	Sync(f, bob.peer);
+	alice.gifts.TakeHome();
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	SettleAll(f, { &alice, &bob });
+	CHECK(bob.Carried(first) == 1);
+	CHECK(alice.Carried(first) == 0);
+	CHECK(alice.Carried(second) == 1);
+	CHECK((alice.home == std::vector<std::size_t>{ 1 }));
+	CHECK(Total(first, { &alice, &bob }, alice) == 1);
+	CHECK(Total(second, { &alice, &bob }, alice) == 1);
+}
+
+TEST("gifts: a giver takes home with the chest open before them: its copy goes and the gun comes once")
+{
+	Fixture f{ Gifts() };
+	Game    alice{ 1, ALICE_ID };
+	Game    bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+	GiveGun(f, alice, { &alice, &bob });
+	alice.Open(f, CHEST);
+	REQUIRE(alice.In(CHEST, gun) == 1);
+	alice.gifts.TakeHome();
+	CHECK(alice.In(CHEST, gun) == 0);
+	SettleAll(f, { &alice, &bob });
+	alice.Close(f);
+	SettleAll(f, { &alice, &bob });
+	CHECK(alice.Carried(gun) == 1);
+	CHECK((alice.home == std::vector<std::size_t>{ 1 }));
+	CHECK(Total(gun, { &alice, &bob }, bob) == 1);
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a load or a lost link while the gifts come home leaves each in one place")
+{
+	Fixture f{ Gifts() };
+	Game    alice{ 1, ALICE_ID };
+	Game    bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+	GiveGun(f, alice, { &alice, &bob });
+	const auto save = alice.SaveGame(f);
+	alice.gifts.TakeHome();
+	alice.Frame(f);
+	alice.LoadGame(f, save);
+	SettleAll(f, { &alice, &bob });
+	CHECK(Total(gun, { &alice, &bob }, bob) == 1);
+	CHECK(alice.home.empty());
+
+	// Asked again, and the link goes with the answer on its way.
+	if (alice.Carried(gun) == 0) {
+		alice.gifts.TakeHome();
+		alice.Frame(f);
+		alice.Disconnect(f);
+		alice.Join(f, "Alice");
+		SettleAll(f, { &alice, &bob });
+		alice.gifts.TakeHome();
+		SettleAll(f, { &alice, &bob });
+	}
+	CHECK(alice.Carried(gun) == 1);
+	CHECK(Total(gun, { &alice, &bob }, bob) == 1);
+}
+
+TEST("gifts: more gifts than can wait for an answer at once all come home")
+{
+	Fixture f{ Gifts() };
+	Game    alice{ 1, ALICE_ID };
+	alice.Join(f, "Alice");
+	const std::size_t many = GiftBook::MAX_CLAIMS + 7;
+	for (std::size_t i = 0; i < many; ++i) {
+		GiveGun(f, alice, { &alice }, Gun("Gun " + std::to_string(i)));
+	}
+	CHECK(alice.gifts.Own().size() == many);
+	alice.gifts.TakeHome();
+	for (int i = 0; i < 40 && alice.home.empty(); ++i) {
+		alice.Wait(f, 1s);
+		alice.Receive(f);
+	}
+	CHECK((alice.home == std::vector<std::size_t>{ many }));
+	CHECK(alice.gifts.Lying().empty());
+	CHECK(alice.InBase(PLAYER, GUN) == static_cast<std::int64_t>(many));
 }
 
 TEST("gifts: an item taken back before its offer came was never given, and one whose menu closed first leaves the chest")
@@ -727,7 +1058,7 @@ TEST("gifts: without the host's rule a gift is refused, and a game with it off r
 	CHECK(alice.In(CHEST, gun) == 1);  // in her own copy of the chest, as in 0.9.x
 
 	// A modified game's report anyway is refused (no drop ID), and nobody else hears of it.
-	auto item = GiftBook::ItemOf(Gun(), CHEST, { .worldspace = 0x0000003C, .x = -79000.0f, .y = 89000.0f, .z = 7800.0f }, 42);
+	auto item = GiftBook::ItemOf(Gun(), GiftBook::Holder{ CHEST }, { .worldspace = 0x0000003C, .x = -79000.0f, .y = 89000.0f, .z = 7800.0f }, 42);
 	Send(f, alice, Protocol::Encode(item, MT::kReportDrop));
 	const auto answer = Decoded(alice.Fetch(f), MT::kDropPlaced, [](auto a_data) { return Protocol::DecodeDroppedItem(a_data); });
 	REQUIRE(answer.size() == 1);
@@ -894,6 +1225,57 @@ TEST("gifts: a workbench, a merchant's chest and a companion aren't gift places,
 	CHECK(alice.In(CHEST, ClassOf(runtime)) == 1);
 	CHECK(alice.In(CHEST, ClassOf(lent)) == 1);
 	CHECK(bob.gifts.Lying().empty());
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a gun put in a weapon rack stays in it for the rack's script, and one given there before is still there to take")
+{
+	constexpr std::uint32_t RACK = 0x03000BC5;
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+
+	// Alice's version knows racks: her gun stays in the rack, its menu closed, for the script to hang up.
+	alice.holderFacts[RACK] = { .kind = LootScope::Holder::kContainer, .ownPuts = true };
+	alice.Give(PLAYER, Gun());
+	alice.Open(f, RACK);
+	CHECK(!alice.gifts.Viewing());
+	CHECK(!alice.gifts.Gives(RACK));
+	REQUIRE(alice.Put(f, RACK, gun));
+	alice.Close(f);
+	SettleAll(f, { &alice, &bob });
+	CHECK(alice.In(RACK, gun) == 1);
+	CHECK(alice.gifts.Counters().ownPuts == 1);
+	CHECK(alice.gifts.Counters().reported == 0);
+	CHECK(bob.gifts.Lying().empty());
+
+	// Bob's is an older one (his facts don't say so): his gun goes in as a gift. Alice finds it there, and takes it.
+	const auto other = ClassOf(Gun("Bob's"));
+	bob.Give(PLAYER, Gun("Bob's"));
+	bob.Open(f, RACK);
+	REQUIRE(bob.Put(f, RACK, other));
+	SettleAll(f, { &bob, &alice });
+	bob.Close(f);
+	SettleAll(f, { &bob, &alice });
+	REQUIRE(alice.gifts.Lying().size() == 1);
+	alice.Open(f, RACK);
+	CHECK(alice.gifts.Viewing() == RACK);
+	CHECK(alice.In(RACK, other) == 1);
+	// With his gift shown, a gun she puts in beside it is still the rack's own.
+	alice.Give(PLAYER, Gun("Spare"));
+	REQUIRE(alice.Put(f, RACK, ClassOf(Gun("Spare"))));
+	REQUIRE(alice.Take(f, RACK, other));
+	SettleAll(f, { &alice, &bob });
+	alice.Close(f);
+	SettleAll(f, { &alice, &bob });
+	CHECK(alice.In(PLAYER, other) == 1);
+	CHECK(alice.In(RACK, gun) == 1);
+	CHECK(alice.In(RACK, ClassOf(Gun("Spare"))) == 1);
+	CHECK(alice.gifts.Counters().reported == 0);
+	CHECK(Total(other, { &alice, &bob }, bob) == 1);
 	NoFailures({ &alice, &bob });
 }
 
@@ -1293,7 +1675,7 @@ TEST("gifts: a modified game's gift of no weapon or armor never shows: nothing g
 	bob.Join(f, "Bob");
 	bob.notGear.insert(AMMO);
 	const GiftBook::Stack ammo{ .base = AMMO, .kind = LootScope::Item::kAmmo, .count = 1 };
-	const auto            item = GiftBook::ItemOf(ammo, CHEST, { .worldspace = 0x0000003C, .x = -79000.0f, .y = 89000.0f, .z = 7800.0f }, 7);
+	const auto            item = GiftBook::ItemOf(ammo, GiftBook::Holder{ CHEST }, { .worldspace = 0x0000003C, .x = -79000.0f, .y = 89000.0f, .z = 7800.0f }, 7);
 	Send(f, alice, Protocol::Encode(item, MT::kReportDrop));
 	const auto offers = Decoded(alice.Fetch(f), MT::kDropPlaced, [](auto a_data) { return Protocol::DecodeDroppedItem(a_data); });
 	REQUIRE(offers.size() == 1);
@@ -1314,13 +1696,13 @@ TEST("gifts: a modified game's gift of no weapon or armor never shows: nothing g
 
 	// Nor a weapon with a mod made at runtime, nor one that isn't one item.
 	auto odd = Gun("Odd", { { 0xFF000801, 0, 0 } });
-	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(odd, CHEST, {}, 1), LootScope::Item::kWeapon));
-	auto two = GiftBook::ItemOf(Gun(), CHEST, {}, 1);
+	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(odd, GiftBook::Holder{ CHEST }, {}, 1), LootScope::Item::kWeapon));
+	auto two = GiftBook::ItemOf(Gun(), GiftBook::Holder{ CHEST }, {}, 1);
 	CHECK(GiftBook::Receivable(two, LootScope::Item::kWeapon));
 	two.count = 2;
 	CHECK(!GiftBook::Receivable(two, LootScope::Item::kWeapon));
-	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(Gun(), CHEST, {}, 1), std::nullopt));
-	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(Gun(), CHEST, {}, 1), LootScope::Item::kAid));
+	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(Gun(), GiftBook::Holder{ CHEST }, {}, 1), std::nullopt));
+	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(Gun(), GiftBook::Holder{ CHEST }, {}, 1), LootScope::Item::kAid));
 }
 
 TEST("gifts: an add that fails shows no copy and leaves nothing, and a grant that can't go into the taker's inventory lies there again")
@@ -1436,4 +1818,387 @@ TEST("gifts: an item whose class the engine changes, as it makes the copy or as 
 	CHECK(bob.gifts.Counters().dupRisk == 1);
 	CHECK(TotalBase(GUN, { &alice, &bob, &carol }, alice) == 4);  // three given, one counted twice
 	NoFailures({ &alice, &carol });
+}
+
+// ---- containers players built (0.30.0) ---------------------------------------------------------------------------
+//
+// A chest built in workshop mode is a reference its builder's game made at runtime; every friend's game has a copy of its
+// own under another ID. A gift there names the piece by its key (its builder, as the server tells it to each game, and the
+// builder's own ID for it), so it lies in the builder's piece and in every copy of it, and falls loose where it stood when
+// the piece goes.
+
+namespace
+{
+	constexpr std::uint32_t CRATE = 0x0010C3C3;          // a workshop chest's base
+	constexpr std::uint32_t WORKBENCH = 0x000250FE;
+	constexpr std::uint32_t PIECE = 0xFF000800;          // Alice's chest, in Alice's game
+	constexpr std::uint32_t BOB_COPY = 0xFF000A01;       // Bob's copy of it
+	constexpr std::uint32_t BOB_COPY_AGAIN = 0xFF000A02;  // ...made again (a cell loaded again, a rejoin)
+	constexpr std::uint32_t CAROL_COPY = 0xFF000B07;     // Carol's copy of it
+	constexpr std::uint32_t BOB_PIECE = 0xFF000C10;      // a chest of Bob's own the session never kept
+
+	Protocol::WorkshopItem Chest(std::uint32_t a_ref, std::uint8_t a_op = Protocol::WorkshopOp::kPlaced, float a_x = -79000.0f)
+	{
+		Protocol::WorkshopItem item;
+		item.refId = a_ref;
+		item.op = a_op;
+		item.base = CRATE;
+		item.workshop = WORKBENCH;
+		item.position[0] = a_x;
+		item.position[1] = 89000.0f;
+		item.position[2] = 7800.0f;
+		return item;
+	}
+
+	// a_builder's game reports a_ref built (or moved, or scrapped), as WorkshopSync does.
+	void Report(Fixture& a_f, const Game& a_builder, const Protocol::WorkshopItem& a_item)
+	{
+		Send(a_f, a_builder, Protocol::Encode(a_item, MT::kReportWorkshopItem));
+	}
+
+	// Alice built a chest the session keeps, and Bob's game has its copy (WorkshopSync's copy book).
+	std::uint32_t BuildChest(Fixture& a_f, Game& a_alice, Game& a_bob, std::initializer_list<Game*> a_all)
+	{
+		Report(a_f, a_alice, Chest(PIECE));
+		a_alice.built[PIECE] = { 0, PIECE };
+		a_bob.built[BOB_COPY] = { a_alice.localId, PIECE };
+		SettleAll(a_f, a_all);
+		return a_alice.localId;
+	}
+
+	// a_game puts a_stack in a_holder (its own reference for the container), and its offer comes: the menu closes again.
+	std::uint32_t PutIn(Fixture& a_f, Game& a_game, std::uint32_t a_holder, const GiftBook::Stack& a_stack, std::initializer_list<Game*> a_all)
+	{
+		a_game.Give(PLAYER, a_stack);
+		a_game.Open(a_f, a_holder);
+		REQUIRE(a_game.Put(a_f, a_holder, ClassOf(a_stack)));
+		a_game.Receive(a_f);
+		a_game.Close(a_f);
+		SettleAll(a_f, a_all);
+		std::uint32_t id = 0;
+		for (const auto& [dropId, drop] : a_game.gifts.Lying()) {
+			if (GiftBook::ClassOf(StackOf(drop)) == ClassOf(a_stack) && dropId > id) {
+				id = dropId;
+			}
+		}
+		return id;
+	}
+
+	// The items of a_class in every world, lying in a container and lying loose, as a_seenBy heard.
+	std::int64_t TotalWithLoose(const GiftBook::Class& a_class, std::initializer_list<const Game*> a_games, const Game& a_seenBy)
+	{
+		return Total(a_class, a_games, a_seenBy) + a_seenBy.Loose(a_class);
+	}
+}
+
+TEST("gifts: the session's name of a container: a plugin's by its ID, a built one by its piece's key, nothing else made at runtime")
+{
+	using GiftBook::Holder;
+	using GiftBook::HolderOf;
+	using Key = std::optional<std::pair<std::uint32_t, std::uint32_t>>;
+	CHECK((HolderOf(CHEST, std::nullopt, 7) == Holder{ CHEST, 0 }));
+	CHECK((HolderOf(PIECE, Key{ { 0, PIECE } }, 7) == Holder{ PIECE, 7 }));                   // our own piece: under our player id
+	CHECK((HolderOf(BOB_COPY, Key{ { 3, PIECE } }, 7) == Holder{ PIECE, 3 }));                 // our copy of player 3's piece
+	CHECK((HolderOf(BOB_COPY, Key{ { 0x8001'0003, PIECE } }, 7) == Holder{ PIECE, 0x8001'0003 }));  // a builder id's
+	CHECK(!HolderOf(PIECE, Key{ { 0, PIECE } }, 0));                                          // no player id yet
+	CHECK(!HolderOf(PIECE, std::nullopt, 7));                                                 // made at runtime, no piece
+	CHECK(!HolderOf(PIECE, Key{ { 0, PIECE + 1 } }, 7));                                      // not this reference's
+	CHECK(!HolderOf(BOB_COPY, Key{ { Protocol::BUILT_ELSEWHERE, PIECE } }, 7));
+	CHECK(!HolderOf(BOB_COPY, Key{ { 3, CHEST } }, 7));                                       // a key of no built piece
+	CHECK(!HolderOf(Protocol::PLAYER_REF_ID, std::nullopt, 7));
+}
+
+TEST("gifts: a gun put in a chest the host built lies in the friend's copy of it, who takes it once")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	const auto aliceId = alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	BuildChest(f, alice, bob, { &alice, &bob });
+	const auto gun = ClassOf(Gun());
+	const auto id = PutIn(f, alice, PIECE, Gun(), { &alice, &bob });
+	REQUIRE(id != 0);
+	CHECK(alice.Noticed(Notice::kGiven) == 1);
+	CHECK(alice.Holds(gun) == 0);  // out of her world: it lies in the session
+	REQUIRE(bob.gifts.Lying().contains(id));
+	const auto drop = bob.gifts.Lying().at(id);
+	CHECK(drop.holder == PIECE);
+	CHECK(drop.holderBuilder == aliceId);  // the piece's key, as Bob's copy is kept under it
+	CHECK(alice.gifts.Lying().at(id).holderBuilder == aliceId);  // her own piece, named as hers
+	CHECK(Total(gun, { &alice, &bob }, bob) == 1);
+
+	// Alice's own piece shows it to her; Bob's copy shows it to him, and he takes it.
+	alice.Open(f, PIECE);
+	CHECK(alice.gifts.Shows(id));
+	alice.Close(f);
+	bob.Open(f, BOB_COPY);
+	REQUIRE(bob.gifts.Shows(id));
+	CHECK(bob.In(BOB_COPY, gun) == 1);
+	REQUIRE(bob.Take(f, BOB_COPY, gun));
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	CHECK(bob.Carried(gun) == 1);
+	CHECK(bob.gifts.Counters().received == 1);
+	CHECK(Total(gun, { &alice, &bob }, bob) == 1);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+	// A plugin's chest of the same ID range is no such piece: nothing lies there.
+	alice.Open(f, CHEST);
+	CHECK(alice.gifts.Copies() == 0);
+	alice.Close(f);
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a gun the friend puts in their copy of the host's chest lies in the host's piece, and the host takes it")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	const auto aliceId = alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	BuildChest(f, alice, bob, { &alice, &bob });
+	const auto armor = ClassOf(Armor(0.5f));
+	const auto id = PutIn(f, bob, BOB_COPY, Armor(0.5f), { &alice, &bob });
+	REQUIRE(id != 0);
+	CHECK(bob.Holds(armor) == 0);
+	REQUIRE(alice.gifts.Lying().contains(id));
+	CHECK(alice.gifts.Lying().at(id).holder == PIECE);
+	CHECK(alice.gifts.Lying().at(id).holderBuilder == aliceId);
+	CHECK(bob.gifts.Lying().at(id).holderBuilder == aliceId);
+
+	alice.Open(f, PIECE);
+	REQUIRE(alice.gifts.Shows(id));
+	REQUIRE(alice.Take(f, PIECE, armor));
+	SettleAll(f, { &alice, &bob });
+	alice.Close(f);
+	CHECK(alice.Carried(armor) == 1);
+	CHECK(Total(armor, { &alice, &bob }, alice) == 1);
+	CHECK(Total(armor, { &alice, &bob }, bob) == 1);
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a friend who joins later finds the gift in their copy of the built chest, made again or not")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	Game       carol{ 3, CAROL_ID };
+	const auto aliceId = alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	BuildChest(f, alice, bob, { &alice, &bob });
+	const auto gun = ClassOf(Gun());
+	const auto id = PutIn(f, alice, PIECE, Gun(), { &alice, &bob });
+	REQUIRE(id != 0);
+
+	// Carol joins: the list after her welcome names the piece by its key, and her copy of it shows the gift.
+	carol.Join(f, "Carol");
+	carol.built[CAROL_COPY] = { aliceId, PIECE };
+	SettleAll(f, { &alice, &bob, &carol });
+	REQUIRE(carol.gifts.Lying().contains(id));
+	carol.Open(f, CAROL_COPY);
+	CHECK(carol.gifts.Shows(id));
+	carol.Close(f);
+
+	// The piece is moved: its key stays, and so does the gift. Bob's copy made again under another ID shows it too.
+	Report(f, alice, Chest(PIECE, Protocol::WorkshopOp::kPlaced, -78800.0f));
+	bob.built.erase(BOB_COPY);
+	bob.built[BOB_COPY_AGAIN] = { aliceId, PIECE };
+	SettleAll(f, { &alice, &bob, &carol });
+	CHECK(bob.gifts.Lying().contains(id));
+	bob.Open(f, BOB_COPY_AGAIN);
+	REQUIRE(bob.gifts.Shows(id));
+	REQUIRE(bob.Take(f, BOB_COPY_AGAIN, gun));
+	SettleAll(f, { &alice, &bob, &carol });
+	bob.Close(f);
+	CHECK(bob.Carried(gun) == 1);
+	carol.Open(f, CAROL_COPY);
+	CHECK(carol.gifts.Copies() == 0);
+	carol.Close(f);
+	CHECK(Total(gun, { &alice, &bob, &carol }, carol) == 1);
+	NoFailures({ &alice, &bob, &carol });
+}
+
+TEST("gifts: a built chest scrapped while it holds a gift lets it fall loose where it stood, the same drop, never lost")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	BuildChest(f, alice, bob, { &alice, &bob });
+	const auto gun = ClassOf(Gun());
+	const auto armor = ClassOf(Armor(0.5f));
+	const auto id = PutIn(f, alice, PIECE, Gun(), { &alice, &bob });
+	REQUIRE(id != 0);
+	// Bob takes an armor piece he gave back out first: a taken gift lies loose if it is ever given back.
+	const auto armorId = PutIn(f, bob, BOB_COPY, Armor(0.5f), { &alice, &bob });
+	REQUIRE(armorId != 0);
+	bob.Open(f, BOB_COPY);
+	REQUIRE(bob.Take(f, BOB_COPY, armor));
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	CHECK(bob.Carried(armor) == 1);
+
+	// Bob has his copy's menu open as Alice scraps the chest (his game closes its view as the copy goes: Gifts::ContainerGoing).
+	bob.Open(f, BOB_COPY);
+	CHECK(bob.gifts.Shows(id));
+	Report(f, alice, Chest(PIECE, Protocol::WorkshopOp::kScrapped, -78900.0f));
+	bob.Close(f);
+	bob.built.erase(BOB_COPY);
+	alice.built.erase(PIECE);
+	SettleAll(f, { &alice, &bob });
+	CHECK(f.Logged("they lie loose where it stood"));
+	CHECK(bob.gifts.Lying().empty());
+	CHECK(alice.gifts.Lying().empty());
+	REQUIRE(bob.loose.contains(id));
+	REQUIRE(alice.loose.contains(id));
+	const auto loose = bob.loose.at(id);
+	CHECK(loose.holder == 0);
+	CHECK(loose.holderBuilder == 0);
+	CHECK(loose.x == -78900.0f);  // the piece's last place
+	CHECK(loose.z == 7800.0f + DropStore::LOOSE_LIFT);
+	CHECK(bob.gifts.Counters().loosened == 1);
+	CHECK(TotalWithLoose(gun, { &alice, &bob }, bob) == 1);
+	CHECK(TotalWithLoose(gun, { &alice, &bob }, alice) == 1);
+	CHECK(TotalWithLoose(armor, { &alice, &bob }, alice) == 1);
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a take of a built chest's gift waiting for its answer as the chest is scrapped is settled by that take, once")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	BuildChest(f, alice, bob, { &alice, &bob });
+	const auto gun = ClassOf(Gun());
+	const auto id = PutIn(f, alice, PIECE, Gun(), { &alice, &bob });
+	REQUIRE(id != 0);
+
+	// The scrap reaches the server first, Bob's take just after: it lies loose by then, and is still his to take.
+	bob.Open(f, BOB_COPY);
+	Report(f, alice, Chest(PIECE, Protocol::WorkshopOp::kScrapped));
+	REQUIRE(bob.Take(f, BOB_COPY, gun));
+	CHECK(bob.gifts.Claiming(id));
+	bob.Receive(f);  // the drop lying loose: Gifts keeps it, its take waits
+	CHECK(!bob.loose.contains(id));
+	bob.Close(f);
+	bob.built.erase(BOB_COPY);
+	SettleAll(f, { &alice, &bob });
+	CHECK(bob.Carried(gun) == 1);
+	CHECK(bob.addsToPlayer == 1);
+	CHECK(!bob.loose.contains(id));
+	CHECK(!alice.loose.contains(id));
+	CHECK(TotalWithLoose(gun, { &alice, &bob }, alice) == 1);
+	CHECK(TotalWithLoose(gun, { &alice, &bob }, bob) == 1);
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a built chest the session doesn't keep, or one scrapped, is no gift's place: the gun stays put, with a notice")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	const auto bobId = bob.Join(f, "Bob");
+	BuildChest(f, alice, bob, { &alice, &bob });
+	const auto gun = ClassOf(Gun());
+
+	// Bob's own chest from before the session, which the session never kept: refused, it stays in it.
+	bob.built[BOB_PIECE] = { 0, BOB_PIECE };
+	bob.Give(PLAYER, Gun());
+	bob.Open(f, BOB_PIECE);
+	REQUIRE(bob.Put(f, BOB_PIECE, gun));
+	CHECK(bob.gifts.Counters().reported == 1);
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	CHECK(bob.In(BOB_PIECE, gun) == 1);
+	CHECK(bob.gifts.Counters().refused == 1);
+	CHECK(bob.Noticed(Notice::kNotGiven) == 1);
+	CHECK(alice.gifts.Lying().empty());
+
+	// A forged report naming a piece the session doesn't keep, or another player's own as theirs: refused alike.
+	auto forged = GiftBook::ItemOf(Gun(), { PIECE + 7, bobId + 5 }, { .worldspace = 0x3C, .x = 1, .y = 2, .z = 3 }, 99);
+	Send(f, bob, Protocol::Encode(forged, MT::kReportDrop));
+	forged.nonce = 100;
+	forged.holder = PIECE;
+	forged.holderBuilder = bobId;  // Alice's piece, named as Bob's own
+	Send(f, bob, Protocol::Encode(forged, MT::kReportDrop));
+	SettleAll(f, { &alice, &bob });
+	CHECK(alice.gifts.Lying().empty());
+	CHECK(bob.gifts.Lying().empty());
+
+	// Alice's chest scrapped: a gun put in Bob's copy of it as it went is refused, and stays in his copy.
+	Report(f, alice, Chest(PIECE, Protocol::WorkshopOp::kScrapped));
+	SettleAll(f, { &alice, &bob });
+	REQUIRE(bob.Take(f, BOB_PIECE, gun, false));
+	bob.Open(f, BOB_COPY);
+	REQUIRE(bob.Put(f, BOB_COPY, gun));
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	CHECK(bob.In(BOB_COPY, gun) == 1);
+	CHECK(bob.gifts.Counters().refused == 2);
+	CHECK(alice.gifts.Lying().empty());
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a gift in a built chest outlives the host's server stopping (layout 48), and a file before 48 with one doesn't read")
+{
+	const TempSessionFile file;
+	auto                  options = Gifts();
+	options.sessionFile = file.path.string();
+	Game                  alice{ 1, ALICE_ID };
+	Game                  bob{ 2, BOB_ID };
+	const auto            gun = ClassOf(Gun());
+	std::uint32_t         id = 0;
+	{
+		Fixture f{ options };
+		alice.Join(f, "Alice");
+		bob.Join(f, "Bob");
+		BuildChest(f, alice, bob, { &alice, &bob });
+		id = PutIn(f, alice, PIECE, Gun(), { &alice, &bob });
+		REQUIRE(id != 0);
+		alice.LinkLost();
+		bob.LinkLost();
+	}  // stopping saves
+	const auto saved = SessionFile::Load(file.path);
+	REQUIRE(saved);
+	REQUIRE(saved->drops.size() == 1);
+	CHECK(saved->drops.front().holder == PIECE);
+	CHECK(saved->drops.front().holderBuilder == alice.localId);
+	std::vector<char> bytes;
+	{
+		std::ifstream in{ file.path, std::ios::binary };
+		bytes.assign(std::istreambuf_iterator<char>{ in }, {});
+	}
+	REQUIRE(bytes.size() > 6);
+	std::uint16_t version = 0;
+	std::memcpy(&version, bytes.data() + 4, sizeof(version));
+	CHECK(version == SessionFile::BUILT_GIFTS);
+	{
+		Fixture f{ options };
+		alice.Join(f, "Alice");
+		bob.Join(f, "Bob");
+		SettleAll(f, { &alice, &bob });
+		REQUIRE(bob.gifts.Lying().contains(id));
+		bob.Open(f, BOB_COPY);
+		REQUIRE(bob.gifts.Shows(id));
+		REQUIRE(bob.Take(f, BOB_COPY, gun));
+		SettleAll(f, { &alice, &bob });
+		bob.Close(f);
+		CHECK(bob.Carried(gun) == 1);
+		CHECK(Total(gun, { &alice, &bob }, bob) == 1);
+	}
+	// The same bytes under layout 47 are a damaged file's.
+	const std::uint16_t older = SessionFile::BUILT_GIFTS - 1;
+	std::memcpy(bytes.data() + 4, &older, sizeof(older));
+	const TempSessionFile damaged;
+	{
+		std::ofstream out{ damaged.path, std::ios::binary };
+		out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+	}
+	CHECK(!SessionFile::Load(damaged.path));
+	NoFailures({ &alice, &bob });
 }

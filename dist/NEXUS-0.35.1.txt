@@ -1,0 +1,7 @@
+0.35.0 and 0.35.1 games can join each other, but each player needs 0.35.1 to get these fixes in their own game.
+When you talk to somebody your friend's game is running, your first press now opens the talk.
+A mine that has lain for a while now hurts everyone when it goes off, not only in the game of the player who laid it.
+A hurt enemy no longer heals when it switches from fighting your friend to fighting you.
+You're now told when a friend's game can't be joined because it has ended or is full. Before, nothing happened.
+New setting: Force Steam relay (F1, Settings, Game). With it on, Steam never tells the other players your IP address. It can be slower, and it's off by default.
+If the host and a joining player aren't Steam friends, their games now always use Steam's relays.

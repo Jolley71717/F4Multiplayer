@@ -35,8 +35,8 @@
 // stage that does more (DN017_PrototypeLabDoorScript: Arcjet's, the Brotherhood's story; DN103_SetStageOnOpen:
 // Poseidon Energy's protectrons wake; DLC04_GauntletGasDoorScript: Nuka-World's story), are the story's
 // (DN084_AssaultronDoorScript), or move with something of their own: the Mechanist's lair doors
-// (DLC01_MechanistDoorScript, 84) follow their door controls, whose red and green state is each game's own and would
-// disagree with a door set from outside; the track system's doors (DLC01_TrackSystemDoor) open and close as its carts
+// (DLC01_MechanistDoorScript, 84) follow their door controls, which would disagree with a door set from outside, so the
+// controls are shared instead (LairDoors); the track system's doors (DLC01_TrackSystemDoor) open and close as its carts
 // pass, in each game. A gate with another script beside the base one is shared only when that script does its thing on
 // activation alone (SIBLINGS): SetOpenNoWait raises no OnActivate, so it happens in the presser's game only. Left out:
 // dn133_SecurityDoorScript (the Castle's, a script of its own opening the gate), DN009_SecurityDoor (sets Hunter/Hunted's
@@ -49,7 +49,7 @@
 // its own (lights, turrets, a klaxon, enemies let out, a lift's car, a breaker): a press remembered and replayed later,
 // in a game where that switch has since been pressed by the friend or loaded from a save, would undo it or do it twice.
 // Where a press's lasting effect is a gate, the gate's state covers it; where it is a plain door's lock (DoorChain,
-// securityBarScript), DoorShare does. Lifts stay each player's own (their cars are moved by each game's script).
+// securityBarScript), DoorShare does. A lift's press names the floor it goes to (LiftRules.h).
 //
 // Kept free of the game so the rules can be tested.
 namespace SharedGates
@@ -106,6 +106,33 @@ namespace SharedGates
 		FileForm{ "Fallout4.esm", 0x000F8606, "Mass Fusion's lab gate (its security terminal's, before DN084_LabSecurityDoor01)" },
 		FileForm{ "Fallout4.esm", 0x00098B11, "Mass Fusion's DN084_ReactorLabSecurityDoor" },
 	};
+
+	// Gates a quest's stage opens by itself, with nobody's hand on the gate or on anything linked to it: a talk, or a
+	// button that only sets the stage. The stage is each player's own (sQuests = story), so the friend's gate stayed shut.
+	// These few are read while they are loaded, as plain doors are (DoorShare's poll), and their opening is said.
+	//
+	// A list, not every gate that runs the script. Most gates a quest moves are part of a fight there, and opening one in
+	// a friend's game would let enemies out on them or let them out of a trap: Battlezone's wave doors, the Gauntlet's
+	// traps, Arcjet's engine core, Fort Hagen's Sentry Bot room, the Mechanist's lair from its decontamination hall to the
+	// last fight. Those stay each game's own.
+	inline constexpr std::array QUEST_OPENED{
+		FileForm{ "DLCCoast.esm", 0x0001385F, "the Vim! Pop Factory's basement gate (Kye's intercom talk, DLC03KyeDialogue 20)" },
+		FileForm{ "Fallout4.esm", 0x0009B4A4, "General Atomics Factory's first test course door (DN050 15)" },
+		FileForm{ "Fallout4.esm", 0x0009B4A6, "General Atomics Factory's second test course door (DN050 30)" },
+		FileForm{ "Fallout4.esm", 0x0009B4A5, "General Atomics Factory's third test course door (DN050 40)" },
+		FileForm{ "Fallout4.esm", 0x00089273, "HalluciGen's lab door 2 (DN102 55)" },
+		FileForm{ "Fallout4.esm", 0x00089272, "HalluciGen's lab door 3 (DN102 56)" },
+		FileForm{ "Fallout4.esm", 0x00089270, "HalluciGen's lab door 5 (DN102 58)" },
+	};
+
+	// Whether what the poll reads of such a gate is only kept as where it stands: only its opening is said, never its
+	// shutting, so a gate a script shuts on one player never shuts on another. a_quiet: read by the poll, not because the
+	// player used it. a_held: a change of it waits to be said (a player's own shutting, read from too far). a_pending: a
+	// friend's state of it waits to be set here, and what it reads is the old one.
+	constexpr bool KeptUnsaid(bool a_quiet, bool a_open, bool a_held, bool a_pending)
+	{
+		return a_quiet && !a_open && !a_held && !a_pending;
+	}
 
 	// Whether a script's name is the gate script's itself (the VM's names keep the case they were written with; the
 	// game's own lookups ignore it).

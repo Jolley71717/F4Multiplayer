@@ -35,6 +35,10 @@ namespace QuestStart
 	// stopped for a start (RadiantSync stops this game's own run for a friend's only when this holds).
 	[[nodiscard]] bool Usable();
 
+	// Whether a start of a_quest is under way whose init event the story teller hasn't sent yet: its scripts are still to be
+	// reset (QuestStartRules::ScriptsReady).
+	[[nodiscard]] bool InitPending(const RE::TESQuest* a_quest);
+
 	// For `net status`: whether the engine's start is usable, and how many starts were asked, made and refused.
 	[[nodiscard]] std::string Describe();
 }

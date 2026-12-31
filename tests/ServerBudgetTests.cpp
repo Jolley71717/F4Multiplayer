@@ -127,7 +127,7 @@ namespace
 
 	std::size_t IndexOf(const Packets& a_packets, MT a_type)
 	{
-		const auto it = std::ranges::find_if(a_packets, [&](const auto& a_packet) { return !a_packet.empty() && a_packet[0] == Type(a_type); });
+		const auto it = std::ranges::find_if(a_packets, [&](const auto& a_packet) { return Protocol::PeekType(a_packet) == a_type; });
 		return static_cast<std::size_t>(it - a_packets.begin());
 	}
 
@@ -661,6 +661,23 @@ TEST("shares: a junk flood of pickups doesn't stop an honest friend's being shar
 	}
 	CHECK(Count(Received(f, 3), MT::kRefPickedUp) == 15);  // Mallory's ten, then all of Bob's
 	CHECK(!f.Logged("% full"));
+}
+
+// The item is in the picker's pockets before the report is sent: one dropped for the second's events would leave a second
+// one lying in every friend's world.
+TEST("budget: a pickup in a second full of other events still reaches the friends")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Clear(f, { 1, 2 });
+	for (std::uint32_t i = 0; i < 600; ++i) {
+		f.fake->Deliver(1, Loot(CHEST, ITEM + i, -1));
+	}
+	f.fake->Deliver(1, Pickup(0x00040001));
+	const auto toBob = Received(f, 2);
+	CHECK(Count(toBob, MT::kContainerChanged) < 600);  // the second's budget is spent
+	CHECK(Count(toBob, MT::kRefPickedUp) == 1);
 }
 
 // The host's world is the session's: everything their game does is kept, loot and building included,

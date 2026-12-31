@@ -1,0 +1,3 @@
+Your friend's companion now wears the gear your friend gave them in your game too.
+Your friend now sees up to 128 of the settlers you've recruited and can give them jobs. The limit was 32, and the 0.31.0 notes were wrong to say a big settlement shows in full.
+With container gifts turned on, a container holding several gifts now shows all of them when you open it.

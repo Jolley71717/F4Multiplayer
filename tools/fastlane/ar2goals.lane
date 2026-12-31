@@ -1,0 +1,79 @@
+# America Rising 2's stages done by friends who come at any time (docs/MOD-QUEST-SHARING.md, "Goals in any order"), done by bots. The
+# railroad quest AR_SQ02 shows the bomb's place at 420, and 430 closes it: an ordinary step where the Railroad's headquarters stands. 420 comes
+# while our player is far from there, 430 while they are in it. In AR_MQ203 stage 70 has its place between 60 and 75, so a late one must
+# be dropped and open nothing. The game takes four players, so a bot that is done makes place for the next. About four minutes.
+#   tools\fastlane.ps1 ar2goals
+# Needs America Rising 2 (AmericaRising2.esm) in the game's load order; nothing of it is in this repository. Before the game
+# starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A save out of the opening where the mod's
+# quests haven't begun, so the quests start here by these stages: set-up, not how a player gets there.
+title a friend's stage counts where the quest itself has it late, and is dropped where it would open a passed goal
+host game
+
+step plan
+need game
+dev stories on
+expect reply 'set=on'
+dev net stophost
+wait 3
+dev net host
+expect reply 'hosting'
+wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
+set BOMB 'quests edid:AR_SQ02' '([0-9A-F]{8}) AR_SQ02 '
+set DEPOT 'quests edid:AR_MQ203' '([0-9A-F]{8}) AR_MQ203 '
+set BOMBLOW 'quests edid:AR_SQ02' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_SQ02 '
+set DEPOTLOW 'quests edid:AR_MQ203' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_MQ203 '
+bot lee --seconds 900
+wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a third player is there all along
+log SBOMB bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$BOMBLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+log SDEPOT bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$DEPOTLOW) with'
+
+step bomb
+need game
+bot kay --quest $SBOMB:420
+wait 20
+dev stages $BOMB
+expect reply 'stage=420 .*done\([0-9]+\)=([0-9]+,)*420(,| )' -- the friend's 420 is done here, and the headquarters stands
+dev objectives $BOMB
+expect reply '; 420 state=1 ' -- its objective is open
+dev console coc RailroadHQ01
+wait 15
+dev status
+expect reply 'cell=00092B21' -- our player is in the headquarters, where the bomb goes
+bot max --quest $SBOMB:430
+wait until game 'QuestSync: set $BOMB .*stage 430 ' 60 -- another friend plants it
+wait 5
+dev stages $BOMB
+expect reply 'done\([0-9]+\)=([0-9]+,)*420,430(,| )'
+dev objectives $BOMB
+expect reply '; 420 state=[23] ' -- the objective is closed here
+expect reply '; 42[1-4] state=1 ' -- and the next ones are open
+dev console coc SanctuaryExt
+wait 12
+
+step passed
+need game
+stop bot:kay
+stop bot:max
+wait until game 'server: player [0-9]+ left' 40 -- a stopped bot says no goodbye, so the game keeps its place for some seconds
+wait until game 'server: player [0-9]+ left' 40 -- and the other one is gone too
+bot ned --quest $SDEPOT:60
+wait 20
+dev objectives $DEPOT
+expect reply '; 50 state=1 '
+bot ola --quest $SDEPOT:75
+wait 20
+dev stages $DEPOT
+expect reply 'done\([0-9]+\)=([0-9]+,)*60,([0-9]+,)*75(,| )'
+dev objectives $DEPOT
+expect reply '; 60 state=[23] ' -- a goal the player is past
+stop bot:ned
+wait until game 'server: player [0-9]+ left' 40 -- a place for the next
+bot pia --quest $SDEPOT:70
+wait until game 'QuestSync: not setting $DEPOT .* stage 70: the quest is at [0-9]+ here' 30 -- a third friend's late 70 is dropped, with its line
+wait 5
+dev stages $DEPOT
+expect reply 'done\([0-9]+\)=(?!([0-9]+,)*70(,| ))'
+dev objectives $DEPOT
+expect reply '; 60 state=[23] ' -- the passed goal stays closed
+expect reply '; 50 state=1 ' -- and the open one stays open
+dev status

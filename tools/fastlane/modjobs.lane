@@ -1,0 +1,68 @@
+# A quest mod's repeatable job, run twice in one session (docs/MOD-QUEST-SHARING.md): America Rising 2's AR_RQ01, which finds
+# a dungeon of its own each time. Bots are the friends: kay from the start, max who comes during the first run and ends it, lee
+# who comes between the first and the second. A run that a friend starts is friendjob.lane's. About three minutes.
+#   tools\fastlane.ps1 modjobs
+# Needs America Rising 2 (AmericaRising2.esm) in the game's load order; nothing of it is in this repository. Before the game
+# starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A save out of the opening.
+# Set-up, said so: `queststart` starts the job as the game's own start does, since the one who gives it stands far into the
+# mod's story. The dungeon is the game's own pick. Stage 1000 is the job done (0 and 5 its start, 1500 given up); it is set
+# with no dungeon cleared.
+title a quest mod's repeatable job goes to the friends with its picks, ends for all, and starts clean the next time
+host game
+
+step plan
+need game
+dev stories on
+expect reply 'set=on'
+dev net stophost
+wait 3
+dev net host
+expect reply 'hosting'
+wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
+set JOB 'quests edid:AR_RQ01' '([0-9A-F]{8}) AR_RQ01 '
+set JOBLOW 'quests edid:AR_RQ01' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_RQ01 '
+bot kay --seconds 900
+wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20
+log SJOB bot:kay 'story plan [0-9]+: ([0-9a-f]{1,2}0*$JOBLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+
+step first-run
+need game
+dev queststart $JOB
+expect reply '^ok' -- set-up: the job begins, with the game's own pick
+wait until bot:kay 'job 0*$SJOB run [0-9]+/[0-9]+: picks' 30 -- the friend is told of the run
+log PICKA bot:kay 'job 0*$SJOB run [0-9]+/[0-9]+.*: picks.* 1=([0-9A-F]{8})'
+dev aliases $JOB
+expect reply ' 1 Dungeon [^|]*here=$PICKA' -- the friend's dungeon is the host's
+bot max --run-stage $SJOB:1000
+wait until bot:max 'job 0*$SJOB run .* 1=$PICKA' 30 -- a player who comes during the run gets it, the same dungeon
+wait until bot:kay 'job 0*$SJOB run [0-9]+/[0-9]+ stage 1000 by player' 30 -- max ends it, and kay is told
+wait until game 'RadiantSync: $JOB .* stopped here; its shared run is over' 60 -- and it is over in the host's game
+dev quests edid:AR_RQ01
+expect reply 'running=false'
+stop bot:max
+
+step second-run
+need game
+bot lee --seconds 900
+wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a player who comes between the runs
+wait 5
+expect bot:lee none 'job 0*$SJOB' -- isn't told of the run that is over
+dev queststart $JOB
+expect reply '^ok' -- set-up: the same job again
+wait until bot:lee 'job 0*$SJOB run [0-9]+/[0-9]+: picks' 30 -- the new player gets the second run
+log PICKB bot:lee 'job 0*$SJOB run [0-9]+/[0-9]+.*: picks.* 1=([0-9A-F]{8})'
+wait until bot:kay 'job 0*$SJOB run .* 1=$PICKB' 10 -- and so does the first friend, the same dungeon
+dev aliases $JOB
+expect reply ' 1 Dungeon [^|]*here=$PICKB' -- which is the host's
+expect reply ' 1 Dungeon [^|]*here=(?!$PICKA)' -- picked anew (the game may by chance pick the same one of its many)
+dev stages $JOB
+expect reply 'done\([0-9]+\)=(?!([0-9]+,)*1000)' -- the first run's end isn't in it
+expect bot:lee none 'job 0*$SJOB run .*; stages.* 1000'
+wait 10
+dev stages $JOB
+expect reply 'done\([0-9]+\)=(?!([0-9]+,)*1000)' -- nor does it come later
+dev console setstage AR_RQ01 1000 -- set-up: the host ends it this time
+wait until bot:kay 'job 0*$SJOB run [0-9]+/[0-9]+ stage 1000 by player' 30 -- both friends are told
+wait until bot:lee 'job 0*$SJOB run [0-9]+/[0-9]+ stage 1000 by player' 30
+wait until game 'RadiantSync: $JOB .* stopped here; its shared run is over' 60
+

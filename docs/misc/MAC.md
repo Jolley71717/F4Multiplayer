@@ -72,7 +72,7 @@ cp -cRp Steam Steam-2
 D=Steam-2/drive_c/users/crossover
 rm "$D/Documents" && mkdir -p "$D/Documents/My Games"
 cp -cRp ~/Documents/My\ Games/Fallout4 "$D/Documents/My Games/"
-rm "$D/Documents/My Games/Fallout4/F4SE/F4Multiplayer_player.id"
+rm "$D/Documents/My Games/Fallout4/F4SE/"F4Multiplayer_player*.id
 ```
 
 One Steam account plays in one place at a time, so the clone's Steam goes offline (or uses another

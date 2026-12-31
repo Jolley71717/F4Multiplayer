@@ -195,3 +195,18 @@ TEST("actor templates: a turret template among the race's sources is enough when
 	CHECK(ActorTemplates::Builds(TURRET_USER, forms).builds);
 	CHECK(ActorTemplates::Sources(user).size() == 2);
 }
+
+TEST("actor templates: asked for turrets alone, a templated turret is one and a robot is not")
+{
+	// WorkshopSync's IsTurretBase reads the forms so: builds is set by the turret keyword alone.
+	Forms forms;
+	forms.forms[TURRET_USER] = Npc(false, ActorTemplates::TRAITS_FLAG, TURRET_LIST);
+	forms.forms[TURRET_LIST] = List({ TURRET_1, TURRET_2 });
+	forms.forms[TURRET_1] = Npc(true);
+	forms.forms[TURRET_2] = Npc(true);
+	forms.forms[RAIDER] = Npc(false);  // a robot, read without the robot keyword
+	CHECK(ActorTemplates::Builds(TURRET_USER, forms).builds);
+	CHECK(!ActorTemplates::Builds(RAIDER, forms).builds);
+	forms.forms[TURRET_LIST] = List({ TURRET_1, RAIDER });  // a list that could make either is no turret
+	CHECK(!ActorTemplates::Builds(TURRET_USER, forms).builds);
+}

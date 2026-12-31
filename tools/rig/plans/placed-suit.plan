@@ -1,0 +1,36 @@
+# placed-suit.plan: a power armor frame the game placed, used by both players: each keeps a suit of their own (repro/placed-suit.sh).
+# Real: the walks, every E, the climbs out, the friend's F5 and F9. Set-up by console or the dev channel, said so: the trip there (cow,
+# setpos), god mode, the core, the host's suit put back on its first spot, the friend's leaving. Saves and loads only in the VM.
+
+title  A placed suit of power armor stays the own suit of each player
+pr     1473
+cell   SanctuaryExt
+restore latest
+timeline both '(ParkedSuits|FrameLoans|FriendFrame): '
+
+step setup
+run repro/placed-suit.sh setup held
+expect exit 0
+
+step used
+run repro/placed-suit.sh used
+expect exit 0
+
+step under
+run repro/placed-suit.sh under held
+expect exit 0
+
+step alone
+run repro/placed-suit.sh alone
+expect exit 0
+
+step borrow
+need vm 'net status' 'status=joined' rejoin
+run repro/placed-suit.sh borrow
+expect exit 0
+
+step mine
+run repro/placed-suit.sh mine
+expect exit 0
+
+final

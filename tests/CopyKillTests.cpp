@@ -302,3 +302,62 @@ TEST("copy kill: a retry waits while our copy is a ghost (counted as out of the 
 	CHECK(book.Judge(WOLFGANG, STANDING, t0 + 300ms) == Verdict::kKill);
 	CHECK(book.Tries(WOLFGANG) == 1);
 }
+
+TEST("copy kill: a lifted protection waits while the kill has not landed, and is put back as it was once the copy is dying or dead")
+{
+	// Supervisor White's copy (rig, 2026-12-13): put back as the console's walk ended, before the task queue ran the kill, it
+	// went down protected four times. Held now until the copy lies dying or dead.
+	constexpr std::uint32_t WHITE = 0x00020A4A;
+	CopyKill::Lifts         lifts;
+	const Clock::time_point t0{};
+	lifts.Lift(WHITE, 0, t0);  // no override before (none)
+	auto standing = [](std::uint32_t) { return CopyKill::Landing::kStanding; };
+	auto landed = [](std::uint32_t) { return CopyKill::Landing::kLanded; };
+	CHECK(lifts.Take(t0, standing).empty());  // the frame of the lift: the kill is still queued
+	CHECK(lifts.Take(t0 + 100ms, standing).empty());
+	CHECK(lifts.Waiting(WHITE));
+	const auto due = lifts.Take(t0 + 200ms, landed);
+	CHECK(due.size() == 1);
+	CHECK(due[0].id == WHITE);
+	CHECK(due[0].before == 0);
+	CHECK(due[0].why == CopyKill::PutBack::kLanded);
+	CHECK(!lifts.Waiting(WHITE));
+	CHECK(lifts.Take(t0 + 300ms, landed).empty());
+}
+
+TEST("copy kill: a kill tried again while its lift waits keeps the override read before the first lift, and holds it longer")
+{
+	CopyKill::Lifts         lifts;
+	const Clock::time_point t0{};
+	auto standing = [](std::uint32_t) { return CopyKill::Landing::kStanding; };
+	lifts.Lift(COURSER_COPY, 1, t0);                     // a script's SetProtected: 1 (protected)
+	lifts.Lift(COURSER_COPY, 2, t0 + CopyKill::RETRY_AFTER);  // the try again reads our own lift: 2 (not)
+	CHECK(lifts.Size() == 1);
+	CHECK(lifts.Take(t0 + CopyKill::LIFT_HOLD, standing).empty());  // the hold starts again at the last lift
+	const auto due = lifts.Take(t0 + CopyKill::RETRY_AFTER + CopyKill::LIFT_HOLD, standing);
+	CHECK(due.size() == 1);
+	CHECK(due[0].before == 1);
+	CHECK(due[0].why == CopyKill::PutBack::kTimedOut);  // never landed: put back all the same
+}
+
+TEST("copy kill: a lifted reference that is gone is forgotten; a save, a load or the session's end puts back every lift at once")
+{
+	CopyKill::Lifts         lifts;
+	const Clock::time_point t0{};
+	lifts.Lift(COURSER_COPY, 0, t0);
+	lifts.Lift(RAIDER_COPY, 1, t0);
+	const auto due = lifts.Take(t0, [](std::uint32_t a_id) { return a_id == RAIDER_COPY ? CopyKill::Landing::kGone : CopyKill::Landing::kStanding; });
+	CHECK(due.empty());
+	CHECK(!lifts.Waiting(RAIDER_COPY));
+	CHECK(lifts.Waiting(COURSER_COPY));
+	const auto now = lifts.TakeAll();
+	CHECK(now.size() == 1);
+	CHECK(now[0].id == COURSER_COPY);
+	CHECK(now[0].why == CopyKill::PutBack::kNow);
+	CHECK(lifts.Size() == 0);
+}
+
+TEST("copy kill: a lift is held past the Book's last try")
+{
+	CHECK(CopyKill::LIFT_HOLD > CopyKill::RETRY_AFTER * CopyKill::TRIES);
+}

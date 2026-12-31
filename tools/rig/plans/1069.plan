@@ -1,0 +1,105 @@
+# 1069.plan: the rig recipe of the pull request "A joiner's artillery strike shows in every game". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1069
+# The Minutemen's shells are fired by a script-placed activator, no actor (WorkshopArtilleryStrikeProjectileShooterClose
+# 00063B6C or Far 00063B6D), whose ArtilleryFakeProjectileScript sets its actor cause to Game.GetPlayer() and fires
+# WorkshopArtilleryWeapon from it: projectile 00063B6E or 00063B6F (the rig fired 6F, 2026-12-21), explosion MinArtilleryExplosion 000AE812 (outer radius 1000, under
+# RemoteEdits::MAX_EXPLOSION_RADIUS). Projectile::Launch (+E421E0, ID 2236958) hands the shell the shooter's actor cause, so the
+# explosion is our player's (Explosion::GetActorOwner +E27290, ID 2236659), but our explosions were looked for only while a watch
+# was armed, and the strike comes long after the smoke. GitHub #1065: a joiner's smoke has the host's game fire the strike, and
+# none of its explosions reached the joiner. With the fix such a launch arms the shot watch (InertShots, causedWatched).
+# Set-up by console, said so: god mode on both (the shells), Sanctuary made the host's (WorkshopScript.SetOwnedByPlayer, as
+# 1006.plan does), a settler (WorkshopNPC 00020593) and an artillery piece (WorkshopArtillery FURN 0018863A) placed by the dev
+# commands the shared workshop's plans use (wsreport place, wsfinish), the settler made Sanctuary's and assigned to the gun
+# (WorkshopParentScript's AddActorToWorkshopPUBLIC and AssignActorToObjectPUBLIC, as steps.sh's sharedws steps do: a work object
+# counts its Artillery rating only when manned). The story node MinutemenArtilleryNode (000ADF77) starts MinArtillery (000ADF3D)
+# on the smoke's event only with MinArtilleryCanUse (000BB879) at 1 (Old Guns sets it) and the Minutemen radio on
+# (MinutemenCentralQuest's RadioStationActive): both set in the host's game only. The smoke must land 2000 to 50000 units from a
+# manned artillery's workbench and outside a friendly settlement (MinArtilleryScript), so the strikes are at Concord (ConcordExt,
+# about 25000 units from Sanctuary's bench). The smoke grenade (ArtillerySmokeFlare 0012E2CA) is given and equipped by console;
+# its throw is real input (the VM's virtual pad, RB held, as 984.plan does).
+# Two strikes:
+# - shooter: the host's console places the shooter activator, the one the quest's script places. It shows the fix's path alone
+#   (the host's game launches a shell for its player, arms the watch, reports the blast; the friend's game sets it off), with no
+#   quest set-up to go wrong.
+# - smoke: the friend throws a real smoke at Concord. The host's game sets the friend's smoke off, runs the strike, and the friend
+#   sees its shells. The issue's scene.
+# Not asserted:
+# - what a strike looks like (no screenshots): the checks read the plugin's lines and counters.
+# - a strike where the host's game does not have the smoke's area loaded (the activator never loads there; not in this fix).
+
+title  Artillery strikes: a strike the host game fires for a smoke reaches the friend, by console and by a real thrown smoke
+pr     1069
+cell   SanctuaryExt
+restore latest
+timeline both 'InertShots: a launch of 00063B6[EF]|WeaponFire: (our )?explosion [0-9A-F]{8} (\(000AE812\)|000AE812|\(000A133A\)|000A133A)'
+
+# ---- 1. set-up: Sanctuary the host's, a manned artillery piece there, the strike's conditions met in the host's game ----------
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+wait 3
+need host 'scriptvars 000250FE WorkshopScript OwnedByPlayer' 'OwnedByPlayer=true' -- set-up: Sanctuary is the host's
+set GUN host 'wsreport place 0018863A 000250FE quiet' '([0-9A-F]{8})'
+dc host wsfinish $GUN 000250FE -- the artillery piece, by the engine's own finish steps (set-up)
+wait 5
+set SETTLER host 'wsreport place 00020593 000250FE quiet' '([0-9A-F]{8})'
+dc host console 'cqf WorkshopParent "WorkshopParentScript.AddActorToWorkshopPUBLIC" $SETTLER 000250FE' -- the settler made Sanctuary's (set-up)
+wait 4
+dc host console 'cqf WorkshopParent "WorkshopParentScript.AssignActorToObjectPUBLIC" $SETTLER $GUN' -- and put on the gun (set-up)
+until host 'wsinfo $GUN' ' owner=' 15
+wait 1
+enduntil
+need host 'wsinfo $GUN' ' owner=' -- set-up: the gun is manned
+dc host console 'set MinArtilleryCanUse to 1' -- set-up: what Old Guns sets
+dc host console 'setpqv MinutemenCentralQuest RadioStationActive 1' -- set-up: the Minutemen radio on
+wait 2
+need host 'global 000BB879' '000BB879 1' -- set-up: MinArtilleryCanUse is 1 in the host's game
+need host 'scriptvars 00067FF9 MinutemenCentralScript RadioStationActive' 'RadioStationActive=true' -- set-up: the radio is on in the host's game
+dc vm global 000BB879 -- the friend's own MinArtilleryCanUse (its save's), for the record
+wait 3
+coc host ConcordExt
+coc vm ConcordExt
+wait 5
+need vm 'net status' 'status=joined' rejoin -- both at Concord, the VM still in the session
+walkrel vm host 400 90 300 soft -- the friend 400 units east of the host
+
+# ---- 2. the shooter the quest's script places, placed by the host's console --------------------------------------------------
+step shooter
+dc host console 'player.placeatme 00063B6D 1' -- the far shell shooter at the host (set-up: the quest's script places this one)
+waitfor host 'InertShots: a launch of 00063B6[EF] by [0-9A-F]{8} \(no actor\) for our player \(its actor cause\): the shot watch is armed' 30
+waitfor host 'WeaponFire: our explosion [0-9A-F]{8} \(000AE812\) .*set off by 00000014: reported' 20
+waitfor vm 'WeaponFire: explosion 000AE812 radius 1000 from player [0-9]+: set off' 20
+expect host counter causedWatched >= 1 -- the launch armed the watch
+expect vm none 'InertShots: a launch of 00063B6[EF] .*for our player' -- the friend's game fired no shell of its own: one strike, the host's
+dc vm net status
+expect reply ' explosions=[0-9]+/[1-9][0-9]* ' -- the friend's game set off a friend's explosion
+
+# ---- 3. the friend throws a real smoke at Concord: the host's game fires the strike, the friend sees it -----------------------
+step smoke
+dc vm console 'player.additem 0012E2CA 2'
+dc vm console 'player.equipitem 0012E2CA'
+wait 10
+need vm 'equipped' 'held:.* 0012E2CA@2' -- the friend holds the smoke in the grenade slot: without it the RB hold is a bash, not a throw
+dc vm pad stick r 0 1 200 -- the friend looks up a little, so the smoke lands ahead (real input: the right stick)
+dc vm pad button rb 1000 -- the friend throws the smoke with the virtual pad (real input: RB held, the game's own grenade throw)
+wait 4
+dc vm pad unplug
+waitfor vm 'WeaponFire: our explosion [0-9A-F]{8} \(000A133A\) .*set off by 00000014' 20
+waitfor host 'WeaponFire: explosion 000A133A radius [0-9]+ from player [0-9]+: set off' 20
+waitfor host 'InertShots: a launch of 00063B6[EF] by [0-9A-F]{8} \(no actor\) for our player \(its actor cause\)' 120
+waitfor host 'WeaponFire: our explosion [0-9A-F]{8} \(000AE812\) .*set off by 00000014: reported' 30
+waitfor vm 'WeaponFire: explosion 000AE812 radius 1000 from player [0-9]+: set off' 30
+wait 40
+expect host count 'WeaponFire: our explosion [0-9A-F]{8} \(000AE812\) .*set off by 00000014: reported' >= 2 -- more than one shell of the strike reported
+dc vm net status
+expect reply ' explosions=[0-9]+/([6-9]|[1-9][0-9]+) ' -- the whole strike went off in the friend's game: counted, as the log names only the first five of a run
+expect vm none 'InertShots: a launch of 00063B6[EF] .*for our player' -- the friend's game fired no strike of its own (its smoke there started none): no double strike
+dc host stages 000ADF3D -- the host's MinArtillery, for the record
+report host 'InertShots: a launch of 00063B6[EF]'
+report vm 'WeaponFire: explosion 000AE812'
+
+# ---- the whole run --------------------------------------------------------------------------------------------------------------
+final
+expect host none 'our explosion [0-9A-F]{8} \(000AE812\) .*ours, kept' -- no strike explosion was kept from the others

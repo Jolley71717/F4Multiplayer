@@ -1,0 +1,17 @@
+class	offset	slot	what	old_slot	state
+.?AVActor@@	0	CF	Puppets: Actor::Update	CF	same slot
+.?AVActor@@	0	9F	Puppets: UpdateAnimation		function not matched
+.?AVActor@@	0	FF	Puppets: UpdateCombat	FF	same slot
+.?AVActor@@	0	AD	Puppets: apply movement	AD	same slot
+.?AVActor@@	0	59	SaveGuard: allow promote	59	same slot
+.?AVTESNPC@@	0	40	Puppets: Activate	40	same slot
+.?AVTESNPC@@	0	60	Puppets: activate text	60	same slot
+.?AVTESNPC@@	104	7	RollHook: copy from templates	7	same slot
+.?AVContainerMenu@@	0	3	Equipment: ProcessMessage	3	same slot
+.?AVContainerMenu@@	0	4	Equipment: AdvanceMovie	4	same slot
+.?AVHUDMenu@@	0	4	Compass, FriendMap: AdvanceMovie	4	same slot
+.?AVMainMenu@@	0	4	UiMainMenuEntry: AdvanceMovie		function not matched
+.?AVVirtualMachine@Internal@BSScript@@	0	17	Papyrus: CreateObject	17	same slot
+.?AVVirtualMachine@Internal@BSScript@@	0	18	Papyrus: CreateStruct	18	same slot
+.?AVVirtualMachine@Internal@BSScript@@	0	2C	Papyrus: DispatchStaticCall	2C	same slot
+.?AVVirtualMachine@Internal@BSScript@@	0	2D	Papyrus: DispatchMethodCall	2D	same slot

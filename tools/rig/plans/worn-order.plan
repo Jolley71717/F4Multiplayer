@@ -1,0 +1,111 @@
+# worn-order.plan: a friend's armor keeps its mods after a load, and pieces that want the same biped slot show as on the friend.
+# Run on the Intel PC, on the pull request's build:
+#     bash tools/rig/runplan.sh worn-order --pr <n>
+# Base game items only. The host's game shows the friend's stand-in, and the friend is the one who dresses.
+# - Zeke's Jacket and Jeans (0014A0DC) has a slot for a mod but no object template, so its mod's template index is FFFF once
+#   a save with it was loaded. The mod is a lining (00245BEA), which shows in dev `equipped`, not to the eye.
+# - The Brotherhood of Steel Uniform of the Railroad's disguise (00148B86) and the Wedding Ring (0008925C) both go on, and the
+#   uniform's gloves addon wants the ring's slot 51 with the ring's own priority, 0. It is the tie the base game has. The one
+#   that went on first holds the slot. A list sorted by form id put the ring first, whatever the friend's own order was.
+# Set-up by console, said so: the items given, equipped and taken off, the mod attached to a jacket placed beside the friend,
+# the friend's throwaway saves. The host never saves.
+# The step a-change compares the two games right after a piece is put on. That the friend's own body is drawn in the
+# inventory's order then is read in the game's code only in part. A failure there with after-a-load passing means the friend's
+# own game goes by the order the pieces were put on in until its body is built anew.
+
+title  A friend with modded armor keeps its mods after a load, and tied biped slots show as on the friend
+cell   SanctuaryExt
+restore latest
+
+# ---- 1. a jacket with a mod and no object template, saved and loaded before it is worn ---------------------------------------------
+step mods-after-a-load
+need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
+dc vm console player.placeatme 0014A0DC 1 -- set-up: the jacket beside the friend
+until vm 'refs 29 400 Zeke' 'FF[0-9A-F]{6} base=0014A0DC' 5 -- it lies there
+wait 1
+enduntil
+set JACKET vm 'refs 29 400 Zeke' '(FF[0-9A-F]{6}) base=0014A0DC'
+dc vm console $JACKET.attachmod 00245BEA -- set-up: the lining on it
+wait 1
+dc vm activate $JACKET
+until vm 'itemmods 0014A0DC' 'mods=[0-9A-F,]*00245BEA' 5 -- picked up, with its mod
+wait 1
+enduntil
+dc vm console save F4MPRigJacket -- a throwaway save, the jacket never worn yet
+wait 8
+load vm F4MPRigJacket
+need vm 'net status' 'status=joined' rejoin
+need vm 'itemmods 0014A0DC' 'tpl=65535 mods=[0-9A-F,]*00245BEA' -- the load left no template index: the case this is about
+set P host 'net status' 'puppet=(FF[0-9A-F]{6})'
+dc vm console player.equipitem 0014A0DC
+until host 'equipped $P' ' 0014A0DC ' 10 -- the stand-in has the jacket on
+wait 1
+enduntil
+dc host equipped $P
+expect reply 'mods\[0014A0DC\]=[0-9A-F,]*00245BEA' -- with the friend's mod
+expect host has 'Equipment: 0014A0DC given to $P with their mods \(1 of 1 found here\)'
+
+# ---- 2. a tie: the ring worn first, then the uniform, which comes first in the inventory --------------------------------------------
+step a-change
+dc vm console player.unequipitem 0014A0DC
+dc vm console player.removeitem 00148B86 99 -- set-up: none from an earlier run, so both go to the end of the inventory
+dc vm console player.removeitem 0008925C 99
+wait 1
+dc vm console player.additem 00148B86 1
+wait 1
+dc vm console player.additem 0008925C 1
+wait 1
+dc vm console player.equipitem 0008925C
+until host 'equipped $P' ' 0008925C ' 10 -- the ring alone on the stand-in first
+wait 1
+enduntil
+dc vm console player.equipitem 00148B86
+until host 'equipped $P' ' 00148B86 ' 10
+wait 1
+enduntil
+waitfor host 'RemotePlayers: player [0-9]+ stand-in $P wears pieces that want the same biped slots .*slot 51 held by ' 15
+wait 3
+need vm biped 'order=([0-9A-F]{8},)*00148B86,([0-9A-F]{8},)*0008925C[, ]' -- the uniform first in the friend's inventory
+expect host has 'Equipment: stand-in $P emptied' -- dressed afresh, as the uniform goes ahead of the ring it had on
+dc host biped $P
+expect reply 'order=([0-9A-F]{8},)*00148B86,([0-9A-F]{8},)*0008925C[, ]' -- the friend's order
+set CHANGED vm biped ' 51=([0-9A-F]{8}/[0-9A-F]{8}/[a-z]+)'
+dc host biped $P
+expect reply ' 51=$CHANGED' -- the same piece and addon hold the slot in both games
+set BODY vm biped ' 33=([0-9A-F]{8}/[0-9A-F]{8}/[a-z]+)'
+dc host biped $P
+expect reply ' 33=$BODY' -- and the body
+
+# ---- 3. both bodies built anew ------------------------------------------------------------------------------------------------------
+step after-a-load
+dc vm console save F4MPRigUniform -- a throwaway save, both worn
+wait 8
+load vm F4MPRigUniform
+need vm 'net status' 'status=joined' rejoin
+wait 10
+set P2 host 'net status' 'puppet=(FF[0-9A-F]{6})'
+until host 'equipped $P2' ' 00148B86 ' 10
+wait 1
+enduntil
+wait 5
+need vm biped 'slot 51 held by ' -- the friend's own game has the tie
+set LOADED vm biped ' 51=([0-9A-F]{8}/[0-9A-F]{8}/[a-z]+)'
+dc host biped $P2
+expect reply ' 51=$LOADED' -- the same piece and addon hold the slot in both games
+
+# ---- 4. another order alone never dresses the stand-in again -------------------------------------------------------------------------
+step order-alone
+set WORE host 'biped $P2' '(slots: .*) ties:'
+set TOLD host 'net status' ' loadsTold=([0-9]+)' -- goes up with every fresh dressing
+dc vm console player.removeitem 0014A0DC 99 -- the jacket, unworn and ahead of both: the engine moves the last item, the ring, into its place
+wait 2
+need vm biped 'order=([0-9A-F]{8},)*0008925C,([0-9A-F]{8},)*00148B86[, ]' -- the friend's order turned round, with the same pieces on
+wait 15
+dc host net status
+expect reply ' loadsTold=$TOLD( |$)' -- never dressed again
+dc host biped $P2
+expect reply '$WORE' -- nothing on the stand-in moved
+
+final
+expect host none 'RemotePlayers: player [0-9]+ stand-in isn''t wearing their gear' -- no order was taken for other clothes
+report host 'wears pieces that want the same biped slots'

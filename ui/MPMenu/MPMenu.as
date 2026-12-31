@@ -6,6 +6,7 @@ package
 	import f4mp.ui.EntryList;
 	import f4mp.ui.Logo;
 	import f4mp.ui.Markdown;
+	import f4mp.ui.Marker;
 	import f4mp.ui.ScrollBar;
 	import f4mp.ui.Style;
 
@@ -36,6 +37,7 @@ package
 		private static const GAP:Number = 10;           // main panel to ours
 		private static const TOP_DROP:Number = 40;      // our top below the main panel's
 		private static const FIRST_ROW:Number = 69;     // our top to the first bar
+		private static const DIMMED_ALPHA:Number = 0.4; // a row greyed out
 		private static const ROW_PITCH:Number = 58.5;
 		private static const BAR_HEIGHT:Number = 52;
 		private static const BAR_INSET:Number = 27;     // the bar's ends from the panel's sides
@@ -177,7 +179,7 @@ package
 		// From the plugin: a page, with its serial for the presses to carry: its text across the top, its rows under it, and
 		// beside them what the chosen row does (a_hints, one a row, "": nothing to say). The way back isn't a row: it's on the
 		// command bar. a_keepRow: this page again, with the same row chosen. a_framed: its text in a frame, as About's is. a_markdown: its text is markdown.
-		public function SetPage(a_serial:Number, a_body:String, a_rows:Array, a_hints:Array, a_keepRow:Boolean, a_framed:Boolean, a_players:Array, a_header:String, a_markdown:Boolean):void
+		public function SetPage(a_serial:Number, a_body:String, a_rows:Array, a_hints:Array, a_keepRow:Boolean, a_framed:Boolean, a_players:Array, a_header:String, a_markdown:Boolean, a_dimmed:Array = null):void
 		{
 			dialog = null;  // Style.Clear takes it
 			var keptRow:int = list.selectedIndex;
@@ -206,6 +208,12 @@ package
 				var parts:Array = String(a_rows[i]).split("\t");  // a row's name, and what it's set to if anything
 				var label:TextField = Style.Text(String(parts[0]), TEXT_SIZE * scale, color, scale);
 				var value:TextField = parts.length > 1 ? Style.Text(String(parts[1]), TEXT_SIZE * scale, color, scale) : null;
+				if (a_dimmed != null && i < a_dimmed.length && a_dimmed[i]) {
+					label.alpha = DIMMED_ALPHA;  // greyed out: it does nothing until what it hangs on is on
+					if (value != null) {
+						value.alpha = DIMMED_ALPHA;
+					}
+				}
 				labels.push(label);
 				values.push(value);
 				widest = Math.max(widest, label.width + (value != null ? value.width + ROW_PITCH * scale : 0));
@@ -231,8 +239,17 @@ package
 			var oneLine:TextField = Style.Text("Ag", BODY_SIZE * scale, color, scale);
 			var bodyTop:Number = FIRST_ROW * scale * 0.25;
 			var listTop:Number = ListBelow(bodyTop + oneLine.height);
+			// What a chosen row says shows beside the rows and doesn't scroll, so the body leaves room for the longest of them too.
+			var hintX:Number = listWidth + HINT_GAP * scale;
+			var hintWidth:Number = width - hintX - TEXT_INSET * scale * 0.5;
+			var hintsNeed:Number = 0;
+			for (var n:int = 0; n < hints.length; ++n) {
+				if (String(hints[n]) != "") {
+					hintsNeed = Math.max(hintsNeed, Style.Wrapped(String(hints[n]), hintWidth, BODY_SIZE * scale, color, scale).height);
+				}
+			}
 			if (a_body != "") {
-				listTop = Math.max(listTop, ListBelow(DrawBody(a_body, width, height, a_rows.length, bodyTop, bottom, a_framed, a_markdown)));
+				listTop = Math.max(listTop, ListBelow(DrawBody(a_body, width, height, a_rows.length, hintsNeed, bodyTop, bottom, a_framed, a_markdown)));
 			}
 
 			// The player a page is about, drawn as in the list, and not to be chosen.
@@ -245,8 +262,7 @@ package
 			}
 
 			if (anyHint) {
-				var hintX:Number = listWidth + HINT_GAP * scale;
-				hintField = Style.Wrapped("", width - hintX - TEXT_INSET * scale * 0.5, BODY_SIZE * scale, color, scale);
+				hintField = Style.Wrapped("", hintWidth, BODY_SIZE * scale, color, scale);
 				hintField.x = hintX;
 				hintField.y = listTop;
 				content.addChild(hintField);
@@ -285,7 +301,7 @@ package
 		}
 
 		// The page's text. Returns where it ends.
-		private function DrawBody(a_body:String, a_width:Number, a_height:Number, a_rows:int, a_top:Number, a_bottom:Number, a_framed:Boolean, a_markdown:Boolean):Number
+		private function DrawBody(a_body:String, a_width:Number, a_height:Number, a_rows:int, a_hintsNeed:Number, a_top:Number, a_bottom:Number, a_framed:Boolean, a_markdown:Boolean):Number
 		{
 			// To the frame's right as far in as it starts on the left; less the scrollbar's room if it won't fit.
 			var bodyWidth:Number = a_width - ROW_TEXT_INSET * 2 * scale;
@@ -293,6 +309,10 @@ package
 			// With few rows the text has the room they leave, so a long text shows more of itself.
 			var left:Number = a_bottom - a_top;
 			var room:Number = a_rows > 0 ? Math.max(a_height * BODY_SHARE, left - (a_rows + 0.5) * ROW_PITCH * scale) : left;
+			// The rows scroll and a hint can't, so the body scrolls instead and the longest hint fits above the panel's foot.
+			if (a_hintsNeed > 0) {
+				room = Math.max(ROW_PITCH * scale, Math.min(room, left - a_hintsNeed - ROW_PITCH * scale * 0.5));
+			}
 			if (body.height > room) {
 				body = BodyField(a_body, bodyWidth - SCROLL_ROOM * scale, a_markdown);
 				body.autoSize = TextFieldAutoSize.NONE;
@@ -443,7 +463,7 @@ package
 				name.name = "name";
 				row.addChild(name);
 				if (isPlayer) {
-					var marker:Shape = Marker(uint("0x" + String(parts[0])), int(parts[1]));
+					var marker:Shape = MarkerShape(uint("0x" + String(parts[0])), int(parts[1]));
 					marker.x = name.textWidth + markerRoom * 0.5;
 					marker.y = name.height / 2;
 					row.addChild(marker);
@@ -518,35 +538,18 @@ package
 			}
 		}
 
-		// The compass's marker (Compass.cpp's DrawShape), centered on (0, 0), with no outline.
-		private function Marker(a_color:uint, a_shape:int):Shape
+		// The compass's marker, at the menu's size.
+		private function MarkerShape(a_color:uint, a_shape:int):Shape
 		{
-			var size:Number = MARKER_SIZE * scale;
-			var shape:Shape = new Shape();
-			shape.graphics.beginFill(a_color);
-			switch (a_shape) {
-				case 0:
-					shape.graphics.drawCircle(0, 0, 6 * size);
-					break;
-				case 1:
-					shape.graphics.drawRect(-5.5 * size, -5.5 * size, 11 * size, 11 * size);
-					break;
-				case 2:
-					shape.graphics.moveTo(0, -7.5 * size);
-					shape.graphics.lineTo(6.5 * size, 0);
-					shape.graphics.lineTo(0, 7.5 * size);
-					shape.graphics.lineTo(-6.5 * size, 0);
-					shape.graphics.lineTo(0, -7.5 * size);
-					break;
-				default:
-					shape.graphics.moveTo(0, 6.5 * size);
-					shape.graphics.lineTo(7 * size, -6 * size);
-					shape.graphics.lineTo(-7 * size, -6 * size);
-					shape.graphics.lineTo(0, 6.5 * size);
-					break;
+			return Marker.Draw(a_color, a_shape, MARKER_SIZE * scale);
+		}
+
+		// The page's status line changed and nothing else, as often as it likes: the rows and the chosen one stay as they are.
+		public function SetStatus(a_text:String):void
+		{
+			if (bodyField != null) {
+				bodyField.text = a_text;
 			}
-			shape.graphics.endFill();
-			return shape;
 		}
 
 		// Where the rows start under what ends at a_y, leaving the chevrons their room.

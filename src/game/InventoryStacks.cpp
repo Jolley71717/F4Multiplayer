@@ -12,4 +12,13 @@ namespace InventoryStacks
 		}
 		a_ref->RemoveItem(data);
 	}
+
+	void MoveAll(RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_to)
+	{
+		if (!a_ref || a_ref == a_to) {
+			return;  // (the engine's own does nothing for a reference into itself)
+		}
+		static REL::Relocation<void (*)(RE::TESObjectREFR*, RE::TESObjectREFR*, std::uint32_t)> removeAll{ REL::ID{ 2200985 } };
+		removeAll(a_ref, a_to, 0);
+	}
 }

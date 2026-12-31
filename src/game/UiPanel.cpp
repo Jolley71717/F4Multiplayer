@@ -41,6 +41,10 @@ namespace UiPanel
 		constexpr const char* NAME = "F4MPMenu";
 		constexpr const char* MOVIE = "Interface/F4Multiplayer/MPMenu.swf";
 
+		// The mod's own pages, unless SetHost was told otherwise. Written before the menu is registered, so before any thread reads it.
+		Host host{ .press = UiPages::PanelPress, .back = UiPages::PanelBack, .key = UiPages::PanelKey, .typed = UiPages::PanelTyped, .pasted = UiPages::PanelPasted, .opened = UiPages::OpenInPanel, .noMovie = UiPages::Open,
+			.powerArmor = [] { return Equipment::InPowerArmor(RE::PlayerCharacter::GetSingleton()); } };
+
 		// The movie's calls into us (BGSCodeObj in MPMenu.as), by the ID each is mapped with.
 		enum class Code : std::uintptr_t
 		{
@@ -54,6 +58,7 @@ namespace UiPanel
 		// The page to draw: set on the main thread, taken in the menu's own update.
 		std::mutex          pageLock;
 		std::deque<Page>    nextPages;  // under pageLock; in order: a dialog can come with the page it goes over
+		std::optional<std::string> nextStatus;  // under pageLock
 
 		// Opened and not closed since. A menu going away counts only if it is the latest opened: one being hidden can
 		// go after the next has been asked for.
@@ -162,8 +167,6 @@ namespace UiPanel
 			off = !a_on;
 		}
 
-		// In power armor its HUD has a color of its own, and a panel opened in the world goes with that HUD.
-		constexpr std::uint32_t POWER_ARMOR_COLOR = 0xF7D169;
 		std::atomic<std::uint32_t> lookColor{ 0 };  // set on the main thread before the show message, read as the menu is made
 
 		std::uint32_t NumberOf(const GValue& a_value)
@@ -193,12 +196,12 @@ namespace UiPanel
 				case Code::kPressed:
 					{
 						if (a_params.argCount > 1) {
-							UiPages::PanelPress(NumberOf(a_params.args[0]), NumberOf(a_params.args[1]));
+							host.press(NumberOf(a_params.args[0]), NumberOf(a_params.args[1]));
 						}
 					}
 					break;
 				case Code::kClose:
-					MainThread::Post([] { UiPages::PanelBack(); });
+					MainThread::Post([] { host.back(); });
 					break;
 				case Code::kPlaySound:
 					if (a_params.argCount > 0 && a_params.args[0].IsString()) {
@@ -244,7 +247,7 @@ namespace UiPanel
 				const auto scaleform = RE::BSScaleformManager::GetSingleton();
 				if (!scaleform || !scaleform->LoadMovieEx(*this, MOVIE, "root")) {
 					REX::ERROR("UiPanel: {} could not be loaded; is it in Data/Interface? Using message boxes", MOVIE);
-					MainThread::Post([] { UiPages::Open(); });
+					MainThread::Post([] { host.noMovie(); });
 					return;
 				}
 				// Our objects with a size, as shader targets for the renderer (each one's bounds becomes a quad; the movie's root
@@ -293,7 +296,7 @@ namespace UiPanel
 						repeatKey = 0;
 					} else if (NowMs() >= repeatAt.load()) {
 						repeatAt = NowMs() + TYPING_REPEAT_EVERY_MS;
-						MainThread::Post([key, character = repeatCharacter.load()] { UiPages::PanelTyped(key, character); });
+						MainThread::Post([key, character = repeatCharacter.load()] { host.typed(key, character); });
 					}
 				}
 				// Nothing written while the UI is held (UiHold.h): the engine may be releasing the movie. The page waits.
@@ -347,7 +350,7 @@ namespace UiPanel
 					const auto key = a_event->QIDCode();
 					// Ctrl+V: the clipboard goes in the box. Read on the main thread; nothing of it is logged, and it does not repeat.
 					if (key == 'V' && (GetAsyncKeyState(0x11) & 0x8000) != 0) {
-						MainThread::Post([] { UiPages::PanelPasted(); });
+						MainThread::Post([] { host.pasted(); });
 						return;
 					}
 					const auto character = key == UiKeyNames::ENTER || key == UiKeyNames::ESCAPE || key == UiKeyNames::TAB ? 0 : CharacterOf(key);
@@ -355,7 +358,7 @@ namespace UiPanel
 						repeatKey = key;
 						repeatCharacter = character;
 						repeatAt = NowMs() + TYPING_REPEAT_DELAY_MS;
-						MainThread::Post([key, character] { UiPages::PanelTyped(key, character); });
+						MainThread::Post([key, character] { host.typed(key, character); });
 						return;
 					}
 				}
@@ -381,7 +384,7 @@ namespace UiPanel
 					}
 					if (capturing && (keyboard || (mouse && UiKeyNames::FromMouse(a_event->QIDCode()) != 0))) {
 						capturing = false;
-						MainThread::Post([keyboard, code = a_event->QIDCode()] { UiPages::PanelKey(keyboard, code); });
+						MainThread::Post([keyboard, code = a_event->QIDCode()] { host.key(keyboard, code); });
 						return;
 					}
 					// The key that opened it closes it, from any page. UiPages::Frame sees the panel gone and tidies up.
@@ -401,7 +404,7 @@ namespace UiPanel
 					constexpr std::uint32_t PAD_B = 0x2000;  // XInput's B
 					if ((keyboard && (a_event->QIDCode() == UiKeyNames::ESCAPE || a_event->QIDCode() == UiKeyNames::TAB)) || (gamepad && a_event->QIDCode() == PAD_B)) {
 						RE::UIUtils::PlayMenuSound("UIMenuCancel");
-						MainThread::Post([] { UiPages::PanelBack(); });
+						MainThread::Post([] { host.back(); });
 						return;
 					}
 				}
@@ -437,10 +440,16 @@ namespace UiPanel
 
 			void DrawPage()
 			{
-				std::deque<Page> pages;
+				std::deque<Page>           pages;
+				std::optional<std::string> status;
 				{
 					std::scoped_lock l{ pageLock };
 					pages.swap(nextPages);
+					status.swap(nextStatus);
+				}
+				if (status) {
+					const std::array<GValue, 1> args{ GValue(status->c_str()) };
+					menuObj.Invoke("SetStatus", nullptr, args.data(), args.size());
 				}
 				for (const auto& page : pages) {
 					page.dialog ? DrawDialog(page) : DrawFullPage(page);
@@ -478,7 +487,12 @@ namespace UiPanel
 				for (const auto& player : page->players) {
 					players.PushBack(GValue(player.c_str()));
 				}
-				const std::array<GValue, 9> args{ GValue(static_cast<double>(page->serial)), GValue(page->body.c_str()), rows, hints, GValue(page->keepRow), GValue(page->framed), players, GValue(page->header.c_str()), GValue(page->markdown) };
+				GValue dimmed;
+				uiMovie->CreateArray(&dimmed);
+				for (const bool dim : page->dimmed) {
+					dimmed.PushBack(GValue(dim));
+				}
+				const std::array<GValue, 10> args{ GValue(static_cast<double>(page->serial)), GValue(page->body.c_str()), rows, hints, GValue(page->keepRow), GValue(page->framed), players, GValue(page->header.c_str()), GValue(page->markdown), dimmed };
 				if (!menuObj.Invoke("SetPage", nullptr, args.data(), args.size())) {
 					REX::WARN("UiPanel: the movie has no SetPage");
 				}
@@ -511,7 +525,7 @@ namespace UiPanel
 				return true;
 			}
 			REX::ERROR("UiPanel: {} is not in Data; using message boxes", MOVIE);
-			MainThread::Post([] { UiPages::Open(); });
+			MainThread::Post([] { host.noMovie(); });
 			return false;
 		}
 
@@ -530,6 +544,7 @@ namespace UiPanel
 			{
 				std::scoped_lock l{ pageLock };
 				nextPages.clear();
+				nextStatus.reset();
 			}
 			++opened;
 			wanted = true;
@@ -537,8 +552,13 @@ namespace UiPanel
 			if (const auto queue = RE::UIMessageQueue::GetSingleton()) {
 				queue->AddMessage(NAME, RE::UI_MESSAGE_TYPE::kShow);
 			}
-			UiPages::OpenInPanel();
+			host.opened();
 		}
+	}
+
+	void SetHost(const Host& a_host)
+	{
+		host = a_host;
 	}
 
 	void Register()
@@ -569,7 +589,7 @@ namespace UiPanel
 			return;
 		}
 		SetPlayerControls(false);
-		lookColor = Equipment::InPowerArmor(RE::PlayerCharacter::GetSingleton()) ? POWER_ARMOR_COLOR : ReadHudColor();
+		lookColor = host.powerArmor() ? POWER_ARMOR_COLOR : ReadHudColor();
 		Show(0.0f, 0.0f, 0.0f, CENTERED_BOX_HEIGHT, true);
 	}
 
@@ -577,6 +597,13 @@ namespace UiPanel
 	{
 		std::scoped_lock l{ pageLock };
 		nextPages.push_back(std::move(a_page));
+		nextStatus.reset();
+	}
+
+	void SetStatus(std::string a_text)
+	{
+		std::scoped_lock l{ pageLock };
+		nextStatus = std::move(a_text);
 	}
 
 	void CaptureKey(bool a_on)
@@ -611,11 +638,11 @@ namespace UiPanel
 	{
 		MainThread::Assert("UiPanel::EscPressed");
 		if (capturing.exchange(false)) {
-			UiPages::PanelKey(true, UiKeyNames::ESCAPE);
+			host.key(true, UiKeyNames::ESCAPE);
 			return;
 		}
 		RE::UIUtils::PlayMenuSound("UIMenuCancel");
-		UiPages::PanelBack();
+		host.back();
 	}
 
 	void OnHudAdvance(RE::IMenu* a_hud)
@@ -642,6 +669,11 @@ namespace UiPanel
 	bool Centered()
 	{
 		return centered;
+	}
+
+	std::uint32_t HudColor()
+	{
+		return ReadHudColor();
 	}
 
 	bool Showing()

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/SavedIds.h"
 
 #include <algorithm>
 #include <compare>
@@ -130,6 +131,14 @@ namespace BuiltHolders
 				book.erase(it);
 			}
 			return moved;
+		}
+
+		// How many of the item the session says the piece has (Protocol::BuiltContents), whatever the book had.
+		void Set(const Key& a_key, std::uint32_t a_item, std::int64_t a_count)
+		{
+			const auto& items = Of(a_key);
+			const auto  it = items.find(a_item);
+			Apply(a_key, a_item, a_count - (it != items.end() ? it->second : 0));
 		}
 
 		// What our player's own move did (Own), for its undoing should the session not number it (LootSync's BuiltRefused).
@@ -304,6 +313,33 @@ namespace BuiltHolders
 				out.push_back(local);
 				out.push_back(copy.key.builder);
 				out.push_back(copy.key.ref);
+				items(copy.items);
+			}
+			return out;
+		}
+
+		// The items as this game's IDs after a load, one whose plugin is gone left out. The pieces and copies were made at
+		// runtime (a piece's ID is its builder's game's): they stay. How many were left out.
+		std::size_t ToOurs(const SavedIds::ToOurs& a_toOurs)
+		{
+			std::size_t out = 0;
+			const auto  items = [&](Items& a_items) {
+				Items ours;
+				for (const auto& [saved, count] : a_items) {
+					auto item = saved;
+					if (SavedIds::Take(item, a_toOurs)) {
+						ours[item] += count;
+					} else {
+						++out;
+					}
+				}
+				a_items = std::move(ours);
+			};
+			for (auto& [key, held] : book) {
+				items(held);
+			}
+			std::erase_if(book, [](const auto& a_piece) { return a_piece.second.empty(); });
+			for (auto& [local, copy] : shown) {
 				items(copy.items);
 			}
 			return out;

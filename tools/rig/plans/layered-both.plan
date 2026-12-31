@@ -1,0 +1,71 @@
+# layered-both.plan: a coat with leather armor over it, as a layering mod allows, shows on the friend's stand-in in both games.
+# Run on the Intel PC with NEO (New Equipment Overhaul 3.1.3, Dank_ArmorOverrides.esp) installed and enabled in BOTH games:
+#     bash tools/rig/runplan.sh layered-both --pr <n>
+# NEO moves the Vault-Tec Lab Coat (00068CF3) off the leather pieces' slots, so its wearer keeps it on under them. A player
+# reported that everybody else sees them without the coat, host and joiner alike. Run it on the build without the change first:
+# where it passes there too, the report needs something more than NEO in both games. That build lacks dev `biped`, so there only the
+# `equipped` checks count, and each step stops at its first `biped` line.
+# Set-up by console, said so: the items given and put on. No save.
+
+title  With a layering mod in both games a coat stays on under leather armor, on the host's and on the friend's stand-in
+cell   SanctuaryExt
+restore latest
+
+step friend-dresses
+need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
+set P host 'net status' 'puppet=(FF[0-9A-F]{6})'
+dc vm console player.additem 00068CF3 1 -- set-up: the coat
+dc vm console player.additem 0007B9C6 1 -- set-up: the leather chest piece
+dc vm console player.additem 0007B9C7 1 -- set-up: a leather arm
+wait 1
+dc vm console player.equipitem 00068CF3
+until host 'equipped $P' ' 00068CF3 ' 10 -- the coat alone on the stand-in first
+wait 1
+enduntil
+dc vm console player.equipitem 0007B9C6
+dc vm console player.equipitem 0007B9C7
+wait 2
+need vm 'equipped 14' ' 00068CF3 ' -- the wearer keeps the coat: NEO is active in the friend's game
+need vm 'equipped 14' ' 0007B9C6 '
+until host 'equipped $P' ' 0007B9C6 ' 10 -- the leather reached the stand-in
+wait 1
+enduntil
+wait 20 -- the look that puts a stand-in's clothes right has had its turns
+dc host equipped $P
+expect reply ' 00068CF3 ' -- the coat is still on
+expect reply ' 0007B9C6 '
+expect reply ' 0007B9C7 '
+set FBODY vm biped ' 33=([0-9A-F]{8}/[0-9A-F]{8}/[a-z]+)'
+dc host biped $P
+expect reply ' 33=$FBODY' -- and the same body is drawn
+
+step host-dresses
+set Q vm 'net status' 'puppet=(FF[0-9A-F]{6})'
+dc host console player.additem 00068CF3 1 -- set-up, the other way round
+dc host console player.additem 0007B9C6 1
+dc host console player.additem 0007B9C7 1
+wait 1
+dc host console player.equipitem 00068CF3
+until vm 'equipped $Q' ' 00068CF3 ' 10
+wait 1
+enduntil
+dc host console player.equipitem 0007B9C6
+dc host console player.equipitem 0007B9C7
+wait 2
+need host 'equipped 14' ' 00068CF3 ' -- NEO is active in the host's game
+until vm 'equipped $Q' ' 0007B9C6 ' 10
+wait 1
+enduntil
+wait 20
+dc vm equipped $Q
+expect reply ' 00068CF3 '
+expect reply ' 0007B9C6 '
+expect reply ' 0007B9C7 '
+set HBODY host biped ' 33=([0-9A-F]{8}/[0-9A-F]{8}/[a-z]+)'
+dc vm biped $Q
+expect reply ' 33=$HBODY'
+
+final
+expect host none 'keeps the outfit and goes without' -- both games' records allow the pieces together
+expect host none 'stand-in isn''t wearing their gear'
+report host 'wears pieces that want the same biped slots'

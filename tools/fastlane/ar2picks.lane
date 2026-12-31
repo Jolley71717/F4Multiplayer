@@ -1,0 +1,87 @@
+# Two main quests of America Rising 2 started by a friend's stage while our player is far from their places
+# (docs/MOD-QUEST-SHARING.md, "Picks a quest makes as it starts"): AR_MQ102's three turrets and AR_MQ104's four chests and two doors are in buildings
+# this game hasn't loaded, and each must be the friend's own, in the friend's order. Bots are the friends: lee, who stays, dan and
+# may, who start the quests, and eve and joe, who do a stage of each. About two minutes.
+#   tools\fastlane.ps1 ar2picks
+# Needs America Rising 2 (AmericaRising2.esm) in the game's load order; nothing of it is in this repository. Before the game
+# starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A save out of the opening where the mod's
+# quests haven't begun, our player outside the two places. The friend's order isn't the one in the files, so a mix-up shows.
+title a friend's main quests start for one who is far away, with the friend's own turrets, chests and doors, and show their objective
+server --shared-story --max-players 8
+
+step plan
+need game
+dev stories on
+expect reply 'set=on'
+dev net leave
+wait 3
+dev net connect 127.0.0.1:$PORT
+wait until server 'server: player [0-9]+ shares [1-9][0-9]* quest' 120 -- the server's plan is made by our game
+set MOD 'quests edid:AR_MQ102' '([0-9A-F]{2})004321 AR_MQ102 '
+bot lee --seconds 900
+wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend stays all along
+log SMOD bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2})004321 with' -- a bot sends the session's numbers, which may differ from this game's
+
+# None of them is in our game's memory, and nothing brings our player near.
+step far
+need game
+dev refinfo ${MOD}00456E
+expect reply 'no such reference' -- a turret of the radio facility isn't loaded here
+dev refinfo ${MOD}00456F
+expect reply 'no such reference'
+dev refinfo ${MOD}004570
+expect reply 'no such reference'
+dev refinfo ${MOD}01989C
+expect reply 'no such reference' -- nor a door of the reactors
+dev quests edid:AR_MQ102
+expect reply 'running=false'
+
+step turrets
+need game
+bot dan --story-picks ${SMOD}004321:25=R${SMOD}00456F,26=R${SMOD}004570,27=R${SMOD}00456E,38=R${SMOD}01F5A4
+wait until bot:lee 'story picks 0*${SMOD}004321 of player [0-9]+: 25=' 40 -- a friend started the quest with these
+bot eve --quest ${SMOD}004321:10
+wait until game 'RadiantSync: ${MOD}004321 .*${MOD}00456F isn.t loaded here, and the friend.s place has it' 40
+wait until game 'StoryHandOver: ${MOD}004321 .* started here with everybody.s picks' 30 -- it starts at once, with our player far away
+wait until game 'QuestSync: set ${MOD}004321 .*stage 10 ' 60 -- and the friend's stage is done
+wait 5
+dev aliases ${MOD}004321
+expect reply ' 25 RadioFacilityTurret01 [^|]*here=${MOD}00456F' -- each turret is the friend's own
+expect reply ' 26 RadioFacilityTurret02 [^|]*here=${MOD}004570'
+expect reply ' 27 RadioFacilityTurret03 [^|]*here=${MOD}00456E'
+expect reply ' 38 MapMarker [^|]*here=${MOD}01F5A4' -- and so is the mark on the map
+dev refinfo ${MOD}00456F
+expect reply '^(?!.*no such reference)' -- the game has read the real turret by now, wherever our player is
+dev objectives ${MOD}004321
+expect reply '[:;] 10 state=1 ' -- the objective is shown, before our player goes anywhere
+dev stages ${MOD}004321
+expect reply 'done\([0-9]+\)=([0-9]+,)*10(,| )'
+expect game none 'StoryHandOver: .*(waits for a pick|another pick than everybody)'
+expect game count 'StoryHandOver: ${MOD}004321 .* started here' == 1
+
+step doors
+need game
+bot may --story-picks ${SMOD}0158FE:45=R${SMOD}019036,50=R${SMOD}0192C3,51=R${SMOD}019035,52=R${SMOD}019037,53=R${SMOD}01989E,58=R${SMOD}01989C
+wait until bot:lee 'story picks 0*${SMOD}0158FE of player [0-9]+: 45=' 40
+bot joe --quest ${SMOD}0158FE:10
+wait until game 'StoryHandOver: ${MOD}0158FE .* started here with everybody.s picks' 60
+wait until game 'QuestSync: set ${MOD}0158FE .*stage 10 ' 60
+wait 5
+dev aliases ${MOD}0158FE
+expect reply ' 53 ReactorAccessDoor01 [^|]*here=${MOD}01989E' -- the first door is the friend's first
+expect reply ' 58 ReactorAccessDoor02 [^|]*here=${MOD}01989C'
+expect reply ' 45 ReactorComponentChest01 [^|]*here=${MOD}019036' -- and each chest, as the quest puts another part into each
+expect reply ' 50 ReactorComponentChest02 [^|]*here=${MOD}0192C3'
+expect reply ' 51 ReactorComponentChest03 [^|]*here=${MOD}019035'
+expect reply ' 52 ReactorComponentChest04 [^|]*here=${MOD}019037'
+dev objectives ${MOD}0158FE
+expect reply '[:;] 10 state=1 '
+expect game none 'QuestSync: .*stage.* given up'
+
+# Whatever happened: what each holds, for the log, and both quests ended.
+step end
+need game
+dev aliases ${MOD}004321
+dev aliases ${MOD}0158FE
+dev console setstage AR_MQ102 1000
+dev console setstage AR_MQ104 1000

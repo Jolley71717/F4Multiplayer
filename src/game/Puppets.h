@@ -26,6 +26,8 @@ namespace Puppets
 		// A mirrored NPC: the pitch its owner's copy aims its gun at (Protocol::ActorState::aimPitch), none while that
 		// copy aims at nothing (AimPoint::ForMirror).
 		std::optional<float> ownerAim;
+		// With ownerAim: how far that aim is turned from its heading (radians; Protocol::ActorState::aimTurn).
+		float ownerTurn = 0.0f;
 		// Where it goes from the moment this motion was sampled (MotionPath.h): the engine's update puts it where the path is
 		// at the moment that update runs. Empty: at position and heading.
 		MotionPath::Path path;
@@ -39,6 +41,9 @@ namespace Puppets
 		// Put on its path this update even while gliding, and glided on afresh after: a stand-in whose 3D is being swapped
 		// (into or out of its power armor frame) is not blended across the swap.
 		bool place = false;
+		// Its height is the one given here, with no footing on our ground (StandInMove::OwnsHeight). Not told as kInAir in the
+		// flags, which would have its graph play a jump or a fall.
+		bool ownHeight = false;
 	};
 
 	// How a puppet's update moves it to its target's path. kPlace: put where the path is at FrameClock::PlaceAt every frame
@@ -89,6 +94,20 @@ namespace Puppets
 	[[nodiscard]] StandInMove::Mode GetEngineMove();
 	// Dev: the engine's movement calls on puppets since the start, held and let through, for puppetdrive's reply.
 	[[nodiscard]] std::string DescribeEngineMove();
+	// The actor's movement step hooked at its one call (+C66160 -> +C66910), after its bytes are checked; at load, before
+	// any actor job runs. Without it puppetdrive move stays off.
+	void InstallMoveStep();
+	// At plugin load: a driver's stand-in is left where our update put it (StandInMove::KeepsPlace) by the engine's last write of
+	// an actor's place in a frame.
+	void InstallControllerPlace();
+	// Whether a live puppet is moved by the engine's own movement step with our step (EngineDrive.h) instead of put on its
+	// path every frame, its swim started and stopped by the engine's own call. Off by default. False: not hooked, refused.
+	// Dev: puppetdrive move on|off. Any thread.
+	bool SetEngineDriven(bool a_on);
+	[[nodiscard]] bool GetEngineDriven();
+	// Its counts for the status line and puppetdrive: frames moved by the engine, corrected, snaps (stall/far/up), placed for
+	// the air and for the graph, the worst error, swim starts and stops. Empty while off and nothing was moved, unless a_always.
+	[[nodiscard]] std::string DescribeEngineDriven(bool a_always);
 	// How a puppet's legs' Speed and Direction are got to its graph (GraphChannels::Legs; kEvents by default). Dev: puppetlegs.
 	// Any thread.
 	void SetLegs(GraphChannels::Legs a_legs);
@@ -118,6 +137,12 @@ namespace Puppets
 	// (as before: the press does nothing), "" to only read; the mode and the counts (the dev channel's presspast).
 	[[nodiscard]] std::string SetPressPast(std::string_view a_mode);
 
+	// Puppets' updates end as the engine's Actor::Update does, finishing a weapon or default animation subgraph switch once
+	// its subgraph has loaded (a weapon equipped drawn is shown and its drawn action played): "on" (the default), "off" (as
+	// before) or "bare" (the tail, and no holster-and-redraw after an equip nor DrawMatch's asking again), "" to only read;
+	// the mode, the switches it finished, the calls that left one open and the asks bare skipped (the dev channel's weapontail).
+	[[nodiscard]] std::string SetWeaponTail(std::string_view a_mode);
+
 	// True for any puppet: a remote player's stand-in or a mirrored NPC.
 	[[nodiscard]] bool IsRegistered(const RE::Actor* a_actor);
 
@@ -125,7 +150,7 @@ namespace Puppets
 	[[nodiscard]] bool InFurniture(const RE::Actor* a_actor);
 
 	// Where a puppet's owner aims: the heading (radians) and the pitch (degrees up) its owner's game sent, or for a
-	// mirrored NPC the pitch its owner's copy aims at (none while it aims at nothing: level). None for no puppet. Any
+	// mirrored NPC the way its owner's copy aims (while it aims at nothing: level, along its body). None for no puppet. Any
 	// thread (the puppet's last state, under its lock): the launch hook aims every launch of a stand-in's and a copy's
 	// inert shot by it (InertShots, InertShot::Aims), as the engine otherwise fires an NPC's shot at whoever it looks at.
 	struct OwnerAim
@@ -146,6 +171,10 @@ namespace Puppets
 
 	// No draw or holster is asked of the puppet for this long (a replayed throw plays first: DrawMatch::THROW_HOLD).
 	void HoldDraw(RE::Actor* a_actor, std::chrono::steady_clock::duration a_for);
+
+	// A player's stand-in drinks from water, as its friend does (ActionState.h): told again while the drink lasts, since it
+	// holds only a moment after the last telling; false ends it at once. Its walking ends it too.
+	void SetDrinking(RE::Actor* a_actor, bool a_drinks);
 
 	// Sets the puppet's target motion; applied on the actor's next update.
 	void SetTarget(RE::Actor* a_actor, const Motion& a_motion);
@@ -227,6 +256,10 @@ namespace Puppets
 		float         channelSpeed = -1.0f;
 		std::uint32_t actionsQueued = 0;
 		float         engineWay = -1.0f;
+		// Moved by the engine (mode 3), the body's real step since the update before in its own frame (+x right, +y ahead),
+		// units: against engine.askedX/askedY, what was asked of the movement call. 0 on any other row.
+		float         realX = 0.0f;
+		float         realY = 0.0f;
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();
@@ -242,6 +275,15 @@ namespace Puppets
 		float         worst = 0.0f;
 	};
 	[[nodiscard]] EngineMoves EngineMovesOf(const RE::Actor* a_actor);
+
+	// Dev (vehicles): how often the physics' place for one at a height of its own was left out (StandInMove::KeepsPlace), and the
+	// last one, up or down from where our update had put it.
+	struct Pushes
+	{
+		std::uint32_t kept = 0;
+		float         up = 0.0f;
+	};
+	[[nodiscard]] Pushes PushesOf(const RE::Actor* a_actor);
 
 	// Which locomotion graph any actor has (MirrorGait::Identify), and for a creature's the variable its state is in.
 	// Three variable reads: its users keep the answer per actor (a puppet's entry, NpcSync's owned entry), asking again
@@ -284,6 +326,8 @@ namespace Puppets
 	// such as getting into power armor; the stand-in is not warped meanwhile, nor given its idle package
 	// again. Each call sets the time left (zero ends it now).
 	void AllowAI(RE::Actor* a_actor, std::chrono::milliseconds a_for);
+	// Whether its own AI runs now (AllowAI's time not over).
+	bool AIAllowed(RE::Actor* a_actor);
 
 	// The engine rebuilt the puppet's 3D with a fresh animation graph (a stand-in's power armor skeleton came): that graph
 	// stands in its base state whatever the old one was told, so it is told at once whether it moves, its sneak again,
@@ -328,17 +372,20 @@ namespace Puppets
 	// animates it, and one waiting to get in, or left beside it, stands where it is. Nor is its do-nothing package renewed
 	// meanwhile (a new package can make the engine walk an actor out of its furniture). Its target is still kept.
 	void Hold(RE::Actor* a_actor, bool a_hold);
+	// A held puppet a vertibird carries, by the engine's controller alone (Rides): the engine's movement call does not move it.
+	// Until it is let go (Hold). Main thread.
+	void Carry(RE::Actor* a_actor, bool a_carry);
 	// Whether a puppet is held now (Hold): by its furniture, or by a kill move played on it (KillMoveSync). Main thread.
 	[[nodiscard]] bool IsHeld(const RE::Actor* a_actor);
 
 	// The ways a puppet is sent into furniture, tried in this order, in rounds (StandInSeat::SnapNext, MAX_TRIES).
 	enum class Entry
 	{
-		kSnap,      // Papyrus Actor.SnapIntoInteraction: straight into it, as scenes put NPCs in their seats
+		kSnap,      // Actor.SnapIntoInteraction's own work: straight into it, as scenes put NPCs in their seats
 		kActivate,  // the furniture activated by it (the console's activate, no OnActivate script), as an NPC uses one
 	};
-	// Asks the engine to put the puppet in the furniture, and holds it (Hold). It takes a frame or more: see FurnitureOf.
-	// False if it could not be asked.
+	// Asks the engine to put the puppet in the furniture, and holds it (Hold). It can take a frame or more: see FurnitureOf.
+	// False if it could not be asked, or the engine said no at once (kSnap). Main thread.
 	bool Enter(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, Entry a_way);
 
 	// Takes the puppet out of the furniture it is in at once, standing where it is (as a mirror is stood up when its owner's

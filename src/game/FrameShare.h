@@ -1,21 +1,28 @@
 #pragma once
 
+#include "Protocol.h"
+
 #include "game/RemoteEdits.h"
 #include "game/StandInHold.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ranges>
+#include <span>
 #include <utility>
+#include <vector>
 
 // A power armor frame standing in the world, shared between games the way an NPC is (NpcSync): one game runs it (its
 // owner, granted by the server on a claim) and tells where it stands; every other game moves its own reference of
 // that frame there. A frame is furniture, not an actor (TESFurniture with the engine's power armor keyword), so it is
 // found by a walk of the loaded cells rather than among the actors, has no AI to turn off and nothing of its own to
 // mirror: it stands where it was left until somebody gets into it and walks off in it. Its pieces are its own game's
-// (the loot rules keep a frame's inventory per player: LootScope), so nothing of them is shared here.
+// (the loot rules keep a frame's inventory per player: LootScope), so nothing of them is shared here. What its owner's
+// holds is drawn on ours, and no more (SuitBook.h).
 // Which frames: the ones a plugin placed (the museum's suit in Concord), the same reference in every game. One made at
 // runtime (0xFF......) is another reference, or none, in the other games: it is shared as a runtime NPC is instead,
 // under a spawn id, and the others place a copy of it (SharesMade, below).
@@ -49,15 +56,14 @@ namespace FrameShare
 		                         // copy an older version's workshop sync made of a frame, not a suit of the player's own (Ghost)
 		bool  holdsItems = false;  // anything is in it
 		bool  lastUsed = false;  // the frame our player got out of last (PlayerCharacter::lastUsedPowerArmor)
-		bool  owned = false;     // it has an owner of its own (ExtraOwnership): the engine gives a frame its wearer's
-		                         // ownership as they get in, so one our player ever used has one, not only the last
+		bool  mine = false;      // our player's own suit (SuitBook.h: they got into it or fitted it out, in this save)
+		bool  owned = false;     // it has an owner of its own (ExtraOwnership). The engine gives a frame its wearer's only as
+		                         // they get out where the cell is owned and the frame is not (+98B580): most have none (SuitBook.h)
 		Spot  at;                // where it stands here
 		// Outdoors, the grid of the cell the engine keeps it in (its parent cell: CellIndex): moved in place, a reference
 		// stays in that cell wherever it is put, and is drawn, unloaded and saved with it. None indoors, or not known.
 		std::optional<std::pair<std::int32_t, std::int32_t>> grid;
 		float heading = 0.0f;
-		bool  upright = true;    // not leaning (its x and y angles within TURNED of none): one leaning past
-		                         // fFurnitureUprightAngle cannot be got into (FrameUse.h)
 	};
 
 	// Whether our reference is a copy of a friend's frame rather than a frame of our world: one the session placed (copy),
@@ -161,8 +167,7 @@ namespace FrameShare
 	// the host's game shared it as a frame of its own, a second suit beside the friend's real one in every joiner's
 	// game, every session. Never one that holds anything (a player fitted it out, or it is their own suit an older
 	// version took over: deleting it would lose the pieces), one anyone is in, our player's own (worn, left last, or
-	// with an owner: the engine gives a frame its wearer's ownership as they get in, so one they ever used has one, and
-	// using it makes it theirs), one a quest holds, one the session placed, or one not loaded (deleting a reference
+	// with an owner), one a quest holds, one the session placed, or one not loaded (deleting a reference
 	// whose 3D is still coming crashes the loader; the walk finds loaded ones). A plain copy an older version left (no
 	// keyword: one of a friend's stand-in's or parked frame that a load kept) cannot be told from a frame the game
 	// made, and stays: the console removes those (disable, then markfordelete). Never one lent to a friend (a_lent:
@@ -186,7 +191,8 @@ namespace FrameShare
 	// good, its state sent as a pre-placed one's is (Due), and every other game places a copy of it where ours stands
 	// (SpawnBook::Theirs::DecideFrame). A friend's suit parked before we joined is told to us so, as the server tells a
 	// joiner every spawn shared so far.
-	// Shared: our player's own (got into or out of in this session, or left last as it began) wherever our world still
+	// Shared: our player's own (got into, from the moment they begin to, left last, or had a piece put on by our player,
+	// in this session or before it: ParkedSuits::Mine, NpcSync::OnPlayerPutInMade) wherever our world still
 	// has it, their suit parked at home while they roam; and, from the host's game, any standing loaded there (its world
 	// is the session's, as for a pre-placed frame: Offers). A joiner's game never shares a stranger's: each game makes
 	// its own frames at runtime (an encounter's, a script's), and a joiner's sent to the host would stand a second suit
@@ -207,14 +213,30 @@ namespace FrameShare
 		return a_lent || a_usedHere || (a_hosting && a_ours.loaded);
 	}
 
-	// Of the spawns one game may share at once (Protocol::MAX_SPAWNS_PER_PLAYER), frames take this many at most: the
-	// rest are for a fight's NPCs, which come and go. Our player's own are offered first.
-	constexpr std::size_t MAX_MADE = 12;
+	// A game shares this many of them at once, in places of their own (SpawnPlaces.h).
+	constexpr std::size_t MAX_MADE = Protocol::MAX_FRAME_SPAWNS_PER_PLAYER;
 
-	constexpr bool RoomForMade(std::size_t a_shared)
+	// Which of ours have a place, asked of each one ours to share (SharesMade) in this order: the ones shared already,
+	// which keep theirs, our player's own, then the ones standing about.
+	class Places
 	{
-		return a_shared < MAX_MADE;
-	}
+	public:
+		[[nodiscard]] bool Take()
+		{
+			if (taken < MAX_MADE) {
+				++taken;
+				return true;
+			}
+			++waiting;
+			return false;
+		}
+
+		[[nodiscard]] std::size_t Waiting() const { return waiting; }
+
+	private:
+		std::size_t taken = 0;
+		std::size_t waiting = 0;
+	};
 
 	// A frame our own game made, of the same base, standing this near to where a friend's game has one it made stands
 	// for it: no copy is placed beside it, and one placed goes (SpawnBook::FrameFacts::oursThere). Two saves with a
@@ -233,22 +255,133 @@ namespace FrameShare
 		return !Copy(a_ours) && !a_lent && !Ghost(a_ours);
 	}
 
-	// ---- A frame another game runs: ours is moved to where theirs stands ---------------------------------------
+	// ---- A friend's own suit that a plugin placed ----------------------------------------------------------------
 
-	enum class Move
+	// Two saves can each hold the same placed frame as their player's suit, in two places with two sets of pieces. So a
+	// friend's is always shown as a copy where their game has it (Spawns::PlacedSuit), and our own reference stays our world's:
+	// ours to find and use. Only where nobody here ever touched ours and their copy stands right on it is there one suit too
+	// many, and ours is not drawn for as long (ParkedSuits). It is never moved, switched off or emptied, and a press on it
+	// asks for the friend's.
+	struct Double
 	{
-		kThere,      // ours stands where theirs does: nothing to do
-		kMissing,    // not here (or made here): nothing to move
-		kNotFrame,   // another kind of reference by that ID (another plugin in that slot)
-		kOff,        // disabled here (our player wears it): never moved, never switched on by a friend's word
-		kQuest,      // a quest of ours holds it: our player may have to find it or get into it where our story put it
-		kInUse,      // an actor of ours is in it
-		kOutOfView,  // where theirs stands is not in the area our engine draws: ours stays where it is for now
-		kNudge,      // loaded in that cell or world, near: moved in place
-		kBring,      // elsewhere, far, or not loaded: moved through the console, as an NPC's copy is brought in
+		Ours ours;
+		bool byPlace = false;   // ours.mine only as it stands with things in it in a settlement our player owns, not by any use
+		bool usedHere = false;  // our player used it in this session
+		bool lent = false;      // to a friend (FrameLoans): hidden by that already
+		bool changed = true;    // our save keeps a change of what it holds, or that can't be read (ChangedHere)
+		bool bare = false;      // no piece of armor is in it (Bare): only its frame, and what else was left in it
+		bool parented = false;  // another reference switches it on and off (an enable parent)
 	};
 
-	// Nearer than this to where theirs stands, loaded in the same cell or world, ours is moved in place; farther, or
+	// ---- What a frame holds, against what its base fills it with
+	// The engine marks a frame whose items changed (0x20, by +500BA0, ID 2200919, and +502C70, ID 2200949). Its first fill
+	// doesn't (+512240, ID 2201116), but the leveled lists in its base are rolled right after (+5045B0, ID 2200959) and each
+	// piece they give goes in by +502C70: 0x20 stands on a frame nobody was ever at, and 0x8000000 beside it says that lists
+	// were rolled into it. Each piece so given carries the id of its list (+504040, ID 2200957, by +27C9F0, ID 2190146: the
+	// extra data ExtraLeveledItem), saved with it. So such a frame is as it was filled while all in it is its base's own.
+	constexpr std::uint32_t PLACE_CHANGED = 0x6;  // the reference was moved, by a script or by the physics
+	constexpr std::uint32_t ITEMS_CHANGED = 0x20;
+	constexpr std::uint32_t LEVELED_ITEMS = 0x8000000;
+
+	struct Given  // an entry of the base's container
+	{
+		std::uint32_t base = 0;
+		std::uint32_t count = 0;
+		bool          list = false;  // a leveled list
+	};
+
+	struct Held  // a stack in the frame
+	{
+		std::uint32_t base = 0;
+		std::uint32_t count = 0;
+		std::uint32_t list = 0;      // the leveled list it came from, 0: none
+		bool          plain = true;  // no other data of its own on it (a mod, a name, a charge)
+		bool          armor = false; // a piece of armor
+	};
+
+	// Whether all that is held is what the base gives: from one of its own lists, or its plain entry, no more of it than that.
+	inline bool AsFilled(std::span<const Held> a_held, std::span<const Given> a_given)
+	{
+		return std::ranges::all_of(a_held, [&](const Held& a_one) {
+			if (a_one.list != 0) {
+				return std::ranges::any_of(a_given, [&](const Given& a_entry) { return a_entry.list && a_entry.base == a_one.list; });
+			}
+			std::uint64_t here = 0;
+			std::uint64_t given = 0;
+			for (const auto& other : a_held) {
+				here += other.list == 0 && other.base == a_one.base ? other.count : 0;
+			}
+			for (const auto& entry : a_given) {
+				given += !entry.list && entry.base == a_one.base ? entry.count : 0;
+			}
+			return a_one.plain && here <= given;
+		});
+	}
+
+	// Whether what ours holds was changed here, by the changes our save keeps of it. a_held is empty (nullopt) when it can't be read.
+	inline bool ChangedHere(std::uint32_t a_flags, const std::optional<std::vector<Held>>& a_held, std::span<const Given> a_given)
+	{
+		if ((a_flags & ITEMS_CHANGED) == 0) {
+			return false;
+		}
+		return (a_flags & LEVELED_ITEMS) == 0 || (a_flags & PLACE_CHANGED) != 0 || !a_held || !AsFilled(*a_held, a_given);
+	}
+
+	inline bool Bare(const std::optional<std::vector<Held>>& a_held)
+	{
+		return a_held && std::ranges::none_of(*a_held, [](const Held& a_one) { return a_one.armor && a_one.count > 0; });
+	}
+
+	// Whether ours is one nobody here ever touched, that nothing of our world waits for.
+	constexpr bool Untouched(const Double& a_double)
+	{
+		const auto& ours = a_double.ours;
+		return ours.found && !ours.created && ours.frame && !ours.off && !ours.wornHere && !ours.inUse && !ours.lastUsed && !ours.mine && !ours.owned && !ours.quest &&
+		       !a_double.usedHere && !a_double.lent && !a_double.changed && !a_double.parented;
+	}
+
+	// Whether ours may go undrawn under a friend's copy: an untouched one, or one changed that has no armor on it. A bare frame
+	// is drawn over theirs otherwise, or keeps their copy away (0.45 brought ours to where theirs stood, and it stands there
+	// in the save, stripped). What is left in it stays in it. Such a frame is our player's by use alone here: a core left in it, in
+	// a settlement both saves own, is no reason to show it.
+	constexpr bool MayHide(const Double& a_double)
+	{
+		auto facts = a_double;
+		facts.changed = a_double.changed && !a_double.bare;
+		facts.ours.mine = a_double.ours.mine && !(a_double.bare && a_double.byPlace);
+		return Untouched(facts);
+	}
+
+	// Whether ours is hidden: a_copy is where a friend's copy of the same frame stands now, if one does.
+	inline bool Hides(const Double& a_double, const std::optional<Spot>& a_copy)
+	{
+		return a_copy && MayHide(a_double) && RemoteEdits::Within(RemoteEdits::Distance(a_double.ours.at, *a_copy), SAME_SPOT);
+	}
+
+	// Whether ours keeps a friend's copy from being placed at a_spot: it stands there and is not to be hidden.
+	inline bool KeepsSpot(const Double& a_double, const Spot& a_spot)
+	{
+		return a_double.ours.found && !a_double.ours.off && !MayHide(a_double) && RemoteEdits::Within(RemoteEdits::Distance(a_double.ours.at, a_spot), SAME_SPOT);
+	}
+
+	// ---- One an NPC walked off in ---------------------------------------------------------------------------------
+
+	// The host's game saw an NPC (a raider) get out of a frame no player ever used, and says where (Protocol::FrameKit::left).
+	// Ours goes there too, by that word alone: no state another game sends ever moves ours, and the word names the spot itself, so
+	// one that comes late, or never, or was taken back, moves nothing to where a player's suit stands. Not one anybody here
+	// ever touched, and not while our player has its transfer menu open. Whose property it is, and what switches it on,
+	// doesn't matter here: it is not hidden, only moved.
+	constexpr bool FollowsNpc(const Double& a_double, bool a_menuOpen)
+	{
+		auto facts = a_double;
+		facts.ours.owned = false;
+		facts.parented = false;
+		return !a_menuOpen && Untouched(facts);
+	}
+
+	// ---- Where a frame stands ----------------------------------------------------------------------------------
+
+	// Nearer than this to where it is to stand, loaded in the same cell or world, a frame is moved in place; farther, or
 	// in another place, it is moved as a reference is between cells.
 	constexpr float NUDGE_LIMIT = 256.0f;
 
@@ -278,42 +411,5 @@ namespace FrameShare
 			return a_ours.at.cell == a_to.cell;
 		}
 		return !a_ours.grid || (a_ours.grid->first == CellIndex(a_to.x) && a_ours.grid->second == CellIndex(a_to.y));
-	}
-
-	// Whether a frame's x and y angles leave it standing up (FrameOursOf's upright): the owner's game parks its frames
-	// upright and sends no tilt, so ours leaning (left so by a console move, or by a save) is not there yet. An angle
-	// that is not a number is not upright.
-	inline bool Upright(float a_angleX, float a_angleY)
-	{
-		return std::abs(a_angleX) <= TURNED && std::abs(a_angleY) <= TURNED;
-	}
-
-	// a_theirs: where the owner's game has it. a_inView: that spot is in the area our engine draws around our player
-	// (our interior, or an exterior cell attached around ours). Ours leaning is not there, and is stood up in place.
-	inline Move Decide(const Ours& a_ours, const Spot& a_theirs, float a_theirHeading, bool a_inView)
-	{
-		if (!a_ours.found || a_ours.created) {
-			return Move::kMissing;
-		}
-		if (!a_ours.frame) {
-			return Move::kNotFrame;
-		}
-		if (a_ours.off) {
-			return Move::kOff;
-		}
-		if (a_ours.quest) {
-			return Move::kQuest;
-		}
-		if (a_ours.inUse) {
-			return Move::kInUse;
-		}
-		const float distance = RemoteEdits::Distance(a_ours.at, a_theirs);  // NaN in another place
-		if (a_ours.loaded && a_ours.upright && RemoteEdits::Within(distance, MOVED) && StandInHold::AngleBetween(a_ours.heading, a_theirHeading) <= TURNED) {
-			return Move::kThere;
-		}
-		if (!a_inView) {
-			return Move::kOutOfView;
-		}
-		return a_ours.loaded && RemoteEdits::Within(distance, NUDGE_LIMIT) && KeepsCell(a_ours, a_theirs) ? Move::kNudge : Move::kBring;
 	}
 }

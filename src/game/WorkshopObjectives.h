@@ -16,9 +16,10 @@
 // which completes the objective at its target, and then the objective's done stage is set. The done stage is a stage
 // like any: a friend's game takes it (Min01 is a side quest, shared whatever sStory says; DLC04MQ04 with the story).
 // What a friend's game counts is its own: a friend's crops, pumps and turrets count in its GetValue (the resource mirror's
-// temporary modifier, "A friend's pieces count in your settlement"), their beds nowhere (not mirrored, and not in the
-// base value, which the beds objective reads: the reason beds are not mirrored is that the Pip-Boy and the daily update
-// read the base too, so a friend's beds would count as beds the settlers there don't have).
+// temporary modifier, "A friend's pieces count in your settlement"), their beds not in the script's own count (they are put
+// on no workbench, and the beds objective reads the base value: the Pip-Boy and the daily update read the base too, so a
+// friend's beds there would count as beds the settlers don't have). Their beds are told all the same, slept in or not, and
+// count in the percent every player reads (GoalCounts.h).
 //
 // Two ways a met objective then reads unmet in another game, both fixed here (KEPT, from the game's files:
 // tools/questscan.ps1 -WorkshopObjectives):
@@ -44,7 +45,8 @@
 // the last done stage (1410) kept bAllObjectivesComplete false, and Preston's wrap-up line never came there (rig,
 // 2026-12-07). The quest's stage, which every
 // game takes, decides: whichever game's own count gets there first meets it for all. Nothing is added to any count: the
-// settlers' beds, the Pip-Boy and the daily update stay each game's own, as before. Out of a session the game's own count
+// settlers' beds, the Pip-Boy and the daily update stay each game's own, as before. (How far along a goal reads
+// before it is met: GoalCounts.h.) Out of a session the game's own count
 // is vanilla's again (a save from a session that went on alone counts its own beds). Each ModObjectiveGlobal that takes
 // one back shows "Build beds 1/5" a moment before it is completed again.
 //

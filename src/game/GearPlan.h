@@ -12,7 +12,8 @@
 // and uniques, kept in the save) and nothing it wears is taken off (the settler the host dressed in combat
 // armor lost it to the joiner's roll, for good). Pure, so it can be tested without the game.
 // A copy whose owner says its rolled gear (NpcEquipment::rolledRead) is dressed by RolledGear.h instead, in what its own
-// game rolled only; this rule is for the rest (a companion, a settler, an item the other game lacks).
+// game rolled only; this rule is for the rest (a companion, a settler, an item the other game lacks). A friend's
+// companion is first lent what theirs wears (CompanionGear.h), all of it given back before a save.
 namespace GearPlan
 {
 	// The slots an item fills, as a mask: an armor's biped slots in the low 32 bits, and one bit of its own

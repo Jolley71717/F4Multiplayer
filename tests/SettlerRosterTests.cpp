@@ -68,6 +68,8 @@ TEST("settler roster: a settlement's settlers go on the wire and back, and nothi
 	const auto cut = Protocol::DecodeBenchSettlers(Protocol::Encode(many, MT::kSettlers));
 	REQUIRE(cut);
 	CHECK(cut->settlers.size() == Protocol::MAX_BENCH_SETTLERS);
+	CHECK(Protocol::MAX_BENCH_SETTLERS > 255);  // past a one-byte count: every entry still decodes
+	CHECK(cut->settlers.back() == 0x00100000 + Protocol::MAX_BENCH_SETTLERS - 1);
 }
 
 TEST("settler roster: the host's game tells a settlement's settlers when they change, and an empty list once none are loaded")

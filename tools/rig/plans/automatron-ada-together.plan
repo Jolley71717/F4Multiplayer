@@ -1,0 +1,65 @@
+# automatron-ada-together.plan: Ada at Automatron's caravan fight, both players walking in together (src/game/ActorShake.h, QuestWatch.cpp).
+#     bash tools/rig/runplan.sh automatron-ada-together --pr <n>
+# Two players had her thrown about there, then gone, and a disable and an enable by console brought her back. The cause isn't
+# known. This is the hunt for it: a FAIL of a "moves" or "3d" check is the fault reproduced, and the reported lines say which
+# source it is, in which game. A PASS says only that this run didn't have it. The three plans are -together, -after and -there.
+# DLCRobot.esm must be at load index 01 in both games. It uses up DLC01MQ01 and DLC01MQ01Caravan, so it wants a new session.
+# Real: the walks to the campsite, the robots' fight and Ada's fall in it. Nothing here moves or switches Ada.
+# Set-up by console, said so: both players in god mode, DLC01MQ01 10 and 2100 (they stand for the distress signal heard) and each
+# player put three cells west, outside the campsite's loaded grid.
+title  Ada at the caravan fight, both players walking in together
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '0100FF12'
+
+step signal
+need vm 'net status' 'status=joined' rejoin
+need host 'refinfo 0100FF12' 'disabled=true' -- the caravan hasn't come yet
+need vm 'refinfo 0100FF12' 'disabled=true'
+dc host god on
+dc vm god on
+set MX host 'refinfo 0100FF89' 'x=(-?[0-9]+)'
+set MY host 'refinfo 0100FF89' 'y=(-?[0-9]+)'
+dc host console 'setstage 01000806 10' -- set-up: the distress signal heard
+wait 2
+dc host console 'setstage 01000806 2100'
+wait 10
+need vm 'stages 01000806' 'done\([0-9]+\)=[0-9,]*2100' -- the friend's game has it too
+need host 'refinfo 0100FF12' 'disabled=false'
+need vm 'refinfo 0100FF12' 'disabled=false'
+
+step together
+dc host console 'player.cow Commonwealth -4 5' -- set-up: outside the campsite's grid
+wait 15
+need host 'net status' 'status='
+dc vm console 'player.cow Commonwealth -4 5' -- set-up: outside the campsite's grid
+wait 15
+need vm 'net status' 'status='
+walk host -5611 22560 1 250 90
+walk vm -5611 22560 1 250 90
+walk host -5611 24500 1 250 90
+walk vm -5611 24500 1 250 90
+walk host -4400 24300 1 250 90
+walk vm -4400 24300 1 250 90
+walk host -3000 23500 1 250 90
+walk vm -3000 23500 1 250 90
+walk host $MX $MY 1 500 90
+walk vm $MX $MY 1 700 90
+wait 120 -- the robots' fight, and Ada down in it if she falls
+expect host has '0100FF12 moves: steady' -- the watch saw her
+report host '0100FF12'
+dc host refinfo 0100FF12
+expect reply 'disabled=false'
+expect reply '3d=true' -- drawn
+expect vm has '0100FF12 moves: steady' -- the watch saw her
+report vm '0100FF12'
+dc vm refinfo 0100FF12
+expect reply 'disabled=false'
+expect reply '3d=true' -- drawn
+
+final
+report both 'QuestWatch: .*0100FF(12|83|0F).* moves: [^s]'
+report both 'NpcSync: .*0100FF12'
+report both 'Havok NaN: '
+expect both none '0100FF12 moves: [^s]' -- she was never thrown about, in either game

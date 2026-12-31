@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/FrameShare.h"
 #include "game/RemoteEdits.h"
 
 #include "Protocol.h"
@@ -19,6 +20,8 @@ namespace NpcSync
 
 	// Our player ID once welcomed, 0 otherwise.
 	void SetLocalPlayer(std::uint32_t a_id);
+	// Let into a session (Welcome::sessionId): the same as before, or another.
+	void OnWelcome(std::uint64_t a_sessionId);
 	[[nodiscard]] std::uint32_t LocalPlayer();
 
 	void ApplyOwners(const std::vector<Protocol::ActorOwner>& a_owners);
@@ -26,6 +29,10 @@ namespace NpcSync
 
 	// Whether the actor is our own current companion (it follows us, whoever runs it elsewhere).
 	[[nodiscard]] bool IsOurCompanion(RE::Actor* a_actor);
+
+	// Whether the actor is our copy of a living settler the host's game made: what a player here puts in it never reaches the host's
+	// settler and goes with the copy, and what it wears is lent (CompanionGear.h), so the trade window moves nothing (Equipment).
+	[[nodiscard]] bool HostsSettlerHere(RE::Actor* a_actor);
 
 	// Whether our game runs this NPC.
 	[[nodiscard]] bool RunsLocally(std::uint32_t a_refId);
@@ -66,10 +73,19 @@ namespace NpcSync
 	// What an NPC wears and holds in its owner's world: dress our copy the same.
 	void ApplyEquipment(const Protocol::NpcEquipment& a_equipment);
 
+	// The name the session has for an NPC (common/NpcNames.h): our copy shows it while we mirror it.
+	void ApplyName(const Protocol::NpcName& a_name);
+
+	// The furniture an NPC sits in in its owner's game, or none (NpcSeatRules.h): our copy is put in the same.
+	void ApplySeat(const Protocol::NpcSeat& a_seat);
+
 	// A friend's NPC died (WorldSync's death from its game): what the dressings gave our copy of it is forgotten
 	// (RolledGear::Given), so the copy a cell's reset brings back with a fresh roll on the same reference is dressed afresh.
 	// Its owner's last gear report may come before the death reaches our copy, so the report alone can't tell.
 	void OnRemoteDeath(std::uint32_t a_refId);
+
+	// A friend's game shares a new spawn under a_spawnId: what we knew of an older one's gear under that ID is not its.
+	void ForgetSpawn(std::uint32_t a_spawnId);
 
 	// What an NPC was rolled as in its owner's world (a leveled one's templates and level, a spawn's factions): our copy
 	// is made that roll while we mirror it (NpcRoll.h).
@@ -89,6 +105,10 @@ namespace NpcSync
 	// Whether our game ran the NPC and let it go in the last moments (a hand-off, an unload): a friend's damage the server
 	// sent us for it crossed our release (WorldSync's DamageHold facts).
 	[[nodiscard]] bool LetGoLately(std::uint32_t a_refId);
+
+	// How many NPCs that attack a settlement stand within a_radius of a_anchor, its workbench (AttackBook::IsAttacker), of all
+	// those the session runs here: mirrored, a friend's spawns' copies and twins among them, or run by our game. Main thread.
+	[[nodiscard]] std::size_t AttackersNear(const RE::TESObjectREFR* a_anchor, float a_radius);
 
 	// The local player activated this reference (talking to an NPC starts this way).
 	void OnActivated(std::uint32_t a_refId);
@@ -114,8 +134,11 @@ namespace NpcSync
 	// Forget everything (on disconnect).
 	void Reset();
 
-	// A save was loaded: the mod calls of the world before it are no longer waited on (ActorMods::Calls).
+	// A save was loaded: what was kept of the world before it goes.
 	void OnGameLoaded();
+
+	// The NPCs our game runs that are loaded here, by their session ids. Main thread; the actors are for this frame.
+	[[nodiscard]] std::vector<std::pair<std::uint32_t, RE::Actor*>> RunHere();
 
 	// Which player runs the NPC (0: nobody yet).
 	std::uint32_t Owner(std::uint32_t a_refId);
@@ -143,6 +166,17 @@ namespace NpcSync
 	// attaches around ours. Not during a loading screen. Where a friend's frame is shown (Spawns' copies).
 	[[nodiscard]] bool InSight(const RemoteEdits::Spot& a_spot);
 
+	// Our player put something into a container our game made at runtime (the container-changed event, any thread). One
+	// that is a power armor frame our game made counts as our player's own from the next scan, and is shared as a spawn
+	// with its pieces (FrameKit.h), as one they got into is. A frame our player dresses without ever getting in is shown too.
+	void OnPlayerPutInMade(std::uint32_t a_container);
+	// The frames a plugin placed that our game runs and our player calls theirs: used this session, or ParkedSuits::Mine.
+	[[nodiscard]] std::vector<std::uint32_t> OwnParkedFrames();
+
+	// What FrameShare's rules ask of a frame of our world, and where one stands. Main thread.
+	[[nodiscard]] FrameShare::Ours  FrameFacts(RE::TESObjectREFR* a_frame);
+	[[nodiscard]] RemoteEdits::Spot StandsAt(const RE::TESObjectREFR* a_frame);
+
 	// Whether an actor of ours (not our player) is in this power armor frame.
 	[[nodiscard]] bool InFrame(const RE::TESObjectREFR* a_frame);
 
@@ -158,7 +192,9 @@ namespace NpcSync
 		kNudged,    // moved in place: it stands there now
 		kBrought,   // the console's moves issued: it stands there once they land (FrameLoan::Landed)
 	};
-	OwnFrameMove MoveOwnFrame(RE::TESObjectREFR* a_frame, const RemoteEdits::Spot& a_at, float a_heading, bool a_ontoPlayer);
+	// a_why: for the log.
+	OwnFrameMove MoveOwnFrame(RE::TESObjectREFR* a_frame, const RemoteEdits::Spot& a_at, float a_heading, bool a_ontoPlayer, const char* a_why = "given back");
+	[[nodiscard]] bool Hosting();  // our server is the session's
 
 	// Whether a frame our own game made (no copy of ours, nor one on its way out or lent to a friend), of base a_base,
 	// stands within a_radius of a_spot, as the last frame walk found it standing loaded: it stands for a friend's frame
@@ -168,6 +204,10 @@ namespace NpcSync
 	// Dev: one mirror's owner, snapshots and distance from its owner's copy (why it is or isn't puppeted); for a power
 	// armor frame, who runs it and where ours stands.
 	std::string DescribeMirror(std::uint32_t a_refId);
+
+	// Dev `combat <ref> <other>`: each of the two toward the other (hostile, how well it detects it: -1000 for never), its own fight,
+	// its AI process level (0: high), whether it is a puppet here, and the engine's flags.
+	std::string DescribePair(RE::Actor* a_actor, RE::Actor* a_other);
 
 	// Dev (`gear <refHex>`): an NPC's armor and weapons as our game has them, for comparing two games' copies of one NPC:
 	// the session's id for it, what it wears and what else it carries of armor and weapons (sorted), the mods on what it

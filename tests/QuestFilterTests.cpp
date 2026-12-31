@@ -113,18 +113,17 @@ TEST("quest filter: the side quests the story manager starts with targets each g
 		const auto& before = *std::prev(it);
 		CHECK((std::pair{ before.file, before.quest } < std::pair{ it->file, it->quest }));
 	}
-	CHECK(std::size(QuestFilter::PER_GAME) == 5);
-	// Automatron's Brotherhood assault (its vertibird) and Nuka-World's raids. Far Harbor's two settlement attacks are
-	// RadiantRules's (the host's run, Entry::attack), and so are Nuka-World's gang jobs, on one person or on a cache (a
-	// raider's run).
+	CHECK(std::size(QuestFilter::PER_GAME) == 4);
+	// Nuka-World's raids. Far Harbor's two settlement attacks are RadiantRules's (the host's run, Entry::attack), and so are the
+	// gang jobs, on one person or on a cache (a raider's run), and every Rogue Robot job.
 	CHECK(QuestFilter::IsPerGame(3, 0x00DB37));   // DLC04RaidWipeOut
 	for (const auto& job : RadiantRules::RAIDER_JOBS) {
 		CHECK(!QuestFilter::IsPerGame(job.file, job.quest));
 	}
 	CHECK(!QuestFilter::IsPerGame(1, 0x00EB4C));  // DLC03WorkshopRadiantOwned01
 	CHECK(!QuestFilter::IsPerGame(1, 0x039953));  // DLC03WorkshopRadiantOwned03
-	CHECK(QuestFilter::IsPerGame(2, 0x00AF51));  // DLC01MQPostQuestRadiantAssault05_BOS
-	// Automatron's other Rogue Robot jobs are RadiantRules's (shared by their run), not listed here.
+	CHECK(!QuestFilter::IsPerGame(2, 0x00AF51));  // DLC01MQPostQuestRadiantAssault05_BOS: shared by its run, the owner's vertibird
+	// Automatron's Rogue Robot jobs are RadiantRules's (shared by their run), not listed here.
 	for (const auto quest : RadiantRules::TRIGGERED) {
 		CHECK(!QuestFilter::IsPerGame(2, quest));
 		CHECK(RadiantRules::ShareOf(2, quest) == RadiantRules::Share::kShared);

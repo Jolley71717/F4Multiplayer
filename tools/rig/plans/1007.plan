@@ -1,0 +1,114 @@
+# 1007.plan: the rig recipe of the pull request "Stand-ins: kept through a friend's short silence, and their foes turned on the
+# next one after a long one". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1007
+# A raider the host's game runs fights the friend's stand-in. The friend's game then holds its main thread (dev stall), so the
+# host hears nothing from them.
+# - 8 s (past StateBuffer::STALE_AFTER, 5 s, and short of StandInSilence::HOLD_LIMIT, 10 s): the stand-in is kept, frozen, with
+#   the same form ID, and is still the raider's combat target afterwards. Up to 0.29.3 it went at 5 s and a new one came with
+#   their states, and the raider stood with no target for about 80 s.
+# - 11 s (past HOLD_LIMIT): the stand-in is taken away, said with its reason, and the raider is kept for the next one. Once the
+#   friend's states come again a new stand-in is placed, and the raider is turned on it within a few seconds (the engine's
+#   start of combat, +C46B90 ID 2229207, as Papyrus' Actor.StartCombat makes it).
+# 11 s stays under the dev channel's 12 s wait for the stall's answer and under the hang watch's 15 s (iHangSeconds).
+# Set-up by console or the dev channel, said so: both players in god mode (dev god), both games taken to Corvega (console coc),
+# the host's first so it runs the raiders there; the raider 0007BCF4 (as npc-blow-once.sh uses him) has his molotovs taken
+# (removeitem), is made foolhardy and very aggressive (setav confidence 4, aggression 2) in both games, and his health raised in
+# the host's game (modav, restoreav); the host's player is put in the raiders' faction (addtofaction 0001CBED) so he fights
+# the stand-in only; he is moved to the stand-in and told to fight it (console moveto and startcombat). Nobody moves during the
+# test: the friend's game is held, not walked.
+# Not asserted:
+# - how the stand-in looks while frozen (it stands where the newest state put it; nothing reads its pose).
+# - the hits the frozen stand-in takes past STALE_AFTER (net status standInHitsSilent=): whether the raider lands any during the
+#   stall is up to his aim. The counter is reported.
+
+title  A stand-in stays through an 8 s silence of its friend, still the target of the raider, and after an 11 s silence the raider is turned on the next one
+pr     1007
+cell   SanctuaryExt
+restore latest
+timeline host 'RemotePlayers: (spawned|player [0-9]+(:| stand-in| has sent nothing| is heard again))'
+
+# ---- 1. set-up: both at Corvega, the host's game running the raider, who fights the friend's stand-in -------------------------
+step set-up
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+set HOST host 'net status' ' id=([0-9]+) '
+set FRIEND vm 'net status' ' id=([0-9]+) '
+dc host god on -- set-up: the raider shoots
+dc vm god on
+coc host CorvegaAssemblyPlant01
+wait 20
+coc vm CorvegaAssemblyPlant01
+wait 10
+need host 'flags 0007BCF4' 'lifeState=0 .*dead=false' -- he stands (a run before did not kill him)
+need host 'refinfo 0007BCF4' 'owner=$HOST ' -- the host's game runs him
+set P host 'net status' 'puppet=(FF[0-9A-F]{6})'
+dc host console 0007BCF4.removeitem 0010C3C6 100 -- set-up: his molotovs taken, in both games
+dc vm console 0007BCF4.removeitem 0010C3C6 100
+dc host console 0007BCF4.setav confidence 4 -- set-up: foolhardy and very aggressive, in both games
+dc host console 0007BCF4.setav aggression 2
+dc vm console 0007BCF4.setav confidence 4
+dc vm console 0007BCF4.setav aggression 2
+dc host console 0007BCF4.modav health 2000 -- set-up: he lives through the whole run
+dc host console 0007BCF4.restoreav health 10000
+dc host console player.addtofaction 0001CBED 1 -- set-up: the host's player in the raiders' faction, so the stand-in is his only foe
+until host 'combat 0007BCF4' 'inCombat=true target=$P ' 3 -- the raider fights the friend's stand-in
+dc host console 0007BCF4.stopcombat -- set-up: moved to the stand-in and told to fight it (console)
+dc host console 0007BCF4.moveto $P
+wait 1
+dc host console 0007BCF4.startcombat $P
+wait 4
+enduntil
+
+# ---- 2. an 8 s silence: the same stand-in stays, frozen, and stays his target ----------------------------------------------
+step short-silence
+until host 'combat 0007BCF4' 'inCombat=true target=$P ' 3 -- on the stand-in as the silence begins (the first run found him out of combat 10 s after the set-up's start)
+dc host console 0007BCF4.stopcombat -- set-up: moved to the stand-in and told to fight it again (console), as the long silence's step does
+dc host console 0007BCF4.moveto $P
+wait 1
+dc host console 0007BCF4.startcombat $P
+wait 4
+enduntil
+dc host combat 0007BCF4 -- watched: what he was doing just before the stall
+expect reply '.' -- watched
+dc vm stall 8 -- the friend's game holds its main thread 8 s (dev stall): nothing sent for 8 s
+wait 3
+set P1 host 'net status' 'puppet=(FF[0-9A-F]{6})'
+expect same P P1 -- the same stand-in, by form ID
+dc host combat 0007BCF4
+expect reply 'inCombat=true target=$P ' -- still the raider's target after the silence
+expect host has 'RemotePlayers: player $FRIEND has sent nothing for [0-9]+ ms; their stand-in $P is kept where it stands' -- kept past STALE_AFTER
+expect host has 'RemotePlayers: player $FRIEND is heard again after about [0-9]+ ms of silence; their stand-in $P stood through it' -- and through to the end of the silence
+expect host none 'RemotePlayers: player $FRIEND stand-in [0-9A-F]{8} taken away' -- nothing taken away
+expect host none 'RemotePlayers: spawned' -- nothing placed again
+expect host counter silentHolds >= 1
+expect host counter silentOutlasted >= 1
+report host 'RemotePlayers: player $FRIEND (has sent nothing|is heard again)'
+
+# ---- 3. an 11 s silence: taken away past HOLD_LIMIT, and the raider turned on the next one ----------------------------------
+step long-silence
+until host 'combat 0007BCF4' 'inCombat=true target=$P ' 3 -- the raider on the stand-in as the silence begins
+dc host console 0007BCF4.stopcombat -- set-up: moved to the stand-in and told to fight it again (console)
+dc host console 0007BCF4.moveto $P
+wait 1
+dc host console 0007BCF4.startcombat $P
+wait 4
+enduntil
+dc vm stall 11 -- the friend's game holds its main thread 11 s (dev stall): past HOLD_LIMIT (10 s)
+waitfor host 'RemotePlayers: spawned FF[0-9A-F]{6} .* for player $FRIEND' 20 -- a new stand-in once their states come again
+set P2 host 'net status' 'puppet=(FF[0-9A-F]{6})'
+expect differ P P2 -- a new stand-in, by form ID
+until host 'combat 0007BCF4' 'inCombat=true target=$P2 ' 8 -- the raider turned on the new stand-in within a few seconds
+wait 1
+enduntil
+expect host has 'RemotePlayers: player $FRIEND stand-in $P taken away: they have been silent past the hold limit; [1-9][0-9]* NPC\(s\) of ours fighting it wait for the next one' -- taken away with its reason, the raider kept for the next
+expect host has 'RemotePlayers: player $FRIEND: 0007BCF4, which fought their stand-in $P as it went, turned on it \(the new one $P2\)' -- by the engine's start of combat
+expect host counter silentTakenAway >= 1
+expect host counter foesTurned >= 1
+report host 'RemotePlayers: player $FRIEND: [0-9A-F]{8}, which fought'
+expect host counter standInHitsSilent >= 0 -- the hits on the frozen stand-in not passed on (reported, not judged)
+dc host console player.removefromfaction 0001CBED -- set-up undone
+dc host god off
+dc vm god off
+
+# ---- the whole run --------------------------------------------------------------------------------------------------------------
+final
+expect host none 'RemotePlayers: player [0-9]+: [0-9A-F]{8}, which fought their stand-in [0-9A-F]{8} as it went, (dead|not ours)' -- no NPC dropped that should have been turned
