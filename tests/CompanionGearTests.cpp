@@ -120,8 +120,18 @@ namespace
 		}
 
 
-		// StopMirroring's give-back.
+		// StopMirroring's give-back: Equipment::GiveBackCompanionGear, then NpcSync's KeepTakenOnly.
 		void GiveBack()
+		{
+			if (!loan.Empty()) {
+				TakeBack();
+			}
+			if (!CompanionGear::KeepsTaken(loan)) {
+				loan = { .copy = PIPER };
+			}
+		}
+
+		void TakeBack()
 		{
 			const auto back = CompanionGear::GiveBack(loan, worn, [&](std::uint32_t a_item) { return Has(a_item); });
 			for (const auto item : back.takeOut) {
@@ -367,4 +377,28 @@ TEST("companion gear: a companion that changes between two weapons of its own ge
 	REQUIRE(piper.Wears(PIPE_PISTOL));
 	REQUIRE(!piper.Wears(OWN_RIFLE));
 	REQUIRE(piper.Has(OWN_RIFLE));
+}
+
+TEST("companion gear: what was put on in a loan that ended with nothing to give back is her own in the next one")
+{
+	auto       piper = OurPiper();
+	const List own{ RED_COAT, NEWSBOY_CAP, PIPE_PISTOL };
+	piper.Dress({ RED_COAT, NEWSBOY_CAP, COMBAT_RIFLE });
+	piper.Take(COMBAT_RIFLE);  // a pickpocket's, so the loan is kept to remember it
+	piper.GiveBack();
+	REQUIRE((piper.loan.taken == List{ COMBAT_RIFLE }));
+
+	auto with = own;
+	with.push_back(SUNGLASSES);
+	piper.Dress(with);  // her own sunglasses go on: nothing lent, nothing put away
+	REQUIRE(piper.loan.Empty());
+	piper.GiveBack();
+	REQUIRE(piper.loan.putOn.empty());
+	REQUIRE((piper.loan.taken == List{ COMBAT_RIFLE }));  // still never lent again
+	REQUIRE(piper.Wears(SUNGLASSES));                     // she has them on by herself from here
+
+	piper.Dress(own);
+	REQUIRE(!piper.Wears(SUNGLASSES));
+	piper.GiveBack();
+	REQUIRE(piper.Wears(SUNGLASSES));
 }

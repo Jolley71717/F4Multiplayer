@@ -258,4 +258,15 @@ namespace CompanionGear
 			}
 		}
 	}
+
+	// A loan that ended, given back or with nothing to give back (Empty: only putOn is left of it): only what was taken from it is
+	// remembered. putOn kept into the next loan would take an item of its own that it wears by then for one we put on, and leave
+	// it off at that one's give-back. False when nothing was taken, so there is nothing to keep.
+	[[nodiscard]] inline bool KeepsTaken(Loan& a_loan)
+	{
+		a_loan.lent.clear();
+		a_loan.putAway.clear();
+		a_loan.putOn.clear();
+		return !a_loan.taken.empty();
+	}
 }

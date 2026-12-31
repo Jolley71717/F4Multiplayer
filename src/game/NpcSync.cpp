@@ -343,7 +343,7 @@ namespace NpcSync
 		// A loan once given back: kept only to remember what was taken from the copy (CompanionGear::Loan::taken), for the session.
 		void KeepTakenOnly(std::unordered_map<std::uint32_t, CompanionGear::Loan>::iterator a_loan)
 		{
-			if (a_loan->second.taken.empty()) {
+			if (!CompanionGear::KeepsTaken(a_loan->second)) {
 				loans.erase(a_loan);
 			}
 		}
@@ -752,10 +752,7 @@ namespace NpcSync
 						REX::WARN("NpcSync: our copy {:08X} of {:08X}, a friend's companion, was gone before its loan was given back ({} lent, {} put away): {}",
 							a_mirror.registeredId, a_id, loan->second.lent.size(), loan->second.putAway.size(), a_why);
 					}
-					loan->second.lent.clear();  // gone with the actor
-					loan->second.putAway.clear();
-					loan->second.putOn.clear();
-					KeepTakenOnly(loan);
+					KeepTakenOnly(loan);  // what was lent is gone with the actor
 				}
 			}
 			a_mirror.registered = nullptr;
@@ -2127,6 +2124,9 @@ namespace NpcSync
 			if (loan != loans.end() && !loan->second.Empty()) {
 				GiveLoanBack(a_actor, a_id, loan);
 				return 0;
+			}
+			if (loan != loans.end()) {
+				KeepTakenOnly(loan);
 			}
 			return Equipment::Wear(a_actor, a_items);
 		}
