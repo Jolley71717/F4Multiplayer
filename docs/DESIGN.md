@@ -7903,7 +7903,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   first look the engine's direction stands. Its start, its end and the way back to the view are left alone, and so is
   a ragdoll's bleed-out camera. It is the player's own view only: nothing is sent. The engine looks at the player's
   torso, which lies on the ground, so once they look the camera rises (250 units/s) to circle a place 80 units over
-  it, less under a ceiling (one ray up); down at the torso it sat in the player and the floor.
+  it, less under a ceiling (one ray up); down at the torso it sat in the player and the floor. They lie level on a slope
+  too, so the torso can be under it: with something solid between a place 35 units over the feet and the torso, the camera
+  circles over the feet for the rest of that look (`Look::OverFeet`, tested; GitHub #1510).
 - The HUD's notices while down (GitHub #1424; `DownRules::NoticesShown`, tested; `Downed::ShownHook`): every part of the HUD
   asks whether it is shown (1.11.240: +9BC7D0, ID 2220249), and the answer is no while the player's `IsDead(false)` (+C73DF0,
   ID 2229903) says dead, which it does of an essential down. The notices were taken and played all the same, unseen: "You're

@@ -1458,7 +1458,25 @@ namespace Downed
 			// That is the player's torso, on the ground: the camera would circle down there, in the player and the floor, and
 			// the stop at the world would begin inside the ground. It circles a place over them.
 			if (const auto player = RE::PlayerCharacter::GetSingleton(); const auto cell = player ? player->GetParentCell() : nullptr) {
+				// On a slope the torso can be under the ground: then it is a place over the feet, which are on it.
+				const auto         torso = focus;
+				const RE::NiPoint3 over{ player->data.location.x, player->data.location.y, player->data.location.z + DownRules::LOOK_OVER_FEET };
+				const bool         between = SolidAlong(cell, over, torso).has_value();
+				bool               switched = false;
+				{
+					std::scoped_lock l{ lookLock };
+					const bool       before = !began && look.OverFeet(false);
+					const bool       overFeet = look.OverFeet(between);
+					switched = overFeet && !before;
+					if (overFeet) {
+						focus = over;
+					}
+				}
 				const auto ceiling = SolidAlong(cell, focus, { focus.x, focus.y, focus.z + DownRules::LOOK_LIFT + DownRules::LOOK_LIFT_ROOM });
+				if (began || switched) {
+					REX::INFO("Downed: the camera circles over the {} (torso {:.0f},{:.0f},{:.0f}, feet {:.0f},{:.0f},{:.0f}, something between {}, ceiling {})", switched ? "feet" : "torso",
+						torso.x, torso.y, torso.z, over.x, over.y, over.z - DownRules::LOOK_OVER_FEET, between, ceiling ? std::format("{:.0f} up", *ceiling) : std::string{ "none" });
+				}
 				std::scoped_lock l{ lookLock };
 				focus.z += look.Rise(*frame, ceiling);
 			}

@@ -1556,6 +1556,7 @@ namespace DownRules
 	inline constexpr float LOOK_LIFT = 80.0f;            // units: the camera circles a place this far over the player's torso, which lies on the ground
 	inline constexpr float LOOK_LIFT_SPEED = 250.0f;     // units a second it rises there from the engine's place, once they look
 	inline constexpr float LOOK_LIFT_ROOM = 20.0f;       // kept free under a ceiling
+	inline constexpr float LOOK_OVER_FEET = 35.0f;       // over the feet, which are on the ground: clear of a slope they lie on
 
 	class Look
 	{
@@ -1570,6 +1571,7 @@ namespace DownRules
 			if (!a_may) {
 				looking = false;
 				lift = 0.0f;
+				overFeet = false;
 				return false;
 			}
 			const float right = a_x * a_scale;
@@ -1591,7 +1593,16 @@ namespace DownRules
 			return true;
 		}
 
-		// How far over the torso the camera circles this frame, a_seconds after the last: it rises to LOOK_LIFT, and stays
+		// Whether the camera circles over the feet and not the torso (GitHub #1510). They lie level on a slope too, so the torso
+		// can be under it, and the slope over it would be a ceiling that keeps the camera below. a_between: something solid is
+		// between the place over the feet and the torso. Once so, for the rest of this look: it would jump to and fro in a crawl.
+		bool OverFeet(bool a_between)
+		{
+			overFeet = overFeet || (looking && a_between);
+			return overFeet;
+		}
+
+		// How far over the torso (or the place over the feet) the camera circles this frame, a_seconds after the last: it rises to LOOK_LIFT, and stays
 		// under a_ceiling (how far up something solid is, if anything is).
 		float Rise(float a_seconds, std::optional<float> a_ceiling)
 		{
@@ -1619,6 +1630,7 @@ namespace DownRules
 
 	private:
 		bool  looking = false;
+		bool  overFeet = false;
 		float yaw = 0.0f;
 		float pitch = 0.0f;
 		float lift = 0.0f;
