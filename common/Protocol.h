@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "FrameUseBook.h"
 #include "VersionCheck.h"
 
 // Wire protocol shared by the game plugin, the server and test tools.
@@ -266,6 +267,19 @@ namespace Protocol
 	//
 	// After 0.45.1 (the release that takes it is a new minor version): the host's settlers and the job each does
 	// (kReportSettlerJobs 294, kSettlerJobs 295, SettlerJobs). New message ids only, no welcome bytes, no session layout change.
+	//
+	// After 0.45.1 too: the numbers that stand for weapons and armor in shared storage
+	// (kNameGear 290, kGearTable 291). New message ids only, no welcome bytes; session layout 62, only once there is
+	// such a number, a gift in the pile or a container for some only. Nothing sends them yet.
+	//
+	// The same: who may use a container of shared storage (kSetStorageAccess 292, kStorageAccess 293), and the answer to a move or a
+	// stash of one who may not (StorageReason::kNoAccess, StashReason::kNoAccess).
+	// After 0.46.0 (the release that takes it is a new minor version): who last used each power armor frame a plugin placed
+	// (kFrameUsed 296, FrameUses), and such a frame in a loan by its own id (FrameBorrow, FrameLending, FrameReturn). Its pieces (FrameKit)
+	// name its base and whether it is worn, last, for such a frame alone. A new message id only, no welcome bytes; session layout 63, only once somebody used such a frame.
+	//
+	// The same: what an NPC took out of shared storage (kReportOthersTook 297, OthersTook). A new message id only, no welcome bytes,
+	// no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -471,7 +485,11 @@ namespace Protocol
 	//   287       which saves a world was made from (kWorldOrigin, the same number both ways)
 	//   288       what the session had put into a viewer's own copy of storage before anybody kept it (kStorageEarlier)
 	//   289       the vehicle a player drives, or where they left it (kVehicle, the same number both ways)
+	//   290, 291  the numbers that stand for weapons and armor in shared storage (kNameGear, kGearTable)
+	//   292, 293  who may use a container of shared storage (kSetStorageAccess, kStorageAccess)
 	//   294, 295  the host's settlers and their jobs (kReportSettlerJobs, kSettlerJobs)
+	//   296       the placed power armor frames a player used (kFrameUsed)
+	//   297       what an NPC in the host's game took out of shared storage (kReportOthersTook)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -695,6 +713,7 @@ namespace Protocol
 		kPlayerFactions = 273,    // both ways: the factions the sender's player is in, or another player's (PlayerFactions; a joiner gets everyone's)
 		kReportSettlerJobs = 294,  // the host's game: the settlers of one of its settlements, loaded or not, with their jobs, when they change (SettlerJobs; workbench 0: forget them all)
 		kSettlerJobs = 295,       // the same, as the host's game said (SettlerJobs; a joiner gets them all)
+		kReportOthersTook = 297,  // the host's game: an NPC took something out of a container it keeps (OthersTook)
 		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
 		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
 		kReportNpcSeat = 276,     // the furniture an NPC the sender runs sits or lies in now, or that it is in none any more (NpcSeat)
@@ -711,7 +730,12 @@ namespace Protocol
 		kWorldOrigin = 287,       // both ways: whose saves the sender's world was made from; the server hands friends the host's (WorldOrigin)
 		kStorageEarlier = 288,    // before the contents a view shows: what the session had put into the viewer's own copy before anybody kept it (StorageListing)
 		kVehicle = 289,           // both ways: the vehicle the sender (or another player) drives or left standing, or that there is none any more (Vehicle)
+		kNameGear = 290,          // (client -> server) what the sender's own next numbers for weapons and armor stand for (GearNames)
+		kGearTable = 291,         // the session's numbers for weapons and armor, and what each stands for (GearNumbers)
+		kSetStorageAccess = 292,  // (client -> server) who may use a container of shared storage, from its owner alone (SetStorageAccess)
+		kStorageAccess = 293,     // whether the receiver may use a container of shared storage, and what its owner set (StorageAccessRight)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
+		kFrameUsed = 296,         // (client -> server) the placed power armor frames the sender's player used: just now, or as their save remembers them (FrameUses)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -1545,7 +1569,8 @@ namespace Protocol
 	};
 
 	// kReportStorage (the host's game: its world's, as of its ledger's next change asOf) and kStorageContents (the server's,
-	// as of the next number it gives: every change numbered from asOf on goes into the viewer's copy too).
+	// as of the next number it gives: every change numbered from asOf on goes into the viewer's copy too). A weapon or armor is a
+	// number for it (IsGearNumber): the host's game's own in its report (OwnGearItem), the session's in the contents.
 	struct StorageListing
 	{
 		std::uint32_t             container = 0;
@@ -1686,6 +1711,19 @@ namespace Protocol
 		bool operator==(const StorageShort&) const = default;
 	};
 
+	// kReportOthersTook: an NPC in the host's game, no player and no companion, took `count` of an item out of a container it
+	// keeps, in its place among the host's own moves. The server gives it no number: it goes off nobody's and the host's shares, and
+	// what was friends' is put back (StoragePile::Book::OthersTook). Told once, as a move is: one made while the link is down goes
+	// after the next welcome, one sent never again. A move to another container (a script's, a supply line's) is never told.
+	struct OthersTook
+	{
+		std::uint32_t container = 0;
+		std::uint32_t item = 0;   // a weapon or armor: the host's game's own number for it (OwnGearItem), named before
+		std::int32_t  count = 0;  // 1 to MAX_ITEM_COUNT
+
+		bool operator==(const OthersTook&) const = default;
+	};
+
 	// The one pile of shared storage (common/StoragePile.h): everyone's own stash at a shared container goes into the true copy,
 	// the server counts whose share of it is how much, and what is left of a share goes back to its owner's copy as they leave,
 	// or the host turns shared storage off or stops the session.
@@ -1773,6 +1811,7 @@ namespace Protocol
 		kClosed = 1,    // the container can't be used now
 		kCantHold = 2,  // the host's game lacks the item, or the container is full of kinds
 		kPileFull = 3,  // the pile may use no more of the session's log: the stash stays its player's own
+		kNoAccess = 4,  // the container isn't theirs to use (kStorageAccess): none of it went in
 	};
 
 	struct StashRefusal
@@ -1864,6 +1903,45 @@ namespace Protocol
 	};
 	inline constexpr std::size_t MAX_PILE_RECORDS = 1024;  // in one packet
 
+	// Who may use a container of shared storage.
+	enum class AccessRule : std::uint8_t
+	{
+		kEveryone = 0,
+		kChosen = 1,     // its owner and the players they chose
+		kOwnerOnly = 2,
+	};
+	inline constexpr std::uint8_t ACCESS_RULES = 3;
+
+	// kSetStorageAccess: a container's owner (the host, for one of a plugin's) says who may use it; from anyone else the server refuses
+	// it and logs it once. The rule, and the players chosen or no longer chosen, by player id. One it doesn't name stays as they were
+	// while the rule is kChosen, so a friend who is away keeps their place: the server keeps the list by identity, with the session.
+	struct SetStorageAccess
+	{
+		using Change = SetBuilders::Change;
+		static constexpr std::size_t MAX_CHANGES = SetBuilders::MAX_CHANGES;
+
+		std::uint32_t       container = 0;
+		AccessRule          rule = AccessRule::kEveryone;
+		std::vector<Change> changes;
+
+		bool operator==(const SetStorageAccess&) const = default;
+	};
+
+	// kStorageAccess: whether the receiver may use a container now, and whether they are its owner. After a welcome for each container
+	// that isn't everybody's, and at each change, also as it is everybody's again. The rule and who is chosen (by player id, ascending)
+	// go to the owner alone: on the wire they follow only then.
+	struct StorageAccessRight
+	{
+		std::uint32_t              container = 0;
+		bool                       mayUse = true;
+		bool                       owner = false;
+		AccessRule                 rule = AccessRule::kEveryone;
+		std::vector<std::uint32_t> chosen;
+
+		bool operator==(const StorageAccessRight&) const = default;
+	};
+	inline constexpr std::size_t MAX_STORAGE_ACCESS_CHOSEN = 64;
+
 	enum class StorageReason : std::uint8_t
 	{
 		kClosed = 1,      // the game that keeps it is away, or its world hasn't said what it holds since its last load
@@ -1871,12 +1949,16 @@ namespace Protocol
 		kCantHold = 3,    // a put of an item the game that keeps it doesn't have (a mod it lacks), or the container is full
 		kShort = 4,       // a numbered take the keeper's container held less of than taken (index: that change)
 		kNotViewing = 5,  // a move at a container the sender isn't viewing (an old copy's contents are their own)
+		kNoAccess = 6,    // the container isn't theirs to use (kStorageAccess)
 	};
 
 	// kStorageRefused: the sender's move (container, item, count as reported) didn't go through, all of it, or for kShort
-	// `count` of a numbered take (index). item 0: the sender's view of the container closed (reason kClosed). Container 0
+	// `count` of a numbered take (index). item 0: the sender's view of the container closed (kClosed, or kNoAccess). Container 0
 	// with item 0: storage others keep is closed to the sender altogether, as their settle after a load could not be made
 	// (past their share of the log, or a full one), until a later load's settle can.
+	//
+	// Without an index it answers the sender's own move, so a weapon or armor in it has the number their own game sent
+	// (OwnGearItem). With one it is about a numbered change, and has the session's number, as that change has.
 	//
 	// A move of the sender's at a container a player built (a built holder: ContainerChange::builder) that the session
 	// didn't number is answered the same way (kClosed: no such piece kept now; kCantHold: past a budget, a share or the
@@ -1993,6 +2075,75 @@ namespace Protocol
 	inline constexpr std::size_t  MAX_DROP_RECORD = 4096;
 	// Drops in one kDropList packet.
 	inline constexpr std::size_t  MAX_DROPS_PER_PACKET = 64;
+
+	// What tells one weapon or armor from another of its base, as the shared pile keeps it (common/GearTable.h gives each a number).
+	inline constexpr std::uint16_t NO_GEAR_TEMPLATE = 0xFFFF;
+	struct GearEntry
+	{
+		std::uint32_t        base = 0;
+		std::vector<ItemMod> mods;
+		std::uint16_t        templateIndex = NO_GEAR_TEMPLATE;
+		std::string          name;          // the player's name for it; empty: the game's own
+		std::int16_t         percent = -1;  // its condition; -1: none
+
+		bool operator==(const GearEntry&) const = default;
+	};
+
+	// Something every game could make: a form a game made at runtime, base or mod, means nothing in another.
+	[[nodiscard]] inline bool IsGearEntry(const GearEntry& a_entry)
+	{
+		const auto shared = [](std::uint32_t a_form) { return a_form != 0 && (a_form >> 24) != 0xFF; };
+		return shared(a_entry.base) && a_entry.mods.size() <= MAX_ITEM_MODS && std::ranges::all_of(a_entry.mods, shared, &ItemMod::mod) &&
+		       a_entry.name.size() <= MAX_ITEM_NAME_LENGTH && a_entry.percent >= -1 && a_entry.percent <= 100;
+	}
+
+	// No gear at all: the number it is sent for stands for nothing (GearNames).
+	[[nodiscard]] inline bool IsBlankGear(const GearEntry& a_entry) { return a_entry == GearEntry{}; }
+
+	// The session's numbers for gear: the first, how many there can be, and whether an ID is one.
+	inline constexpr std::uint32_t FIRST_GEAR_NUMBER = 0xFF000001;
+	inline constexpr std::size_t   MAX_GEAR_NUMBERS = 8192;
+	[[nodiscard]] constexpr bool IsGearNumber(std::uint32_t a_id)
+	{
+		return a_id >= FIRST_GEAR_NUMBER && a_id - FIRST_GEAR_NUMBER < MAX_GEAR_NUMBERS;
+	}
+
+	// A game's own number (GearNames: 1, 2, 3 and so on) where a message has an item, and back (0: that item is no gear). It looks
+	// like one of the session's: what a game sends has its own, what the server sends has the session's.
+	[[nodiscard]] constexpr std::uint32_t OwnGearItem(std::uint32_t a_own) { return FIRST_GEAR_NUMBER + a_own - 1; }
+	[[nodiscard]] constexpr std::uint32_t OwnGearNumber(std::uint32_t a_item) { return IsGearNumber(a_item) ? a_item - FIRST_GEAR_NUMBER + 1 : 0; }
+
+	// Entries in one kNameGear or kGearTable packet. An entry is at most 330 bytes: base 4, template 2, the mods' count 1 and
+	// 32 mods of 6, condition 2, the name's length 1 and its 128. So the largest kNameGear is 64 * 330 + 8 (type 3, first 4,
+	// count 1) = 21,128 bytes, and the largest kGearTable, with 4 more for each number, 64 * 334 + 4 = 21,380. The least a
+	// link takes in one packet is Steam's 512 KB (src/steam/SteamTransport.cpp; ENet's is set to 1 MB): 24 times that.
+	inline constexpr std::size_t MAX_GEAR_PER_PACKET = 64;
+
+	// kNameGear: the sender's own numbers from first on, one for each entry in turn. Its own, so it can use one at once; the
+	// server knows which of the session's each is (GearTable::Names). They last through a load, and start at 1 again with every
+	// hello. At least one entry, none past MAX_GEAR_NUMBERS.
+	struct GearNames
+	{
+		std::uint32_t          first = 1;
+		std::vector<GearEntry> entries;  // a blank one (IsBlankGear) keeps its number, which stands for nothing
+
+		bool operator==(const GearNames&) const = default;
+	};
+
+	// kGearTable: the session's numbers, and what each stands for. At least one entry.
+	struct GearNumbers
+	{
+		struct Numbered
+		{
+			std::uint32_t number = 0;  // IsGearNumber
+			GearEntry     entry;       // never blank
+
+			bool operator==(const Numbered&) const = default;
+		};
+		std::vector<Numbered> entries;  // ascending by number, each once
+
+		bool operator==(const GearNumbers&) const = default;
+	};
 
 	// One dropped item. In a report (kReportDrop) dropId, ownerId and takerId are 0; the server sets the first two. The
 	// item is carried as the dropper's game had it: its mods (OMODs: barrel, receiver, a legendary effect) with the
@@ -3828,7 +3979,7 @@ namespace Protocol
 	struct FrameBorrow
 	{
 		std::uint32_t playerId = 0;
-		std::uint32_t spawnId = 0;  // the frame, by the spawn id its owner's game shares it under
+		std::uint32_t spawnId = 0;  // the frame, by the spawn id its owner's game shares it under, or a placed one's reference
 
 		bool operator==(const FrameBorrow&) const = default;
 	};
@@ -3892,8 +4043,42 @@ namespace Protocol
 		std::uint32_t         playerId = 0;
 		std::uint32_t         spawnId = 0;  // or the placed frame's reference
 		std::vector<LentItem> kit;
+		// 0.47.0, for a placed frame alone (0 for a spawn, which names its base itself): the frame's base, so a game that has not
+		// loaded the frame's cell knows what to place the suit from.
+		std::uint32_t         base = 0;
+		// Its player is in it and its pieces are on them: whose suit it is, with the kit left unsaid (empty).
+		bool                  worn = false;
+		// Nobody's suit: an NPC got out of it there (a raider walked off in it) and no player ever used it (FrameUseBook::Left).
+		// The host's game's word alone, from what it saw; the others' own untouched frame goes there. The kit is empty.
+		std::optional<FrameUseBook::Place> left;
+		// ... and that word is over: a player used the frame. The server's to say.
+		bool                  leftOver = false;
 
 		bool operator==(const FrameKit&) const = default;
+	};
+
+	// The power armor frames plugins placed that the sender's player used (common/FrameUseBook.h). Live: they got in or out, or put
+	// a piece on, just now: the server notes them as its last user at its own time, and their game takes the frame over as a
+	// claim would. Not live: every such frame their save holds as their own suit, told once after a join and after each load,
+	// also with none (the server judges friends' lists only once it has the host's): the frame goes to them only if the
+	// session doesn't know of a later user. Answered with kActorOwners. Up to 0.46.0 a game claimed the last suit its save knew.
+	inline constexpr std::size_t MAX_FRAME_USES = 256;  // as many suits as a game keeps for its player (src/game/SuitBook.h)
+
+	struct FrameUse
+	{
+		std::uint32_t frame = 0;   // the placed reference
+		std::uint32_t base = 0;    // its furniture
+		std::uint64_t usedAt = 0;  // UTC seconds by the sender's clock, or 0: not known (and always 0 when live)
+
+		bool operator==(const FrameUse&) const = default;
+	};
+
+	struct FrameUses
+	{
+		bool                  live = false;
+		std::vector<FrameUse> uses;  // each frame once
+
+		bool operator==(const FrameUses&) const = default;
 	};
 
 	// playerId: whose clock it is (ignored client -> server).
@@ -4393,6 +4578,20 @@ namespace Protocol
 		return a_text.substr(0, length);
 	}
 
+	// Takes the control characters out of a_text, as every string read off the wire has lost them (Reader::Str).
+	inline void DropControls(std::string& a_text)
+	{
+		std::erase_if(a_text, [](const unsigned char c) { return c < 0x20 || c == 0x7F; });
+	}
+
+	// a_text as another game reads it once we have sent it (Writer::Str cuts it, then Reader::Str drops its control characters).
+	[[nodiscard]] inline std::string AsRead(std::string_view a_text, std::size_t a_maxLength)
+	{
+		std::string out{ Utf8Prefix(a_text, a_maxLength) };
+		DropControls(out);
+		return out;
+	}
+
 	class Writer
 	{
 	public:
@@ -4486,7 +4685,7 @@ namespace Protocol
 			offset += length;
 			// Every string on the wire is text someone reads (a name, a reason, a line): control
 			// characters are dropped here, before any of it reaches a HUD, a log or a status line.
-			std::erase_if(out, [](const unsigned char c) { return c < 0x20 || c == 0x7F; });
+			DropControls(out);
 			return out;
 		}
 
@@ -4500,7 +4699,7 @@ namespace Protocol
 			}
 			std::string out(reinterpret_cast<const char*>(data.data() + offset), length);
 			offset += length;
-			std::erase_if(out, [](const unsigned char c) { return c < 0x20 || c == 0x7F; });
+			DropControls(out);
 			return out;
 		}
 
@@ -6566,7 +6765,7 @@ namespace Protocol
 		msg.container = r.U32();
 		const auto reason = r.U8();
 		auto       stacks = ReadStacks(r);
-		if (!stacks || !r.AtEnd() || !IsShareableRef(msg.container) || reason < 1 || reason > 3) {
+		if (!stacks || !r.AtEnd() || !IsShareableRef(msg.container) || reason < 1 || reason > static_cast<std::uint8_t>(StashReason::kNoAccess)) {
 			return std::nullopt;
 		}
 		msg.reason = static_cast<StashReason>(reason);
@@ -6908,6 +7107,27 @@ namespace Protocol
 		return r.AtEnd() ? std::optional{ std::move(out) } : std::nullopt;
 	}
 
+	inline std::vector<std::uint8_t> Encode(const OthersTook& a_msg)
+	{
+		Writer w{ MessageType::kReportOthersTook };
+		w.U32(a_msg.container);
+		w.U32(a_msg.item);
+		w.U32(static_cast<std::uint32_t>(a_msg.count));
+		return w.Data();
+	}
+
+	inline std::optional<OthersTook> DecodeOthersTook(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		OthersTook msg;
+		msg.container = r.U32();
+		msg.item = r.U32();
+		msg.count = static_cast<std::int32_t>(r.U32());
+		const bool valid = IsShareableRef(msg.container) && msg.item != 0 && msg.item != CONTAINER_EMPTIED && ((msg.item >> 24) != 0xFF || IsGearNumber(msg.item)) && msg.count > 0 && msg.count <= MAX_ITEM_COUNT;
+		return r.AtEnd() && valid ? std::optional{ msg } : std::nullopt;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const StorageShort& a_msg)
 	{
 		Writer w{ MessageType::kReportStorageShort };
@@ -6927,6 +7147,91 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const SetStorageAccess& a_msg)
+	{
+		Writer     w{ MessageType::kSetStorageAccess };
+		const auto count = (std::min)(a_msg.changes.size(), SetStorageAccess::MAX_CHANGES);
+		w.U32(a_msg.container);
+		w.U8(static_cast<std::uint8_t>(a_msg.rule));
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.changes[i].playerId);
+			w.U8(a_msg.changes[i].chosen ? 1 : 0);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<SetStorageAccess> DecodeSetStorageAccess(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		SetStorageAccess msg;
+		msg.container = r.U32();
+		const auto rule = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || !IsShareableRef(msg.container) || rule >= ACCESS_RULES || count > SetStorageAccess::MAX_CHANGES) {
+			return std::nullopt;
+		}
+		msg.rule = static_cast<AccessRule>(rule);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			SetStorageAccess::Change change;
+			change.playerId = r.U32();
+			const auto chosen = r.U8();
+			if (!r.Ok() || change.playerId == 0 || chosen > 1) {
+				return std::nullopt;
+			}
+			change.chosen = chosen != 0;
+			msg.changes.push_back(change);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const StorageAccessRight& a_msg)
+	{
+		Writer w{ MessageType::kStorageAccess };
+		w.U32(a_msg.container);
+		w.U8(static_cast<std::uint8_t>((a_msg.mayUse ? 1 : 0) | (a_msg.owner ? 2 : 0)));
+		if (a_msg.owner) {
+			const auto count = (std::min)(a_msg.chosen.size(), MAX_STORAGE_ACCESS_CHOSEN);
+			w.U8(static_cast<std::uint8_t>(a_msg.rule));
+			w.U8(static_cast<std::uint8_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				w.U32(a_msg.chosen[i]);
+			}
+		}
+		return w.Data();
+	}
+
+	inline std::optional<StorageAccessRight> DecodeStorageAccessRight(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		StorageAccessRight msg;
+		msg.container = r.U32();
+		const auto flags = r.U8();
+		if (!r.Ok() || !IsShareableRef(msg.container) || flags > 3 || flags == 2) {  // (an owner always may)
+			return std::nullopt;
+		}
+		msg.mayUse = (flags & 1) != 0;
+		msg.owner = (flags & 2) != 0;
+		if (msg.owner) {
+			const auto rule = r.U8();
+			const auto count = r.U8();
+			if (!r.Ok() || rule >= ACCESS_RULES || count > MAX_STORAGE_ACCESS_CHOSEN || (count != 0 && rule != static_cast<std::uint8_t>(AccessRule::kChosen))) {
+				return std::nullopt;
+			}
+			msg.rule = static_cast<AccessRule>(rule);
+			for (std::uint8_t i = 0; i < count; ++i) {
+				const auto id = r.U32();
+				if (!r.Ok() || id == 0 || (!msg.chosen.empty() && id <= msg.chosen.back())) {
+					return std::nullopt;
+				}
+				msg.chosen.push_back(id);
+			}
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const StorageRefusal& a_msg)
@@ -6960,7 +7265,7 @@ namespace Protocol
 		// A built holder's: one move of the sender's that was never numbered (never a view's end, nor an emptying).
 		const bool built = msg.builder != 0 && IsValid(ContainerChange{ msg.container, msg.item, msg.count, msg.builder }) && msg.item != CONTAINER_EMPTIED &&
 		                   msg.index == STORAGE_NOT_NUMBERED;
-		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kNotViewing) ||
+		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kNoAccess) ||
 			msg.count < -MAX_ITEM_COUNT || msg.count > MAX_ITEM_COUNT || ((msg.item == 0) != (msg.count == 0))) {
 			return std::nullopt;
 		}
@@ -11032,6 +11337,113 @@ namespace Protocol
 		return detail::DecodeDropList(a_data, true, true);
 	}
 
+	// ---- weapons and armor in shared storage -----------------------------------------------------------
+
+	namespace detail
+	{
+		inline void WriteGear(Writer& w, const GearEntry& a_entry)
+		{
+			w.U32(a_entry.base);
+			w.U16(a_entry.templateIndex);
+			const auto modCount = (std::min)(a_entry.mods.size(), MAX_ITEM_MODS);
+			w.U8(static_cast<std::uint8_t>(modCount));
+			for (std::size_t i = 0; i < modCount; ++i) {
+				w.U32(a_entry.mods[i].mod);
+				w.U8(a_entry.mods[i].index);
+				w.U8(a_entry.mods[i].rank);
+			}
+			w.U16(static_cast<std::uint16_t>(a_entry.percent));
+			w.Str(a_entry.name, MAX_ITEM_NAME_LENGTH);
+		}
+
+		// As it is written; whether it is gear is for the message's decoder to ask (IsGearEntry, IsBlankGear).
+		inline std::optional<GearEntry> ReadGear(Reader& r)
+		{
+			GearEntry entry;
+			entry.base = r.U32();
+			entry.templateIndex = r.U16();
+			const auto modCount = r.U8();
+			if (!r.Ok() || modCount > MAX_ITEM_MODS) {
+				return std::nullopt;
+			}
+			for (std::uint8_t i = 0; i < modCount; ++i) {
+				ItemMod mod;
+				mod.mod = r.U32();
+				mod.index = r.U8();
+				mod.rank = r.U8();
+				entry.mods.push_back(mod);
+			}
+			entry.percent = static_cast<std::int16_t>(r.U16());
+			entry.name = r.Str(MAX_ITEM_NAME_LENGTH);
+			return r.Ok() ? std::optional{ std::move(entry) } : std::nullopt;
+		}
+	}
+
+	inline std::vector<std::uint8_t> Encode(const GearNames& a_msg)
+	{
+		Writer     w{ MessageType::kNameGear };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_GEAR_PER_PACKET);
+		w.U32(a_msg.first);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			detail::WriteGear(w, a_msg.entries[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<GearNames> DecodeGearNames(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		GearNames msg;
+		msg.first = r.U32();
+		const auto count = r.U8();
+		// (first is checked alone before the sum, which could else run over)
+		if (!r.Ok() || count == 0 || count > MAX_GEAR_PER_PACKET || msg.first == 0 || msg.first > MAX_GEAR_NUMBERS || msg.first + count - 1 > MAX_GEAR_NUMBERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			auto entry = detail::ReadGear(r);
+			if (!entry || !(IsBlankGear(*entry) || IsGearEntry(*entry))) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(std::move(*entry));
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const GearNumbers& a_msg)
+	{
+		Writer     w{ MessageType::kGearTable };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_GEAR_PER_PACKET);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.entries[i].number);
+			detail::WriteGear(w, a_msg.entries[i].entry);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<GearNumbers> DecodeGearNumbers(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_GEAR_PER_PACKET) {
+			return std::nullopt;
+		}
+		GearNumbers msg;
+		for (std::uint8_t i = 0; i < count; ++i) {
+			const auto number = r.U32();
+			auto       entry = detail::ReadGear(r);
+			if (!entry || !IsGearNumber(number) || !IsGearEntry(*entry) || (!msg.entries.empty() && number <= msg.entries.back().number)) {
+				return std::nullopt;
+			}
+			msg.entries.push_back({ number, std::move(*entry) });
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
 	namespace detail
 	{
 		// A stage's carried globals: a count, then each one's form ID and value (QuestStage::globals).
@@ -11406,7 +11818,57 @@ namespace Protocol
 		return msg;
 	}
 
-	// ---- power armor lent between players -------------------------------------------------------------
+	// ---- power armor frames: who used them, and lent between players ------------------------------------
+
+	inline std::vector<std::uint8_t> Encode(const FrameUses& a_msg)
+	{
+		Writer     w{ MessageType::kFrameUsed };
+		const auto count = (std::min)(a_msg.uses.size(), MAX_FRAME_USES);
+		w.U8(a_msg.live ? 1 : 0);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.uses[i].frame);
+			w.U32(a_msg.uses[i].base);
+			w.U64(a_msg.uses[i].usedAt);
+		}
+		return w.Data();
+	}
+
+	// None if a frame or its base is no plugin's, a frame is named twice, or a live one says a time or names nothing.
+	inline std::optional<FrameUses> DecodeFrameUses(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		FrameUses  msg;
+		const auto live = r.U8();
+		const auto count = r.U16();
+		if (!r.Ok() || live > 1 || count > MAX_FRAME_USES || (live == 1 && count == 0)) {
+			return std::nullopt;
+		}
+		msg.live = live == 1;
+		msg.uses.reserve(count);
+		std::set<std::uint32_t> named;
+		for (std::uint16_t i = 0; i < count; ++i) {
+			FrameUse use;
+			use.frame = r.U32();
+			use.base = r.U32();
+			use.usedAt = r.U64();
+			if (!r.Ok() || !IsShareableRef(use.frame) || !IsShareableRef(use.base) || (msg.live && use.usedAt != 0) || !named.insert(use.frame).second) {
+				return std::nullopt;
+			}
+			msg.uses.push_back(use);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// A frame a loan can name: a spawn's id, or a placed frame's own.
+	inline bool IsLoanFrame(std::uint32_t a_id)
+	{
+		return IsSpawnRef(a_id) || IsShareableRef(a_id);
+	}
 
 	inline std::vector<std::uint8_t> Encode(const FrameBorrow& a_msg, MessageType a_type)
 	{
@@ -11423,7 +11885,7 @@ namespace Protocol
 		FrameBorrow msg;
 		msg.playerId = r.U32();
 		msg.spawnId = r.U32();
-		if (!r.Ok() || !r.AtEnd() || !IsSpawnRef(msg.spawnId)) {
+		if (!r.Ok() || !r.AtEnd() || !IsLoanFrame(msg.spawnId)) {
 			return std::nullopt;
 		}
 		return msg;
@@ -11525,7 +11987,7 @@ namespace Protocol
 			slots |= 1u << item->slot;
 			msg.kit.push_back(std::move(*item));
 		}
-		if (!r.Ok() || !r.AtEnd() || !IsSpawnRef(msg.spawnId) || msg.borrowerId == 0) {
+		if (!r.Ok() || !r.AtEnd() || !IsLoanFrame(msg.spawnId) || msg.borrowerId == 0) {
 			return std::nullopt;
 		}
 		return msg;
@@ -11568,7 +12030,7 @@ namespace Protocol
 		msg.ownerId = r.U32();
 		msg.spawnId = r.U32();
 		const auto ended = r.U8();
-		if (!r.Ok() || ended > 1 || !IsSpawnRef(msg.spawnId)) {
+		if (!r.Ok() || ended > 1 || !IsLoanFrame(msg.spawnId)) {
 			return std::nullopt;
 		}
 		msg.ended = ended == 1;
@@ -11618,6 +12080,17 @@ namespace Protocol
 		for (std::size_t i = 0; i < count; ++i) {
 			detail::WriteLent(w, a_msg.kit[i]);
 		}
+		if (a_msg.base != 0) {
+			w.U32(a_msg.base);
+			w.U8(a_msg.leftOver ? 3 : a_msg.left ? 2 : a_msg.worn ? 1 : 0);
+			if (a_msg.left && !a_msg.leftOver) {
+				w.U32(a_msg.left->cell);
+				w.U32(a_msg.left->worldspace);
+				for (const float one : { a_msg.left->x, a_msg.left->y, a_msg.left->z, a_msg.left->heading }) {
+					w.F32(one);
+				}
+			}
+		}
 		return w.Data();
 	}
 
@@ -11641,6 +12114,28 @@ namespace Protocol
 			}
 			slots |= 1u << item->slot;
 			msg.kit.push_back(std::move(*item));
+		}
+		if (r.Ok() && !r.AtEnd()) {
+			msg.base = r.U32();
+			const auto what = r.U8();
+			if (IsSpawnRef(msg.spawnId) || msg.base == 0 || what > 3 || (what != 0 && count != 0)) {
+				return std::nullopt;
+			}
+			msg.worn = what == 1;
+			msg.leftOver = what == 3;
+			if (what == 2) {
+				FrameUseBook::Place at;
+				at.cell = r.U32();
+				at.worldspace = r.U32();
+				at.x = r.F32();
+				at.y = r.F32();
+				at.z = r.F32();
+				at.heading = r.F32();
+				if (!r.Ok() || !at.IsFinite()) {
+					return std::nullopt;
+				}
+				msg.left = at;
+			}
 		}
 		if (!r.Ok()) {
 			return std::nullopt;

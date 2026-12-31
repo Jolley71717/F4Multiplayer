@@ -309,6 +309,69 @@ TEST("shared bench: each game's production stays its own; a friend's scripts nev
 	CHECK(s.guest.storage.Stats().localUnpaid == 0);
 }
 
+TEST("shared bench: what an NPC of the host's game takes is no move of the host's, and the workbench is listed again without it")
+{
+	constexpr std::uint32_t SETTLER = 0x0001'F010;
+	Session                 s;
+	s.guest.OpenBench(s.f, BENCH);
+	s.Settle();
+	const auto sent = s.host.loot.Stats().sent;
+	const auto listed = s.host.storage.State().Stats().listed;
+	s.host.NpcTakesAtBench(s.f, SETTLER, BENCH, STEEL, 3);
+	s.Settle();
+	CHECK(s.host.In(SETTLER, STEEL) == 3);
+	CHECK(s.host.In(BENCH, STEEL) == 7);
+	CHECK(s.host.loot.Stats().sent == sent);
+	CHECK(s.host.storage.State().Stats().listed == listed + 1);
+	CHECK(s.guest.In(BENCH, STEEL) == 7);  // the friend sees it as it is now
+	// The host's own build, right after, is a move of the host's as before.
+	s.Build(s.host, 2);
+	s.Settle();
+	CHECK(s.host.loot.Stats().sent == sent + 1);
+	CHECK(s.host.storage.State().Stats().listed == listed + 1);
+	CHECK(s.host.In(BENCH, STEEL) == 5);
+	CHECK(s.guest.In(BENCH, STEEL) == 5);
+	CHECK(s.guest.loot.Stats().sent == 0);
+	// A build's components go to nobody, and what goes in has no taker, whoever's workbench the event names.
+	CHECK(LootSync::BenchMove(BENCH, STEEL, -2, 0, true).taker == 0);
+	CHECK(LootSync::BenchMove(BENCH, STEEL, 2, BENCH, true).taker == 0);
+}
+
+TEST("shared bench: the host player's own take, and their companion's, are reported once and list nothing again")
+{
+	constexpr std::uint32_t COMPANION = 0x0001'F003;
+	Session                 s;
+	s.host.companions[COMPANION] = s.host.localId;
+	s.guest.OpenBench(s.f, BENCH);
+	s.Settle();
+	const auto sent = s.host.loot.Stats().sent;
+	const auto listed = s.host.storage.State().Stats().listed;
+	s.host.Take(s.f, BENCH, STEEL, 1);
+	s.Settle();
+	CHECK(s.host.loot.Stats().sent == sent + 1);
+	CHECK(s.guest.In(BENCH, STEEL) == 9);
+	s.host.NpcTakesAtBench(s.f, COMPANION, BENCH, STEEL, 4);
+	s.Settle();
+	CHECK(s.host.loot.Stats().sent == sent + 2);
+	CHECK(s.host.loot.Stats().companionSent == 1);
+	CHECK(s.host.In(BENCH, STEEL) == 5);
+	CHECK(s.guest.In(BENCH, STEEL) == 5);
+	CHECK(s.host.storage.State().Stats().listed == listed);
+}
+
+TEST("shared bench: what an NPC of a friend's game takes from the workbench they view still leaves the host's, once")
+{
+	constexpr std::uint32_t SETTLER = 0x0001'F010;
+	Session                 s;
+	s.guest.OpenBench(s.f, BENCH);
+	s.Settle();
+	s.guest.NpcTakesAtBench(s.f, SETTLER, BENCH, STEEL, 3);
+	s.Settle();
+	CHECK(s.guest.In(SETTLER, STEEL) == 3);
+	CHECK(s.host.In(BENCH, STEEL) == 7);
+	CHECK(s.guest.In(BENCH, STEEL) == 7);
+}
+
 TEST("shared bench: weapons and armor at the workbench stay each player's")
 {
 	Session s;

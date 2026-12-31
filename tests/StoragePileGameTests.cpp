@@ -1748,3 +1748,232 @@ TEST("storage pile: two friends and the host save, load, take, put and leave at 
 		CHECK(s.host.In(CHEST, STIMPAK) == 5);
 	}
 }
+
+// ---- what NPCs in the host's game take (kReportOthersTook) ----------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint32_t SETTLER = 0x0001'F010;
+
+	std::size_t Told(const Session& a_session) { return a_session.host.loot.Stats().othersTook; }
+
+	// An NPC of the host's game takes from the chest, or from it as a workbench.
+	void NpcTakes(Session& a_session, bool a_bench, std::uint32_t a_item, std::int64_t a_count)
+	{
+		a_session.host.npcs.insert(SETTLER);
+		if (a_bench) {
+			a_session.host.NpcTakesAtBench(a_session.f, SETTLER, CHEST, a_item, a_count);
+		} else {
+			a_session.host.Takes(a_session.f, SETTLER, CHEST, a_item, a_count);
+		}
+	}
+
+	void MakeBench(Session& a_session)
+	{
+		for (auto* game : { &a_session.host, &a_session.guest }) {
+			game->holderFacts[CHEST].workshop = true;
+		}
+	}
+}
+
+TEST("storage pile: what an NPC takes of a friend's share is put back, at a chest and at a workbench, and they leave with all of it")
+{
+	for (const bool bench : { false, true }) {
+		Session s;
+		s.Share();
+		REQUIRE(s.host.In(CHEST, WATER) == 2);
+		if (bench) {
+			MakeBench(s);
+		}
+		NpcTakes(s, bench, WATER, 2);
+		s.Settle();
+		CHECK(Told(s) == 1);
+		CHECK(s.host.In(SETTLER, WATER) == 2);
+		CHECK(s.host.In(CHEST, WATER) == 2);
+		// The host's own are the host's loss.
+		NpcTakes(s, bench, STIMPAK, 3);
+		s.Settle();
+		CHECK(s.host.In(CHEST, STIMPAK) == 2);
+		if (bench) {
+			for (auto* game : { &s.host, &s.guest }) {
+				game->holderFacts[CHEST].workshop = false;
+			}
+		}
+		s.Leave();
+		s.Settle();
+		CHECK(HandedOut(s.f, { &s.host, &s.guest }, s.guest));
+		CHECK(s.guest.In(CHEST, WATER) == 2);
+		CHECK(s.host.In(CHEST, WATER) == 0);
+	}
+}
+
+TEST("storage pile: an NPC's take of more than friends had puts back only theirs, split as it was, and two equal takes are two")
+{
+	Session s;
+	Game    other{ OTHER_PEER, OTHER_ID };
+	Ready(other);
+	other.holders[CHEST][WATER] = 7;
+	s.host.holders[CHEST][WATER] = 1;
+	other.Join(s.f, "Other");
+	const auto all = { &s.host, &s.guest, &other };
+	SettleAll(s.f, all, 3);
+	s.guest.OpenMenu(s.f, CHEST);
+	other.OpenMenu(s.f, CHEST);
+	SettleAll(s.f, all, 3);
+	REQUIRE(s.host.In(CHEST, WATER) == 10);
+	for (int i = 0; i < 2; ++i) {
+		NpcTakes(s, false, WATER, 100);
+		SettleAll(s.f, all, 3);
+		CHECK(s.host.In(CHEST, WATER) == 9);
+		CHECK(s.guest.In(CHEST, WATER) == 9);
+		CHECK(other.In(CHEST, WATER) == 9);
+	}
+	s.guest.CloseMenu(s.f);
+	other.CloseMenu(s.f);
+	SettleAll(s.f, all, 2);
+	s.Leave();
+	SettleAll(s.f, all);
+	CHECK(HandedOut(s.f, all, s.guest));
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(!other.storage.Leave());
+	other.Frame(s.f);
+	SettleAll(s.f, all);
+	CHECK(other.In(CHEST, WATER) == 7);
+	CHECK(s.host.In(CHEST, WATER) == 0);
+}
+
+TEST("storage pile: what a script moves to another container is told as no NPC's take, and nothing is put back for it")
+{
+	Session s;
+	s.Share();
+	s.host.Takes(s.f, LOOSE, CHEST, WATER, 1);
+	s.Settle();
+	CHECK(Told(s) == 0);
+	CHECK(s.host.In(CHEST, WATER) == 1);
+	CHECK(s.host.In(LOOSE, WATER) == 1);
+	CHECK(s.f.LoggedSoon("they come off what friends have there"));
+	// Nor an item the session doesn't share: it is nobody's share.
+	s.host.items[TAPE] = { .kind = LootScope::Item::kWeapon };
+	s.host.holders[CHEST][TAPE] = 1;
+	NpcTakes(s, false, TAPE, 1);
+	s.Settle();
+	CHECK(s.host.In(SETTLER, TAPE) == 1);
+	CHECK(Told(s) == 0);
+	// Nor what goes to nobody: a build's or a script's own use of it.
+	MakeBench(s);
+	s.host.Script(s.f, CHEST, WATER, -1);
+	s.Settle();
+	CHECK(Told(s) == 0);
+	CHECK(s.host.In(CHEST, WATER) == 0);
+}
+
+TEST("storage pile: a listing read as something was moved there is thrown away and read again, three times in a row at most")
+{
+	Session s;
+	s.Share();
+	s.host.npcs.insert(SETTLER);
+	s.host.holders[CHEST][STIMPAK] = 50;
+	s.host.storage.State().Unlist(CHEST);
+	s.Settle(2);
+	const auto listed = s.host.storage.State().Stats().listed;
+	int        reads = 0;
+	s.host.whileListing = [&](std::uint32_t a_holder) {
+		++reads;
+		s.host.holders[a_holder][STIMPAK] -= 1;
+		s.host.moves.push_back({ a_holder, STIMPAK, -1, SETTLER });
+	};
+	s.host.storage.State().Unlist(CHEST);
+	for (int i = 0; i < 3; ++i) {
+		s.host.Frame(s.f);
+		CHECK(s.host.storage.State().Stats().listed == listed);
+	}
+	CHECK(reads == 3);
+	s.host.Frame(s.f);
+	CHECK(reads == 4);
+	CHECK(s.host.storage.State().Stats().listed == listed + 1);
+	s.host.whileListing = nullptr;
+	s.Settle();
+	CHECK(s.host.In(CHEST, WATER) == 2);
+	CHECK(s.host.In(CHEST, STIMPAK) == 46);
+}
+
+TEST("storage pile: an NPC's take told by a friend's game, or at a container the host's doesn't keep, is left out")
+{
+	Session s;
+	s.Share();
+	s.f.fake->Deliver(FRIEND_PEER, Protocol::Encode(Protocol::OthersTook{ CHEST, WATER, 2 }));
+	s.Settle();
+	CHECK(s.f.LoggedSoon("from a game that isn't the host's: left out"));
+	CHECK(s.host.In(CHEST, WATER) == 2);
+	s.f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::OthersTook{ LOOSE, WATER, 2 }));
+	s.Settle();
+	CHECK(s.f.LoggedSoon("at a container it doesn't keep: left out"));
+	CHECK(s.host.In(CHEST, WATER) == 2);
+	for (const auto& bad : { Protocol::OthersTook{ CHEST, WATER, 0 }, Protocol::OthersTook{ CHEST, WATER, -2 }, Protocol::OthersTook{ CHEST, 0, 1 }, Protocol::OthersTook{ 0, WATER, 1 },
+			 Protocol::OthersTook{ CHEST, Protocol::FIRST_GEAR_NUMBER + static_cast<std::uint32_t>(Protocol::MAX_GEAR_NUMBERS), 1 }, Protocol::OthersTook{ CHEST, WATER, Protocol::MAX_ITEM_COUNT + 1 } }) {
+		CHECK(!Protocol::DecodeOthersTook(Protocol::Encode(bad)));
+	}
+}
+
+TEST("storage pile: with no room in the session's log what an NPC took waits, a friend who leaves waits for it, and gets it all once there is room")
+{
+	auto options = Options();
+	options.maxWorldEntries = 30;
+	Session s{ options };
+	s.guest.holders[CHEST][TAPE] = 4;
+	s.Share();
+	REQUIRE(s.host.In(CHEST, WATER) == 2);
+	REQUIRE(s.host.In(CHEST, TAPE) == 4);
+	s.host.carried[STIMPAK] = 60;
+	for (int i = 0; i < 40; ++i) {
+		s.host.Put(s.f, LOOSE, STIMPAK, 1);
+	}
+	s.Settle(2);
+	NpcTakes(s, false, WATER, 2);
+	s.Settle(2);
+	CHECK(s.f.LoggedSoon("no room to put back what an NPC took"));
+	CHECK(s.host.In(CHEST, WATER) == 0);
+	s.Leave();
+	s.Settle(8);
+	CHECK(HandedOut(s.f, { &s.host, &s.guest }, s.guest));
+	CHECK(s.guest.In(CHEST, TAPE) == 4);
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.host.In(CHEST, WATER) == 0);
+}
+
+TEST("storage pile: an NPC's take from before a load of the host's is told once or not at all, and the friend's share is whole")
+{
+	for (const bool sent : { false, true }) {
+		Session s;
+		s.Share();
+		s.host.now += std::chrono::seconds{ 1 };
+		const auto before = s.host.SaveGame(s.f);
+		s.host.npcs.insert(SETTLER);
+		s.host.Takes(s.f, SETTLER, CHEST, WATER, 2, sent);
+		if (sent) {
+			s.Settle();
+		}
+		s.host.LoadGame(s.f, before);
+		s.Settle();
+		// (Told before the load, it is put back into a chest that has them again: two too many, never two too few.)
+		CHECK(s.host.In(CHEST, WATER) >= 2);
+		s.Leave();
+		s.Settle();
+		CHECK(HandedOut(s.f, { &s.host, &s.guest }, s.guest));
+		CHECK(s.guest.In(CHEST, WATER) == 2);
+	}
+}
+
+TEST("storage pile: a friend who looks sees an NPC's take at once, not only as the chest is listed again")
+{
+	Session s;
+	s.Share();
+	s.guest.OpenMenu(s.f, CHEST);
+	s.Settle(2);
+	REQUIRE(s.guest.In(CHEST, STIMPAK) == 5);
+	const auto listed = s.host.storage.State().Stats().listed;
+	s.f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::OthersTook{ CHEST, STIMPAK, 2 }));  // (the message alone: no listing follows)
+	s.Settle(2);
+	CHECK(s.host.storage.State().Stats().listed == listed);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 3);
+}

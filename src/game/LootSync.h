@@ -39,7 +39,16 @@ namespace LootSync
 		std::uint32_t item = 0;   // base form
 		std::int32_t  count = 0;  // < 0: taken from the holder
 		std::uint32_t taker = 0;  // 0: our player's move; else who has it now (only our companion's take is the session's: World::OurCompanion)
+		bool          others = false;  // the taker is an NPC and nobody's companion, at storage our game keeps (Report sets it)
 	};
+
+	// A change at a workbench shared storage keeps that is no move of our player's (WorldSync's OnBenchChanged): a_count into it
+	// (> 0) or out of it, to a_to (0: to nobody, a build's components). In the game that keeps the true copy, what somebody took
+	// has its taker, as a take from a chest has. In a friend's game it is a move at the copy they view, whoever made it.
+	constexpr Move BenchMove(std::uint32_t a_bench, std::uint32_t a_item, std::int32_t a_count, std::uint32_t a_to, bool a_keepsTrueCopies)
+	{
+		return { a_bench, a_item, a_count, a_keepsTrueCopies && a_count < 0 ? a_to : 0, false };
+	}
 
 	// One stack a holder has, as the game reads it.
 	struct Stack
@@ -126,6 +135,8 @@ namespace LootSync
 		virtual void                         CopyShort(std::uint32_t) {}
 		// Our own player put something into storage our game keeps, reported now.
 		virtual void                         OwnPut(std::uint32_t) {}
+		// Somebody who is neither our player nor their companion took something out of storage our game keeps. It isn't reported.
+		virtual void                         OthersTook(std::uint32_t) {}
 		// A friend's numbered take (a_index) our storage held a_missing fewer of than taken.
 		virtual void                         Short(std::uint32_t, const Protocol::ContainerChange&, std::int32_t) {}
 		// The first change numbered while a friend's storage was kept: our takes before it were ordinary loot, never undone.
@@ -180,6 +191,9 @@ namespace LootSync
 		virtual bool                         PerPlayerLoot() { return false; }
 		// Whether a Move's taker is our player's companion, run by our game (CompanionRules::TakesForUs). None, by default.
 		virtual bool                         OurCompanion(std::uint32_t) { return false; }
+		// Whether that is an NPC, no player and nobody's companion: what it takes of friends' shares is put back (kReportOthersTook).
+		// Never for a container: a move from one to another (a script's, a supply line's day of food) loses nothing.
+		virtual bool                         IsNpc(std::uint32_t) { return false; }
 	};
 
 	// With the session's per-player loot on (World::PerPlayerLoot), whether a_holder is each player's own: the one judge both
@@ -300,6 +314,7 @@ namespace LootSync
 			std::uint32_t builtRefusedOld = 0; // ...answered for a move not made in the world we have now (a load since): left
 			std::uint32_t builtStale = 0;      // other players' changes at a piece of ours numbered before its emptying: left out
 			std::uint32_t builtCaughtUp = 0;   // copies brought to the book as they were found behind it (ShowCopies: made again)
+			std::uint32_t othersTook = 0;      // NPCs' takes at storage our game keeps, told
 			std::uint32_t reordered = 0;       // friends' changes put in before our own moves of the item there (FriendBeforeOurs)
 			std::uint32_t tookFirst = 0;       // ...that took back out of our player's inventory what their take had first
 			std::uint32_t tookFirstItems = 0;  // ...the items those moved out (less what a friend's put filled again)
@@ -323,10 +338,22 @@ namespace LootSync
 				packets.push_back(Protocol::Encode(change, Protocol::MessageType::kReportContainer));
 				++counts.sent;
 			}
-			// Somebody else's takes: our companion's are the session's, in their place among the player's. Any other NPC's stay ours.
+			// Somebody else's takes: our companion's are the session's, in their place among the player's. Any other NPC's stay ours,
+			// and storage our game keeps is told as it is now: the session would count what they took as there still. There an NPC's
+			// take is told as one too, in its place, so the session puts back what was friends'.
 			if (std::ranges::any_of(a_moves, [](const Move& a_move) { return a_move.taker != 0; })) {
 				std::vector<Move> ours;
-				std::ranges::copy_if(a_moves, std::back_inserter(ours), [&](const Move& a_move) { return a_move.taker == 0 || (a_move.count < 0 && a_world.OurCompanion(a_move.taker)); });
+				for (const auto& move : a_moves) {
+					if (move.taker == 0 || (move.count < 0 && a_world.OurCompanion(move.taker))) {
+						ours.push_back(move);
+					} else if (a_world.Keeper(move.holder) == StorageView::Keeper::kUs) {
+						a_world.OthersTook(move.holder);
+						if (move.count < 0 && a_world.IsNpc(move.taker)) {
+							ours.push_back(move);
+							ours.back().others = true;
+						}
+					}
+				}
 				std::ranges::move(ReportMoves(ours, a_world), std::back_inserter(packets));
 				return packets;
 			}
@@ -341,6 +368,14 @@ namespace LootSync
 			std::vector<std::uint32_t>             takenFrom;
 			Restocked(a_moves, a_world);
 			for (const auto& move : a_moves) {
+				if (move.others) {
+					const Protocol::OthersTook took{ move.holder, move.item, -move.count };
+					if (LootScope::Of(a_world.Holder(move.holder), a_world.Item(move.item), LootScope::Direction::kTake) == LootScope::Scope::kShared) {
+						packets.push_back(Protocol::Encode(took));
+						++counts.othersTook;
+					}
+					continue;
+				}
 				const auto direction = move.count < 0 ? LootScope::Direction::kTake : LootScope::Direction::kPut;
 				// A reference our game made at runtime is shared only as a container a player built: ours, or our copy of
 				// someone else's (BuiltHolders). Anything else our game made no other game has.
@@ -1174,7 +1209,7 @@ namespace LootSync
 			std::vector<std::uint32_t> touched;
 			for (const auto& move : a_moves) {
 				const auto told = toldBare.find(move.holder);
-				if (told == toldBare.end()) {
+				if (told == toldBare.end() || move.others) {
 					continue;
 				}
 				told->second[move.item] += move.count;

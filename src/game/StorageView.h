@@ -231,6 +231,7 @@ namespace StorageView
 			marker.reset();
 			owners.clear();
 			listed.clear();
+			rereads.clear();
 			views.clear();
 			if (a_session != movesSession) {
 				flights.clear();
@@ -257,6 +258,7 @@ namespace StorageView
 			marker.reset();
 			owners.clear();
 			listed.clear();
+			rereads.clear();
 			views.clear();
 			for (auto& flight : flights) {
 				flight.settle = true;
@@ -273,6 +275,7 @@ namespace StorageView
 		{
 			views.clear();
 			listed.clear();
+			rereads.clear();
 			flights.clear();
 			numbered.clear();
 			puts.clear();
@@ -747,6 +750,19 @@ namespace StorageView
 		// friend's take found it short).
 		[[nodiscard]] bool Listed(std::uint32_t a_container) const { return listed.contains(a_container); }
 
+		// Whether a listing just read is to be sent. a_moved: something was moved there as it was read, so it holds that move, which
+		// is told after it and would count twice: read again at the next scan, but at most MAX_REREADS times in a row.
+		static constexpr std::uint32_t MAX_REREADS = 3;
+		[[nodiscard]] bool SendsListing(std::uint32_t a_container, bool a_moved)
+		{
+			if (a_moved && (rereads.contains(a_container) || rereads.size() < MAX_OWNERS) && rereads[a_container] < MAX_REREADS) {
+				++rereads[a_container];
+				return false;
+			}
+			rereads.erase(a_container);
+			return true;
+		}
+
 		void MarkListed(std::uint32_t a_container)
 		{
 			if (listed.size() < MAX_OWNERS) {
@@ -801,7 +817,11 @@ namespace StorageView
 		void Unlist(std::uint32_t a_container) { listed.erase(a_container); }
 
 		// Every container is listed again (the server holds our listings stale: a load or a hello; not a gap asked for again).
-		void UnlistAll() { listed.clear(); }
+		void UnlistAll()
+		{
+			listed.clear();
+			rereads.clear();
+		}
 
 		void NoteShort() { ++counts.shorts; }
 
@@ -905,6 +925,7 @@ namespace StorageView
 		std::deque<PutIn>                                puts;      // our puts in the world we have, oldest first (PutSince)
 		std::uint64_t                                    moves = 0;  // our moves made in it (Made)
 		std::unordered_set<std::uint32_t>                listed;    // ours listed since our world last loaded
+		std::unordered_map<std::uint32_t, std::uint32_t> rereads;   // listings thrown away in a row (SendsListing)
 		std::unordered_map<std::uint32_t, Clock::time_point> relistAt;  // ours our player put into, and when it is listed again (OwnPut)
 		std::unordered_set<std::uint32_t>                known;     // ours listed at any time in this session (ToRelist)
 		Counts                                           counts;
@@ -1564,7 +1585,8 @@ namespace StorageView
 			}
 			const auto undo = side.Refused(a_refusal);
 			if (!undo.matched && a_refusal.index == Protocol::STORAGE_NOT_NUMBERED && a_refusal.item != Protocol::CONTAINER_EMPTIED &&
-				(a_refusal.reason == Protocol::StorageReason::kNotViewing || a_refusal.reason == Protocol::StorageReason::kClosed)) {
+				(a_refusal.reason == Protocol::StorageReason::kNotViewing || a_refusal.reason == Protocol::StorageReason::kClosed ||
+					a_refusal.reason == Protocol::StorageReason::kNoAccess)) {
 				const Protocol::ContainerChange move{ a_refusal.container, a_refusal.item, a_refusal.count };
 				if (engine.Reported(move)) {
 					// Reported as ordinary loot in the moment the host's game claimed the container (nobody kept it when we made the

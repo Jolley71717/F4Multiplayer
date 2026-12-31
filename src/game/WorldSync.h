@@ -164,6 +164,8 @@ namespace WorldSync
 	// now, while the world they were made in stands, and what is the session's joins what TakeOutgoing
 	// returns (ahead of a load's request, so the server numbers it before answering).
 	void FlushLoot();
+	// Whether anything was taken from or put into a container since, not yet looked at (an NPC may act on another thread).
+	[[nodiscard]] bool MovedSince(std::uint32_t a_container);
 
 	// WorkshopSync is about to remove our copy of a container someone built: what it shows of the session's loot of the piece
 	// comes out of it first (that is in the piece, in its builder's game), so only our player's own things go to their pockets.

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "FrameUseBook.h"
+#include "GearTable.h"
 #include "Protocol.h"
 #include "StoryWire.h"
 
@@ -129,7 +131,17 @@ namespace SessionFile
 	// is written as before (60 or older); a file before 61 reads as one with none. An older build must not carry on such a
 	// session from before the stashes went in: they are in the host's chest, and it would know nobody's share of it. Save
 	// makes sure that it finds no such file.
-	inline constexpr std::uint16_t FORMAT = 61;
+	// 62 adds to 61 what the numbers of weapons and armor in shared storage stand for (Snapshot::gear, as kGearTable packets, in
+	// number order), the gifts taken into the pile (Snapshot::giftMarks) and who may use a container (Snapshot::access), both a
+	// count and each after the marks of 60. A session with none of them is written as before (61 or older); a file before 62 reads
+	// as one with no number given and everybody allowed everywhere, and a change of such a number in it is left out (LeaveOutRawGear).
+	// An older build would take the numbers for items, so Save leaves it no file to open, as with 61's.
+	// 63 adds to 62 who last used each power armor frame a plugin placed (Snapshot::frameUses, a count and each record after what
+	// 62 adds; common/FrameUseBook.h). A session where nobody used one is written as before (62 or older); a file before 63 reads
+	// as one with none known: such a frame then goes to the first whose save holds it.
+	inline constexpr std::uint16_t FORMAT = 63;
+	inline constexpr std::uint16_t FRAME_USES = 63;
+	inline constexpr std::uint16_t GEAR = 62;
 	inline constexpr std::uint16_t PILE = 61;
 	inline constexpr std::uint16_t LOCK_MARKS = 60;
 	inline constexpr std::uint16_t TRADES_AND_WAITING = 59;
@@ -143,7 +155,8 @@ namespace SessionFile
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
 	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those,
-	// 55 the bound accounts, 56 the chosen builders, 57 trades, 58 what waits for the host, 59 both of those, 60 the locks' marks, 61 the shares of the one pile. The next free one is 62.
+	// 55 the bound accounts, 56 the chosen builders, 57 trades, 58 what waits for the host, 59 both of those, 60 the locks' marks, 61 the shares of the one pile,
+	// 62 the gear table, the gifts in the pile and who may use a container, 63 the placed power armor frames used. The next free one is 64.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -167,7 +180,7 @@ namespace SessionFile
 
 	// The header values of the layout before 29: the protocol versions it was written under before it
 	// had its own, 23 to 28 (test builds of protocol 27 wrote 27, and the shared-quest test builds of
-	// protocol 28 wrote 28), and 26 once it had. The next layout takes 62 (35 was the destructibles' test builds', 37 shared storage's).
+	// protocol 28 wrote 28), and 26 once it had. The next layout takes 64 (35 was the destructibles' test builds', 37 shared storage's).
 	[[nodiscard]] constexpr bool Legacy(std::uint16_t a_format)
 	{
 		return a_format >= 23 && a_format <= 28;
@@ -199,6 +212,8 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasWaiting(std::uint16_t a_format) { return a_format >= WAITING_BUILDS; }
 	[[nodiscard]] constexpr bool HasLockMarks(std::uint16_t a_format) { return a_format >= LOCK_MARKS; }
 	[[nodiscard]] constexpr bool HasPile(std::uint16_t a_format) { return a_format >= PILE; }
+	[[nodiscard]] constexpr bool HasFrameUses(std::uint16_t a_format) { return a_format >= FRAME_USES; }
+	[[nodiscard]] constexpr bool HasGear(std::uint16_t a_format) { return a_format >= GEAR; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
 	// (a_questAliasDeaths), a storage container given back
@@ -208,12 +223,16 @@ namespace SessionFile
 	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no identity bound to
 	// a Steam account (a_boundAccounts), one with no friend chosen to build (a_builders), one with nothing given from player to
 	// player (a_trades), one where nothing ever waited for the host (a_waiting), one with no lock marked that never went back
-	// (a_lockMarks), or one with no pile (a_pile).
+	// (a_lockMarks), one with no pile (a_pile), one with no number for gear, gift in the pile or container for some only (a_gear), or one where
+	// nobody used a placed power armor frame (a_frameUses).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
-		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false, bool a_lockMarks = false, bool a_pile = false)
+		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false, bool a_lockMarks = false, bool a_pile = false,
+		bool a_gear = false, bool a_frameUses = false)
 	{
-		return a_pile             ? PILE :
+		return a_frameUses        ? FRAME_USES :
+		       a_gear             ? GEAR :
+		       a_pile             ? PILE :
 		       a_lockMarks        ? LOCK_MARKS :
 		       a_trades && a_waiting ? TRADES_AND_WAITING :
 		       a_waiting          ? WAITING_BUILDS :
@@ -239,8 +258,38 @@ namespace SessionFile
 
 	[[nodiscard]] constexpr bool Readable(std::uint16_t a_format)
 	{
-		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51 );
+		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51);
 	}
+
+	// A gift taken into the pile (Snapshot::giftMarks): which, and the numbered change that put it in.
+	struct GiftMark
+	{
+		std::uint32_t dropId = 0;     // DroppedItem::dropId, never 0
+		std::uint32_t container = 0;
+		std::uint32_t item = 0;       // a weapon or armor by the session's number
+		std::uint32_t index = 0;
+
+		bool operator==(const GiftMark&) const = default;
+	};
+	inline constexpr std::size_t MAX_GIFT_MARKS = 8192;
+
+	// Who may use a container of the pile, by hello identity (Snapshot::access). One that isn't there: everybody.
+	enum class AccessMode : std::uint8_t
+	{
+		kChosen = 1,  // its owner and those they chose
+		kOwner = 2,   // its owner alone
+	};
+	struct Access
+	{
+		std::uint32_t              container = 0;
+		std::uint64_t              owner = 0;
+		AccessMode                 mode = AccessMode::kOwner;
+		std::vector<std::uint64_t> chosen;  // ascending, the owner not among them; none with kOwner
+
+		bool operator==(const Access&) const = default;
+	};
+	inline constexpr std::size_t MAX_ACCESS = 4096;       // containers: what storage's book keeps (StorageBook::Book::MAX_CONTAINERS)
+	inline constexpr std::size_t MAX_ACCESS_CHOSEN = 64;  // at one
 
 	struct Snapshot
 	{
@@ -280,6 +329,10 @@ namespace SessionFile
 		// can't take back (common/SessionBack.h; Protocol::Welcome). Layout 60, as the marks of refStates.
 		std::uint32_t                                       wentBack = 0;
 		std::uint32_t                                       wentBackBeyond = 0;
+		// Who last used each placed power armor frame, by frame (common/FrameUseBook.h). Layout 63.
+		std::vector<FrameUseBook::Record>                   frameUses;
+		// ... and where an NPC left one no player ever used, in the same layout.
+		std::vector<FrameUseBook::Left>                     framesLeft;
 		std::vector<Protocol::QuestStage>                   questStages;
 		std::optional<Protocol::WorldTime>                  worldTime;
 		std::vector<std::pair<std::uint32_t, std::uint8_t>> markers;
@@ -310,6 +363,14 @@ namespace SessionFile
 		std::vector<Protocol::PileRecord>                   pileRecords;  // what is remembered of numbered changes, by index
 
 		[[nodiscard]] bool HasPile() const { return !pileMarks.empty() || !pile.empty() || !pileRecords.empty(); }
+		// What the numbers of weapons and armor stand for, from the first on (GearTable::Table::Entries), the gifts taken into the
+		// pile, by drop, and who may use a container, by container: at most MAX_GIFT_MARKS and MAX_ACCESS, who keeps them keeps no
+		// more. Layout 62.
+		std::vector<Protocol::GearEntry>                    gear;
+		std::vector<GiftMark>                               giftMarks;
+		std::vector<Access>                                 access;
+
+		[[nodiscard]] bool HasGear() const { return !gear.empty() || !giftMarks.empty() || !access.empty(); }
 		// Each leveled NPC's roll the session keeps (the first runner's report, Server's npcIdentities), plugin references
 		// only (a spawn ends with the run), and the session's NPC level (common/SessionLevel.h; 0 none). Layout 41.
 		std::vector<Protocol::NpcIdentity>                  npcIdentities;
@@ -334,7 +395,7 @@ namespace SessionFile
 		[[nodiscard]] bool Empty() const
 		{
 			return deadActors.empty() && containerChanges.empty() && pickedUp.empty() && refStates.empty() && questStages.empty() && !worldTime && markers.empty() && workshopItems.empty() && drops.empty() && traps.empty() &&
-			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
+			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && !HasGear() && frameUses.empty() && framesLeft.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
 			       rollLives.empty() && builtContents.empty() && questAliasDeaths.empty() && storyPicks.empty() && storyPrints.empty() && storyAside.empty();
 		}
 	};
@@ -374,7 +435,7 @@ namespace SessionFile
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }),
 			a_snapshot.waitingNumber != 0 || !a_snapshot.waiting.empty() || !a_snapshot.waitingOwed.empty(),
 			a_snapshot.wentBack != 0 || std::ranges::any_of(a_snapshot.refStates, [](const Protocol::RefState& a_state) { return a_state.mark != Protocol::RefState::kPlain; }),
-			a_snapshot.HasPile());
+			a_snapshot.HasPile(), a_snapshot.HasGear(), !a_snapshot.frameUses.empty() || !a_snapshot.framesLeft.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -422,6 +483,49 @@ namespace SessionFile
 		if (HasLockMarks(layout)) {
 			put(a_snapshot.wentBack);
 			put(a_snapshot.wentBackBeyond);
+		}
+		if (HasGear(layout)) {
+			put(static_cast<std::uint32_t>(a_snapshot.giftMarks.size()));
+			for (const auto& mark : a_snapshot.giftMarks) {
+				put(mark.dropId);
+				put(mark.container);
+				put(mark.item);
+				put(mark.index);
+			}
+			put(static_cast<std::uint32_t>(a_snapshot.access.size()));
+			for (const auto& access : a_snapshot.access) {
+				put(access.container);
+				put(access.owner);
+				put(access.mode);
+				put(static_cast<std::uint32_t>(access.chosen.size()));
+				for (const auto identity : access.chosen) {
+					put(identity);
+				}
+			}
+		}
+		if (HasFrameUses(layout)) {
+			const auto count = (std::min)(a_snapshot.frameUses.size(), FrameUseBook::MAX);
+			put(static_cast<std::uint32_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& use = a_snapshot.frameUses[i];
+				put(use.frame);
+				put(use.base);
+				put(use.identity);
+				put(use.usedAt);
+			}
+			const auto left = (std::min)(a_snapshot.framesLeft.size(), FrameUseBook::MAX);
+			put(static_cast<std::uint32_t>(left));
+			for (std::size_t i = 0; i < left; ++i) {
+				const auto& one = a_snapshot.framesLeft[i];
+				put(one.frame);
+				put(one.base);
+				put(one.at.cell);
+				put(one.at.worldspace);
+				put(one.at.x);
+				put(one.at.y);
+				put(one.at.z);
+				put(one.at.heading);
+			}
 		}
 
 		if (!a_snapshot.plugins.empty()) {
@@ -490,6 +594,14 @@ namespace SessionFile
 		}
 		Protocol::ForEachChunk(a_snapshot.pileRecords, Protocol::MAX_PILE_RECORDS, [&](auto a_first, auto a_last, bool) {
 			packet(Protocol::Encode(std::vector<Protocol::PileRecord>{ a_first, a_last }));
+		});
+		auto number = GearTable::FIRST;
+		Protocol::ForEachChunk(a_snapshot.gear, Protocol::MAX_GEAR_PER_PACKET, [&](auto a_first, auto a_last, bool) {
+			Protocol::GearNumbers numbers;
+			for (auto it = a_first; it != a_last; ++it) {
+				numbers.entries.push_back({ number++, *it });
+			}
+			packet(Protocol::Encode(numbers));
 		});
 		if (HasRolls(layout)) {
 			for (const auto& identity : a_snapshot.npcIdentities) {
@@ -570,6 +682,79 @@ namespace SessionFile
 			last = record.index;
 		}
 		return true;
+	}
+
+	// Whether what a file says of gear can be: a table with each class once, no number past it in the log, the pile or a gift's
+	// mark, and marks and containers each once, ascending. A number past the table is one it lost: the file is refused whole, as
+	// the number would come to stand for the next new gun.
+	[[nodiscard]] inline bool GearHolds(const Snapshot& a_snapshot)
+	{
+		if (!GearTable::Table::From(a_snapshot.gear)) {
+			return false;
+		}
+		const auto known = [&](std::uint32_t a_item) { return !GearTable::IsNumber(a_item) || a_item - GearTable::FIRST < a_snapshot.gear.size(); };
+		// (No table: LeaveOutRawGear's.)
+		if (!a_snapshot.gear.empty() &&
+			(!std::ranges::all_of(a_snapshot.containerChanges, [&](const Protocol::IndexedContainerChange& a_change) { return known(a_change.change.item); }) ||
+				!std::ranges::all_of(a_snapshot.pile, known, &Protocol::PileEntry::item))) {
+			return false;
+		}
+		std::uint32_t last = 0;
+		for (const auto& mark : a_snapshot.giftMarks) {
+			if (mark.dropId <= last || !Protocol::IsShareableRef(mark.container) || mark.item == 0 || mark.item == Protocol::CONTAINER_EMPTIED || !known(mark.item) ||
+				((mark.item >> 24) == 0xFF && !GearTable::IsNumber(mark.item)) || mark.index >= a_snapshot.containerChanges.size()) {
+				return false;
+			}
+			// (A change that came to nothing with others has left the log: StoragePile::Book::Folded.)
+			const auto& change = a_snapshot.containerChanges[mark.index];
+			if (!Protocol::IsBlank(change) && (change.change.container != mark.container || change.change.item != mark.item)) {
+				return false;
+			}
+			last = mark.dropId;
+		}
+		last = 0;
+		for (const auto& access : a_snapshot.access) {
+			if (access.container <= last || !Protocol::IsShareableRef(access.container) || access.owner == 0 ||
+				(access.mode != AccessMode::kChosen && (access.mode != AccessMode::kOwner || !access.chosen.empty()))) {
+				return false;
+			}
+			std::uint64_t before = 0;
+			for (const auto identity : access.chosen) {
+				if (identity <= before || identity == access.owner) {
+					return false;
+				}
+				before = identity;
+			}
+			last = access.container;
+		}
+		return true;
+	}
+
+	// A session without a table may hold items a game made at runtime, numbered while gear wasn't in use: they mean nothing in another
+	// game, and look like the numbers a table would give (GearTable::FIRST on). So that none ever becomes a gun, those changes are
+	// blanked (their places in the log stay), and what else is known of them or of such an item goes. How many changes.
+	inline std::size_t LeaveOutRawGear(Snapshot& a_snapshot)
+	{
+		if (!a_snapshot.gear.empty()) {
+			return 0;
+		}
+		std::set<std::uint32_t> out;
+		for (auto& change : a_snapshot.containerChanges) {
+			if (GearTable::IsNumber(change.change.item)) {
+				out.insert(change.index);
+				change = Protocol::Blank(change.index);
+			}
+		}
+		const auto gone = [&](const auto& a_of) { return out.contains(a_of.index); };
+		std::erase_if(a_snapshot.pile, [](const Protocol::PileEntry& a_entry) { return GearTable::IsNumber(a_entry.item); });
+		std::erase_if(a_snapshot.pileMarks, gone);
+		std::erase_if(a_snapshot.pileRecords, gone);
+		std::erase_if(a_snapshot.storageReversals, gone);
+		std::erase_if(a_snapshot.giftMarks, [&](const GiftMark& a_mark) { return gone(a_mark) || GearTable::IsNumber(a_mark.item); });
+		for (auto& contents : a_snapshot.builtContents) {
+			std::erase_if(contents.items, [](const Protocol::StorageStack& a_stack) { return GearTable::IsNumber(a_stack.item); });
+		}
+		return out.size();
 	}
 
 	// Nothing for a file of another layout, a truncated file, or a packet that doesn't decode: a
@@ -667,6 +852,60 @@ namespace SessionFile
 		}
 		if (HasLockMarks(version) && (!take(snapshot.wentBack) || !take(snapshot.wentBackBeyond) || snapshot.wentBackBeyond > snapshot.wentBack)) {
 			return std::nullopt;
+		}
+		if (HasGear(version)) {
+			std::uint32_t markCount = 0;
+			if (!take(markCount) || markCount > MAX_GIFT_MARKS) {
+				return std::nullopt;
+			}
+			snapshot.giftMarks.resize(markCount);
+			for (auto& mark : snapshot.giftMarks) {
+				if (!take(mark.dropId) || !take(mark.container) || !take(mark.item) || !take(mark.index)) {
+					return std::nullopt;
+				}
+			}
+			std::uint32_t accessCount = 0;
+			if (!take(accessCount) || accessCount > MAX_ACCESS) {
+				return std::nullopt;
+			}
+			snapshot.access.resize(accessCount);
+			for (auto& access : snapshot.access) {
+				std::uint32_t chosenCount = 0;
+				if (!take(access.container) || !take(access.owner) || !take(access.mode) || !take(chosenCount) || chosenCount > MAX_ACCESS_CHOSEN) {
+					return std::nullopt;
+				}
+				access.chosen.resize(chosenCount);
+				for (auto& identity : access.chosen) {
+					if (!take(identity)) {
+						return std::nullopt;
+					}
+				}
+			}
+		}
+		if (HasFrameUses(version)) {
+			std::uint32_t count = 0;
+			if (!take(count) || count > FrameUseBook::MAX) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < count; ++i) {
+				FrameUseBook::Record use;
+				if (!take(use.frame) || !take(use.base) || !take(use.identity) || !take(use.usedAt) || use.frame == 0 || use.base == 0 || use.identity == 0 ||
+					(i > 0 && use.frame <= snapshot.frameUses.back().frame)) {
+					return std::nullopt;  // none such is written: a damaged file's
+				}
+				snapshot.frameUses.push_back(use);
+			}
+			if (!take(count) || count > FrameUseBook::MAX) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < count; ++i) {
+				FrameUseBook::Left one;
+				if (!take(one.frame) || !take(one.base) || !take(one.at.cell) || !take(one.at.worldspace) || !take(one.at.x) || !take(one.at.y) || !take(one.at.z) || !take(one.at.heading) ||
+					one.frame == 0 || one.base == 0 || !one.at.IsFinite() || (i > 0 && one.frame <= snapshot.framesLeft.back().frame)) {
+					return std::nullopt;
+				}
+				snapshot.framesLeft.push_back(one);
+			}
 		}
 		while (offset < a_data.size()) {
 			if (ended) {
@@ -827,6 +1066,19 @@ namespace SessionFile
 				snapshot.pileRecords.insert(snapshot.pileRecords.end(), records->begin(), records->end());
 				break;
 			}
+			case Protocol::MessageType::kGearTable: {
+				auto numbers = HasGear(version) ? Protocol::DecodeGearNumbers(packet) : std::nullopt;
+				if (!numbers) {
+					return std::nullopt;
+				}
+				for (auto& [number, entry] : numbers->entries) {
+					if (number - GearTable::FIRST != snapshot.gear.size()) {
+						return std::nullopt;  // one is missing: every later number would be another gun
+					}
+					snapshot.gear.push_back(std::move(entry));
+				}
+				break;
+			}
 			case Protocol::MessageType::kNpcIdentity: {
 				auto identity = HasRolls(version) ? Protocol::DecodeNpcIdentity(packet) : std::nullopt;
 				if (!identity || Protocol::IsSpawnRef(identity->refId) || snapshot.npcIdentities.size() >= Protocol::MAX_SESSION_ROLLS) {
@@ -931,9 +1183,10 @@ namespace SessionFile
 				return std::nullopt;
 			}
 		}
-		if ((HasPile(version) && !ended) || !PileHolds(snapshot)) {
+		if ((HasPile(version) && !ended) || !PileHolds(snapshot) || !GearHolds(snapshot)) {
 			return std::nullopt;
 		}
+		LeaveOutRawGear(snapshot);
 		if (Legacy(version)) {
 			snapshot.healable = snapshot.deadActors;  // saved by a build that took an essential NPC going down for dead
 		}
@@ -949,6 +1202,8 @@ namespace SessionFile
 	// The session as it was before the first stash went into the pile, kept by Save as the file moves on to layout 61. Read by
 	// nobody: to go back to it by hand is to lose what friends had put in by then, unless they load saves from before it too.
 	[[nodiscard]] inline std::filesystem::path BeforePileOf(const std::filesystem::path& a_path) { return a_path.string() + ".before-pile"; }
+	// ... and as it was before anything of layout 62 was in it, kept the same way as the file moves on to that.
+	[[nodiscard]] inline std::filesystem::path BeforeGearOf(const std::filesystem::path& a_path) { return a_path.string() + ".before-gear"; }
 
 	// The layout a file says it has; 0 for one that isn't a session file.
 	[[nodiscard]] inline std::uint16_t LayoutOf(const std::filesystem::path& a_path)
@@ -1015,6 +1270,7 @@ namespace SessionFile
 	// and would carry on from the backup, from before the stashes went in, with every friend's things gone from the session. So
 	// the backup is the new file too, and what it replaces is kept as BeforePileOf. a_log is told. The backup comes first: at no
 	// moment does an older build find the session half moved on (it finds all of the old one, or nothing it reads).
+	// The first save as layout 62 over an older one is the same, with BeforeGearOf (also where that one had no pile yet).
 	inline bool Save(const std::filesystem::path& a_path, const Snapshot& a_snapshot, const std::function<void(const std::string&)>& a_log = {})
 	{
 		const auto                  bytes = Encode(a_snapshot);
@@ -1042,27 +1298,31 @@ namespace SessionFile
 		if (const auto size = std::filesystem::file_size(temp, error); error || size != bytes.size()) {
 			return discard();
 		}
-		const auto older = [](const std::filesystem::path& a_file) { const auto layout = LayoutOf(a_file); return layout != 0 && layout < PILE; };
-		if (a_snapshot.HasPile() && (older(a_path) || older(BackupOf(a_path)))) {
+		const bool gear = a_snapshot.HasGear();
+		const auto before = gear ? BeforeGearOf(a_path) : BeforePileOf(a_path);
+		const auto older = [&](const std::filesystem::path& a_file) { const auto layout = LayoutOf(a_file); return layout != 0 && layout < (gear ? GEAR : PILE); };
+		if ((gear || a_snapshot.HasPile()) && (older(a_path) || older(BackupOf(a_path)))) {
 			const std::filesystem::path copy = BackupOf(a_path).string() + ".tmp";
 			std::filesystem::copy_file(temp, copy, std::filesystem::copy_options::overwrite_existing, error);
 			// (An older session with no file left but its backup: that is what is kept.)
 			const bool only = !error && !older(a_path);
 			if (only) {
-				std::filesystem::rename(BackupOf(a_path), BeforePileOf(a_path), error);
+				std::filesystem::rename(BackupOf(a_path), before, error);
 			}
 			if (!error) {
 				std::filesystem::rename(copy, BackupOf(a_path), error);
 			}
 			if (!error && !only) {
-				std::filesystem::rename(a_path, BeforePileOf(a_path), error);
+				std::filesystem::rename(a_path, before, error);
 			}
 			if (error) {
 				return false;  // the session stays as it was saved last, whole, and the next save tries again
 			}
 			if (a_log) {
-				a_log(std::format("{} now holds friends' shares of the host's storage, which an older version of the mod can't read; the session from before their stashes went in is kept as {}",
-					a_path.filename().string(), BeforePileOf(a_path).filename().string()));
+				a_log(gear ? std::format("{} now holds more of the host's shared storage (weapons and armor, or who may use it), which an older version of the mod can't read; the session from before that is kept as {}",
+								 a_path.filename().string(), before.filename().string()) :
+							 std::format("{} now holds friends' shares of the host's storage, which an older version of the mod can't read; the session from before their stashes went in is kept as {}",
+								 a_path.filename().string(), before.filename().string()));
 			}
 		} else if (Load(a_path)) {
 			std::filesystem::rename(a_path, BackupOf(a_path), error);  // no backup is no reason not to save

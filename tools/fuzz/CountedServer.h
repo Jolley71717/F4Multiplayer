@@ -52,6 +52,19 @@
 #include "TokenBucket.h"
 #include "VersionCheck.h"
 #include "WorkshopStore.h"
+#include "ChatRules.h"
+#include "GameCheck.h"
+#include "GearTable.h"
+#include "GroupBook.h"
+#include "NpcNames.h"
+#include "NpcSeats.h"
+#include "SettlerJobs.h"
+#include "StorageAccess.h"
+#include "StoragePile.h"
+#include "TakenPieces.h"
+#include "TogetherBook.h"
+#include "WaitingBuilds.h"
+#include "game/PartGuard.h"
 #include "XpBook.h"
 #include "game/QuestAliasDeaths.h"
 #include "game/SettlerSpawns.h"
@@ -106,6 +119,17 @@ namespace CountedProtocol
 	COUNTED(DecodeBenchLinks)
 	COUNTED(DecodeBenchNumbers)
 	COUNTED(DecodeBenchSettlers)
+	COUNTED(DecodeBossShield)
+	COUNTED(DecodeGearNames)
+	COUNTED(DecodeGoodbye)
+	COUNTED(DecodeLeaving)
+	COUNTED(DecodeNpcSeat)
+	COUNTED(DecodePileDone)
+	COUNTED(DecodePlayerFactions)
+	COUNTED(DecodeRide)
+	COUNTED(DecodeSetStorageAccess)
+	COUNTED(DecodeSettlerJobs)
+	COUNTED(DecodeStashReport)
 	COUNTED(DecodeTakenPieces)
 	COUNTED(DecodeBuiltAnims)
 	COUNTED(DecodeBuiltStates)
@@ -179,6 +203,7 @@ namespace CountedProtocol
 	COUNTED(DecodeStorageRelease)
 	COUNTED(DecodeStorageSettle)
 	COUNTED(DecodeStorageShort)
+	COUNTED(DecodeOthersTook)
 	COUNTED(DecodeStorageView)
 	COUNTED(DecodeStoryMove)
 	COUNTED(DecodeStoryOffer)
@@ -188,11 +213,13 @@ namespace CountedProtocol
 	COUNTED(DecodeTimeScale)
 	COUNTED(DecodeTrade)
 	COUNTED(DecodeTrapState)
+	COUNTED(DecodeVehicle)
 	COUNTED(DecodeVoice)
 	COUNTED(DecodeWorkshopAnswer)
 	COUNTED(DecodeWorkshopItem)
 	COUNTED(DecodeWorkshopItems)
 	COUNTED(DecodeWorkshopRequest)
+	COUNTED(DecodeWorldOrigin)
 	COUNTED(DecodeWorldRequest)
 	COUNTED(DecodeWorldTime)
 	COUNTED(DecodeXpGain)
@@ -213,6 +240,7 @@ namespace CountedJoinProof
 #define Protocol CountedProtocol
 #define JoinProof CountedJoinProof
 #include "../../common/Server.cpp"
+#include "../../common/server/ServerAccess.cpp"
 #include "../../common/server/ServerDeaths.cpp"
 #include "../../common/server/ServerHost.cpp"
 #include "../../common/server/ServerItems.cpp"

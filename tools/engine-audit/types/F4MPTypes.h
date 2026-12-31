@@ -650,4 +650,41 @@ namespace RE
 	static_assert(offsetof(GraphPhysicsStepListener_F4MP, resultsCount) == 0x138);
 	// The size: its deleting destructor (+131AD90, ID 2256824) frees 0x140 bytes.
 	static_assert(sizeof(GraphPhysicsStepListener_F4MP) == 0x140);
+
+	// What a generator of an animation graph (a clip, a blender) says of its time, for others to be matched to it: hangs at +0x78
+	// of the generator, 0xA8 bytes (+14AFB80, ID 2261066, makes it). Read by src/game/ClipSync.h.
+	struct GeneratorSyncInfo_F4MP
+	{
+		struct Point
+		{
+			std::int32_t event;  // 0
+			float        time;   // 4
+		};
+
+		Point        points[16];  // 000 +14AFB80
+		float        length;      // 080 0: it isn't matched. +14AFB80, +14B9D00 (ID 2261200)
+		float        time;        // 084 +14AFB80, +14B9D00
+		float        speed;       // 088 +14AFB80
+		std::int8_t  pointCount;  // 08C +14AFB80
+		bool         loops;       // 08D +14AFB80
+		std::byte    pad08E[2];   // 08E
+		std::int32_t startPoint;  // 090 the point before its time, -2: none. +14B9B30 (ID 2261199)
+		float        start;       // 094 +14B9B30
+		std::int32_t endPoint;    // 098 the point after its time, -2: none. +14B9B30
+		float        end;         // 09C +14B9B30
+		float        part;        // 0A0 how far its time is between the two: +14BA060 (ID 2261201)
+		float        rate;        // 0A4 the speed it plays at: +14AFB80
+	};
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, length) == 0x80);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, time) == 0x84);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, speed) == 0x88);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, pointCount) == 0x8C);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, loops) == 0x8D);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, startPoint) == 0x90);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, start) == 0x94);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, endPoint) == 0x98);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, end) == 0x9C);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, part) == 0xA0);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, rate) == 0xA4);
+	static_assert(sizeof(GeneratorSyncInfo_F4MP) == 0xA8);
 }

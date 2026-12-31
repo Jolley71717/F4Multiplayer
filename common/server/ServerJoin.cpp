@@ -127,6 +127,8 @@ namespace ServerParts
 		// Their loans end: a frame lent to them, and one of theirs lent out (its spawn went with releaseAll).
 		step("the frames of a player who left", [&] {
 			endLoans([&](const Protocol::FrameLending& a_loan) { return a_loan.borrowerId == a_player.id || a_loan.ownerId == a_player.id; });
+			// Friends' suits wait for the host's word (judgeFrameUses): with the host's game gone, for nobody's.
+			judgeFrameUses(a_player.key);
 		});
 		// Offers of loose drops they never confirmed go: their game gives those items back as it leaves. Their gifts' offers
 		// wait for their next record (common/DropStore.h).
@@ -493,6 +495,8 @@ namespace ServerParts
 			}
 		}
 		a_player.welcomed = true;
+		a_player.framesToldFor.reset();  // its game tells its suits anew (handleFrameUses)
+		a_player.frameUses.reset();
 		settle(a_player);
 		a_player.local = local;
 		if (local) {
@@ -544,6 +548,8 @@ namespace ServerParts
 				send(a_player.key, Protocol::Encode(Protocol::BenchLinks{ bench, links }, Protocol::MessageType::kBenchLinks), true);
 			}
 		}
+		// Which of them aren't everybody's: what their player may not use stays shut from the start.
+		welcomeAccess(a_player);
 		// The host's plan of quest mods' stories ahead of the world state, whose stages of them it says how to set.
 		if (!stories.Whole()) {
 			storyStagesTold.clear();  // they get the stages before the plan, and have to be told again once it is whole
@@ -645,6 +651,10 @@ namespace ServerParts
 				send(a_player.key, Protocol::Encode(kit, Protocol::MessageType::kFrameKit), true);
 			}
 		}
+		// ... and where NPCs left frames no player ever used. The host's game hears them too: it saw them, before a restart maybe.
+		for (const auto& one : frameUses.AllLeft()) {
+			send(a_player.key, Protocol::Encode(Protocol::FrameKit{ .spawnId = one.frame, .base = one.base, .left = one.at }, Protocol::MessageType::kFrameKit), true);
+		}
 		// ... and the frames of those lent out now: the newcomer hides its copy of each while its borrower wears it.
 		for (const auto& [ref, loan] : loans) {
 			if (loan.granted) {
@@ -721,9 +731,9 @@ namespace ServerParts
 				reward.kind == Protocol::RewardKind::kLine ? "line" : "stage", reward.source));
 		}
 		// ... and what those NPCs are wearing, as their owners reported it.
-		for (const auto& [ref, gear] : npcEquipment) {
+		for (const auto& [ref, worn] : npcEquipment) {
 			if (const auto owner = actorOwners.find(ref); owner != actorOwners.end()) {
-				auto told = gear;
+				auto told = worn;
 				told.playerId = owner->second.playerId;
 				npcBuilds.Tell(told);
 				send(a_player.key, Protocol::Encode(told, Protocol::MessageType::kNpcEquipment), true);

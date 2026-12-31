@@ -20,7 +20,7 @@ namespace Scenarios
 	struct Scenario
 	{
 		std::string                        name;
-		std::uint8_t                       setup = 0;  // 1: nobody hosts; 2: a password is set
+		std::uint8_t                       setup = 0;  // 1: nobody hosts; 2: a password is set; 4: shared storage is one pile, gear in it
 		std::vector<std::pair<int, Bytes>> steps;
 	};
 
@@ -72,6 +72,12 @@ namespace Scenarios
 			const auto tape = radio({ .kind = RadioState::kTape, .flags = RadioState::kOn, .item = 1, .source = TAPE, .info = INFO, .response = 1, .voiceType = VOICE, .durationMs = 9000 });
 			const auto tapeOff = radio({ .kind = RadioState::kTape });
 
+			const GearEntry gun{ .base = 0x0004F46A, .mods = { { 0x0004F46B, 0, 0 } }, .templateIndex = 3, .name = "Old Reliable", .percent = 75 };
+			const GearEntry vest{ .base = 0x0004B2A1 };
+			const auto      stash = [](std::int32_t a_stimpaks) { return Encode(StashReport{ CHEST, { { STIMPAK, a_stimpaks }, { OwnGearItem(1), 1 } } }); };
+			const auto      access = [](AccessRule a_rule, bool a_two) { return Encode(SetStorageAccess{ CHEST, a_rule, { { 2, a_two } } }); };
+			const auto      opens = Encode(StorageView{ CHEST, true });
+
 			const Bytes second{ 2 };
 			return std::vector<Scenario>{
 				// A frame shared, asked for, lent and brought back; then asked for again and refused.
@@ -86,6 +92,19 @@ namespace Scenarios
 				// The host's chest, after the friend's game settled its past moves: said, looked into, taken from and put into, then one take too many.
 				{ "storage", 0, { { 2, Encode(StorageSettle{ 1 }) }, { 1, Encode(StorageListing{ CHEST, 0, { { STIMPAK, 5 } } }, MT::kReportStorage) }, { 2, Encode(StorageView{ CHEST, true }) }, { 2, put(-2) }, { 2, put(1) }, { 2, put(-90) },
 										{ 1, Encode(StorageListing{ CHEST, 2, { { STIMPAK, 4 } } }, MT::kReportStorage) }, { 1, Encode(StorageShort{ 1, 1 }) }, { 2, Encode(WorldRequest{}) }, { 2, Encode(StorageSettle{ 2, 1, 0, { 0 }, {} }) }, { 1, Encode(StorageRelease{ CHEST }) } } },
+				// One pile: both games name their gear, the friend's stash goes in as they open the chest, is the host's game's too, and
+				// a gun is taken; they leave, and their share comes out before the goodbyes.
+				{ "pile", 4, { { 1, Encode(GearNames{ 1, { gun, vest } }) }, { 2, Encode(GearNames{ 1, { vest, gun } }) }, { 2, Encode(StorageSettle{ 1 }) },
+									 { 1, Encode(StorageListing{ CHEST, 0, { { STIMPAK, 5 }, { OwnGearItem(1), 2 } } }, MT::kReportStorage) }, { 2, opens }, { 2, stash(3) }, { 1, Encode(PileDone{ 2, {} }) },
+									 { 2, Encode(ContainerChange{ CHEST, OwnGearItem(2), -1 }, MT::kReportContainer) }, { 2, put(1) }, { 2, EncodeLeaving() }, { 0, second }, { 1, Encode(PileDone{ 4, {} }) }, { 0, second },
+									 { 1, Encode(PileDone{ 6, {} }) }, { 0, Bytes{ 30 } }, { 2, Encode(Goodbye{ true }) } } },
+				// Who may use a chest: a friend with a stash in it is shut out, asks again, says a rule themselves, and is chosen.
+				{ "access", 4, { { 2, Encode(GearNames{ 1, { gun } }) }, { 2, Encode(StorageSettle{ 1 }) }, { 3, Encode(StorageSettle{ 1 }) }, { 1, Encode(StorageListing{ CHEST, 0, { { STIMPAK, 5 } } }, MT::kReportStorage) },
+									   { 2, opens }, { 2, stash(2) }, { 1, access(AccessRule::kChosen, false) }, { 2, put(-1) }, { 2, stash(1) }, { 2, opens }, { 1, Encode(PileDone{ 2, {} }) }, { 0, second },
+									   { 2, access(AccessRule::kEveryone, true) }, { 1, access(AccessRule::kChosen, true) }, { 2, opens }, { 2, put(-1) }, { 1, access(AccessRule::kOwnerOnly, false) }, { 1, access(AccessRule::kEveryone, false) } } },
+				// A friend's game runs a boss: its shield, and the seat it takes.
+				{ "boss", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, claim(ClaimReason::kUnowned) }, { 2, Encode(BossShield{ NPC, 0.5f }) },
+									 { 2, Encode(NpcSeat{ 0, NPC, Seat{ BENCH, 0x000B3F4E, 1000.0f, 2000.0f, 100.0f } }, MT::kReportNpcSeat) }, { 2, Encode(NpcSeat{ 0, NPC, {} }, MT::kReportNpcSeat) } } },
 				// A friend builds at the host's settlement: asked, made, moved, refused.
 				{ "workshop", 0, { { 2, Encode(WorkshopRequest{ 0, 5, WorkshopRequestOp::kBuild, BENCH, LAMP, { 1.0f, 2.0f, 3.0f } }, MT::kReportWorkshopRequest) },
 										 { 1, Encode(WorkshopAnswer{ 5, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, BENCH, MADE }, MT::kReportWorkshopAnswer) },

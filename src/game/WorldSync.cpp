@@ -18,6 +18,7 @@
 #include "game/BlockerShare.h"
 #include "game/CombatReactions.h"
 #include "game/CompanionRules.h"
+#include "game/Companions.h"
 #include "game/DoorShare.h"
 #include "game/EffectWatch.h"
 #include "game/EnableParents.h"
@@ -80,6 +81,7 @@
 #include "game/SpawnHealths.h"
 #include "game/Spawns.h"
 #include "game/Storage.h"
+#include "game/StorageGuard.h"
 #include "game/Story.h"
 #include "game/Traps.h"
 #include "game/WeaponFire.h"
@@ -1911,6 +1913,7 @@ namespace WorldSync
 				if (Storage::Applying() || Gifts::Applying() || Trades::Applying() || Trades::IsBox(a_event.oldContainerFormID) || Trades::IsBox(a_event.newContainerFormID)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
+				StorageGuard::OnChanged(a_event.oldContainerFormID, a_event.newContainerFormID, a_event.baseObjectFormID, a_event.itemCount);
 				// Only moves the local player makes. Changes we apply for other players go between a
 				// container and nothing, so they never match and never echo back.
 				using Protocol::PLAYER_REF_ID;
@@ -2045,7 +2048,8 @@ namespace WorldSync
 		// game: only while it views it; LootSync keeps the rest its own). What our scripts add or take there (a settlement's
 		// day of food and water, its settlers' meals) is our world's: the host's game reports it, the keeper's word; a friend's
 		// keeps it out of the one pile (Storage::LocalChange), or each game's production would go in. So does what another
-		// container is emptied into it (a scrapped piece's contents: ours, never the session's).
+		// container is emptied into it (a scrapped piece's contents: ours, never the session's). What an NPC takes out of it in
+		// the host's game is no move of the player's: it keeps its taker, as NoteTaken's do (LootSync::BenchMove).
 		void OnBenchChanged(const RE::TESContainerChangedEvent& a_event)
 		{
 			using Protocol::PLAYER_REF_ID;
@@ -2072,7 +2076,7 @@ namespace WorldSync
 				return;
 			}
 			std::scoped_lock l{ inboxLock };
-			lootInbox.push_back(Move{ bench, a_event.baseObjectFormID, change });
+			lootInbox.push_back(LootSync::BenchMove(bench, a_event.baseObjectFormID, change, newId, Storage::KeepsTrueCopies()));
 		}
 
 		// Only a flag is set here (the event's thread); see bartering.
@@ -2581,6 +2585,12 @@ namespace WorldSync
 				return actor && CompanionRules::TakesForUs(NpcSync::IsOurCompanion(actor), session ? NpcSync::Owner(session) : 0, NpcSync::LocalPlayer());
 			}
 
+			bool IsNpc(std::uint32_t a_taker) override
+			{
+				const auto actor = SaveGuard::LookUp<RE::Actor>(a_taker);
+				return actor && !actor->IsPlayerRef() && !Puppets::IsPuppet(actor) && !NpcSync::IsOurCompanion(actor) && !Companions::FollowsFriend(a_taker);
+			}
+
 			bool Reporting(const Protocol::ContainerChange& a_change) override { return Storage::Reporting(a_change); }
 
 			void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { Storage::OwnStorage(a_change, a_lacking); }
@@ -2588,6 +2598,8 @@ namespace WorldSync
 			void CopyShort(std::uint32_t a_holder) override { Storage::CopyShort(a_holder); }
 
 			void OwnPut(std::uint32_t a_holder) override { Storage::OwnPut(a_holder); }
+
+			void OthersTook(std::uint32_t a_holder) override { Storage::OthersTook(a_holder); }
 
 			void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing) override
 			{
@@ -5751,6 +5763,12 @@ namespace WorldSync
 		loot.AllSent();
 	}
 
+	bool MovedSince(std::uint32_t a_container)
+	{
+		std::scoped_lock l{ inboxLock };
+		return std::ranges::any_of(lootInbox, [&](const Move& a_move) { return a_move.holder == a_container; });
+	}
+
 	void FlushLoot()
 	{
 		MainThread::Assert("WorldSync::FlushLoot");
@@ -5983,8 +6001,8 @@ namespace WorldSync
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
 		       std::format(" lastWords={} oldRunnerWords={}/{}/{}/{}", lastWordsSent, handOverWords.TookOvers(), handOverWords.LateBlows(), handOverWords.Lowered(), wordsNotTakenLog.Count()) +
-		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{} companionTakes={}/{} builtLate={}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
+		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{} companionTakes={}/{} npcTakes={} builtLate={}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
 			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort, stats.machineSent, scriptedMoves.Size(),
-			   stats.builtContents, stats.machineShort, scriptedInboxFull, stats.companionSent, takenInboxFull, stats.builtLate);
+			   stats.builtContents, stats.machineShort, scriptedInboxFull, stats.companionSent, takenInboxFull, stats.othersTook, stats.builtLate);
 	}
 }

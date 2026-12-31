@@ -438,6 +438,7 @@ namespace Text
 		{ "drops.not_given", "Friends can't pick this item up: it stays on the ground in your game only" },
 		{ "drops.taken_first", "A friend picked it up first" },
 		{ "storage.closed", "The host's copy of this container isn't open now (they are away from it, or their game loaded): it closed, try again once they are near it" },
+		{ "storage.no_access", "The owner of this container hasn't given you access. Nothing was moved" },
 		{ "storage.take_refused", "That was gone from the host's container (a friend took it first?): it went back" },
 		{ "storage.put_refused", "That couldn't go into the host's container (their game lacks its mod?): it came back to you" },
 		{ "storage.short", "The container held less than it showed: what wasn't there was taken back" },

@@ -11,6 +11,7 @@
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
+#include "game/ParkedSuits.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
@@ -1690,6 +1691,18 @@ namespace FrameLoans
 		return ours && a_local != 0 && a_local == borrowed.copy ? borrowed.spawnId : 0;
 	}
 
+	std::uint32_t BorrowerOf(std::uint32_t a_id)
+	{
+		const auto it = a_id != 0 ? lentTo.find(a_id) : lentTo.end();
+		return it != lentTo.end() ? it->second : 0;
+	}
+
+	std::uint32_t LentFrameOf(std::uint32_t a_id)
+	{
+		const auto it = lent.find(a_id);
+		return it != lent.end() ? it->second.local : Spawns::LocalOf(a_id);
+	}
+
 	std::uint32_t LentOutTo(std::uint32_t a_local)
 	{
 		if (a_local == 0) {
@@ -1934,10 +1947,25 @@ namespace FrameLoans
 		lends.erase(a_playerId);
 	}
 
+	namespace
+	{
+		// Our own frame shared under that id: one our game made and shares as a spawn, or our player's suit a plugin placed,
+		// while our game runs it (ParkedSuits). 0: none.
+		std::uint32_t OwnFrameOf(std::uint32_t a_id)
+		{
+			if (Protocol::IsSpawnRef(a_id)) {
+				const auto local = Spawns::LocalOf(a_id);
+				return local != 0 && Spawns::OwnIdOf(local) == a_id ? local : 0;
+			}
+			const auto frame = Protocol::IsShareableRef(a_id) && NpcSync::Owner(a_id) == NpcSync::LocalPlayer() ? SaveGuard::LookUp<RE::TESObjectREFR>(a_id) : nullptr;
+			return frame && !frame->IsDeleted() && ParkedSuits::Mine(frame) ? a_id : 0;
+		}
+	}
+
 	void OnLoanAsked(const Protocol::FrameBorrow& a_ask)
 	{
-		const auto local = Spawns::LocalOf(a_ask.spawnId);
-		const auto frame = local != 0 && Spawns::OwnIdOf(local) == a_ask.spawnId ? SaveGuard::LookUp<RE::TESObjectREFR>(local) : nullptr;
+		const auto local = OwnFrameOf(a_ask.spawnId);
+		const auto frame = local != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(local) : nullptr;
 		const bool here = frame && !frame->IsDeleted() && !frame->IsDisabled() && Equipment::IsPowerArmorFrame(frame->GetObjectReference());
 		FrameLoan::LendFacts facts{ .lends = Config::Get().lendPowerArmor, .here = here, .inUse = here && InUse(frame), .lentOut = lent.contains(a_ask.spawnId) };
 		Protocol::FrameLending answer;
@@ -1979,8 +2007,8 @@ namespace FrameLoans
 				// ignored too, and a piece whose copy stayed in their world (dropped, sold) would be in our frame as well. The
 				// kit as the server kept it: each item found again by its base and the condition it was lent at (SourceStack),
 				// not by its stack then. Only for a frame still ours and shared under that spawn.
-				const auto local = Spawns::LocalOf(a_lending.spawnId);
-				if (local == 0 || Spawns::OwnIdOf(local) != a_lending.spawnId) {
+				const auto local = OwnFrameOf(a_lending.spawnId);
+				if (local == 0) {
 					REX::WARN("FrameLoans: frame {:08X} is lent to player {} on our word, but it is no frame of ours shared now; the return will not be put on it", a_lending.spawnId, a_lending.borrowerId);
 					return;
 				}

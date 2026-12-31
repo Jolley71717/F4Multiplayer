@@ -28,6 +28,7 @@
 #include "game/OurActs.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
+#include "game/ParkedSuits.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/PutAway.h"
@@ -2350,7 +2351,10 @@ namespace Spawns
 			// A frame of our own, of that base, standing where their game has theirs (two saves with a shared past hold the
 			// same frames): ours stands for it, and no copy goes beside it (FrameShare::SAME_SPOT). Never one lent to us: our
 			// copy is the frame our player borrowed, held for the loan whatever of ours stands at that spot.
-			facts.oursThere = !facts.lent && facts.inView && NpcSync::OwnMadeFrameAt(copy->spawn.base, copy->at, FrameShare::SAME_SPOT);
+			const bool suit = SpawnBook::Theirs::PlacedSuit(copy->spawn);
+			facts.oursThere = !facts.lent && facts.inView &&
+			                  (NpcSync::OwnMadeFrameAt(copy->spawn.base, copy->at, FrameShare::SAME_SPOT) || (suit && ParkedSuits::KeepsSpot(a_id, copy->at)));
+			facts.worn = suit && !facts.lent && RemotePlayers::WearsFrame(copy->spawn.playerId, a_id);
 			if (facts.oursThere) {
 				if (oursThere.insert(a_id).second) {
 					++frameCopiesWithheld;
@@ -3373,7 +3377,56 @@ namespace Spawns
 
 	bool IsAbsent(std::uint32_t a_id)
 	{
-		return !Protocol::IsSpawnRef(a_id) && theirs.Knows(a_id);
+		const auto copy = Protocol::IsSpawnRef(a_id) ? nullptr : theirs.Find(a_id);
+		return copy && !SpawnBook::Theirs::PlacedSuit(copy->spawn);
+	}
+
+	Suit PlacedSuit(const Protocol::ActorState& a_state, std::uint32_t a_owner, std::uint32_t a_base)
+	{
+		const auto id = a_state.refId;
+		if (const auto known = theirs.Find(id); known && !known->gone && known->spawn.playerId == a_owner && known->spawn.base == a_base && SpawnBook::Theirs::PlacedSuit(known->spawn)) {
+			OnState(a_state);
+			return Suit::kKnown;
+		}
+		DropPlacedSuit(id);
+		const auto at = RemoteEdits::SpotOf(a_state);
+		if (!theirs.Add(Protocol::Spawn{ a_owner, id, a_base, at.cell, at.worldspace, at.x, at.y, at.z, a_state.heading, 0, 0, Protocol::SpawnKind::kFrame }, LocalPlayer())) {
+			return Suit::kNone;
+		}
+		REX::INFO("Spawns: frame {:08X} (base {:08X}) is player {}'s own suit, at ({:.0f},{:.0f},{:.0f}) in {:08X}; a copy of it stands there, and ours stays our world's", id, a_base, a_owner, at.x, at.y, at.z,
+			at.cell ? at.cell : at.worldspace);
+		return Suit::kNew;
+	}
+
+	void DropPlacedSuit(std::uint32_t a_id)
+	{
+		const auto known = theirs.Find(a_id);
+		if (!known || Protocol::IsSpawnRef(a_id)) {
+			return;
+		}
+		if (known->local != 0) {
+			Discard(a_id);
+		}
+		theirs.Forget(a_id);
+		seenAt.erase(a_id);
+	}
+
+	bool IsPlacedSuit(std::uint32_t a_id)
+	{
+		const auto copy = theirs.Find(a_id);
+		return copy && !copy->gone && SpawnBook::Theirs::PlacedSuit(copy->spawn);
+	}
+
+	std::vector<SuitCopy> SuitCopies()
+	{
+		std::vector<SuitCopy> out;
+		for (const auto& [id, copy] : placed) {
+			const auto spawn = theirs.Find(id);
+			if (spawn && SpawnBook::Theirs::PlacedSuit(spawn->spawn)) {
+				out.push_back({ id, spawn->spawn.playerId, copy.handle });
+			}
+		}
+		return out;
 	}
 
 	bool Expects(std::uint32_t a_id)
@@ -3571,7 +3624,7 @@ namespace Spawns
 			}
 			// A friend's NPC our game had no reference of (Absent) that it has now (its cell loaded here): ours is mirrored
 			// (NpcSync), and our copy goes.
-			if (!Protocol::IsSpawnRef(id) && RE::TESForm::GetFormByID(id)) {
+			if (!Protocol::IsSpawnRef(id) && !SpawnBook::Theirs::PlacedSuit(copy->spawn) && RE::TESForm::GetFormByID(id)) {
 				if (++absentHereNow <= LOGGED) {  // a few lines in all: a game that loads and unloads such cells would say it again and again
 					REX::INFO("Spawns: our game has {:08X} now; our copy of player {}'s goes, and ours is mirrored", id, copy->spawn.playerId);
 				}

@@ -12,6 +12,7 @@
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
 #include "game/StashWorld.h"
+#include "game/StorageGuard.h"
 #include "game/StorageRecord.h"
 #include "game/SupplyLines.h"
 #include "game/HookChain.h"
@@ -814,6 +815,9 @@ namespace Storage
 			listingNow = a_id;
 			auto listing = WorldSync::StorageListing(a_id);
 			listingNow = 0;
+			if (listing && !side.SendsListing(a_id, WorldSync::MovedSince(a_id))) {
+				return std::nullopt;
+			}
 			return listing;
 		}
 
@@ -1035,6 +1039,8 @@ namespace Storage
 		client.SetOurs([](std::uint32_t a_id) { return WorldSync::Loot().Ours(a_id); });
 		client.OnWelcome(a_rule, a_hosting, a_session);
 		client.SetShared(a_shared, std::nullopt, false);
+		StorageGuard::SetSharing(a_shared);
+		StorageGuard::ForgetKept();  // the owner table comes again
 		ruleOn = a_rule;
 		hostingOn = a_rule && a_hosting;
 		ForgetBenches();  // the owner table comes again
@@ -1071,6 +1077,7 @@ namespace Storage
 			std::tie(hostOrigin, toldOrigin) = std::move(origins);
 		} else {
 			client.SetShared(a_shared, menuOn, menuOn && KeeperOf(*menuOn) == Keeper::kFriend);
+			StorageGuard::SetSharing(a_shared);
 			if (!a_shared && bench.id != 0) {  // workshop mode or a crafting menu reads our own workbench again, and no other
 				bench.supply.clear();
 				SetGather(nullptr, {});
@@ -1092,6 +1099,8 @@ namespace Storage
 		if (std::exchange(bench.refresh, false)) {
 			RefreshBenchMenu();
 		}
+		StorageGuard::SetSharing(false);
+		StorageGuard::ForgetKept();
 		ruleOn = false;
 		hostingOn = false;
 		ForgetBenches();
@@ -1110,6 +1119,7 @@ namespace Storage
 	{
 		client.OnOwners(a_owners, menuOn, [](std::uint32_t a_id) { return WorldSync::Loot().Ours(a_id); });
 		for (const auto& owner : a_owners.entries) {
+			StorageGuard::SetKept(owner.container, owner.ownerId != 0);
 			if (owner.ownerId == 0) {
 				// Given back (the host's player owns its settlement no longer): nobody's shared pile, each player's own again.
 				ForgetBench(owner.container);
@@ -1165,6 +1175,12 @@ namespace Storage
 	void OnStashRefused(const Protocol::StashRefusal& a_refusal)
 	{
 		client.OnStashRefused(a_refusal);
+	}
+
+	void OnAccess(const Protocol::StorageAccessRight& a_right)
+	{
+		StorageGuard::OnAccess(a_right);
+		REX::INFO("Storage: {:08X} {}", a_right.container, a_right.owner ? "is ours to share" : a_right.mayUse ? "is ours to use too" : "isn't ours to use");
 	}
 
 	void OnGoodbye(const Protocol::Goodbye& a_goodbye)
@@ -1348,6 +1364,7 @@ namespace Storage
 
 	void Frame()
 	{
+		StorageGuard::Frame();
 		buildsFromBench.store(!hosting && bench.menu == BenchMenu::kWorkshop && bench.id != 0 && side.Shows(bench.id));
 		DrainUsed();
 		TellOrigin();
@@ -1500,6 +1517,7 @@ namespace Storage
 		const bool remove = HookRun(RE::VTABLE::GameScript____RemoveItemFunctor[0].address(), REL::ID(2253317), &RemoveRun, originalRemoveRun, "RemoveItem");
 		REX::INFO("Storage: watching workshop mode; the scripts' AddItem {} and RemoveItem {}", add ? "watched" : "not watched", remove ? "watched" : "not watched");
 		InstallGather();
+		StorageGuard::Install();
 	}
 
 	void OnWorkshopMode(std::uint32_t a_workshop, bool a_start)
@@ -1673,6 +1691,11 @@ namespace Storage
 	void OwnPut(std::uint32_t a_container)
 	{
 		side.OwnPut(a_container, Clock::now());
+	}
+
+	void OthersTook(std::uint32_t a_container)
+	{
+		side.Unlist(a_container);  // listed again by the next scan, as it is now
 	}
 
 	void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing)

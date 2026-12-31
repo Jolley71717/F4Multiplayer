@@ -20,7 +20,9 @@
 // - an entry of a list is left out: one NPC of a batch of states, an item someone wears, a head part;
 // - a detail becomes 0, which every message reads as none: a gun's sound, the weather, a hair colour, a location;
 // - a container change the server numbered keeps its number, emptied (Protocol::IsEmpty): the ledger counts it and
-//   applies nothing, so the count of changes stays the server's.
+//   applies nothing, so the count of changes stays the server's;
+// - a weapon or armor a game names by its place in a list keeps that place, blank (Protocol::IsBlankGear): the ones after it
+//   keep their numbers.
 // Result says what was skipped, and which IDs had none, for the log. Free of the game: tests/FormTranslateTests.cpp.
 namespace FormTranslate
 {
@@ -40,7 +42,7 @@ namespace FormTranslate
 		};
 		Kind                       kind = Kind::kSame;
 		std::vector<std::uint8_t>  packet;
-		std::uint32_t              entries = 0;  // list entries left out (and container changes emptied)
+		std::uint32_t              entries = 0;  // list entries left out (and container changes emptied, gear made blank)
 		std::uint32_t              fields = 0;   // details set to none
 		std::vector<std::uint32_t> unmapped;     // the IDs that had none, in the numbering they came in (the first few)
 		// The players whose state was left out of a PlayerStates because the cell or worldspace it names has no ID on this
@@ -249,11 +251,21 @@ namespace FormTranslate
 			return std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
 		}
 
+		// Gear in shared storage: its base and every mod, or not at all, as a drop. A number (GearNames::first,
+		// GearNumbers::Numbered::number) is no form, though the session's look like runtime ones: never translated.
+		inline bool MapGear(Context& a_ctx, Protocol::GearEntry& a_entry)
+		{
+			return a_ctx.Key(a_entry.base) && std::ranges::all_of(a_entry.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
+		}
+
 		// A lent frame's kit: an item whose base or any mod the other side lacks is left out, as a drop of it would be (the
 		// borrower wears fewer pieces; the return says those were not found, and the owner's stay as they are). The slots
 		// of the rest stay, so the return still answers for each by the owner's number.
 		inline bool MapLending(Context& a_ctx, Protocol::FrameLending& a_msg)
 		{
+			if (!a_ctx.Key(a_msg.spawnId)) {
+				return false;  // a placed frame of a plugin the other side lacks (a spawn id stays)
+			}
 			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
 				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
 			});
@@ -266,6 +278,12 @@ namespace FormTranslate
 		{
 			if (!a_ctx.Key(a_msg.spawnId)) {
 				return false;  // a frame of a plugin the other side lacks (a spawn id stays)
+			}
+			if (a_msg.base != 0 && !a_ctx.Key(a_msg.base)) {
+				return false;  // or a frame placed from a base of one
+			}
+			if (a_msg.left && !a_ctx.Place(a_msg.left->cell, a_msg.left->worldspace)) {
+				return false;  // or left in a place the other side lacks
 			}
 			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
 				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
@@ -287,6 +305,9 @@ namespace FormTranslate
 		// A return's place, or none (both 0): the owner's game then puts its frame back where it was lent from.
 		inline bool MapReturn(Context& a_ctx, Protocol::FrameReturn& a_msg)
 		{
+			if (!a_ctx.Key(a_msg.spawnId)) {
+				return false;  // as MapLending
+			}
 			auto cell = a_msg.cell;
 			auto worldspace = a_msg.worldspace;
 			if (a_ctx.Place(cell, worldspace)) {
@@ -1109,17 +1130,24 @@ namespace FormTranslate
 		case MessageType::kStorageContents:
 		case MessageType::kStorageEarlier:
 			// The container, or not at all; an item the other side lacks is left out of the listing (the viewer can't hold it,
-			// so can't take it).
+			// so can't take it). A weapon's or armor's number is no form: it stays (kNameGear and kGearTable say what it is).
 			Apply<StorageListing>(a_packet, ctx, DecodeStorageListing, [&](StorageListing& m) {
 				if (!ctx.Key(m.container)) {
 					return false;
 				}
-				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return IsGearNumber(a_stack.item) || ctx.Key(a_stack.item); });
 				return true;
 			}, typed);
 			break;
 		case MessageType::kViewStorage:
 			Apply<StorageView>(a_packet, ctx, DecodeStorageView, [&](StorageView& m) { return ctx.Key(m.container); }, plain);
+			break;
+		case MessageType::kSetStorageAccess:
+			// The container, or not at all; the players are no forms.
+			Apply<SetStorageAccess>(a_packet, ctx, DecodeSetStorageAccess, [&](SetStorageAccess& m) { return ctx.Key(m.container); }, plain);
+			break;
+		case MessageType::kStorageAccess:
+			Apply<StorageAccessRight>(a_packet, ctx, DecodeStorageAccessRight, [&](StorageAccessRight& m) { return ctx.Key(m.container); }, plain);
 			break;
 		case MessageType::kReleaseStorage:
 			Apply<StorageRelease>(a_packet, ctx, DecodeStorageRelease, [&](StorageRelease& m) { return ctx.Key(m.container); }, plain);
@@ -1145,6 +1173,10 @@ namespace FormTranslate
 			// Our own move, so both are ours; the item 0 of a closed view stays 0.
 			Apply<StorageRefusal>(a_packet, ctx, DecodeStorageRefusal, [&](StorageRefusal& m) { return ctx.Key(m.container) && ctx.Key(m.item); }, plain);
 			break;
+		case MessageType::kReportOthersTook:
+			// (An item the session can't name is in no listing, and nobody's share.)
+			Apply<OthersTook>(a_packet, ctx, DecodeOthersTook, [&](OthersTook& m) { return ctx.Key(m.container) && (IsGearNumber(m.item) || ctx.Key(m.item)); }, plain);
+			break;
 		case MessageType::kReportStorageShort:
 			break;  // a change's number and a count
 		case MessageType::kStorageSettle:
@@ -1152,14 +1184,14 @@ namespace FormTranslate
 			// name is left out (it never went out in the first place: Storage::Unsent undid it).
 			Apply<StorageSettle>(a_packet, ctx, DecodeStorageSettle, [&](StorageSettle& m) {
 				ctx.Entries(m.late, [&](ContainerChange& a_change) { return ctx.Change(a_change); });
-				ctx.Entries(m.debts, [&](StorageSettle::Debt& a_debt) { return ctx.Key(a_debt.container) && ctx.Key(a_debt.item); });
+				ctx.Entries(m.debts, [&](StorageSettle::Debt& a_debt) { return ctx.Key(a_debt.container) && (IsGearNumber(a_debt.item) || ctx.Key(a_debt.item)); });
 				return true;
 			}, plain);
 			break;
 		case MessageType::kPileTotals:
 			// (An item our game can't name was never in a stash of ours, nor went into a container of ours.)
 			Apply<PileTotals>(a_packet, ctx, DecodePileTotals, [&](PileTotals& m) {
-				ctx.Entries(m.entries, [&](PileTotals::Entry& a_entry) { return ctx.Key(a_entry.container) && ctx.Key(a_entry.item); });
+				ctx.Entries(m.entries, [&](PileTotals::Entry& a_entry) { return ctx.Key(a_entry.container) && (IsGearNumber(a_entry.item) || ctx.Key(a_entry.item)); });
 				return true;
 			}, plain);
 			break;
@@ -1169,7 +1201,7 @@ namespace FormTranslate
 				if (!ctx.Key(m.container)) {
 					return false;
 				}
-				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return IsGearNumber(a_stack.item) || ctx.Key(a_stack.item); });
 				return !m.stacks.empty();
 			}, plain);
 			break;
@@ -1178,8 +1210,30 @@ namespace FormTranslate
 				if (!ctx.Key(m.container)) {
 					return false;
 				}
-				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return IsGearNumber(a_stack.item) || ctx.Key(a_stack.item); });
 				return true;
+			}, plain);
+			break;
+		case MessageType::kNameGear:
+			// An entry's number is its place, so one the other side lacks stays, blank: left out, every later number would be
+			// another gun's.
+			Apply<GearNames>(a_packet, ctx, DecodeGearNames, [&](GearNames& m) {
+				for (auto& entry : m.entries) {
+					if (!detail::MapGear(ctx, entry)) {
+						entry = {};
+						++ctx.out.entries;
+						ctx.changed = true;
+					}
+				}
+				return true;
+			}, plain);
+			break;
+		case MessageType::kGearTable:
+			// Each entry says its number, so one the other side lacks is left out: that number stands for nothing there, and its
+			// game knows it can't hold the item. With none left there is nothing to say.
+			Apply<GearNumbers>(a_packet, ctx, DecodeGearNumbers, [&](GearNumbers& m) {
+				ctx.Entries(m.entries, [&](GearNumbers::Numbered& a_entry) { return detail::MapGear(ctx, a_entry.entry); });
+				return !m.entries.empty();
 			}, plain);
 			break;
 		case MessageType::kPileMarks:
@@ -1195,7 +1249,16 @@ namespace FormTranslate
 			break;  // counts and numbers
 		case MessageType::kBorrowFrame:
 		case MessageType::kLoanAsked:
-			break;  // a spawn id (the session's own) and a player id
+			// (a frame of a plugin the other side lacks can't be asked for there; a spawn id stays)
+			Apply<FrameBorrow>(a_packet, ctx, DecodeFrameBorrow, [&](FrameBorrow& m) { return ctx.Key(m.spawnId); }, typed);
+			break;
+		case MessageType::kFrameUsed:
+			// A frame the other side can't name is left out; the list goes on, empty too (it says the sender's game told).
+			Apply<FrameUses>(a_packet, ctx, DecodeFrameUses, [&](FrameUses& m) {
+				ctx.Entries(m.uses, [&](FrameUse& a_use) { return ctx.Key(a_use.frame) && ctx.Key(a_use.base); });
+				return !m.live || !m.uses.empty();
+			}, plain);
+			break;
 		case MessageType::kLendFrame:
 		case MessageType::kFrameLent:
 			Apply<FrameLending>(a_packet, ctx, DecodeFrameLending, [&](FrameLending& m) { return detail::MapLending(ctx, m); }, typed);

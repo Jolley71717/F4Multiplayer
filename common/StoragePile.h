@@ -34,6 +34,9 @@
 // - Every world keeps count of what the pile's changes did in it, and the book of what they did in all (Totals): the difference is
 //   all a loaded world needs, so a round that came to nothing leaves the session's log (Folded). Modelled in
 //   specs/tla/PileBalance.tla and PileReplay.tla.
+// - What an NPC takes in the host's game uses nobody's, then the host's share, never a friend's: what is over is put back by a
+//   change of nobody's (OthersTook, ToPutBack). Only a take the host's game tells of: a gap in a listing says nothing of who made
+//   it (a script moves food from one workbench to another every day), and is never made good.
 // - The pile may use only so much of the session's log (Room), the ways back of every share included, so a share that went in
 //   can always come back, and ordinary loot always keeps its part.
 //
@@ -146,6 +149,8 @@ namespace StoragePile
 		{
 			Shares                          shares;
 			std::map<std::uint32_t, Shares> owes;  // player -> whose, and how many: what their takes used of others' (or nobody's), less what they gave back
+			std::int64_t                    unpaid = 0;  // of friends' shares, what somebody who is no player took and isn't back yet (OthersTook). Not in the session file
+			bool                            unsure = false;  // the host's world was loaded since: it may have that back (Listed)
 		};
 
 		// A merge that goes back into a player's world as it was, or a share to hand out.
@@ -182,8 +187,9 @@ namespace StoragePile
 
 		// The host's game says what a container holds (a_held, every item). The first time, all of it is the host's share if their
 		// player has used the container, else nobody's. From then on what is over the shares is nobody's, and what is lacking
-		// goes off nobody's, then the host's share, then the largest: only the host's game changes the container untold.
-		void Listed(std::uint32_t a_container, const std::map<std::uint32_t, std::int64_t>& a_held, std::uint32_t a_host, bool a_hostUsed)
+		// goes off nobody's, then the host's share, then the largest: only the host's game changes the container untold. What
+		// that took of friends' shares, by item.
+		std::map<std::uint32_t, std::int64_t> Listed(std::uint32_t a_container, const std::map<std::uint32_t, std::int64_t>& a_held, std::uint32_t a_host, bool a_hostUsed)
 		{
 			SetHost(a_host);
 			const bool first = !containers.contains(a_container);
@@ -195,9 +201,82 @@ namespace StoragePile
 					items.try_emplace(item);
 				}
 			}
+			std::map<std::uint32_t, std::int64_t> lost;
 			for (auto& [item, entry] : items) {
 				const auto held = a_held.find(item);
+				const auto before = OfFriends(entry.shares);
+				if (std::exchange(entry.unsure, false)) {
+					entry.unpaid = std::clamp(before - (held != a_held.end() ? held->second : 0), std::int64_t{ 0 }, entry.unpaid);
+					if (entry.unpaid == 0) {
+						wanting.erase({ a_container, item });
+					}
+				}
 				Fit(entry, held != a_held.end() ? held->second : 0, {});
+				if (const auto after = OfFriends(entry.shares); after < before) {
+					lost[item] = before - after;
+				}
+			}
+			return lost;
+		}
+
+		// ---- what nobody in the session took ------------------------------------------------------------------------
+
+		// Somebody in the host's game who is no player took a_count of an item, a move no game numbers: it goes off nobody's, then
+		// the host's share. What is over was friends', whose shares stay: that many are to be put back (ToPutBack), never more
+		// than the shares lost. How many.
+		std::int64_t OthersTook(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count)
+		{
+			const auto entry = At({ a_container, a_item, 0 });
+			if (!entry || a_count <= 0) {
+				return 0;
+			}
+			for (const auto player : { NOBODY, host }) {
+				const auto n = (std::min)(a_count, Of(entry->shares, player));
+				Change(entry->shares, player, -n);
+				a_count -= n;
+			}
+			const auto over = (std::min)(a_count, OfFriends(entry->shares) - entry->unpaid);
+			if (over <= 0) {
+				return 0;
+			}
+			entry->unpaid += over;
+			wanting.insert({ a_container, a_item });
+			return over;
+		}
+
+		// What is to be put back, one change by nobody for each.
+		[[nodiscard]] std::vector<Protocol::ContainerChange> ToPutBack() const
+		{
+			std::vector<Protocol::ContainerChange> out;
+			for (const auto& [container, item] : wanting) {
+				if (const auto entry = Find(container, item); entry && Lacks(container, item)) {
+					out.push_back({ container, item, static_cast<std::int32_t>((std::min<std::int64_t>)(entry->unpaid, Protocol::MAX_ITEM_COUNT)) });
+				}
+			}
+			return out;
+		}
+
+		// Whether some of it is still to be put back: a share going out now would be found short of that.
+		[[nodiscard]] bool Lacks(std::uint32_t a_container, std::uint32_t a_item) const
+		{
+			const auto entry = Find(a_container, a_item);
+			return entry && entry->unpaid > 0 && !entry->unsure;
+		}
+
+		// a_change of ToPutBack's is numbered.
+		void PutBack(const Protocol::ContainerChange& a_change, std::optional<std::int64_t> a_held)
+		{
+			const auto entry = At(a_change);
+			if (!entry) {
+				return;
+			}
+			entry->unpaid = (std::max)(entry->unpaid - a_change.count, std::int64_t{ 0 });
+			++changes;  // (a share that waited for this may go out)
+			if (entry->unpaid == 0) {
+				wanting.erase({ a_change.container, a_change.item });
+			}
+			if (a_held) {
+				Fit(*entry, *a_held, {});
 			}
 		}
 
@@ -206,6 +285,7 @@ namespace StoragePile
 		{
 			if (const auto it = containers.find(a_container); it != containers.end()) {
 				containers.erase(it);
+				std::erase_if(wanting, [&](const Key& a_key) { return a_key.first == a_container; });
 				Recount();
 			}
 		}
@@ -218,6 +298,9 @@ namespace StoragePile
 				Recount();
 			}
 		}
+
+		// Another number after anything that may have changed whose share of what is how much, or who the host is.
+		[[nodiscard]] std::uint64_t Changes() const { return changes; }
 
 		[[nodiscard]] bool Knows(std::uint32_t a_container) const { return containers.contains(a_container); }
 
@@ -298,11 +381,14 @@ namespace StoragePile
 			}
 		}
 
-		// Change a_index took a_player's share out of the true copy: it is handed over once the host's game has done it.
+		// Change a_index took a_player's share out of the true copy: it is handed over once the host's game has done it. The host's own (who
+		// may not use the container any more: HostShares) needs no handing over: the change does both in the one world it is about.
 		void Out(std::uint32_t a_index, std::uint32_t a_player, const Protocol::ContainerChange& a_change, std::optional<std::int64_t> a_held)
 		{
 			Mark({ a_index, Protocol::PileKind::kBack, a_player, -a_change.count }, a_change);
-			pending.insert(a_index);
+			if (a_player != host) {
+				pending.insert(a_index);
+			}
 			if (const auto entry = At(a_change)) {
 				const std::uint32_t order[]{ a_player };
 				Counted([&] { return Take(entry->shares, -static_cast<std::int64_t>(a_change.count), order); }, entry->shares);
@@ -403,15 +489,27 @@ namespace StoragePile
 		[[nodiscard]] std::vector<Share> SharesOf(std::uint32_t a_player, std::uint32_t a_container = 0) const
 		{
 			std::vector<Share> out;
-			for (const auto& [container, items] : containers) {
-				if (a_container != 0 && container != a_container) {
-					continue;
-				}
-				for (const auto& [item, entry] : items) {
+			const auto         last = a_container != 0 ? containers.upper_bound(a_container) : containers.end();
+			for (auto it = containers.lower_bound(a_container); it != last; ++it) {
+				for (const auto& [item, entry] : it->second) {
 					for (const auto& [player, count] : entry.shares) {
 						if (count > 0 && player != NOBODY && player != host && (a_player == 0 || player == a_player)) {
-							out.push_back({ container, item, player, count });
+							out.push_back({ it->first, item, player, count });
 						}
+					}
+				}
+			}
+			return out;
+		}
+
+		// The host's own share at a container.
+		[[nodiscard]] std::vector<Share> HostShares(std::uint32_t a_container) const
+		{
+			std::vector<Share> out;
+			if (const auto it = containers.find(a_container); it != containers.end() && host != NOBODY) {
+				for (const auto& [item, entry] : it->second) {
+					if (const auto count = Of(entry.shares, host); count > 0) {
+						out.push_back({ a_container, item, host, count });
 					}
 				}
 			}
@@ -560,9 +658,15 @@ namespace StoragePile
 		}
 
 		// The host's world is a save's that lacks every change from a_from on: their own takes since go back to whose shares they used,
-		// and their puts leave the shares they became. Each once: a second load of the same save finds them undone.
+		// and their puts leave the shares they became. Each once: a second load of the same save finds them undone. What is still to
+		// be put back waits for the next listing: a save from before the NPC's take has it, one from after it doesn't.
 		void HostLoaded(std::uint32_t a_from, Log a_log)
 		{
+			for (const auto& [container, item] : wanting) {
+				if (const auto entry = At({ container, item, 0 })) {
+					entry->unsure = true;
+				}
+			}
 			for (std::size_t i = a_log.size(); i > a_from; --i) {
 				const auto  index = static_cast<std::uint32_t>(i - 1);
 				const auto& numbered = a_log[index];
@@ -738,6 +842,17 @@ namespace StoragePile
 			return it != marks.end() ? std::optional{ it->second } : std::nullopt;
 		}
 
+		// Whose the pile's own change a_index is, also what a first claim took back out for them (0: nobody's, or none of the pile's).
+		[[nodiscard]] std::uint32_t Whose(std::uint32_t a_index) const
+		{
+			for (const auto* all : { &marks, &unputs }) {
+				if (const auto it = all->find(a_index); it != all->end()) {
+					return it->second.playerId;
+				}
+			}
+			return NOBODY;
+		}
+
 		[[nodiscard]] bool Empty() const { return containers.empty() && marks.empty() && unputs.empty() && records.empty() && tallies.empty(); }
 
 		// ---- the session file ------------------------------------------------------------------------------------------------
@@ -849,10 +964,12 @@ namespace StoragePile
 			records.clear();
 			marks.clear();
 			unputs.clear();
+			wanting.clear();
 			pending.clear();
 			tallies.clear();
 			host = 0;
 			friendShares = 0;
+			++changes;
 		}
 
 	private:
@@ -946,10 +1063,10 @@ namespace StoragePile
 		}
 
 		// The shares add up to what the container holds: what is over goes to a_from's (a take found short), then to nobody; what is
-		// lacking comes off nobody's, the host's, then the largest.
+		// lacking comes off nobody's, the host's, then the largest. What is still to be put back (OthersTook) isn't lacking.
 		void Fit(Item& a_entry, std::int64_t a_held, const Shares& a_from)
 		{
-			const auto over = (std::max)(a_held, std::int64_t{ 0 }) - Sum(a_entry.shares);
+			const auto over = (std::max)(a_held, std::int64_t{ 0 }) + a_entry.unpaid - Sum(a_entry.shares);
 			if (over > 0) {
 				Counted([&] { return Give(a_entry.shares, over, a_from, NOBODY); }, a_entry.shares);
 			} else if (over < 0) {
@@ -1036,8 +1153,11 @@ namespace StoragePile
 			Shares     out = a_change();
 			friendShares += Friends(a_shares);
 			friendShares -= before;
+			++changes;
 			return out;
 		}
+
+		[[nodiscard]] std::int64_t OfFriends(const Shares& a_shares) const { return Sum(a_shares) - Of(a_shares, NOBODY) - (host != NOBODY ? Of(a_shares, host) : 0); }
 
 		[[nodiscard]] std::size_t Friends(const Shares& a_shares) const
 		{
@@ -1046,6 +1166,7 @@ namespace StoragePile
 
 		void Recount()
 		{
+			++changes;
 			friendShares = 0;
 			for (const auto& [container, items] : containers) {
 				for (const auto& [item, entry] : items) {
@@ -1077,8 +1198,10 @@ namespace StoragePile
 		std::map<std::uint32_t, Protocol::PileMark>            marks;       // the pile's own numbered changes
 		std::map<std::uint32_t, Protocol::PileMark>            unputs;      // what first claims took back out (Unput)
 		std::map<Key, Tally>                                   tallies;     // what they did in all
+		std::set<Key>                                          wanting;     // where something is to be put back (Item::unpaid)
 		std::set<std::uint32_t>                                pending;     // shares out of the true copy, not handed over yet
 		std::uint32_t                                          host = 0;
+		std::uint64_t                                          changes = 0;  // Changes
 		std::size_t                                            friendShares = 0;  // friends' shares above 0, over every item (Reserved)
 		std::size_t                                            logSize = 0;
 		std::size_t                                            logMost = 0;

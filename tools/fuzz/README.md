@@ -4,8 +4,9 @@ Three libFuzzer programs with AddressSanitizer and UndefinedBehaviorSanitizer, f
 
 - **DecodeFuzz**: every decoder of `common/Protocol.h` on any bytes. Tens of thousands of inputs a second.
 - **ServerFuzz**: a real server with the host's game, two players and a stranger who never said hello, all sending
-  anything in any order, with drops, rejoins and time passing; or with nobody hosting, as on a dedicated server, or with
-  a password, which one of them proves as a joiner by address does. It starts
+  anything in any order, with drops, rejoins and time passing; or with nobody hosting, as on a dedicated server, with
+  a password, which one of them proves as a joiner by address does, or with shared storage as one pile, weapons and armor in it
+  (off in the mod still). It starts
   from single messages and from the sequences in `Scenarios.h` (a frame lent, an item dropped and taken...). It also checks
   that a game can read whatever the server passes on. A few inputs a second per process, because each gets a server of its own.
 - **LinkFuzz**: the encrypted link's two ends (`common/SecureLink.h`) with someone on the wire between them, who holds packets

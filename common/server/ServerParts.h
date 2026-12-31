@@ -29,6 +29,7 @@
 #include "RadioBook.h"
 #include "ReportBook.h"
 #include "TogetherBook.h"
+#include "GearTable.h"
 #include "GroupBook.h"
 #include "RewardBook.h"
 #include "WaitingBuilds.h"
@@ -47,6 +48,7 @@
 #include "TakenPieces.h"
 #include "StageAuthority.h"
 #include "StoryBook.h"
+#include "StorageAccess.h"
 #include "StorageBook.h"
 #include "StoragePile.h"
 #include "TokenBucket.h"
@@ -464,12 +466,20 @@ namespace ServerParts
 		// answered closed and their moves at storage another game keeps refused.
 		std::uint32_t              worldAsked = 0;
 		bool                       storageSettled = true;
+		// Weapons and armor in shared storage (Options::storageGear): which of the session's numbers each of their game's own is, and
+		// the session's numbers their game was told (kGearTable). Both last through a load (kRequestWorldState), and start over with a
+		// hello, also one on the same connection: that game restarted, and knows neither.
+		GearTable::Names           gearNames;
+		std::set<std::uint32_t>    gearTold;
+		// The containers of shared storage they may not use, as their game was last told (ServerRun::accessChanged).
+		std::set<std::uint32_t>    shutFrom;
 		// Their player wants to leave, since then (kLeaving), and was told they may (Protocol::Goodbye).
 		std::optional<Clock::time_point> leavingAt;
 		bool                       goodbyeSaid = false;
 		bool                       goodbyeHeard = false;  // and their game said it back: it has every share sent before
 		std::optional<Protocol::WorldOrigin> origin;  // what their world was made from (kWorldOrigin)
 		bool                       pileFullTold = false;  // the pile taking no more of theirs is logged once
+		bool                       othersTookRefused = false;  // an NPC's take told by them and left out is logged once (handleOthersTook)
 		std::uint32_t              containersHeard = 0;  // their kReportContainer messages read since their last hello (Protocol::BuiltContents::heard)
 		// A hello that came when their budget had no world state for it (a game rejoining over and over):
 		// handled when it refills, so each hello's welcome (who runs which NPC, what's built) is paid for too.
@@ -560,6 +570,11 @@ namespace ServerParts
 		// its game may have anything alive from the save it loaded, so it brings nobody back (see handleClaims) until
 		// a world state is sent to it.
 		bool                       worldStale = false;
+		// The placed power armor frames their save holds as theirs, not judged yet (handleFrameUses), and whether their game told
+		// them at all since their hello: friends' wait for the host's. A list is due once after the welcome and after each load:
+		// framesToldFor has the count of loads (worldAsked) the latest came after.
+		std::optional<std::vector<Protocol::FrameUse>> frameUses;
+		std::optional<std::uint32_t>                   framesToldFor;
 		Clock::time_point          dropRecordAt{};  // when their last kDropRecord was answered
 		std::optional<Protocol::DropRecord> heldDropRecord;  // one that came sooner than DROP_RECORD_INTERVAL after
 		std::uint32_t                       heldRecordBefore = 0;  // the ID of the first drop reported after it came (DropStore::NextId)

@@ -274,6 +274,10 @@ namespace WorkshopSync
 	// Dev: whether workshop mode lets the player scrap the reference (the game's own test).
 	[[nodiscard]] bool WorkshopModeScraps(RE::TESObjectREFR& a_ref);
 
+	// Dev: a reference just made of a container that comes with things of its own is emptied, as workshop mode's build empties it
+	// (+392A7A) before the placed event. Anything else is left alone. Main thread.
+	void EmptyAsBuilt(RE::TESObjectREFR& a_ref);
+
 	// Dev: reports an existing reference as if the player had just placed (or scrapped) it.
 	void Report(RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_workshop, std::uint8_t a_op);
 

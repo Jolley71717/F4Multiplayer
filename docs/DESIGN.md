@@ -1626,7 +1626,7 @@ so first, and its next state says it is back:
   Nothing is mirrored (a frame has no AI) and its pieces are its own game's (loot keeps frames per player). A
   synced frame is not written off as the receiver's own suit for having been moved, or for their player's earlier
   use of it (`ArmorFrames::OriginalFacts::synced`). `net status`: `frames=` run/standing, `frameStates=`,
-  `framesMoved=` in place/through the console, `frameGaveUp=`; the `mirror <ref>` dev command describes one.
+  `framesMoved=` in place/through the console; the `mirror <ref>` dev command describes one.
 
 ## Spawns (src/game/Spawns.cpp, src/game/SpawnBook.h)
 
@@ -1782,14 +1782,48 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   join. Each game now writes down the frames its player got into or put a piece on (id and base, in the co-save's `SUIT`
   record), in a session or not, and shares the ones its game made. One parked before that counts when it holds
   pieces and stands in the build area of a settlement its player owns.
-- The pieces on a frame a plugin placed. That frame is each game's own, with its own pieces, so a friend's changes to it
-  never showed. The game that runs one its player calls theirs tells what it holds, in the same message under the frame's
-  own id. The server takes that from the one who runs it alone, and forgets it when they stop. Every other game draws those
-  pieces on its own frame and changes nothing in it (`Equipment::DrawFramePieces`: the two halves of the engine's
-  +98C470, on the 3D and on the frame's list of drawn mods). Its own pieces are drawn again before a save, when the session
-  ends, when the friend's game stops running the frame, and when anyone here gets into it. Getting into such a frame still
-  gives each player the pieces their own game has on it. After a rejoin a guest's changed frame of this kind shows
-  again once the guest uses it. `net status`: `suits: own= kitsSent= kitsHeard= shown= drawnNow= putBack=`.
+- A suit a plugin placed is somebody's (0.47.0; `common/FrameUseBook.h`, `FrameShare::Double`, `ParkedSuits.cpp`). Every
+  game has its own reference of such a frame, with its own pieces, and two saves can each hold it as their player's suit in
+  two places. Up to 0.46 the frame went to one of them, and the other's stood where the friend had left theirs, with the
+  friend's pieces drawn on it. Now:
+  - The server keeps who used each placed frame last (`kFrameUsed`: told live as a player gets in, gets out or puts a piece
+    on it, and as a list from their save when they join or load). That player's game runs it. It is kept with the session.
+  - Our own reference of a placed frame is never moved by where another game says its own stands (its state), nor filled,
+    whoever's it is there and whether the word that it is a suit has come or not. A late or lost word leaves the friend's suit
+    undrawn for that while.
+  - One word moves ours: an NPC of the host's world walked off in a frame no player ever used, and got out of it. The host's
+    game says so from what it saw (`ParkedSuits::OnNpcIn`), with the spot (`FrameKit::left`), never because a frame isn't known
+    to be anyone's. The server keeps it with the session (layout 63) and tells whoever joins. Any player's use of the frame, now
+    or by their save, before or after, takes it back for good (`FrameUseBook::Book::Taken`). Ours goes there once the spot is in
+    sight, unless anybody here ever touched it, a quest holds it, someone is in it or its transfer menu is open
+    (`FrameShare::FollowsNpc`); it is asked again after a load.
+  - The game that runs one its player calls theirs tells what it holds in the pieces' message (`kReportFrameKit`, under the
+    frame's own id, with its base), and says it is worn, without pieces, as they get in. That message makes it their
+    suit everywhere else: a copy of it stands where their game has it (`Spawns::PlacedSuit`), as one of a frame their game
+    made does, with their pieces. Our own reference is neither moved nor changed. Nothing is drawn on it any more.
+  - Ours is not drawn (its 3D alone, never saved) only while such a copy stands within 32 units of it and nobody here ever
+    touched it: not in the book, not used or worn here, not owned, not lent, held by no quest, switched by no other
+    reference, and with no change of what it holds in our save (`FrameShare::ChangedHere`). The engine marks that change (0x20) as
+    an item is added or taken (+502C70, ID 2200949; +500BA0, ID 2200919), and as it rolls the leveled lists of the frame's base
+    into it (+5045B0, ID 2200959), which marks 0x8000000 too. Each piece of such a roll carries its list's id
+    (`ExtraLeveledItem`, by +504040, ID 2200957), which a save keeps. So with both marks ours counts as unchanged only
+    while it stands where it was placed (or where the host's NPC left it) and each stack in it is from a list of its own base,
+    or is that base's plain entry and no more of it than the base gives. Anything else, or a list that can't be read, is a
+    change. A piece taken out is not seen by this (a list may give none), nor one from another frame of the same list, nor a
+    better mod our player put on a piece at a power armor station without ever getting in (the piece keeps its list's id):
+    ours is only not drawn meanwhile, and all in it is there when the copy has gone.
+    One that was changed goes undrawn too while no armor is on it and all else of this holds (`FrameShare::MayHide`): up to 0.46
+    ours was brought to where a friend's stood, and a bare one there would keep their copy away. Such a one is our player's
+    by use alone (worn, last used, with a time of use in the save's record: `SuitBook::Book::KnownUse`), not by standing in a
+    settlement they own with a core in it, which the record holds too, without a time, as it does one from before times were kept. What is
+    in it stays in it, and can't be reached while the friend's copy stands on it.
+    A press on it goes to the copy. Any other frame of ours at that spot stays, and the copy is not placed there: with pieces
+    of its own on it, or a suit of our player's, we see ours, not the friend's, until they leave theirs somewhere else.
+    A frame a running quest of ours still points at is never hidden, as our quest must be able to find it: the suit on the museum's
+    roof in Concord until When Freedom Calls ends. Both are looked at every frame, so it gives way as the quest ends, in the session.
+    A placed suit in the wild that nobody used is each world's own: it is not shown to a friend whose world has it no more.
+  - A friend borrows such a suit as they do one a game made (below), under the placed frame's own id.
+  `net status`: `suits: own= usesSent= told= kitsSent= kitsHeard= hides= hiddenNow= shownAgain= npcLeftSent= npcLeftHeard= npcLeftMoved=`.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and
   tested; the server's side in `Server.cpp`). Their press of E on its copy asks the owner's game for it (`kBorrowFrame`;
   the server keeps one loan per frame and per borrower and relays the ask as `kLoanAsked`), which says yes while its
@@ -3486,7 +3520,8 @@ tests play two and three games through it against a real server (tests/LootGame.
 What our player's companion takes from such a container or corpse (told to loot it: +C750B0, ID 2229922) is reported as our
 player's takes are, in its place among them (`Move::taker`, `companionTakes=`); before, friends' copies kept it and it could be
 had twice. Only our own companion's, and only while no other game runs them (`CompanionRules::TakesForUs`: two players can have
-the same companion); any other NPC's or script's take stays in our game. When a friend took the item first the companion keeps
+the same companion); any other NPC's or script's take stays in our game, but for an NPC's at the shared storage our game keeps
+(`kReportOthersTook`, Shared storage). When a friend took the item first the companion keeps
 theirs and our player's inventory is left alone: a rare double, never a loss.
 
 The host's `bPerPlayerLoot` (off by default; a session rule, `SessionRules::perPlayerLoot`, in the welcome: see Session
@@ -3930,6 +3965,20 @@ counts every item across the host's chest and the players' inventories in each s
     a container neither player ever used (`StorageListing::flags`, `kHostUsed`): both games have those same things.
   - *Whose.* `StoragePile::Book`, by container and item. A take uses what is nobody's, then the taker's own share, then the
     largest left; a put first gives back what its player used of others'.
+  - *What an NPC takes* out of a container the host's game keeps is no player's move. It uses what is nobody's, then the host's share,
+    and never a friend's: the host's game tells it (`kReportOthersTook`, 297: container, item, count), in its place among the host's own
+    moves, and what is over goes back in as a change by nobody (`Book::OthersTook`, `ToPutBack`), at most what friends had. Only an
+    actor's take is told, no player's, stand-in's or companion's (`World::IsNpc`). What a script or a supply line moves to another
+    container lies there, and what settlers eat goes to nobody: were a gap in a listing made good, every such move would make items out
+    of nothing. A gap comes off the shares as before, and the server logs one that a friend's share pays for. With no room in the
+    session's log, what is to go back waits in the server's memory, and a friend who leaves waits for it; a stopped server forgets it.
+    Like the host's own moves it has no number: the link's outbox never sends one twice, and a load drops what wasn't sent. The host
+    loading a save from just before a take that was put back has those items twice: a rare double, never a loss. A listing that
+    something was moved in or out of as it was read is thrown away and read again, at most three times in a row
+    (`StorageView::Side::SendsListing`).
+    A weapon or armor comes with its game's own number, and the very one goes back in, with its mods and name: each kind has its own
+    shares, and of two alike the host's goes first. The event names only a base, so a game tells one only when a single kind could be
+    meant (`GearStacks::TakenByNpcs`), and logs it otherwise. No game tells one yet: that comes with the listing of weapons and armor.
   - *Out.* As a friend leaves (`kLeaving`, 282), as the rule is off, as the host stops (`Server::HandOut`) or gives a container
     back: a change takes the share out of the host's copy (`kBack`), and once the host's game has done it (`kReportPileDone`, 281: how
     far it is, and which takes wait there for their container to load) another hands it over (`kGive`, count 0, the count in its mark).
@@ -3952,6 +4001,10 @@ counts every item across the host's chest and the players' inventories in each s
     it. It would have carried on from the `.bak`, still the older layout, without the shares; so the first save with a pile writes the
     `.bak` in the new layout too and keeps the session *from before the stashes went in* as `.before-pile`, and the log says so. Going
     back to that file by hand loses what friends had put in, unless they load saves from before it too.
+    Layout 62, written once there is any of it, adds what the numbers of weapons and armor stand for (`kGearTable`, 291, as it is sent),
+    which gifts went into the pile and who may use a container; the session from before is kept as `.before-gear`. A file with numbers has them
+    used with the switch for gear off too. In one without them, a change of an item that looks like such a number (made at runtime in one
+    game) is blanked as it is read, and what the pile knew of it goes.
   - *Room.* The pile uses at most a third of the session's log (20000 of 60000 changes), ways back included; ordinary loot always has
     the rest. Past it a stash stays its player's own, and they and the host are told once.
   - *The game's part* (`Storage.cpp`, `StashWorld.h`). Used: the engine marks a reference whose inventory anything was put in or taken from
@@ -3969,7 +4022,29 @@ counts every item across the host's chest and the players' inventories in each s
     session file, and come the next time.
   - *The co-save's `STSH` record* holds what waits, the containers only the session changed, and the characters, whatever session the save
     was made in.
-  - *A container for some players only* is a pile of its own, to come: `PileEntry::access` is its room, refused unless 0.
+  - *Weapons and armor* (off: `Server::Options::storageGear`, which nothing turns on, and no game sends or reads any of it yet). The pile
+    counts items by one number, and two guns of one base can differ in their mods, name and condition. So each kind that differs in one of
+    these gets a number of its own from the server (`common/GearTable.h`), at most 8192 in a session and never given back, and the pile, the
+    listings and the moves have that number where another item has its base. The first item of a kind is kept whole, and every later one
+    is handed out as that one. A game names its weapons and armor by numbers of its own (`kNameGear`, 290), so it can use one at
+    once, and the server puts the session's in their place; what the server sends has the session's, told before they are used (`kGearTable`,
+    291). A gun or armor whose mods the host's game lacks stays out. A gift that lies in a container of the pile goes in as one of its
+    things. In a container a player built, a move of a weapon or armor is refused: the session has no count of them there.
+    A game tells which one moved from its stacks of the base before and after, summed by kind, since the engine's event has only a base
+    and a count; when the two don't fit together it says so and doesn't guess. It takes one out by its kind alone, condition and name
+    too, or none (`src/game/GearStacks.h`, game-free). Its moves are asked about first (`src/game/StorageGate.h`).
+  - *A container for some players only.* Its owner says who may use it (`kSetStorageAccess`, 292: everyone, those chosen, or its owner
+    alone); the owner is the host for a container without a rule. The server keeps the rule by identity (`common/StorageAccess.h`, in
+    layout 62), tells each player whether they may as they join and at each change (`kStorageAccess`, 293; the rule and who is chosen to
+    the owner alone), and decides at each view, move, stash and gift (`common/server/ServerAccess.cpp`), never as the container was
+    opened. Whoever may not is refused (`kNoAccess`), and their share is handed out as if they left: a friend's once they are here and
+    settled, the host's player's in one change that is out of the container and into their hands. They get the numbers of the others' changes there
+    blank, but their own whole. Gifts that lie in it are hidden from them, but for those they gave. With shared storage off the rules are
+    kept and do nothing. Their own game refuses a take or a put before it is made (`src/game/StorageGuard.h`: the container menu, the quick
+    list, and a companion told to loot, who finds the container empty), so there is rarely one to undo; the server decides all the same.
+    A fighting NPC passes over the weapons in the pile's containers there too, once weapons are in it; ammo that lies there it may
+    still take, an ordinary take the host's game tells of as any NPC's (`kReportOthersTook`, 297), which pays friends' shares back.
+    No game sends a rule yet, so every container is everyone's (tests/StorageAccessTests.cpp).
 - *The host's workbench (protocol 60).* One pile of building materials at the host's settlements: a workbench of a
   settlement the host owns is listed like any storage (LootScope's `sharedBench`: a workbench is per player unless
   shared storage keeps it), so whatever either player scraps or stores there is there for both, and a build or a
@@ -11174,10 +11249,15 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kNpcIdentity` | the player running the NPC | owner only; the first runner's report stands (a later runner's is ignored) until the NPC dies, nobody runs it or that player leaves; an actor id, a level of at most 1000, slots only with the NPC it was placed as, at most 32 factions, none 0 or twice | only for our copy of an NPC another game runs, while we mirror it: a roll only when ours is leveled, was placed as the same NPC and every one of the roll's NPCs is one our lists can give; factions only on our copy of a friend's spawn, never PlayerFaction or our companion's; 3 tries; a plugin NPC's vendor list (any game's word) only the factions with a merchant container, a store's, that are nobody's enemy (`NpcRoll::KeepVendorFactions`, `NpcRoll::KeptFromFriend`), so no game puts a companion or a settler in a hostile faction | no (a plugin NPC made their roll goes into our save as it) |
 | `kContainerChanged` | anyone | at most 30000 changes per player in the session; at a container a player built, a take by anyone but its builder (or the host's own game) no more than the session has there (`BuiltStock`), else refused, and no emptying from a game | a settlement's workbench and our own companion are left alone (LootScope: per player, counted in `perPlayer=`), and so are vendors' chests (`vendor=`); a friend's take at our player's own storage (a home's or a settlement's container, `IsStorage`) that no game keeps takes no more than the session put there (`stashKept=`); only an item an inventory holds is ever added; other containers follow friends, a container a player built by its piece's key (BuiltHolders) | yes |
 | `kReportPickup` | any game, of an item lying in the world (or a plant) its player picked up | outside the event budget (a report dropped there would leave the item lying in every other world too); a plugin's reference, once in the session (the first picker kept), at most 15000 per player; a place, when given, is an interior cell or a worldspace and a position in the world (else the report is dropped); the sender stamped as the picker (`RefPickedUp::playerId`), the place passed on as said. Not judged by distance here: a pickup kept through a lost link (LinkOutbox) comes after its picker has moved on | live only with the picker's last state within 2048 units of our copy of the item, in the same space, or of the place their game said when we have no copy (`RemoteEdits::PickupNear`); otherwise taken as a catch-up's: no weapon or armor (`pickupsFar=`). Personal and quest items stay, and per-player loot leaves every pickup alone | yes (the picker too, never sent their own) |
+| `kReportOthersTook` | the hosting game, of an NPC's take from a container it keeps | the rule on and the event budget; the server's local player only, a container it keeps, a plugin's item or a weapon or armor it named, a count of 1 to 1,000,000; the first left out of a player's is logged, none is answered | (the change it makes is one by nobody, at most what friends had there) | no |
 | `kReportStorage`, `kViewStorage`, `kReportStorageShort`, `kStorageSettle`, `kReleaseStorage` | the hosting game (a listing, a shortfall, a container given back); any game (a view, a settle) | the rule on and the event budget; a container is given back only by the server's local player and only one it keeps (anything else does nothing), and a viewer's move there in the 10 s after is refused, never numbered; a listing only from the server's local player, at most 1024 stacks, its changes added from its number on (clamped to the log); a view only of a kept container that isn't stale, at most 8 viewers each, and only from a player whose last world state is settled (else answered closed); a shortfall only for a numbered take of that container by a player (never one by nobody), answered once (and the take corrected in the log to what was there); a settle only one per world request, for the last one, once that world state has gone: it undoes in the true copy only the sender's own numbered moves at a container another game keeps, up to the log's length, each once until a later settle says their world has it (none from before the claim), a put undone no more than the book holds while fresh, numbered as a change by nobody and counted against the settler's share of the container log, all of a settle or none of it (past it the player stays unsettled); a first claim takes back out of the true copy what friends put in it before, net (no more than everyone's moves added or the listing holds); its late moves at most 2304, budgeted as moves, only at the container the player viewed last; a friend's container change at a kept container is budgeted first (2304, 500/s; refusals the same; views 16, 8/s), is refused while their settle is pending, then needs their view and must be held (and the item mappable to the host's plugins), else it is refused and never numbered | the owners only from the server; contents only for the container we view; a refusal only undoes a move of ours still on its way, or one this world reported as ordinary loot as the container was claimed (once: the report is forgotten); a `kStorageCaughtUp` only settles when it names our last request and the ledger waits for nothing; nothing is ever done on our player after a load or a rejoin | the owners and the moves undone, whatever the rule (layout 38 when there are any; owners come back stale) |
 | `kReportStash` | a friend's game, of its own copy of a container the host keeps | the one pile on, the event budget, the sender's moves settled, the sender not leaving, the container listed and open; 1 to 1024 stacks, one per item; only while the pile's third of the log has room for each and its way back (else refused) | (the change it makes is one by nobody) | yes (`kStashRefused`, or the change) |
 | `kReportPileDone` | the hosting game | the server's local player only; no further than the log goes; at most 1024 takes that wait, ascending | - | no |
 | `kLeaving` | a friend's game | once; its share goes out within the time limit | - | yes (`kGoodbye`) |
+| `kNameGear` (290) | any game, of its own numbers for weapons and armor | the switch for gear on (`Server::gearOn`; no game sends it yet); outside the event budget, as one left out would shift every later number of the sender's; it must go on from the sender's last number; 1 to 64 entries, 8192 a game, each of forms every game could have (a blank one keeps its number); a friend adds at most 2048 new kinds in a run of the server, the host's game any | - | the kinds, as `kGearTable` |
+| `kGearTable` (291) | the server alone | sent to a player before the first message that has the number, each number once a connection | not read yet | yes (layout 62) |
+| `kSetStorageAccess` (292) | the container's owner: the host, for one without a rule (no game sends it yet) | the event budget; a reference every game shares, a known rule, at most 64 changes, each a player the session keeps an identity of (others are skipped); from anyone else it does nothing and is logged once; one that doesn't fit (too many containers with a rule, or too many chosen) changes nothing, and the owner is told how it stands | - | the rule, by identity (layout 62) |
+| `kStorageAccess` (293) | the server alone | as a player joins, for each container with a rule, and at each change of it for those it is about; the rule and who is chosen to its owner alone | the game refuses moves there (`src/game/StorageGuard.h`) | no (made from the rule) |
 | `kReportDrop` | any game, of an item its player dropped | the giver's welcome first; a known base and count 1..32767, mods and name within the wire's caps, the place in the world; within 16384 units of where the giver is, in the same space, or was before they last changed place (a door, a load, a fast travel) in the 30 s before (`nearLately`; a giver who never said where they are is near nothing; refused to the giver only, logged once a connection); 1024 lying in the session, 256 a player (past them refused to the giver only), one report per nonce | a copy only of an item whose base and every mod this game has, and only what a drop gives (`DropBook::Receivable`: an inventory item, not a key, a note, a book or a bobblehead, never an NPC, a projectile or an explosion; `ItemCopies::InventoryObject`), within 5000 units of our player, 2 a frame; it can't be picked up without the server's grant | yes |
 | `kClaimDrop` | anyone, of an item lying about | kTake: the first claim wins, the rest are told who has it; kGiveBack: only the taker | our player takes only a copy of ours, only after the grant, as their own Take; a copy scrapped in workshop mode is claimed the same way | yes |
 | `kDropRecord` | each game, of its own world | at most 4 a second (the last one is answered too); another session's counts as empty; a player's own drops and takes only | | no |
