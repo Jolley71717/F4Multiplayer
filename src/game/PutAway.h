@@ -229,7 +229,20 @@ namespace PutAway
 	// stays in memory wherever it is), in an attached cell (SettlerFacts). And it is let go (shown again) the moment either
 	// stops: checked every frame (Keep), and at its cell's pre-detach event, before the cell can go, its flag is cleared at
 	// once (Detaching) and it is let go at the next frame. So while it is disabled by us it is persistent, in an attached cell,
-	// and reachable before a save; two guards would have to fail together for a save to hold it disabled. A temporary settler
+	// and reachable before a save; two guards would have to fail together for a save to hold it disabled.
+	//
+	// **We hold it ourselves meanwhile** (Holds). The game makes a reference persistent while something of its own holds it (an
+	// alias, a scene) and lets go again whenever it likes: a built turret's flag came and went, and the turret was put away and
+	// shown again every half second. So before our disable the engine is asked to keep it (BGSDynamicPersistenceManager::
+	// PromoteReference, its own base object as the owner), and asked to let go (DemoteReference, the same owner) once it stands
+	// again. One the engine won't keep is left standing, and not asked for again in the session. So a turret need not be
+	// persistent beforehand. A settler, a robot must be, and is then held the same way.
+	//
+	// A save in the session may hold our promotion with the reference (its disabled flag is cleared as ever). The worst of it is
+	// one reference kept in memory; nothing is lost, and the next session's let-go takes it off (a second promotion by the same
+	// owner adds nothing).
+	//
+	// A temporary settler
 	// (a beacon's recruit may be one: CreateActor places it without forcing it persistent) is left standing, as before:
 	// logged, for the rig to see how many.
 	//
@@ -310,6 +323,7 @@ namespace PutAway
 		bool          powered = false;      // ...that has to do with power: wires, a grid, or a need of it
 		bool          madeNow = false;      // a robot (RobotsBefore) or a turret made in this session
 		bool          persistent = false;   // the reference's persistent flag: kept in memory wherever it is
+		bool          stands = false;       // the engine didn't keep it for us in this session (Settlers::Stands): left standing
 		bool          attached = false;     // its cell is attached now
 		bool          dropped = false;      // it has a dropped-item list: a disable would delete those items
 		bool          switches = false;     // other references are switched on and off with it
@@ -341,11 +355,17 @@ namespace PutAway
 		return !a_facts.dropped && !a_facts.switches;
 	}
 
+	// Whether the engine keeps it in memory, or may be asked to (Holds): a turret is persistent only now and then.
+	[[nodiscard]] constexpr bool Keepable(const SettlerFacts& a_facts)
+	{
+		return (a_facts.persistent || a_facts.turret) && !a_facts.stands;
+	}
+
 	// Whether it may be put away now: one of them (SettlerOfHost), a reference that can't be unloaded while we hold it, and
 	// one whose disable takes nothing else with it.
 	[[nodiscard]] constexpr bool SettlerEligible(const SettlerFacts& a_facts)
 	{
-		return SettlerOfHost(a_facts) && a_facts.persistent && a_facts.attached && Harmless(a_facts);
+		return SettlerOfHost(a_facts) && Keepable(a_facts) && a_facts.attached && Harmless(a_facts);
 	}
 
 	// Whether it is only waiting to be put away: from when it is one of them until it is disabled, whatever it does meanwhile.
@@ -356,7 +376,7 @@ namespace PutAway
 	// dropped something is still kept from the session: it drops its weapon in the very fight that would share it.
 	[[nodiscard]] constexpr bool SettlerAwaits(const SettlerFacts& a_facts)
 	{
-		return SettlerOfHost(a_facts) && a_facts.persistent && !a_facts.switches;
+		return SettlerOfHost(a_facts) && Keepable(a_facts) && !a_facts.switches;
 	}
 
 	// Whether a turret of ours gives its spot to the host's copy: it would go once the copy stands there. Any other keeps the
@@ -364,7 +384,7 @@ namespace PutAway
 	[[nodiscard]] constexpr bool Yields(SettlerFacts a_facts)
 	{
 		a_facts.covered = true;
-		return a_facts.turret && SettlerOfHost(a_facts) && a_facts.persistent && Harmless(a_facts);
+		return a_facts.turret && SettlerOfHost(a_facts) && Keepable(a_facts) && Harmless(a_facts);
 	}
 
 	// Which of our robots at the host's settlements were there before the session. The robot workbench sends no event of a
@@ -487,6 +507,74 @@ namespace PutAway
 		return a_persistent && a_attached ? SettlerKeep::kKeep : SettlerKeep::kRelease;
 	}
 
+	// Our own hold on each one put away, so its persistent flag can't go while our disable is on it. Main thread only.
+	// a_engine: Hold(ref), LetGo(ref), Persistent(ref), Disabled(ref), Gone(ref) (deleted, or no such reference any more).
+	class Holds
+	{
+	public:
+		// Before our disable. False: the engine doesn't keep it, nothing of ours is left on it, and it is to stand.
+		template <class Engine>
+		bool Take(std::uint32_t a_ref, Engine& a_engine)
+		{
+			a_engine.Hold(a_ref);  // (one held already, by us or by a save's hold of ours: adds nothing)
+			if (a_engine.Persistent(a_ref)) {
+				held[a_ref] = false;
+				return true;
+			}
+			a_engine.LetGo(a_ref);  // whatever it did take
+			held.erase(a_ref);
+			return false;
+		}
+
+		// It was let go of (shown again, or left as the game's own disable, a_games). Our hold goes once it is enabled: at once,
+		// or at a later Check while the engine's Enable has not landed. True when the hold went now.
+		template <class Engine>
+		bool Release(std::uint32_t a_ref, bool a_games, Engine& a_engine)
+		{
+			const auto it = held.find(a_ref);
+			if (it == held.end()) {
+				return false;
+			}
+			if (a_engine.Gone(a_ref)) {
+				held.erase(it);  // nothing to let go of
+				return false;
+			}
+			if (!a_games && a_engine.Disabled(a_ref)) {
+				it->second = true;
+				return false;
+			}
+			held.erase(it);
+			a_engine.LetGo(a_ref);
+			return true;
+		}
+
+		// Every frame while any waits for its Enable to land (Waiting). a_games(ref): the game has disabled it since.
+		template <class Engine, class Games>
+		void Check(Engine& a_engine, Games a_games)
+		{
+			std::vector<std::uint32_t> waiting;
+			for (const auto& [ref, leaving] : held) {
+				if (leaving) {
+					waiting.push_back(ref);
+				}
+			}
+			for (const auto ref : waiting) {
+				Release(ref, a_games(ref), a_engine);
+			}
+		}
+
+		[[nodiscard]] std::size_t Waiting() const
+		{
+			return static_cast<std::size_t>(std::ranges::count_if(held, [](const auto& a_one) { return a_one.second; }));
+		}
+		[[nodiscard]] bool        Has(std::uint32_t a_ref) const { return held.contains(a_ref); }
+		[[nodiscard]] std::size_t Size() const { return held.size(); }
+		void                      Forget() { held.clear(); }  // their world is gone
+
+	private:
+		std::unordered_map<std::uint32_t, bool> held;  // whether it only waits to be enabled
+	};
+
 	// What a look does with an eligible settler.
 	enum class SettlerDo : std::uint8_t
 	{
@@ -553,6 +641,9 @@ namespace PutAway
 				entry.pendingLooks = 0;
 				return SettlerDo::kAgain;
 			}
+			if (stands.contains(a_ref)) {
+				return SettlerDo::kNone;  // the engine didn't keep it for us
+			}
 			if (a_disabled || a_gameDisabling) {
 				return SettlerDo::kNone;  // its own game switched it off (or is about to): it switches it on, not us
 			}
@@ -562,6 +653,21 @@ namespace PutAway
 			kept.emplace(a_ref, Entry{ .bench = a_bench, .seen = round });
 			return SettlerDo::kPutAway;
 		}
+
+		// The engine didn't keep one for us as we were about to disable it (Holds::Take): it stands, for the session.
+		void Refused(std::uint32_t a_ref)
+		{
+			kept.erase(a_ref);
+			std::erase(detached, a_ref);
+			LeaveStanding(a_ref);
+		}
+
+		// Never put away again in the session. True the first time.
+		bool               LeaveStanding(std::uint32_t a_ref) { return stands.insert(a_ref).second; }
+		[[nodiscard]] bool Stands(std::uint32_t a_ref) const { return stands.contains(a_ref); }
+
+		// The session was left for good (a load in it keeps them standing).
+		void Left() { stands.clear(); }
 
 		// Someone other than us called the engine's Disable on one we hold (the hook): the disable is the game's from now on.
 		// True when we held it.
@@ -783,6 +889,8 @@ namespace PutAway
 		}
 
 	private:
+		std::unordered_set<std::uint32_t> stands;  // left standing for the session: the engine did not keep them for us
+
 		struct Entry
 		{
 			std::uint32_t bench = 0;
