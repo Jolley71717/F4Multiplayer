@@ -164,6 +164,7 @@ namespace ServerParts
 		if (receiver != players.end()) {
 			const auto next = static_cast<std::uint32_t>(containerChanges.size());
 			const auto totals = pile.Totals(receiver->second.id, receiver->second.local);
+			tellGearOf(receiver->second, totals);
 			Protocol::ForEachChunk(totals, Protocol::MAX_PILE_TOTALS, [&](auto a_begin, auto a_end, bool a_last) {
 				send(a_to, Protocol::Encode(Protocol::PileTotals{ a_last, next, { a_begin, a_end } }), true);
 			});

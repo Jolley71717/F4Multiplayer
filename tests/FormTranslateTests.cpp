@@ -1007,6 +1007,28 @@ TEST("form translate: the session's gear with a base or a mod we lack is left ou
 	CHECK(!After(Encode(GearNumbers{ { { FIRST_GEAR_NUMBER, noMod } } }), MISSING, Way::kToLocal));
 }
 
+TEST("form translate: a weapon's or armor's number stays as it is in a stash, its refusal, a settle and the pile's counts, whatever else is mapped or left out")
+{
+	const auto gun = FIRST_GEAR_NUMBER + 4;
+	const auto toSession = Way::kToSession;
+	const auto stash = After(Encode(StashReport{ SHARED, { { gun, 1 }, { MINE, 2 }, { SHARED, 3 } } }), MISSING, toSession);
+	REQUIRE(stash);
+	CHECK((DecodeStashReport(*stash) == StashReport{ SESSION_SHARED, { { gun, 1 }, { SESSION_SHARED, 3 } } }));
+	CHECK(After(Encode(StashReport{ SHARED, { { gun, 1 } } }), MISSING, toSession).has_value());
+
+	const auto refused = After(Encode(StashRefusal{ SESSION_SHARED, StashReason::kCantHold, { { gun, 1 }, { THEIRS, 2 }, { SESSION_SHARED, 3 } } }), MISSING, Way::kToLocal);
+	REQUIRE(refused);
+	CHECK((DecodeStashRefusal(*refused) == StashRefusal{ SHARED, StashReason::kCantHold, { { gun, 1 }, { SHARED, 3 } } }));
+
+	const auto settle = After(Encode(StorageSettle{ 1, 2, 0, {}, { { SHARED, gun, -1 } }, { { SHARED, gun, 1 }, { SHARED, MINE, 2 }, { SHARED, SHARED, 3 } } }), MISSING, toSession);
+	REQUIRE(settle);
+	CHECK((DecodeStorageSettle(*settle) == StorageSettle{ 1, 2, 0, {}, { { SESSION_SHARED, gun, -1 } }, { { SESSION_SHARED, gun, 1 }, { SESSION_SHARED, SESSION_SHARED, 3 } } }));
+
+	const auto totals = After(Encode(PileTotals{ true, 9, { { SESSION_SHARED, gun, 1 }, { SESSION_SHARED, THEIRS, 2 }, { SESSION_SHARED, SESSION_SHARED, 3 } } }), MISSING, Way::kToLocal);
+	REQUIRE(totals);
+	CHECK((DecodePileTotals(*totals) == PileTotals{ true, 9, { { SHARED, gun, 1 }, { SHARED, SHARED, 3 } } }));
+}
+
 TEST("form translate: with the same plugins on both sides gear goes as it is, blanks too")
 {
 	const FormIds::Mapper same(Every(false), Every(false));

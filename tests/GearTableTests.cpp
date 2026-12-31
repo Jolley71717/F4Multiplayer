@@ -75,10 +75,12 @@ TEST("gear table: another base, mod, name or percent is another number")
 	auto percent = Gun();
 	percent.percent = 79;
 	auto noPercent = Gun();
-	noPercent.percent = -1;
+	noPercent.percent = -1;  // no condition isn't a full one
+	auto fullPercent = Gun();
+	fullPercent.percent = 100;
 
 	auto next = first;
-	for (const auto& other : { base, otherMod, lessMods, name, noName, percent, noPercent }) {
+	for (const auto& other : { base, otherMod, lessMods, name, noName, percent, noPercent, fullPercent }) {
 		CHECK(table.Number(other) == ++next);
 	}
 	CHECK(table.Number(Gun()) == first);

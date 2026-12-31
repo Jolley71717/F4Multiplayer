@@ -721,6 +721,21 @@ namespace ServerParts
 		bool canHold(std::uint32_t a_player, std::uint32_t a_item);
 		void tellGear(Player& a_player, const std::set<std::uint32_t>& a_items);
 		void tellGearIn(Player& a_player, std::span<const Protocol::IndexedContainerChange> a_changes);
+		// ... and among what a message lists (stacks, totals).
+		template <class Entries>
+		void tellGearOf(Player& a_player, const Entries& a_entries)
+		{
+			if (!gearOn()) {
+				return;
+			}
+			std::set<std::uint32_t> items;
+			for (const auto& entry : a_entries) {
+				if (Protocol::IsGearNumber(entry.item)) {
+					items.insert(entry.item);
+				}
+			}
+			tellGear(a_player, items);
+		}
 		void showContents(Player& a_player, const Protocol::StorageListing& a_contents);
 		void handleReportStorage(Player& a_player, std::span<const std::uint8_t> a_data);
 		void releaseStorage(std::uint32_t a_keeper, std::uint32_t a_container);

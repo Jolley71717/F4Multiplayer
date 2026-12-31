@@ -231,13 +231,7 @@ namespace ServerParts
 	// What a container holds, to a player who views it: the one way contents are sent.
 	void ServerRun::showContents(Player& a_player, const Protocol::StorageListing& a_contents)
 	{
-		if (gearOn()) {
-			std::set<std::uint32_t> items;
-			for (const auto& stack : a_contents.stacks) {
-				items.insert(stack.item);
-			}
-			tellGear(a_player, items);
-		}
+		tellGearOf(a_player, a_contents.stacks);
 		send(a_player.key, Protocol::Encode(a_contents, Protocol::MessageType::kStorageContents), true);
 	}
 
@@ -430,6 +424,7 @@ namespace ServerParts
 					}
 				}
 				if (!earlier.stacks.empty()) {
+					tellGearOf(a_player, earlier.stacks);
 					send(a_player.key, Protocol::Encode(earlier, Protocol::MessageType::kStorageEarlier), true);
 				}
 			}
@@ -552,8 +547,22 @@ namespace ServerParts
 		for (const auto& key : pile.DebtsOf(a_player.id)) {
 			debts[key] = 0;
 		}
+		bool unnamed = false;
 		for (const auto& told : settling->debts) {
-			debts[{ told.container, told.item }] = told.count;
+			if (!gearOn() || !Protocol::IsGearNumber(told.item)) {
+				debts[{ told.container, told.item }] = told.count;
+			} else if (Protocol::OwnGearNumber(told.item) > a_player.gearNames.Size()) {
+				// Never named: whose debt it is can't be known. Left out, a gun their world has again would stay in the pile too, or
+				// go back into it. So nothing of this settle is done, and the next one (a load, a rejoin) puts it right.
+				unnamed = true;
+				refusedOnce(a_player, "settle with a weapon or armor it never named", std::format("a debt of {} of {:08X} at {:08X}", told.count, told.item, told.container));
+			} else if (const auto item = sessionGear(a_player, told.item); item != 0) {
+				// (Two of their numbers may be one of the session's.)
+				auto& owed = debts[{ told.container, item }];
+				owed = (std::min)(owed + told.count, Protocol::MAX_ITEM_COUNT);
+			}
+			// Named, but it got no number: left out, as nothing is owed. What this friend ever put into the pile is in the table, and a
+			// name finds it there also when they may add no more.
 		}
 		for (const auto& [key, owed] : debts) {
 			planned += pile.DebtDiffers(a_player.id, key.first, key.second, owed) ? 1 : 0;
@@ -561,7 +570,7 @@ namespace ServerParts
 		const bool shared = a_player.local || planned == 0 ||
 		                    (containersAuthored[a_player.id] + planned <= options.maxContainerChangesPerPlayer &&
 								budgetOf(a_player).added[kContainers] + planned <= options.maxContainerChangesPerPlayer);
-		const bool cut = !shared || (planned != 0 && logFull(planned));
+		const bool cut = unnamed || !shared || (planned != 0 && logFull(planned));
 		if (cut) {
 			work.clear();
 			debts.clear();
@@ -628,9 +637,11 @@ namespace ServerParts
 		}
 		a_player.storageSettled = !cut;
 		if (cut) {
-			log(std::format("server: player {}'s storage moves can't all be put right ({} changes, past their share of the container table or a full one); "
-							"none is made, and storage others keep stays closed to them until a later settle can",
-				a_player.id, planned));
+			if (!unnamed) {
+				log(std::format("server: player {}'s storage moves can't all be put right ({} changes, past their share of the container table or a full one); "
+								"none is made, and storage others keep stays closed to them until a later settle can",
+					a_player.id, planned));
+			}
 			// Their game thinks it settled (one settle a catch-up): it is told, once, so its player is too and not left to
 			// find every shared chest closed one by one.
 			send(a_player.key, Protocol::Encode(Protocol::StorageRefusal{ 0, 0, 0, Protocol::STORAGE_NOT_NUMBERED, Protocol::StorageReason::kClosed }), true);
@@ -666,20 +677,21 @@ namespace ServerParts
 			!std::ranges::contains(storage.Viewers(report->container), a_player.id)) {
 			refused[Protocol::StashReason::kClosed] = report->stacks;
 		} else {
-			const auto host = playerById(*keeper);
-			const auto numbering = host ? numberingOf(*host) : nullptr;
 			const auto first = containerChanges.size();
 			for (const auto& stack : report->stacks) {
-				if ((stack.item >> 24) == 0xFF || (numbering && !numbering->ToLocal(stack.item)) || !storage.HasPlace(report->container, stack.item)) {
+				// A weapon or armor by the session's number from here on. A refusal names the stack as they did: their game puts it back
+				// by that. (Two of their numbers may be one of the session's: each stack goes in, or back, on its own.)
+				const auto item = gearOn() && Protocol::IsGearNumber(stack.item) ? sessionGear(a_player, stack.item) : stack.item;
+				if (item == 0 || !canHold(*keeper, item) || !storage.HasPlace(report->container, item)) {
 					refused[Protocol::StashReason::kCantHold].push_back(stack);
 					continue;
 				}
 				pileLog();
-				if (!pile.MayMerge(a_player.id, report->container, stack.item)) {
+				if (!pile.MayMerge(a_player.id, report->container, item)) {
 					refused[Protocol::StashReason::kPileFull].push_back(stack);
 					continue;
 				}
-				const Protocol::ContainerChange change{ report->container, stack.item, stack.count };
+				const Protocol::ContainerChange change{ report->container, item, stack.count };
 				const auto                      index = numberByNobody(change);
 				pile.Merged(index, a_player.id, change, heldNow(change.container, change.item));
 				// What their world owed and nobody could pay for comes out of it first.

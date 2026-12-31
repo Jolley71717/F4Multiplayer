@@ -1137,14 +1137,14 @@ namespace FormTranslate
 			// name is left out (it never went out in the first place: Storage::Unsent undid it).
 			Apply<StorageSettle>(a_packet, ctx, DecodeStorageSettle, [&](StorageSettle& m) {
 				ctx.Entries(m.late, [&](ContainerChange& a_change) { return ctx.Change(a_change); });
-				ctx.Entries(m.debts, [&](StorageSettle::Debt& a_debt) { return ctx.Key(a_debt.container) && ctx.Key(a_debt.item); });
+				ctx.Entries(m.debts, [&](StorageSettle::Debt& a_debt) { return ctx.Key(a_debt.container) && (IsGearNumber(a_debt.item) || ctx.Key(a_debt.item)); });
 				return true;
 			}, plain);
 			break;
 		case MessageType::kPileTotals:
 			// (An item our game can't name was never in a stash of ours, nor went into a container of ours.)
 			Apply<PileTotals>(a_packet, ctx, DecodePileTotals, [&](PileTotals& m) {
-				ctx.Entries(m.entries, [&](PileTotals::Entry& a_entry) { return ctx.Key(a_entry.container) && ctx.Key(a_entry.item); });
+				ctx.Entries(m.entries, [&](PileTotals::Entry& a_entry) { return ctx.Key(a_entry.container) && (IsGearNumber(a_entry.item) || ctx.Key(a_entry.item)); });
 				return true;
 			}, plain);
 			break;
@@ -1154,7 +1154,7 @@ namespace FormTranslate
 				if (!ctx.Key(m.container)) {
 					return false;
 				}
-				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return IsGearNumber(a_stack.item) || ctx.Key(a_stack.item); });
 				return !m.stacks.empty();
 			}, plain);
 			break;
@@ -1163,7 +1163,7 @@ namespace FormTranslate
 				if (!ctx.Key(m.container)) {
 					return false;
 				}
-				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return IsGearNumber(a_stack.item) || ctx.Key(a_stack.item); });
 				return true;
 			}, plain);
 			break;

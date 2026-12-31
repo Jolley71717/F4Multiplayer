@@ -1,328 +1,10 @@
-// Single moves of weapons and armor at the host's shared containers (Server::Options::storageGear), against a real server. Each
-// Game here does what a player's game does with its own numbers and the session's, so a gun can be counted in every world at the end:
-// the host's container, and what each player carries. What a viewer is told is in StorageGearGameTests.cpp.
+// Single moves of weapons and armor at the host's shared containers (Server::Options::storageGear), against a real server: every
+// gun is counted in every world at the end. What a viewer is told is in StorageGearGameTests.cpp, stashes and shares in
+// StorageGearStashTests.cpp.
 
-#include "ServerFixture.h"
+#include "StorageGearGame.h"
 
-#include <algorithm>
-#include <chrono>
-#include <cstdint>
-#include <map>
-#include <optional>
-#include <string>
-#include <utility>
-#include <vector>
-
-namespace
-{
-	using namespace TestServer;
-	using Protocol::GearEntry;
-	using Protocol::IndexedContainerChange;
-	using Protocol::OwnGearItem;
-	using Protocol::OwnGearNumber;
-	using Protocol::STORAGE_NOT_NUMBERED;
-	using Protocol::StorageReason;
-	using Protocol::StorageRefusal;
-
-	constexpr std::uint64_t HOST_ID = 0x0000'A11C'E000'0001;
-	constexpr std::uint64_t FRIEND_ID = 0x0000'B0B0'0000'0002;
-	constexpr std::uint64_t OTHER_ID = 0x0000'C0C0'0000'0003;
-	constexpr PeerId        HOST_PEER = 1;
-	constexpr PeerId        FRIEND_PEER = 2;
-	constexpr PeerId        OTHER_PEER = 3;
-	constexpr std::uint32_t CHEST = 0x0001'2345;
-	constexpr std::uint32_t LOOSE = 0x0001'2346;  // a container nobody keeps
-	constexpr std::uint32_t CRATE = 0xFF00'0C01;  // ... and one a player built
-	constexpr std::uint32_t STIMPAK = 0x0002'3736;
-	constexpr std::uint32_t BARREL = 0x0001'0001;
-	constexpr std::uint32_t SIGHT = 0x0001'0002;
-	constexpr std::uint32_t MOD_FORM = 0x0100'0800;  // of a plugin only the friend has
-
-	Server::Options Options(bool a_gear = true)
-	{
-		Server::Options options;
-		options.hostIdentity = HOST_ID;
-		options.rules.sharedStorage = true;
-		options.storagePile = true;
-		options.storageGear = a_gear;
-		options.worldStateRefill = std::chrono::milliseconds{ 0 };
-		return options;
-	}
-
-	// One base; a mod makes them different guns.
-	GearEntry Gun(std::uint32_t a_mod)
-	{
-		return { .base = 0x0000'4822, .mods = { { a_mod, 0, 1 } }, .name = {}, .percent = 80 };
-	}
-
-	struct Guns
-	{
-		std::vector<std::pair<GearEntry, std::int32_t>> held;
-
-		void Add(const GearEntry& a_gun, std::int32_t a_count)
-		{
-			for (auto& [gun, count] : held) {
-				if (gun == a_gun) {
-					count += a_count;
-					return;
-				}
-			}
-			held.push_back({ a_gun, a_count });
-		}
-
-		[[nodiscard]] std::int32_t Of(const GearEntry& a_gun) const
-		{
-			for (const auto& [gun, count] : held) {
-				if (gun == a_gun) {
-					return count;
-				}
-			}
-			return 0;
-		}
-	};
-
-	struct Game
-	{
-		Fixture&                            f;
-		PeerId                              peer;
-		std::uint64_t                       identity;
-		std::uint32_t                       id = 0;
-		std::uint64_t                       session = 0;
-		std::vector<GearEntry>              named;    // own number - 1 is the place
-		std::map<std::uint32_t, GearEntry>  known;    // what the session's numbers stand for, as told
-		Guns                                carried;
-		Guns                                chest;    // the host's: the true copy
-		std::size_t                         unknown = 0;  // numbers in changes and refusals it was told nothing of before
-		std::vector<StorageRefusal>         refused;
-		std::vector<IndexedContainerChange> changes;  // live and in world states
-		std::vector<std::vector<std::uint8_t>> heard;
-
-		Game(Fixture& a_f, PeerId a_peer, std::uint64_t a_identity) :
-			f(a_f), peer(a_peer), identity(a_identity)
-		{}
-
-		[[nodiscard]] bool Host() const { return identity == HOST_ID; }
-
-		void Join(std::vector<std::string> a_plugins = {}, std::uint32_t a_containerFrom = 0)
-		{
-			auto hello = Fixture::MakeHello("Player", identity);
-			if (!a_plugins.empty()) {
-				hello.contentHash = static_cast<std::uint32_t>(0x1000 + a_plugins.size());
-				hello.plugins = std::move(a_plugins);
-			}
-			hello.world = { .sessionId = session, .containerFrom = a_containerFrom };
-			const auto welcome = f.Join(peer, hello);
-			REQUIRE(welcome);
-			id = welcome->playerId;
-			session = welcome->sessionId;
-		}
-
-		// Gone and back as a restarted game, that knows no name of before.
-		void Rejoin(std::uint32_t a_containerFrom)
-		{
-			f.fake->Drop(peer);
-			REQUIRE(f.fake->Settle());
-			f.fake->Take(peer);
-			named.clear();
-			known.clear();
-			changes.clear();
-			refused.clear();
-			Join({}, a_containerFrom);
-		}
-
-		void Send(const std::vector<std::uint8_t>& a_packet)
-		{
-			f.fake->Deliver(peer, a_packet);
-			REQUIRE(f.fake->Settle());
-		}
-
-		void Settle(std::uint32_t a_asked = 1, std::uint32_t a_next = 0, std::vector<std::uint32_t> a_lacking = {}, std::vector<Protocol::ContainerChange> a_late = {})
-		{
-			Send(Protocol::Encode(Protocol::StorageSettle{ a_asked, a_next, 0, std::move(a_lacking), std::move(a_late) }));
-		}
-
-		void Name(const std::vector<GearEntry>& a_guns)
-		{
-			Send(Protocol::Encode(Protocol::GearNames{ static_cast<std::uint32_t>(named.size() + 1), a_guns }));
-			named.insert(named.end(), a_guns.begin(), a_guns.end());
-		}
-
-		[[nodiscard]] std::uint32_t Own(const GearEntry& a_gun) const
-		{
-			for (std::size_t i = 0; i < named.size(); ++i) {
-				if (named[i] == a_gun) {
-					return OwnGearItem(static_cast<std::uint32_t>(i + 1));
-				}
-			}
-			REQUIRE(false);
-			return 0;
-		}
-
-		// The host's game says what its chest holds.
-		void List()
-		{
-			std::vector<Protocol::StorageStack> stacks;
-			for (const auto& [gun, count] : chest.held) {
-				if (count > 0) {
-					stacks.push_back({ Own(gun), count });
-				}
-			}
-			Send(Protocol::Encode(Protocol::StorageListing{ CHEST, 0, std::move(stacks) }, MT::kReportStorage));
-		}
-
-		void View() { Send(Protocol::Encode(Protocol::StorageView{ CHEST, true })); }
-
-		// Out of the chest (< 0) or into it: done in their own game first, as the engine does it.
-		void Move(const GearEntry& a_gun, std::int32_t a_count)
-		{
-			carried.Add(a_gun, -a_count);
-			if (Host()) {
-				chest.Add(a_gun, a_count);
-			}
-			Raw(CHEST, Own(a_gun), a_count);
-		}
-
-		void Raw(std::uint32_t a_container, std::uint32_t a_item, std::int32_t a_count, std::uint32_t a_builder = 0)
-		{
-			Send(Protocol::Encode(Protocol::ContainerChange{ a_container, a_item, a_count, a_builder }, MT::kReportContainer));
-		}
-
-		void Hear()
-		{
-			REQUIRE(f.fake->Settle());
-			for (auto& packet : f.fake->Take(peer)) {
-				if (const auto type = Protocol::PeekType(packet); type == MT::kGearTable) {
-					const auto numbers = Protocol::DecodeGearNumbers(packet);
-					REQUIRE(numbers);
-					for (const auto& [number, entry] : numbers->entries) {
-						known[number] = entry;
-					}
-				} else if (type == MT::kContainerChanged) {
-					const auto change = Protocol::DecodeIndexedContainerChange(packet);
-					REQUIRE(change);
-					Changed(*change);
-				} else if (type == MT::kWorldState) {
-					const auto world = Protocol::DecodeWorldState(packet);
-					REQUIRE(world);
-					for (const auto& change : world->containerChanges) {
-						Changed(change);
-					}
-				} else if (type == MT::kStorageRefused) {
-					const auto refusal = Protocol::DecodeStorageRefusal(packet);
-					REQUIRE(refusal);
-					Refused(*refusal);
-				}
-				heard.push_back(std::move(packet));
-			}
-		}
-
-	private:
-		// The host's game does what others did at its chest, and says what it was short of.
-		void Changed(const IndexedContainerChange& a_change)
-		{
-			changes.push_back(a_change);
-			if (!Protocol::IsGearNumber(a_change.change.item)) {
-				return;
-			}
-			const auto gun = known.find(a_change.change.item);
-			if (gun == known.end()) {
-				++unknown;
-				return;
-			}
-			if (!Host() || a_change.playerId == id || a_change.change.container != CHEST) {
-				return;
-			}
-			const auto count = (std::max)(a_change.change.count, -chest.Of(gun->second));
-			chest.Add(gun->second, count);
-			if (count != a_change.change.count) {
-				Send(Protocol::Encode(Protocol::StorageShort{ a_change.index, count - a_change.change.count }));
-			}
-		}
-
-		// Their game undoes the move: by its own number, or by the session's for a numbered one.
-		void Refused(const StorageRefusal& a_refusal)
-		{
-			if (a_refusal.item == 0) {
-				return;  // a closed view
-			}
-			refused.push_back(a_refusal);
-			if (a_refusal.container != CHEST) {
-				return;
-			}
-			if (a_refusal.index != STORAGE_NOT_NUMBERED) {
-				if (const auto gun = known.find(a_refusal.item); gun != known.end()) {
-					carried.Add(gun->second, a_refusal.count);
-				} else {
-					++unknown;
-				}
-			} else if (const auto own = OwnGearNumber(a_refusal.item); own != 0 && own <= named.size()) {
-				carried.Add(named[own - 1], a_refusal.count);
-			}
-		}
-	};
-
-	struct Worlds
-	{
-		Fixture f;
-		Game    host{ f, HOST_PEER, HOST_ID };
-		Game    guest{ f, FRIEND_PEER, FRIEND_ID };
-		Game    other{ f, OTHER_PEER, OTHER_ID };
-
-		explicit Worlds(Server::Options a_options = Options(), std::vector<std::string> a_hosts = {}, std::vector<std::string> a_guests = {}) :
-			f(std::move(a_options))
-		{
-			f.fake->SetLocal(HOST_PEER);
-			host.Join(std::move(a_hosts));
-			guest.Join(std::move(a_guests));
-			guest.Settle();
-		}
-
-		void OtherComes()
-		{
-			other.Join();
-			other.Settle();
-		}
-
-		void Hear()
-		{
-			for (int i = 0; i < 2; ++i) {  // (what the host's game answers reaches the friends)
-				host.Hear();
-				guest.Hear();
-				if (other.id != 0) {
-					other.Hear();
-				}
-			}
-			CHECK(host.unknown + guest.unknown + other.unknown == 0u);
-		}
-
-		[[nodiscard]] std::int32_t Total(const GearEntry& a_gun) const
-		{
-			return host.chest.Of(a_gun) + host.carried.Of(a_gun) + guest.carried.Of(a_gun) + other.carried.Of(a_gun);
-		}
-
-		// What the session has in the chest, as a friend who looks into it anew is told.
-		std::int32_t Booked(const GearEntry& a_gun)
-		{
-			guest.View();
-			guest.Hear();
-			std::int32_t count = 0;
-			for (auto it = guest.heard.rbegin(); it != guest.heard.rend(); ++it) {
-				if (Protocol::PeekType(*it) == MT::kStorageContents) {
-					const auto listing = Protocol::DecodeStorageListing(*it);
-					REQUIRE(listing);
-					for (const auto& stack : listing->stacks) {
-						if (const auto gun = guest.known.find(stack.item); gun != guest.known.end() && gun->second == a_gun) {
-							count += stack.count;
-						}
-					}
-					return count;
-				}
-			}
-			REQUIRE(false);
-			return count;
-		}
-	};
-}
+using namespace GearTest;
 
 TEST("storage gear moves: a friend takes one of two guns that differ in a mod: that one goes, and the host is told which first")
 {
@@ -632,4 +314,34 @@ TEST("storage gear moves: switched off, such an item is what it was: refused to 
 	CHECK((w.host.changes[1].change == Protocol::ContainerChange{ CHEST, OwnGearItem(2), 1 }));
 	CHECK(w.host.known.empty());
 	CHECK(w.guest.known.empty());
+}
+
+// One gun, made from two object templates, lies in two stacks with the player who has them, and is one thing to the session.
+TEST("storage gear moves: a gun in two stacks that differ in the template: a friend with a third takes one, and one is left")
+{
+	const auto made = [](std::uint16_t a_template) {
+		auto gun = Gun(SIGHT);
+		gun.templateIndex = a_template;
+		return gun;
+	};
+	Worlds w;
+	w.host.chest.Add(made(1), 1);
+	w.host.chest.Add(made(2), 1);
+	w.host.List();
+	CHECK(w.host.named.size() == 2u);
+	w.guest.Name({ made(3) });
+	CHECK(w.Booked(made(1)) == 2);  // by the first one's template
+
+	w.guest.Move(made(3), -1);
+	w.Hear();
+	CHECK(w.guest.refused.empty());
+	CHECK(w.guest.carried.Of(made(3)) == 1);
+	CHECK(w.host.chest.Of(made(1)) + w.host.chest.Of(made(2)) == 1);
+	CHECK(w.Booked(made(1)) == 1);
+
+	w.guest.Move(made(3), -2);  // more than is left
+	w.Hear();
+	CHECK(w.guest.refused.size() == 1u);
+	CHECK(w.guest.carried.Of(made(3)) == 1);
+	CHECK(w.Booked(made(1)) == 1);
 }
