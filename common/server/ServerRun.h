@@ -240,6 +240,8 @@ namespace ServerParts
 		TakenPieces::Book                                     takenPieces;    // the pieces there that have a settler (0.43.0; the same)
 		SettlerJobs::Book                                     settlerJobs;    // the settlers there, loaded or not, and their jobs (the same)
 		SettlementRunners::Book                               settlementRunners;  // whose game runs each settlement (those friends run are saved; what each player owns their game says again)
+		ClearedJunk::Book                                     clearedPieces;      // what those friends had scrapped there before the session (not saved: their games say again)
+		bool                                                  clearedFullLogged = false;
 		SettlerTransfers::Heard                               hostSettlements;  // the host's settlements and Local Leader rank, as its game said (the same)
 		RadioBook::PipBoys                                    pipBoys;        // whose Pip-Boy radio is on, and where (not saved)
 		RadioBook::Tapes                                      tapes;          // who plays a holotape, and what of it (not saved)
@@ -832,6 +834,7 @@ namespace ServerParts
 		void handleTakenPieces(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleHostSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleOwnSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleClearedPieces(Player& a_player, std::span<const std::uint8_t> a_data);
 		void decideRunners();
 		void takeOutPieces(std::uint32_t a_runner, std::uint32_t a_bench);
 		void takeOutPiecesOf(std::uint32_t a_player, std::uint32_t a_bench, const std::vector<Protocol::WorkshopItem>& a_gone);

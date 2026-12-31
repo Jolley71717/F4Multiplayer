@@ -566,6 +566,8 @@ namespace ServerParts
 		gearFullLogged = false;
 		storageAccess.Clear();
 		settlementRunners.Clear();
+		clearedPieces.Clear();
+		clearedFullLogged = false;
 		storageShutDue = true;
 		pileDone = 0;
 		pileWaiting.clear();

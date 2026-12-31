@@ -273,6 +273,8 @@ namespace Protocol
 	//
 	// After 0.46.0 (the release that takes it is a new minor version): the settlements each player owns and those a friend's game runs
 	// (kReportOwnSettlements 298, kSettlementRunners 299). New message ids only, no welcome bytes; session layout 64, only once a friend's game runs one.
+	// What the runner of one had scrapped there before the session (kReportClearedPieces 300, kClearedPieces 301): new message ids only.
+	// Nothing sends them yet.
 	//
 	// The same: who may use a container of shared storage (kSetStorageAccess 292, kStorageAccess 293), and the answer to a move or a
 	// stash of one who may not (StorageReason::kNoAccess, StashReason::kNoAccess).
@@ -485,6 +487,7 @@ namespace Protocol
 	//   292, 293  who may use a container of shared storage (kSetStorageAccess, kStorageAccess)
 	//   294, 295  the host's settlers and their jobs (kReportSettlerJobs, kSettlerJobs)
 	//   298, 299  the settlements each player owns, and those a friend's game runs (kReportOwnSettlements, kSettlementRunners)
+	//   300, 301  what the runner of a friend's settlement had scrapped there (kReportClearedPieces, kClearedPieces)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -710,6 +713,8 @@ namespace Protocol
 		kSettlerJobs = 295,       // the same, as the host's game said (SettlerJobs; a joiner gets them all)
 		kReportOwnSettlements = 298,  // (client -> server) every settlement the sender's player owns, when that changes (OwnSettlements)
 		kSettlementRunners = 299,     // the settlements a friend's game runs, and whose: all of them, when that changes (SettlementRunners; a joiner gets them)
+		kReportClearedPieces = 300,   // (client -> server) what the sender's world has scrapped, or has standing after all, of a settlement's own things where their game runs it (ClearedPieces)
+		kClearedPieces = 301,         // the same, as that game said (ClearedPieces; a joiner gets all of it, after kSettlementRunners)
 		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
 		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
 		kReportNpcSeat = 276,     // the furniture an NPC the sender runs sits or lies in now, or that it is in none any more (NpcSeat)
@@ -9753,6 +9758,59 @@ namespace Protocol
 		}
 		return msg;
 	}
+	// What the runner of a settlement had scrapped there of the settlement's own things before the session, or has standing after all
+	// (ClearedJunk.h): only what is news, never the whole list.
+	inline constexpr std::size_t MAX_CLEARED_PIECES = 512;
+
+	struct ClearedPieces
+	{
+		std::uint32_t              bench = 0;
+		bool                       cleared = true;  // false: they stand in the runner's world
+		std::vector<std::uint32_t> pieces;          // plugins' references, 1 to MAX_CLEARED_PIECES, each once, ascending
+
+		bool operator==(const ClearedPieces&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ClearedPieces& a_msg, MessageType a_type = MessageType::kReportClearedPieces)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.pieces.size(), MAX_CLEARED_PIECES);
+		w.U32(a_msg.bench);
+		w.U8(a_msg.cleared ? 1 : 0);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.pieces[i]);
+		}
+		return w.Data();
+	}
+
+	// None if the workbench or a piece is no plugin's reference, a piece is the workbench, there is none, or they don't ascend.
+	inline std::optional<ClearedPieces> DecodeClearedPieces(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		ClearedPieces msg;
+		msg.bench = r.U32();
+		const auto cleared = r.U8();
+		const auto count = r.U16();
+		if (!r.Ok() || !IsShareableRef(msg.bench) || cleared > 1 || count == 0 || count > MAX_CLEARED_PIECES) {
+			return std::nullopt;
+		}
+		msg.cleared = cleared != 0;
+		msg.pieces.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			const auto piece = r.U32();
+			if (!r.Ok() || !IsShareableRef(piece) || piece == msg.bench || (!msg.pieces.empty() && piece <= msg.pieces.back())) {
+				return std::nullopt;
+			}
+			msg.pieces.push_back(piece);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 
 	// VATS and time (src/game/VatsTime.h, common/TimeScaleBook.h). Each game reports whether its player is in VATS (its
 	// menu, or a shot playing out) and the global time multiplier it runs at (kReportTimeScale), on each change and again

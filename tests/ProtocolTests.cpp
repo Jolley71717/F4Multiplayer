@@ -140,12 +140,12 @@ TEST("protocol: a type has one way to be written, and any other is refused")
 
 TEST("protocol: a message whose type is past one byte goes round, and nobody who doesn't know it takes it")
 {
-	constexpr auto LATER = static_cast<MT>(300);  // no type yet
-	REQUIRE(!IsMessageType(300));
+	constexpr auto LATER = static_cast<MT>(999);  // no type yet
+	REQUIRE(!IsMessageType(999));
 	const auto packet = Encode(Heartbeat{ 0x01020304 }, LATER);
 	REQUIRE(packet.size() == Encode(Heartbeat{ 0x01020304 }, MT::kHeartbeat).size() + 2);
 	CHECK(PeekType(packet) == LATER);
-	CHECK(TypeNumber(packet) == 300);
+	CHECK(TypeNumber(packet) == 999);
 	const auto back = DecodeHeartbeat(packet);
 	CHECK(back && back->token == 0x01020304);
 	for (std::size_t length = 0; length < packet.size(); ++length) {
