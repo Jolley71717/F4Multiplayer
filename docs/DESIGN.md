@@ -10700,7 +10700,7 @@ location and why. Not run in a game; the steps are in the pull request (a friend
 the friend's own save, to live at one of the friend's settlements: the notice shows, the settler stays where the host's game
 has it in both games, and the friend's save holds no new settler).
 
-## Settlement damage and repair (src/game/WorkshopDamage.h, WorkshopSync.cpp, Destructibles.cpp)
+## Settlement damage and repair (src/game/WorkshopDamage.h, WorkshopDamage.cpp, WorkshopSync.cpp, Destructibles.cpp)
 
 **The ask.** Raiders wreck the host's generator. The friend's copy of it should look wrecked too, and only then; and a
 friend who walks up to it in workshop mode and presses Repair should get it repaired, in the host's game, for the
@@ -10823,7 +10823,7 @@ WARN that it wasn't exercised when it can), the cost then put in the bench by co
 unchanged); the VM shooting its own copy and the copy put back while the host's piece never changes; a VM that rejoins
 after the host's piece was wrecked again sees its new copy wrecked; grids clean after an in-session save and a solo load.
 
-## A friend's pieces count in your settlement (src/game/ResourceMirror.h, WorkshopResources.cpp, WorkshopSync.cpp)
+## A friend's pieces count in your settlement (src/game/ResourceMirror.h, WorkshopResources.cpp, WorkshopWorth.cpp, WorkshopSync.cpp)
 
 Crops, water pumps, turrets and generators a friend built count in your settlement's food, water, defense and power,
 as they do in theirs. Before, a friend's piece was a copy that counted only in its builder's game (a copy is linked to
