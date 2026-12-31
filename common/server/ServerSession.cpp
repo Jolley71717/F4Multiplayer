@@ -558,6 +558,7 @@ namespace ServerParts
 		gearAdded.clear();
 		gearKept = false;
 		giftStaysLogged = false;
+		giftsWait = false;
 		gearFullLogged = false;
 		storageAccess.Clear();
 		pileDone = 0;

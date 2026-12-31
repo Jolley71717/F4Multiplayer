@@ -280,21 +280,33 @@ namespace ServerParts
 	//
 	// The changes and what the book of drops says of the gifts are in the session file before any game hears of them. Told first, the
 	// host's game could save its chest with a gun that a server stopped right then still has lying as a gift: two of it. If the file
-	// can't be written everything is as before, and the next occasion tries again.
+	// can't be written everything is as before, and it is tried again as the session's own save is, no sooner (SaveRetry): a host lists
+	// its containers all the time, and each try copies three books and writes the file.
 	void ServerRun::settleGifts()
 	{
-		if (!gearOn() || !pileKept()) {
+		if (!gearOn() || !pileKept() || !drops.MayBeForPile()) {
 			return;
 		}
-		auto back = drops.WantedBack();
+		if (saveRetry.Failing() && !saveRetry.Due(Clock::now())) {
+			giftsWait = true;  // (pileWork)
+			return;
+		}
+		giftsWait = false;
+		auto       back = drops.WantedBack();
+		const bool wanted = !back.empty();
 		std::erase_if(back, [&](const DropStore::Wanted& a_want) { return !storage.Fresh(a_want.container) || !pile.Knows(a_want.container); });
 		std::vector<std::pair<Protocol::DroppedItem, std::uint32_t>> in;
 		if (pileOn() && !pileStopping) {
+			bool any = false;
 			drops.ForEachGift([&](const Protocol::DroppedItem& a_gift) {
+				any = true;
 				if (const auto item = giftGear(a_gift); item != 0) {
 					in.push_back({ a_gift, item });
 				}
 			});
+			if (!any && !wanted) {
+				drops.NothingForPile();
+			}
 		}
 		if (back.empty() && in.empty()) {
 			return;
@@ -341,8 +353,9 @@ namespace ServerParts
 		try {
 			written = saveSession();
 		} catch (const std::exception& e) {
-			saveRequested = true;
-			log(std::format("server: the session could not be saved: {}", e.what()));
+			if (saveRetry.Failed(Clock::now())) {
+				log(std::format("server: the session could not be saved: {}", e.what()));
+			}
 		}
 		if (!written) {
 			containerChanges.erase(containerChanges.begin() + static_cast<std::ptrdiff_t>(first), containerChanges.end());
@@ -350,6 +363,7 @@ namespace ServerParts
 			storage = storageBefore;
 			pile = pileBefore;
 			touched();
+			giftsWait = true;
 			return;
 		}
 		for (const auto id : gone) {
@@ -983,6 +997,9 @@ namespace ServerParts
 					}
 				}
 			}
+		}
+		if (giftsWait && (!saveRetry.Failing() || saveRetry.Due(a_now))) {
+			settleGifts();
 		}
 		handOutShut(a_now);
 		const bool leaving = std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.leavingAt && !a_entry.second.goodbyeSaid; });

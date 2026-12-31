@@ -196,7 +196,7 @@ public:
 		}
 		auto drop = std::move(it->second);
 		offers.erase(it);
-		lying[drop.dropId] = drop;
+		LieDown(drop);
 		return drop;
 	}
 
@@ -277,7 +277,7 @@ public:
 			auto drop = std::move(it->second);
 			it = offers.erase(it);
 			if (made.contains(drop.nonce)) {
-				lying[drop.dropId] = drop;
+				LieDown(drop);
 				out.confirmed.push_back(std::move(drop));
 			} else {
 				out.unoffered.push_back({ drop.dropId, 0 });
@@ -319,6 +319,7 @@ public:
 		for (auto& [id, entry] : piled) {
 			if (holds(entry.drop)) {
 				entry.wanted[a_player] = character;
+				forPile = true;
 			} else if (const auto want = entry.wanted.find(a_player); want != entry.wanted.end() && SameCharacter(want->second, character)) {
 				entry.wanted.erase(want);
 			}
@@ -329,12 +330,17 @@ public:
 
 	// ---- the one pile -----------------------------------------------------------------------------------------------------
 
+	// Whether a gift may lie in a container every game has, or one in the pile be wanted back. A look at the whole book that found
+	// neither says so (NothingForPile), and from then on it is no until one does.
+	[[nodiscard]] bool MayBeForPile() const { return forPile; }
+	void               NothingForPile() { forPile = false; }
+
 	// The gifts that lie in containers every game has: a_do is called with each, and must not change the book.
 	template <class Do>
 	void ForEachGift(Do a_do) const
 	{
 		for (const auto& [id, drop] : lying) {
-			if (drop.holder != 0 && drop.holderBuilder == 0 && drop.receiverId == 0) {
+			if (IsGift(drop)) {
 				a_do(drop);
 			}
 		}
@@ -522,7 +528,7 @@ public:
 		} else if (a_drop.takerId != 0) {
 			Remember(a_drop);
 		} else if (lying.size() < limits.lying) {
-			lying[a_drop.dropId] = a_drop;
+			LieDown(a_drop);
 		}
 	}
 
@@ -574,6 +580,7 @@ public:
 		piled.clear();
 		characters.clear();
 		nextId = 1;
+		forPile = false;
 	}
 
 private:
@@ -586,8 +593,17 @@ private:
 		taken.erase(a_taken);
 		drop.takerId = 0;
 		drop.takerCharacter = 0;
-		lying[drop.dropId] = drop;
+		LieDown(drop);
 		return drop;
+	}
+
+	[[nodiscard]] static bool IsGift(const Protocol::DroppedItem& a_drop) { return a_drop.holder != 0 && a_drop.holderBuilder == 0 && a_drop.receiverId == 0; }
+
+	// The one way into the book of what lies there.
+	void LieDown(const Protocol::DroppedItem& a_drop)
+	{
+		lying[a_drop.dropId] = a_drop;
+		forPile = forPile || IsGift(a_drop);
 	}
 
 	void Remember(Protocol::DroppedItem a_drop)
@@ -616,5 +632,6 @@ private:
 	Book          taken;
 	std::map<std::uint32_t, Piled> piled;
 	std::uint32_t nextId = 1;
+	bool          forPile = false;  // MayBeForPile
 	std::map<std::uint32_t, std::uint64_t> characters;  // each player's world now (SetCharacter); not saved: every game says it after its welcome
 };
