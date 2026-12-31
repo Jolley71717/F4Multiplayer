@@ -9962,7 +9962,8 @@ scrapped of the settlement's own junk aren't shown; attacks there are the friend
 own is listed as shared storage while a friend still runs it, and an attack there is shared as one on the host's
 (`SettlementAttacks` goes by the owner alone). Of two friends who own a place, the other becomes the runner if they come back first after a restart. A piece a
 player built there during the session, and which left the session as the runner changed, stands on in that player's own game (only
-pieces from before the session are put away). A settlement nobody runs is as it was (`bShareGuestBuilds`).
+pieces from before the session are put away). A robot is the other way round: one a player made there earlier in the session counts as from
+before it once another player's game runs the place (`RobotsBefore` first looks at the workbench then), and is put away until the session ends. A settlement nobody runs is as it was (`bShareGuestBuilds`).
 
 Rig: `friends-settlement` (the host's frame time with and without the settlement is among its looks).
 
