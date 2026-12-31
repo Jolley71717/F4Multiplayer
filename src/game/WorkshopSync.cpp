@@ -15886,6 +15886,14 @@ namespace WorkshopSync
 		REX::DEBUG("WorkshopSync: the session keeps {} more pieces as ours; {} to look for in our world", a_items.size(), audit.Waiting());
 	}
 
+	void EmptyAsBuilt(RE::TESObjectREFR& a_ref)
+	{
+		if (ComesStocked(a_ref.GetObjectReference())) {
+			const auto stacks = EmptyNow(a_ref);
+			REX::INFO("WorkshopSync: {:08X}, made by the dev command, came with {} stacks in it: emptied, as the workshop builds it", a_ref.GetFormID(), stacks);
+		}
+	}
+
 	void Report(RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_workshop, std::uint8_t a_op)
 	{
 		if (!Available()) {

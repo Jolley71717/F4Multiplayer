@@ -25,6 +25,7 @@
 #include "game/StandInGear.h"
 #include "game/Gifts.h"
 #include "game/Storage.h"
+#include "game/StorageGuard.h"
 #include "game/HookChain.h"
 #include "game/Trades.h"
 #include "game/WorkshopSync.h"
@@ -4013,7 +4014,12 @@ namespace Equipment
 				}
 			}
 			// Trades' own container: only while its window is open (a move as it is emptied would be lost with it).
-			return Trades::Move(a_menu->containerRef, [&] { return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer); });
+			return Trades::Move(a_menu->containerRef, [&] {
+				// A container of shared storage its owner shut to our player: 0, as above, and take all stops there (StorageGuard.h).
+				std::uint32_t moved = 0;
+				(void)StorageGuard::Through(ref.get(), [&] { moved = originalMoveItem(a_menu, a_entry, a_count, a_fromContainer); });
+				return moved;
+			});
 		}
 
 		void InstallMoveGuard()

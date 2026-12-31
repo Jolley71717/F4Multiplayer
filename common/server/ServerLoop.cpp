@@ -102,6 +102,12 @@ namespace ServerParts
 		case MessageType::kReportStash:
 			handleReportStash(a_player, a_data);
 			break;
+		case MessageType::kNameGear:
+			handleNameGear(a_player, a_data);
+			break;
+		case MessageType::kSetStorageAccess:
+			handleSetStorageAccess(a_player, a_data);
+			break;
 		case MessageType::kReportPileDone:
 			handlePileDone(a_player, a_data);
 			break;

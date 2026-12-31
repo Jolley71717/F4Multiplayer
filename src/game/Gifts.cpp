@@ -29,6 +29,63 @@
 
 namespace Gifts
 {
+	std::optional<std::vector<GiftBook::Stack>> ReadStacks(RE::TESObjectREFR* a_ref, std::uint32_t a_base)
+	{
+		const auto list = a_ref ? a_ref->inventoryList : nullptr;
+		if (!list) {
+			return std::nullopt;
+		}
+		std::vector<GiftBook::Stack> out;
+		std::vector<std::uint32_t>   seen;  // one entry per base, as the engine keeps them and Remove counts stacks (Drops::StacksOf)
+		RE::BSAutoReadLock           l{ list->rwLock };
+		for (auto& item : list->data) {
+			const auto object = item.object;
+			if (!object || (a_base != 0 && object->GetFormID() != a_base)) {
+				continue;
+			}
+			const auto type = object->GetFormType();
+			if (type != RE::ENUM_FORM_ID::kWEAP && type != RE::ENUM_FORM_ID::kARMO) {
+				continue;
+			}
+			if (std::ranges::find(seen, object->GetFormID()) != seen.end()) {
+				continue;
+			}
+			seen.push_back(object->GetFormID());
+			for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+				GiftBook::Stack entry{ .base = object->GetFormID(),
+					.kind = type == RE::ENUM_FORM_ID::kWEAP ? LootScope::Item::kWeapon : LootScope::Item::kArmor,
+					.count = static_cast<std::int32_t>(stack->count),
+					.templateIndex = StandInGear::NO_TEMPLATE };
+				const auto extra = stack->extra.get();
+				const auto instance = extra ? extra->GetByType<RE::BGSObjectInstanceExtra>() : nullptr;
+				if (instance && instance->values) {
+					entry.templateIndex = instance->itemIndex;
+					for (const auto& data : instance->GetIndexData()) {
+						if (!data.disabled && data.objectID != 0) {
+							entry.mods.push_back({ data.objectID, data.index, data.rank });
+						}
+					}
+				}
+				if (extra) {
+					if (extra->HasType(RE::EXTRA_DATA_TYPE::kHealth)) {
+						if (const auto health = extra->GetHealthPerc(); std::isfinite(health)) {
+							entry.health = std::clamp(health, 0.0f, 1.0f);
+						}
+					}
+					// The player's own name only (a modded weapon's made-up name isn't one: it changes with how it is shown).
+					if (const auto text = extra->GetByType<RE::ExtraTextDisplayData>();
+						text && text->ownerInstance.get() == RE::ExtraTextDisplayData::DisplayDataType::kCustomName && !text->displayName.empty()) {
+						entry.name = text->displayName.c_str();
+					}
+					entry.quest = extra->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
+				}
+				entry.equipped = stack->IsEquipped();
+				out.push_back(std::move(entry));
+			}
+		}
+		return out;
+	}
+
 	namespace
 	{
 		using Clock = GiftBook::Clock;
@@ -133,61 +190,13 @@ namespace Gifts
 		public:
 			std::optional<std::vector<GiftBook::Stack>> Stacks(std::uint32_t a_ref, std::uint32_t a_base) override
 			{
-				const auto ref = Ref(a_ref);
-				const auto list = ref ? ref->inventoryList : nullptr;
-				if (!list) {
-					return std::nullopt;
-				}
-				std::vector<GiftBook::Stack> out;
-				std::vector<std::uint32_t>   seen;  // one entry per base, as the engine keeps them and Remove counts stacks (Drops::StacksOf)
-				RE::BSAutoReadLock           l{ list->rwLock };
-				for (auto& item : list->data) {
-					const auto object = item.object;
-					if (!object || (a_base != 0 && object->GetFormID() != a_base)) {
-						continue;
-					}
-					const auto type = object->GetFormType();
-					if (type != RE::ENUM_FORM_ID::kWEAP && type != RE::ENUM_FORM_ID::kARMO) {
-						continue;
-					}
-					if (std::ranges::find(seen, object->GetFormID()) != seen.end()) {
-						continue;
-					}
-					seen.push_back(object->GetFormID());
-					for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
-						GiftBook::Stack entry{ .base = object->GetFormID(),
-							.kind = type == RE::ENUM_FORM_ID::kWEAP ? LootScope::Item::kWeapon : LootScope::Item::kArmor,
-							.count = static_cast<std::int32_t>(stack->count),
-							.templateIndex = StandInGear::NO_TEMPLATE };
-						const auto extra = stack->extra.get();
-						const auto instance = extra ? extra->GetByType<RE::BGSObjectInstanceExtra>() : nullptr;
-						if (instance && instance->values) {
-							entry.templateIndex = instance->itemIndex;
-							for (const auto& data : instance->GetIndexData()) {
-								if (!data.disabled && data.objectID != 0) {
-									entry.mods.push_back({ data.objectID, data.index, data.rank });
-								}
-							}
-						}
-						if (extra) {
-							if (extra->HasType(RE::EXTRA_DATA_TYPE::kHealth)) {
-								if (const auto health = extra->GetHealthPerc(); std::isfinite(health)) {
-									entry.health = std::clamp(health, 0.0f, 1.0f);
-								}
-							}
-							// The player's own name only (a modded weapon's made-up name isn't one: it changes with how it is shown).
-							if (const auto text = extra->GetByType<RE::ExtraTextDisplayData>();
-								text && text->ownerInstance.get() == RE::ExtraTextDisplayData::DisplayDataType::kCustomName && !text->displayName.empty()) {
-								entry.name = text->displayName.c_str();
-							}
-							entry.quest = extra->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
-						}
-						entry.lent = FrameLoans::IsLentItem(entry.base, entry.name);
-						entry.equipped = stack->IsEquipped();
-						out.push_back(std::move(entry));
+				auto stacks = ReadStacks(Ref(a_ref), a_base);
+				if (stacks) {
+					for (auto& stack : *stacks) {
+						stack.lent = FrameLoans::IsLentItem(stack.base, stack.name);
 					}
 				}
-				return out;
+				return stacks;
 			}
 
 			bool Remove(std::uint32_t a_ref, std::uint32_t a_base, std::uint32_t a_stack) override

@@ -1585,7 +1585,8 @@ namespace StorageView
 			}
 			const auto undo = side.Refused(a_refusal);
 			if (!undo.matched && a_refusal.index == Protocol::STORAGE_NOT_NUMBERED && a_refusal.item != Protocol::CONTAINER_EMPTIED &&
-				(a_refusal.reason == Protocol::StorageReason::kNotViewing || a_refusal.reason == Protocol::StorageReason::kClosed)) {
+				(a_refusal.reason == Protocol::StorageReason::kNotViewing || a_refusal.reason == Protocol::StorageReason::kClosed ||
+					a_refusal.reason == Protocol::StorageReason::kNoAccess)) {
 				const Protocol::ContainerChange move{ a_refusal.container, a_refusal.item, a_refusal.count };
 				if (engine.Reported(move)) {
 					// Reported as ordinary loot in the moment the host's game claimed the container (nobody kept it when we made the

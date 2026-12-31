@@ -118,12 +118,14 @@ namespace PartGuard
 		case kContainerChanged:
 		case kRefPickedUp:
 		case kStorageOwners:
+		case kStorageAccess:
 		case kStorageEarlier:
 		case kStorageContents:
 		case kStorageCaughtUp:
 		case kStashRefused:  // (what no answer came for goes back to the stash with the next totals: PileStash::NeverNumbered)
 		case kPileMarks:
 		case kPileTotals:
+		case kGearTable:
 		case kDropPlaced:
 		case kDropGone:
 		case kDropList:
@@ -164,6 +166,7 @@ namespace PartGuard
 		case kReleaseStorage:
 		case kReportPileDone:
 		case kReportStash:
+		case kNameGear:
 		case kReportDrop:
 		case kReportTrade:
 		case kClaimDrop:

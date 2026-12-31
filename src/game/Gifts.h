@@ -2,7 +2,10 @@
 
 #include "Protocol.h"
 
+#include "game/GiftBook.h"
+
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +20,10 @@
 // container. Main thread only, but for the entry points that say otherwise.
 namespace Gifts
 {
+	// a_ref's weapons and armor, stack by stack in the engine's order (a_base 0: every base's); null: it has no inventory to read.
+	// Any thread: whether one was lent (Stack::lent) is left out, which only the main thread knows (FrameLoans::IsLentItem).
+	[[nodiscard]] std::optional<std::vector<GiftBook::Stack>> ReadStacks(RE::TESObjectREFR* a_ref, std::uint32_t a_base);
+
 	// ---- the session (Session.cpp) ------------------------------------------------------------------------
 
 	// We were welcomed as a_playerId in a_sessionId; a_rule: the host's bContainerGifts.

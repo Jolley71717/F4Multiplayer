@@ -103,9 +103,11 @@ namespace StorageBook
 
 		// The host's game says what a_listing.container holds (and claims it). a_log: the session's numbered changes, so the
 		// friends' moves its world hadn't had yet (from a_listing.asOf on) count. a_host: the player is the host's own game.
-		// a_changed: set when the owner table changed (a new entry, or a new keeper), so the games are told.
+		// a_changed: set when the owner table changed (a new entry, or a new keeper), so the games are told. a_out: of the keeper's own
+		// changes, which are in its listing otherwise, those that took its player's share out for it (they lost access): not in one
+		// made before their game heard of them.
 		Listed List(std::uint32_t a_player, bool a_host, const Protocol::StorageListing& a_listing, std::span<const Protocol::IndexedContainerChange> a_log,
-			bool* a_changed = nullptr)
+			bool* a_changed = nullptr, const std::function<bool(std::uint32_t a_index)>& a_out = {})
 		{
 			if (a_changed) {
 				*a_changed = false;
@@ -143,7 +145,8 @@ namespace StorageBook
 			}
 			for (std::size_t i = (std::min<std::size_t>)(a_listing.asOf, a_log.size()); i < a_log.size(); ++i) {
 				const auto& change = a_log[i];
-				if (change.change.container == a_listing.container && change.playerId != a_player && change.change.item != Protocol::CONTAINER_EMPTIED) {
+				if (change.change.container == a_listing.container && (change.playerId != a_player || (a_out && a_out(change.index))) &&
+					change.change.item != Protocol::CONTAINER_EMPTIED) {
 					Move(entry, change.change);
 				}
 			}
