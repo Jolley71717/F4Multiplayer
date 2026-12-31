@@ -2910,10 +2910,12 @@ namespace NpcSync
 			const auto wornId = worn && !worn->IsDeleted() ? worn->GetFormID() : 0;
 			const auto lastId = last && !last->IsDeleted() ? last->GetFormID() : 0;
 			if (const auto used = FrameShare::Used(wornFrame, wornId, lastId); FrameRef(used)) {
-				const bool fresh = usedFrames.insert(used).second;
-				if (fresh || wornId != wornFrame) {
-					REX::INFO("NpcSync: our player {} frame {:08X}; it is ours to run (owner {})", wornId != wornFrame ? (wornId ? "got into" : "got out of") : "last used", used, OwnerOf(used));
-					OnLocalInteraction(used);  // taken over when another game runs it; offered below when nobody does
+				// The server is told by ParkedSuits, and grants it (kFrameUsed). The last one their save knows is no use of it now: the
+				// server is told of it with the others, and says whose the frame is.
+				if (wornId != wornFrame) {
+					usedFrames.insert(used);
+					hold.Fought(used, a_now);
+					REX::INFO("NpcSync: our player {} frame {:08X} (owner {})", wornId ? "got into" : "got out of", used, OwnerOf(used));
 				}
 			} else if (const auto made = MadeFrameRef(used); made && !FrameShare::Copy(CopyFactsOf(made)) && usedMade.size() < MAX_MADE_SEEN) {
 				// One our game made: ours, shared as a spawn wherever our world keeps it (ShareMade). Never a copy of a friend's
@@ -2947,7 +2949,6 @@ namespace NpcSync
 				// One a plugin placed: the last to use it has it, and fitting it out is a use.
 				if (FrameRef(local)) {
 					usedFrames.insert(local);
-					OnLocalInteraction(local);
 				}
 			}
 			// The suits our player used before this session, or parked at home before those were written down.
@@ -3142,6 +3143,8 @@ namespace NpcSync
 				return "no such frame here";
 			case FrameShare::Move::kNotFrame:
 				return "not a power armor frame here";
+			case FrameShare::Move::kOwnSuit:
+				return "our player's own suit, left where it is with their pieces on it";
 			case FrameShare::Move::kOff:
 				return "ours is disabled (worn here), left alone";
 			case FrameShare::Move::kQuest:
@@ -3177,8 +3180,9 @@ namespace NpcSync
 		void ApplyFrameState(RE::TESObjectREFR* a_frame, const Protocol::ActorState& a_state, std::uint32_t a_owner, Clock::time_point a_now)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			const auto ours = FrameOursOf(a_frame);
+			auto       ours = FrameOursOf(a_frame);
 			const auto theirs = RemoteEdits::SpotOf(a_state);
+			ours.mine = ParkedSuits::Mine(a_frame);
 			const auto move = FrameShare::Decide(ours, theirs, a_state.heading, InView(theirs, player));
 			const auto id = a_state.refId;
 			// Each choice but the quiet ones once, as it changes: the states come every second.
@@ -4004,7 +4008,11 @@ namespace NpcSync
 			if (spawn) {
 				Spawns::OnState(state);
 			}
-			// A power armor frame their game runs: ours is moved to where theirs stands (FrameShare), nothing mirrored.
+			// A friend's own suit: a copy of it stands where their game has it, whether ours is loaded or not (ParkedSuits).
+			if (!spawn && ParkedSuits::TakesState(state, owner)) {
+				continue;
+			}
+			// Another power armor frame their game runs: ours is moved to where theirs stands (FrameShare), nothing mirrored.
 			if (const auto frame = spawn ? nullptr : FrameRef(state.refId)) {
 				ApplyFrameState(frame, state, owner, now);
 				continue;
@@ -4791,6 +4799,16 @@ namespace NpcSync
 			}
 		}
 		return out;
+	}
+
+	FrameShare::Ours FrameFacts(RE::TESObjectREFR* a_frame)
+	{
+		return FrameOursOf(a_frame);
+	}
+
+	RemoteEdits::Spot StandsAt(const RE::TESObjectREFR* a_frame)
+	{
+		return SpotOf(a_frame);
 	}
 
 	bool InFrame(const RE::TESObjectREFR* a_frame)

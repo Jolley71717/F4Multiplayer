@@ -1899,6 +1899,18 @@ TEST("protocol: the pieces on a frame a game made read back as they were sent, a
 		plugin.spawnId = none;
 		CHECK(!DecodeFrameKit(Encode(plugin, MT::kFrameKit)));
 	}
+	// With its base, for a game that has not loaded it; and worn, with its pieces unsaid.
+	plugin.spawnId = 0x0001A2B3;
+	plugin.base = 0x0003F2B3;
+	CHECK(DecodeFrameKit(Encode(plugin, MT::kFrameKit)) == plugin);
+	const FrameKit suitWorn{ .playerId = 3, .spawnId = 0x0001A2B3, .base = 0x0003F2B3, .worn = true };
+	CHECK(DecodeFrameKit(Encode(suitWorn, MT::kReportFrameKit)) == suitWorn);
+	auto wornWithKit = plugin;
+	wornWithKit.worn = true;
+	CHECK(!DecodeFrameKit(Encode(wornWithKit, MT::kFrameKit)));
+	auto spawnWithBase = kit;
+	spawnWithBase.base = 0x0003F2B3;
+	CHECK(!DecodeFrameKit(Encode(spawnWithBase, MT::kFrameKit)));
 	// A slot named twice, or an item no game could make, is no kit.
 	auto twice = kit;
 	twice.kit[1].slot = 0;

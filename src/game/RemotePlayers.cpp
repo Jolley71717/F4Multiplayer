@@ -64,6 +64,7 @@
 #include "game/Equipment.h"
 #include "game/NpcSync.h"
 #include "game/Papyrus.h"
+#include "game/ParkedSuits.h"
 #include "game/Puppets.h"
 #include "game/RealTime.h"
 #include "game/RefTag.h"
@@ -1297,12 +1298,12 @@ namespace RemotePlayers
 			// target) until that step is done. The same rule as for items (WorldSync): every player keeps their own.
 			facts.quest = a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
 			facts.loaded = a_ref->Get3D() != nullptr;
-			facts.ours = OurFrame(a_ref);
+			facts.ours = OurFrame(a_ref) || ParkedSuits::Mine(a_ref);  // a friend with a suit of the same id wears their own
 			facts.inUse = !facts.ours && FrameInUse(a_ref);
 			facts.fromStart = FromStart(a_ref);
 			// Another player's game runs it (FrameShare.h): it stands here where their game has it.
 			const auto owner = NpcSync::Owner(a_ref->GetFormID());
-			facts.synced = owner != 0 && owner != NpcSync::LocalPlayer();
+			facts.synced = owner != 0 && owner != NpcSync::LocalPlayer() && !Spawns::IsPlacedSuit(a_ref->GetFormID());  // their own suit moves no frame of ours
 			if (a_parked) {
 				facts.fromSpot = DistanceFrom(a_ref, SpotOf(*a_player.parked));
 				return facts;
@@ -1370,12 +1371,13 @@ namespace RemotePlayers
 			const bool worn = a_player.powerArmorOn && a_player.powerArmorFrameRef != 0;
 			// Out of it, the frame they left parked can be ours too (ArmorFrames::ChooseParkedOriginal): theirs taken
 			// somewhere else, ours still standing where the world placed it.
-			const bool parked = !a_player.powerArmorOn && a_player.parked && a_player.parked->ref != 0;
+			// Not their own suit's: ours is no part of it, but where a copy stands on it (ParkedSuits::HideDoubles).
+			const bool parked = !a_player.powerArmorOn && a_player.parked && a_player.parked->ref != 0 && !Spawns::IsPlacedSuit(a_player.parked->ref);
 			const auto named = worn ? a_player.powerArmorFrameRef : parked ? a_player.parked->ref : 0;
 			// One lent to them (FrameLoans) is named by its spawn id: our own reference of it is the owner's real frame here,
 			// or our copy of the spawn (ArmorFrames::ChooseLentOriginal).
-			const bool lent = worn && Protocol::IsSpawnRef(named);
-			const auto namedHere = lent ? Spawns::LocalOf(named) : named;
+			const bool lent = worn && (Protocol::IsSpawnRef(named) || FrameLoans::BorrowerOf(named) == a_player.id);
+			const auto namedHere = lent ? FrameLoans::LentFrameOf(named) : named;
 			auto       original = a_player.original.get();
 			if (original && (original->IsDeleted() || original->IsDisabled())) {
 				ShowOriginal(a_player);  // gone from our world meanwhile: nothing left to show
@@ -2206,7 +2208,8 @@ namespace RemotePlayers
 				}
 			}
 			const auto named = a_player.powerArmorFrameRef;
-			const auto here = Protocol::IsSpawnRef(named) ? Spawns::LocalOf(named) : named;
+			// Their own suit stands here as a copy of theirs; ours of that id may be elsewhere, with other pieces.
+			const auto here = Protocol::IsSpawnRef(named) || Spawns::IsPlacedSuit(named) || FrameLoans::BorrowerOf(named) == a_player.id ? FrameLoans::LentFrameOf(named) : named;
 			// One made in their game has no reference of every game's: our copy of it that stands by them, if it is shared.
 			const auto made = here ? RE::NiPointer<RE::TESObjectREFR>{} :
 			                         Spawns::FrameCopyOf(a_player.id, { .base = base->GetFormID(), .cell = a_state.cell, .worldspace = a_state.worldspace, .x = them.x, .y = them.y, .z = them.z },
@@ -2722,6 +2725,9 @@ namespace RemotePlayers
 		{
 			if (a_parked.ref == 0) {
 				return Spawns::FrameCopyAt(a_owner, a_parked, ArmorFrames::ORIGINAL_RADIUS);
+			}
+			if (Spawns::IsPlacedSuit(a_parked.ref) && Spawns::FrameCopyAt(a_owner, a_parked, ArmorFrames::ORIGINAL_RADIUS)) {
+				return true;  // their own suit, as Spawns shows it
 			}
 			const auto ourFrame = SaveGuard::LookUp<RE::TESObjectREFR>(a_parked.ref);
 			if (!ourFrame || ourFrame->IsDeleted() || ourFrame->IsDisabled() || ourFrame->IsCreated()) {
@@ -3624,6 +3630,12 @@ namespace RemotePlayers
 		return PlaceCopy(base, a_cell->IsInterior() ? a_cell : nullptr, a_cell->IsInterior() ? nullptr : a_cell->worldSpace, a_at, a_heading);
 	}
 
+	bool WearsFrame(std::uint32_t a_player, std::uint32_t a_frame)
+	{
+		const auto it = players.find(a_player);
+		return a_frame != 0 && it != players.end() && it->second.powerArmorOn && it->second.powerArmorFrameRef == a_frame;
+	}
+
 	bool ClimbsOutAt(std::uint32_t a_owner, std::uint32_t a_base, const RemoteEdits::Spot& a_spot)
 	{
 		const auto it = players.find(a_owner);
@@ -4025,6 +4037,14 @@ namespace RemotePlayers
 			for (const auto& handle : Spawns::FrameCopies()) {
 				add(handle);
 			}
+			// Our own frames not drawn while a friend's copy stands on them: a press on one is that copy's.
+			for (const auto& [id, copy] : ParkedSuits::Hidden()) {
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
+				if (const auto on = copy.get(); ref && on) {
+					kept.push_back(ref->GetHandle());
+					gate.push_back({ .frame = id, .under = on->GetFormID() });
+				}
+			}
 			Equipment::SetTransfersKeptOut(std::move(kept));
 			PutKept(std::move(gate));
 		}
@@ -4072,6 +4092,17 @@ namespace RemotePlayers
 				// Our own frame, lent to a friend who wears it (FrameLoans): nobody here gets into it or takes its pieces.
 				++framesKeptOut;
 				MainThread::Post([borrower = kept.lentTo] { Hud::Notify(Text::Format("party.frame_is_lent", { { "player", NameOf(borrower) } })); });
+				return true;
+			case FriendFrame::Enter::kPassOn:
+				// The copy is pressed in its place, as our player's own E on it (never here, inside the engine's own activation).
+				MainThread::Post([copy = kept.under] {
+					const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(copy);
+					const auto player = RE::PlayerCharacter::GetSingleton();
+					if (ref && !ref->IsDeleted() && Spawns::CopyIdOf(copy) != 0 && player && !Equipment::PowerArmorFrameOf(player)) {
+						const bool done = ref->ActivateRef(player, nullptr, 1, false, false, false);
+						REX::INFO("RemotePlayers: our player's press on the frame under {:08X} goes to that copy ({})", ref->GetFormID(), done ? "taken" : "not taken");
+					}
+				});
 				return true;
 			case FriendFrame::Enter::kBorrow:
 				// Our copy of a frame a friend's game made and shares: borrowed (FrameLoans), which asks its owner for it, or says

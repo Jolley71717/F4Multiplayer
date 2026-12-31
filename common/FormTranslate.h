@@ -270,6 +270,9 @@ namespace FormTranslate
 			if (!a_ctx.Key(a_msg.spawnId)) {
 				return false;  // a frame of a plugin the other side lacks (a spawn id stays)
 			}
+			if (a_msg.base != 0 && !a_ctx.Key(a_msg.base)) {
+				return false;  // or a frame placed from a base of one
+			}
 			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
 				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
 			});

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/FrameShare.h"
 #include "game/RemoteEdits.h"
 
 #include "Protocol.h"
@@ -171,6 +172,10 @@ namespace NpcSync
 	void OnPlayerPutInMade(std::uint32_t a_container);
 	// The frames a plugin placed that our game runs and our player calls theirs: used this session, or ParkedSuits::Mine.
 	[[nodiscard]] std::vector<std::uint32_t> OwnParkedFrames();
+
+	// What FrameShare's rules ask of a frame of our world, and where one stands. Main thread.
+	[[nodiscard]] FrameShare::Ours  FrameFacts(RE::TESObjectREFR* a_frame);
+	[[nodiscard]] RemoteEdits::Spot StandsAt(const RE::TESObjectREFR* a_frame);
 
 	// Whether an actor of ours (not our player) is in this power armor frame.
 	[[nodiscard]] bool InFrame(const RE::TESObjectREFR* a_frame);

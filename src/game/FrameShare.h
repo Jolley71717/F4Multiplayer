@@ -52,6 +52,7 @@ namespace FrameShare
 		                         // copy an older version's workshop sync made of a frame, not a suit of the player's own (Ghost)
 		bool  holdsItems = false;  // anything is in it
 		bool  lastUsed = false;  // the frame our player got out of last (PlayerCharacter::lastUsedPowerArmor)
+		bool  mine = false;      // our player's own suit (SuitBook.h: they got into it or fitted it out, in this save)
 		bool  owned = false;     // it has an owner of its own (ExtraOwnership). The engine gives a frame its wearer's only as
 		                         // they get out where the cell is owned and the frame is not (+98B580): most have none (SuitBook.h)
 		Spot  at;                // where it stands here
@@ -252,6 +253,43 @@ namespace FrameShare
 		return !Copy(a_ours) && !a_lent && !Ghost(a_ours);
 	}
 
+	// ---- A friend's own suit that a plugin placed ----------------------------------------------------------------
+
+	// Two saves can each hold the same placed frame as their player's suit, in two places with two sets of pieces. So a
+	// friend's is always shown as a copy where their game has it (Spawns::PlacedSuit), and our own reference stays our world's:
+	// ours to find and use. Only where nobody here ever touched ours and their copy stands right on it is there one suit too
+	// many, and ours is not drawn for as long (ParkedSuits). It is never moved, switched off or emptied, and a press on it
+	// asks for the friend's.
+	struct Double
+	{
+		Ours ours;
+		bool usedHere = false;  // our player used it in this session
+		bool lent = false;      // to a friend (FrameLoans): hidden by that already
+		bool changed = true;    // our save keeps a change of what it holds, or that can't be read. The engine marks one as an item is
+		                        // added or taken by it (0x20, by +500BA0 and +522E30), not as it first fills it from its base (+512240)
+		bool parented = false;  // another reference switches it on and off (an enable parent)
+	};
+
+	// Whether ours is one nobody here ever touched, that nothing of our world waits for.
+	constexpr bool Untouched(const Double& a_double)
+	{
+		const auto& ours = a_double.ours;
+		return ours.found && !ours.created && ours.frame && !ours.off && !ours.wornHere && !ours.inUse && !ours.lastUsed && !ours.mine && !ours.owned && !ours.quest &&
+		       !a_double.usedHere && !a_double.lent && !a_double.changed && !a_double.parented;
+	}
+
+	// Whether ours is hidden: a_copy is where a friend's copy of the same frame stands now, if one does.
+	inline bool Hides(const Double& a_double, const std::optional<Spot>& a_copy)
+	{
+		return a_copy && Untouched(a_double) && RemoteEdits::Within(RemoteEdits::Distance(a_double.ours.at, *a_copy), SAME_SPOT);
+	}
+
+	// Whether ours keeps a friend's copy from being placed at a_spot: it stands there and is not to be hidden.
+	inline bool KeepsSpot(const Double& a_double, const Spot& a_spot)
+	{
+		return a_double.ours.found && !a_double.ours.off && !Untouched(a_double) && RemoteEdits::Within(RemoteEdits::Distance(a_double.ours.at, a_spot), SAME_SPOT);
+	}
+
 	// ---- A frame another game runs: ours is moved to where theirs stands ---------------------------------------
 
 	enum class Move
@@ -259,6 +297,8 @@ namespace FrameShare
 		kThere,      // ours stands where theirs does: nothing to do
 		kMissing,    // not here (or made here): nothing to move
 		kNotFrame,   // another kind of reference by that ID (another plugin in that slot)
+		kOwnSuit,    // our player's own suit, in their save with their pieces on it: no friend's word moves it. A friend whose
+		             // save holds the same placed frame has a suit of their own there, somewhere else
 		kOff,        // disabled here (our player wears it): never moved, never switched on by a friend's word
 		kQuest,      // a quest of ours holds it: our player may have to find it or get into it where our story put it
 		kInUse,      // an actor of ours is in it
@@ -316,6 +356,9 @@ namespace FrameShare
 		}
 		if (!a_ours.frame) {
 			return Move::kNotFrame;
+		}
+		if (a_ours.mine) {
+			return Move::kOwnSuit;
 		}
 		if (a_ours.off) {
 			return Move::kOff;

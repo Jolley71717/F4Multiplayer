@@ -3828,7 +3828,6 @@ namespace Session
 		// Into the stand-ins' graveyard, which DespawnAll empties: no living copy is saved. One that lies dead is handed to our
 		// game before a save, and saved as its own corpses are.
 		step("the spawns", [a_load] { Spawns::DiscardCopies(a_load); });
-		step("the parked suits", [] { ParkedSuits::BeforeSaveOrLoad(); });  // no save holds a friend's pieces drawn on a frame of ours
 		step("the hug", [] { Together::BeforeSaveOrLoad(); });  // no save holds our player in one
 		step("the stand-ins", [save] { RemotePlayers::DespawnAll(save); });
 		step("the mirrors", [save] { NpcSync::ReleaseMirrors(save); });

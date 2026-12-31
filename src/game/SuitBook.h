@@ -6,6 +6,7 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 // Which power armor frames are our player's own, and whose pieces a frame of our world shows.
@@ -40,7 +41,9 @@ namespace SuitBook
 				return false;
 			}
 			std::erase_if(suits, [&](const Suit& a_one) { return a_one.id == a_suit.id; });
+			times.erase(a_suit.id);  // the frame that had the id before
 			if (suits.size() >= MAX) {
+				times.erase(suits.front().id);
 				suits.erase(suits.begin());
 			}
 			suits.push_back(a_suit);
@@ -49,10 +52,31 @@ namespace SuitBook
 
 		[[nodiscard]] bool                     Has(const Suit& a_suit) const { return std::ranges::find(suits, a_suit) != suits.end(); }
 		[[nodiscard]] const std::vector<Suit>& All() const { return suits; }
-		void                                   Clear() { suits.clear(); }
+		void                                   Clear()
+		{
+			suits.clear();
+			times.clear();
+		}
+
+		// When our player used one of them last (got in or out, or put a piece on), UTC seconds. Two players' saves can hold the
+		// same placed frame, and the later use has it for the session (common/FrameUseBook.h).
+		void Use(std::uint32_t a_id, std::uint64_t a_at)
+		{
+			if (std::ranges::find(suits, a_id, &Suit::id) != suits.end() && a_at > UsedAt(a_id)) {
+				times[a_id] = a_at;
+			}
+		}
+
+		// 0: not known (used before the times were kept).
+		[[nodiscard]] std::uint64_t UsedAt(std::uint32_t a_id) const
+		{
+			const auto it = times.find(a_id);
+			return it != times.end() ? it->second : 0;
+		}
 
 	private:
-		std::vector<Suit> suits;  // oldest first
+		std::vector<Suit>                                suits;  // oldest first
+		std::unordered_map<std::uint32_t, std::uint64_t> times;
 	};
 
 	// The save's record: the version, how many, then each one's id and base. Nothing for an empty book.
@@ -98,6 +122,70 @@ namespace SuitBook
 		return suits;
 	}
 
+	// When each was used, in a record of its own: a build from before it reads the suits as it always did, and drops this one.
+	constexpr std::uint16_t TIMES_VERSION = 1;
+
+	struct Time
+	{
+		std::uint32_t id = 0;
+		std::uint64_t at = 0;
+
+		bool operator==(const Time&) const = default;
+	};
+
+	inline std::vector<Time> TimesOf(const Book& a_book)
+	{
+		std::vector<Time> out;
+		for (const auto& suit : a_book.All()) {
+			if (const auto at = a_book.UsedAt(suit.id)) {
+				out.push_back({ suit.id, at });
+			}
+		}
+		return out;
+	}
+
+	inline std::vector<std::uint8_t> EncodeTimes(const std::vector<Time>& a_times)
+	{
+		std::vector<std::uint8_t> out;
+		if (a_times.empty()) {
+			return out;
+		}
+		const auto put = [&](const auto& a_value) {
+			const auto* bytes = reinterpret_cast<const std::uint8_t*>(&a_value);
+			out.insert(out.end(), bytes, bytes + sizeof(a_value));
+		};
+		const auto count = static_cast<std::uint16_t>((std::min)(a_times.size(), MAX));
+		put(TIMES_VERSION);
+		put(count);
+		for (std::size_t i = 0; i < count; ++i) {
+			put(a_times[i].id);
+			put(a_times[i].at);
+		}
+		return out;
+	}
+
+	constexpr std::size_t MAX_TIMES_RECORD = 4 + MAX * 12;
+
+	inline std::optional<std::vector<Time>> DecodeTimes(std::span<const std::uint8_t> a_bytes)
+	{
+		std::uint16_t version = 0;
+		std::uint16_t count = 0;
+		if (a_bytes.size() < 4) {
+			return std::nullopt;
+		}
+		std::memcpy(&version, a_bytes.data(), 2);
+		std::memcpy(&count, a_bytes.data() + 2, 2);
+		if (version != TIMES_VERSION || count > MAX || a_bytes.size() != 4 + std::size_t{ count } * 12) {
+			return std::nullopt;
+		}
+		std::vector<Time> times(count);
+		for (std::size_t i = 0; i < count; ++i) {
+			std::memcpy(&times[i].id, a_bytes.data() + 4 + i * 12, 4);
+			std::memcpy(&times[i].at, a_bytes.data() + 8 + i * 12, 8);
+		}
+		return times;
+	}
+
 	// ---- One parked before the book was kept -------------------------------------------------------------------------
 
 	struct Standing
@@ -111,35 +199,5 @@ namespace SuitBook
 	constexpr bool MineByPlace(const Standing& a_frame)
 	{
 		return !a_frame.copy && a_frame.holdsItems && a_frame.ownSettlement;
-	}
-
-	// ---- Whose pieces a frame of our world shows ---------------------------------------------------------------------
-
-	struct LookFacts
-	{
-		bool heard = false;   // a friend's game told what it holds
-		bool theirs = false;  // that friend's game runs it now
-		bool here = false;    // it stands here with its 3D in
-		bool inUse = false;   // someone here is in it or getting in, or it is switched off
-		bool shown = false;   // their latest pieces are drawn on this very 3D
-		bool drawn = false;   // we drew a friend's pieces on this very 3D, and ours are not back
-	};
-
-	enum class Look
-	{
-		kLeave,
-		kTheirs,  // draw the friend's
-		kOurs,    // draw what it holds here again
-	};
-
-	constexpr Look ChooseLook(const LookFacts& a_facts)
-	{
-		if (!a_facts.here) {
-			return Look::kLeave;  // its next 3D is made with what it holds here
-		}
-		if (a_facts.heard && a_facts.theirs && !a_facts.inUse) {
-			return a_facts.shown ? Look::kLeave : Look::kTheirs;
-		}
-		return a_facts.drawn ? Look::kOurs : Look::kLeave;
 	}
 }

@@ -3880,6 +3880,11 @@ namespace Protocol
 		std::uint32_t         playerId = 0;
 		std::uint32_t         spawnId = 0;  // or the placed frame's reference
 		std::vector<LentItem> kit;
+		// 0.47.0, for a placed frame alone (0 for a spawn, which names its base itself): the frame's base, so a game that has not
+		// loaded the frame's cell knows what to place the suit from.
+		std::uint32_t         base = 0;
+		// Its player is in it and its pieces are on them: whose suit it is, with the kit left unsaid (empty).
+		bool                  worn = false;
 
 		bool operator==(const FrameKit&) const = default;
 	};
@@ -11669,6 +11674,10 @@ namespace Protocol
 		for (std::size_t i = 0; i < count; ++i) {
 			detail::WriteLent(w, a_msg.kit[i]);
 		}
+		if (a_msg.base != 0) {
+			w.U32(a_msg.base);
+			w.U8(a_msg.worn ? 1 : 0);
+		}
 		return w.Data();
 	}
 
@@ -11692,6 +11701,14 @@ namespace Protocol
 			}
 			slots |= 1u << item->slot;
 			msg.kit.push_back(std::move(*item));
+		}
+		if (r.Ok() && !r.AtEnd()) {
+			msg.base = r.U32();
+			const auto worn = r.U8();
+			if (IsSpawnRef(msg.spawnId) || msg.base == 0 || worn > 1 || (worn == 1 && count != 0)) {
+				return std::nullopt;
+			}
+			msg.worn = worn == 1;
 		}
 		if (!r.Ok()) {
 			return std::nullopt;

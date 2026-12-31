@@ -454,7 +454,15 @@ TEST("form translate: the pieces on a frame a plugin placed go under the session
 	const auto sent = DecodeFrameKit(*there);
 	REQUIRE(sent);
 	CHECK(sent->spawnId == SESSION_SHARED);
+	CHECK(sent->base == 0);
 	CHECK(!After(Encode(FrameKit{ 0, MINE, {} }, MT::kReportFrameKit), MISSING, Way::kToSession));
+	// The base it is placed from goes the same way.
+	const auto based = After(Encode(FrameKit{ .spawnId = SHARED, .base = SHARED, .worn = true }, MT::kReportFrameKit), MISSING, Way::kToSession);
+	REQUIRE(based);
+	const auto worn = DecodeFrameKit(*based);
+	REQUIRE(worn);
+	CHECK((*worn == FrameKit{ .spawnId = SESSION_SHARED, .base = SESSION_SHARED, .worn = true }));
+	CHECK(!After(Encode(FrameKit{ .spawnId = SHARED, .base = MINE }, MT::kReportFrameKit), MISSING, Way::kToSession));
 	CHECK(!After(Encode(FrameKit{ 3, THEIRS, {} }, MT::kFrameKit), MISSING, Way::kToLocal));
 }
 

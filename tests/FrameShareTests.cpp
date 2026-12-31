@@ -400,6 +400,61 @@ TEST("frame share: ours is moved to where its owner's game has it: in place when
 	CHECK(Decide(facts, SANCTUARY_STATION, 1.0f, true) == Move::kInUse);
 }
 
+TEST("frame share: our player's own suit never moves on another game's word, wherever theirs stands")
+{
+	auto suit = Standing();
+	suit.mine = true;
+	CHECK(Decide(suit, MUSEUM_ROOF, 1.0f, true) == Move::kOwnSuit);
+	CHECK(Decide(suit, MUSEUM_ROOF, 1.0f, false) == Move::kOwnSuit);
+	CHECK(Decide(suit, SANCTUARY_STATION, 1.0f, true) == Move::kOwnSuit);
+	suit.off = true;
+	CHECK(Decide(suit, MUSEUM_ROOF, 1.0f, true) == Move::kOwnSuit);
+}
+
+TEST("frame share: ours is not drawn only while a friend's copy stands on it and nobody here ever touched it")
+{
+	using FrameShare::Double;
+	using FrameShare::Hides;
+	using FrameShare::KeepsSpot;
+	const Double untouched{ .ours = Standing(), .changed = false };
+	const auto   off = [](float a_x) {
+		auto at = SANCTUARY_STATION;
+		at.x += a_x;
+		return at;
+	};
+	CHECK(Hides(untouched, SANCTUARY_STATION));
+	CHECK(Hides(untouched, off(FrameShare::SAME_SPOT - 1.0f)));
+	CHECK(!Hides(untouched, off(FrameShare::SAME_SPOT + 1.0f)));
+	CHECK(!Hides(untouched, std::nullopt));  // no copy stands: ours is drawn
+	CHECK(!Hides(untouched, MUSEUM_ROOF));
+	CHECK(!KeepsSpot(untouched, SANCTUARY_STATION));  // the copy may be placed, and ours goes out of sight
+
+	// Each reason to leave ours alone, by itself: it stays drawn, and keeps the copy from being placed in it.
+	const auto kept = [&](auto a_with) {
+		auto one = untouched;
+		a_with(one);
+		CHECK(!Hides(one, SANCTUARY_STATION));
+		CHECK(KeepsSpot(one, SANCTUARY_STATION));
+		CHECK(!KeepsSpot(one, MUSEUM_ROOF));
+	};
+	kept([](Double& a_one) { a_one.ours.mine = true; });
+	kept([](Double& a_one) { a_one.ours.owned = true; });
+	kept([](Double& a_one) { a_one.ours.quest = true; });
+	kept([](Double& a_one) { a_one.ours.lastUsed = true; });
+	kept([](Double& a_one) { a_one.ours.wornHere = true; });
+	kept([](Double& a_one) { a_one.ours.inUse = true; });
+	kept([](Double& a_one) { a_one.usedHere = true; });
+	kept([](Double& a_one) { a_one.lent = true; });
+	kept([](Double& a_one) { a_one.changed = true; });
+	kept([](Double& a_one) { a_one.parented = true; });
+
+	auto gone = untouched;
+	gone.ours.off = true;
+	CHECK(!Hides(gone, SANCTUARY_STATION));
+	CHECK(!KeepsSpot(gone, SANCTUARY_STATION));  // nothing stands there
+	CHECK(!KeepsSpot({}, SANCTUARY_STATION));
+}
+
 TEST("frame share: the grid cell of a spot outdoors counts from the cell's lower edge, below zero too")
 {
 	using FrameShare::CellIndex;

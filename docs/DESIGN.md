@@ -1782,14 +1782,24 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   join. Each game now writes down the frames its player got into or put a piece on (id and base, in the co-save's `SUIT`
   record), in a session or not, and shares the ones its game made. One parked before that counts when it holds
   pieces and stands in the build area of a settlement its player owns.
-- The pieces on a frame a plugin placed. That frame is each game's own, with its own pieces, so a friend's changes to it
-  never showed. The game that runs one its player calls theirs tells what it holds, in the same message under the frame's
-  own id. The server takes that from the one who runs it alone, and forgets it when they stop. Every other game draws those
-  pieces on its own frame and changes nothing in it (`Equipment::DrawFramePieces`: the two halves of the engine's
-  +98C470, on the 3D and on the frame's list of drawn mods). Its own pieces are drawn again before a save, when the session
-  ends, when the friend's game stops running the frame, and when anyone here gets into it. Getting into such a frame still
-  gives each player the pieces their own game has on it. After a rejoin a guest's changed frame of this kind shows
-  again once the guest uses it. `net status`: `suits: own= kitsSent= kitsHeard= shown= drawnNow= putBack=`.
+- A suit a plugin placed is somebody's (0.47.0; `common/FrameUseBook.h`, `FrameShare::Double`, `ParkedSuits.cpp`). Every
+  game has its own reference of such a frame, with its own pieces, and two saves can each hold it as their player's suit in
+  two places. Up to 0.46 the frame went to one of them, and the other's stood where the friend had left theirs, with the
+  friend's pieces drawn on it. Now:
+  - The server keeps who used each placed frame last (`kFrameUsed`: told live as a player gets in, gets out or puts a piece
+    on it, and as a list from their save when they join or load). That player's game runs it. It is kept with the session.
+  - A frame in our player's own book is never moved by another game's word (`FrameShare::Move::kOwnSuit`).
+  - The game that runs one its player calls theirs tells what it holds in the pieces' message (`kReportFrameKit`, under the
+    frame's own id, with its base), and says it is worn, without pieces, as they get in. That message makes it their
+    suit everywhere else: a copy of it stands where their game has it (`Spawns::PlacedSuit`), as one of a frame their game
+    made does, with their pieces. Our own reference is neither moved nor changed. Nothing is drawn on it any more.
+  - Ours is not drawn (its 3D alone, never saved) only while such a copy stands within 32 units of it and nobody here ever
+    touched it: not in the book, not used or worn here, not owned, not lent, held by no quest, switched by no other
+    reference, and with no change of its inventory in our save. The engine marks that change (0x20) as an item is added or taken
+    (+500BA0, ID 2200919; +522E30, ID 2201336), not as it first fills a frame from its base (+512240, ID 2201116).
+    A press on it goes to the copy. Any other frame of ours at that spot stays, and the copy is not placed there.
+  - A friend borrows such a suit as they do one a game made (below), under the placed frame's own id.
+  `net status`: `suits: own= usesSent= told= kitsSent= kitsHeard= hides= hiddenNow= shownAgain=`.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and
   tested; the server's side in `Server.cpp`). Their press of E on its copy asks the owner's game for it (`kBorrowFrame`;
   the server keeps one loan per frame and per borrower and relays the ask as `kLoanAsked`), which says yes while its

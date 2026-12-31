@@ -319,6 +319,9 @@ namespace
 	// The power armor frames our player used or fitted out (SuitBook.h).
 	constexpr std::uint32_t SUITS_RECORD = 'SUIT';
 	constexpr std::uint32_t SUITS_VERSION = SuitBook::RECORD_VERSION;
+	// When each was used last. Written after the suits, and so read after them.
+	constexpr std::uint32_t SUIT_TIMES_RECORD = 'SUTM';
+	constexpr std::uint32_t SUIT_TIMES_VERSION = SuitBook::TIMES_VERSION;
 	constexpr std::uint32_t LOOKS_RECORD = 'LOOK';
 	constexpr std::uint32_t LOOKS_VERSION = 1;
 	constexpr std::uint32_t LOOKS_MAX_LENGTH = 2 + 4 * 512;  // LooksSave::Encode: a count and at most BodyMorphs::MAX_SAVED IDs
@@ -435,6 +438,9 @@ namespace
 		if (const auto suits = ParkedSuits::SaveRecord(); !suits.empty() && a_intfc->OpenRecord(SUITS_RECORD, SUITS_VERSION)) {
 			a_intfc->WriteRecordData(suits.data(), static_cast<std::uint32_t>(suits.size()));
 		}
+		if (const auto times = ParkedSuits::SaveTimes(); !times.empty() && a_intfc->OpenRecord(SUIT_TIMES_RECORD, SUIT_TIMES_VERSION)) {
+			a_intfc->WriteRecordData(times.data(), static_cast<std::uint32_t>(times.size()));
+		}
 		// The form IDs LooksMenu may still keep a friend's looks under in this same save (LooksMenu): cleared after its load.
 		if (const auto looks = LooksMenu::SaveRecord(); !looks.empty() && a_intfc->OpenRecord(LOOKS_RECORD, LOOKS_VERSION)) {
 			a_intfc->WriteRecordData(looks.data(), static_cast<std::uint32_t>(looks.size()));
@@ -531,6 +537,11 @@ namespace
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					ParkedSuits::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
+			} else if (type == SUIT_TIMES_RECORD && version == SUIT_TIMES_VERSION && length <= SuitBook::MAX_TIMES_RECORD) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					ParkedSuits::LoadTimes(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
 			} else if (type == GHOST_RECORD && version == GHOST_VERSION && length <= GHOST_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
