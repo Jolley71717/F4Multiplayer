@@ -751,12 +751,23 @@ TEST("vehicle: the world is locked while a collision group is set, and never whi
 {
 	const auto code = PluginCodeOf("src/game/VehicleModels.cpp");
 	REQUIRE(!code.empty());
-	const auto group = Function(code, "void SetGroup(", "\n\t\t}\n");
-	REQUIRE(group.find("SetCollisionGroup(") != std::string::npos);
-	CHECK(group.find("const WorldLock lock{") < group.find("SetCollisionGroup("));
-	CHECK(code.find("SetCollisionGroup(") == code.rfind("SetCollisionGroup("));
-	CHECK(group.find("Objects(") == std::string::npos);
-	CHECK(code.find("WorldLock lock{") == code.rfind("WorldLock lock{"));
+	const auto count = [](std::string_view a_in, std::string_view a_what) {
+		int out = 0;
+		for (auto at = a_in.find(a_what); at != std::string_view::npos; at = a_in.find(a_what, at + 1)) {
+			++out;
+		}
+		return out;
+	};
+	// The copy's bodies, and those of a stand-in that rides on our own vehicle: nowhere else.
+	for (const auto* name : { "void SetGroup(", "void GiveGroup(" }) {
+		const auto group = Function(code, name, "\n\t\t}\n");
+		CHECK(count(group, "SetCollisionGroup(") == 1);
+		CHECK(count(group, "WorldLock lock{") == 1);
+		CHECK(group.find("const WorldLock lock{") < group.find("SetCollisionGroup("));
+		CHECK(group.find("Objects(") == std::string::npos);
+	}
+	CHECK(count(code, "SetCollisionGroup(") == 2);
+	CHECK(count(code, "WorldLock lock{") == 2);
 	CHECK(Function(code, "~WorldLock()", "\n\t\t\t}\n").find("unlock(world)") != std::string::npos);
 }
 

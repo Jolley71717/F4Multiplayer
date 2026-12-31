@@ -120,7 +120,10 @@ game's own code can:
   for each player the vehicle they told of, whether its copy hangs, is solid and is hollow, how far its driver's stand-in is
   put from their place (`shift=`: right, ahead, up), its bodies and how many the world holds, and where it is. The log's `VehicleModels:` lines have each model's load time and why one isn't shown. The cost is
   `perf Vehicles`. `vehiclebody` reads the bodies of the mod's own vehicle that our player drives or left standing: layer,
-  collision group, motion type (1 moved by physics, 2 keyframed) and mass.
+  collision group, motion type (1 moved by physics, 2 keyframed) and mass, where it is, how it is turned and how fast it goes.
+  Whoever stands on a vehicle: `vehicles` has `our player rides on`, how far each copy's solid body trails it (`trail=`), and for each friend
+  who rides whose it is, how far their place on it is from where they say they are (`apart=`) and how far their stand-in is drawn from
+  that place (`drawnOff=`). In the driver's game also the vehicle's collision group and the stand-in's three, which are the same then.
 - **Friends on the Pip-Boy's maps** (DESIGN.md, Map): `friendmap` says, for the world and the local map, how many
   markers the page has and how many were read, whether the fit came out (`used`, `worst` in pixels, `fallback` for a
   local map taken at its texture's size), its scale and offset, the page's marker scale, and the friends drawn; and

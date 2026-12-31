@@ -75,6 +75,9 @@ namespace RemotePlayers
 		bool                               placeless = false;  // somewhere our game lacks (NoteUnplaced)
 	};
 	[[nodiscard]] Driver DriverOf(std::uint32_t a_id);
+	// Dev (vehicles): the friends who ride on a vehicle, how far their stand-in is from their place on it, and how far that is from where
+	// they say they are.
+	[[nodiscard]] std::string DescribeRiders();
 	// The form ID of a player's stand-in, or 0 when they have none right now.
 	std::uint32_t ActorIdOf(std::uint32_t a_id);
 
