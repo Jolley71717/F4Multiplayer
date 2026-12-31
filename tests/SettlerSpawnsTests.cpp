@@ -128,6 +128,36 @@ TEST("settler spawns: the host's game shares its runtime settler of a workbench 
 	CHECK(SettlerSpawns::BenchToName(Facts{}) == 0);
 }
 
+TEST("settler spawns: a settlement's settlers are shared by the one game that runs it, the host's or a friend's")
+{
+	constexpr std::uint32_t HOST = 1, FRIEND = 2;
+	const auto shares = [](std::uint32_t a_runner, std::uint32_t a_us, bool a_owns, bool a_servesAsHost, bool a_workbench = true) {
+		auto facts = SettlerSpawns::FactsAt(BENCH, a_workbench, a_runner, a_us, a_owns, a_servesAsHost);
+		facts.alive = true;
+		facts.commandable = true;
+		return SettlerSpawns::BenchToName(facts) == BENCH;
+	};
+	CHECK(shares(0, HOST, true, true));          // the host's own
+	CHECK(shares(FRIEND, FRIEND, true, false));  // a friend's own, in that friend's game
+	CHECK(!shares(FRIEND, HOST, true, true));    // a friend's, in the host's game, whether its player owns it by now
+	CHECK(!shares(FRIEND, HOST, false, true));   // ...or not
+	CHECK(!shares(0, FRIEND, true, false));      // nobody named: a friend who owns it doesn't,
+	CHECK(!shares(0, HOST, false, true));        // ...nor the host who doesn't
+	CHECK(!shares(FRIEND, FRIEND, false, false));  // named still, and no longer the owner in their own world
+	CHECK(!shares(FRIEND, FRIEND, true, false, false));  // linked to something that is no workbench
+	CHECK(!shares(0, HOST, true, false));        // the host's, with the rule off
+
+	// An animal the same way.
+	auto brahmin = SettlerSpawns::FactsAt(BENCH, true, FRIEND, FRIEND, true, false);
+	brahmin.alive = true;
+	brahmin.animal = true;
+	CHECK(SettlerSpawns::BenchToName(brahmin) == BENCH);
+	brahmin = SettlerSpawns::FactsAt(BENCH, true, FRIEND, HOST, true, true);
+	brahmin.alive = true;
+	brahmin.animal = true;
+	CHECK(SettlerSpawns::BenchToName(brahmin) == 0);
+}
+
 TEST("settler spawns: a settlement's animal is shared as its settlers are, though nobody can command it")
 {
 	const auto with = [](auto a_change) {

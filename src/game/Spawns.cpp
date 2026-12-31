@@ -2788,8 +2788,8 @@ namespace Spawns
 				}
 			}
 		}
-		// A settler of our own world at the host's settlement, waiting to be put away (PutAway::SettlerAwaits): the session has
-		// the host's settlers there. No id, so one shared before it was linked to its workbench is let go (NpcSync releases it).
+		// A settler of our own world at a settlement another player's game runs, waiting to be put away (PutAway::SettlerAwaits):
+		// the session has that player's settlers there. No id, so one shared before it was linked to its workbench is let go (NpcSync releases it).
 		if (WorkshopSync::AwaitsPutAway(*a_actor)) {
 			if (awaitingNoted.Size() >= MAX_BLOCKED_NOTED) {
 				awaitingNoted.Clear();
@@ -3202,7 +3202,7 @@ namespace Spawns
 			a_spawn.quest = 0;
 			a_spawn.alias = 0;
 		}
-		// The host's game's settler (SettlerSpawns.h; the server passes the kind on from the host's own game alone) is taken
+		// A settler (SettlerSpawns.h; the server passes the kind on from the game that runs the settlement alone) is taken
 		// as one only when what it names is a settlement's workbench in our game's files: otherwise it is a plain spawn
 		// here, placed as any.
 		if (SettlerSpawns::IsSettler(a_spawn.kind)) {

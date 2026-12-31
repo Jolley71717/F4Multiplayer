@@ -680,6 +680,22 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportOwnSettlements:
+			// As they are, less those whose workbench or place the other side can't name.
+			Apply<OwnSettlements>(a_packet, ctx, DecodeOwnSettlements, [&](OwnSettlements& m) {
+				ctx.Entries(m.owned, [&](OwnSettlement& a_entry) { return ctx.Key(a_entry.bench) && ctx.Place(a_entry.cell, a_entry.worldspace); });
+				std::ranges::sort(m.owned, {}, &OwnSettlement::bench);
+				return true;
+			}, typed);
+			break;
+		case MessageType::kSettlementRunners:
+			// (A settlement of a plugin the receiver lacks isn't in its world.)
+			Apply<SettlementRunners>(a_packet, ctx, DecodeSettlementRunners, [&](SettlementRunners& m) {
+				ctx.Entries(m.runners, [&](SettlementRunner& a_entry) { return ctx.Key(a_entry.bench); });
+				std::ranges::sort(m.runners, {}, &SettlementRunner::bench);
+				return true;
+			}, typed);
+			break;
 		case MessageType::kReportSettlementOwner:
 		case MessageType::kSettlementOwner:
 			Apply<SettlementOwner>(a_packet, ctx, DecodeSettlementOwner, [&](SettlementOwner& m) { return ctx.Key(m.workshop); }, typed);
