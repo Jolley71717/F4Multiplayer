@@ -2020,7 +2020,8 @@ TEST("protocol: a loan names a spawn, a borrower, a kit of plugin forms with eac
 	CHECK(!returns([](FrameReturn& a_r) { a_r.items.push_back(a_r.items[0]); }));
 	CHECK(!returns([](FrameReturn& a_r) { a_r.items[0] = { 0, false, 0.5f }; }));  // not found, yet a condition
 	CHECK(!returns([](FrameReturn& a_r) { a_r.items[0].slot = static_cast<std::uint8_t>(MAX_LENT_ITEMS); }));
-	CHECK(!returns([](FrameReturn& a_r) { a_r.spawnId = REF_A; }));
+	CHECK(returns([](FrameReturn& a_r) { a_r.spawnId = REF_A; }));  // a placed frame is lent under its own id
+	CHECK(!returns([](FrameReturn& a_r) { a_r.spawnId = 0; }));
 }
 
 TEST("protocol: WorldTime rejects bad hours and day counts")
