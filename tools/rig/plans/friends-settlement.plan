@@ -1,11 +1,11 @@
 # friends-settlement.plan: a settlement the friend built alone, in their own save, that the host doesn't own: everybody sees it.
 #
 # FAULT    The host saw nothing of what the friend had built there before the session.
-# ORDER    By worth: the settlement is seen (and what it costs the host in frames), then the host's own save, loaded alone, holds nothing of it.
-#          The change of owner is last but one in worth and needs the session, so it runs before the save.
+# ORDER    By worth: the settlement is seen (and what it costs the host in frames), its settlers, what was scrapped there. The change of
+#          owner is last: after it the friend's pieces are gone from the host's game, as they should be. So the host's save, which needs
+#          them there, is a plan of its own: friends-settlement-saved.
 # ALONE    Each step runs by itself: its script makes what it needs when no step before it did (joinplans.sh friends-settlement:<step>).
-# SAVES    One quick save on the host, in the saved step: what is tested is that very save. The runner puts both games' saves back.
-#          Play that step on the Intel PC's rig only: no plan saves on the host of the other one. The other steps run on either.
+# SAVES    None. It runs on either rig.
 # SET-UP   By console and the dev channel, said so in each step's output (repro/friends-settlement.sh names all of it).
 # LOOKS    The host's frame times are "look:" lines, for reading, not checks: alone, with the friend and the pieces, with the pieces alone.
 # It builds 300 pieces first (PIECES), one by one: about an hour in all (an estimate, not timed).
@@ -46,8 +46,3 @@ step owner
 need vm 'net status' 'status=joined' rejoin
 run repro/friends-settlement.sh owner
 expect exit 0 -- the host who becomes the owner runs it once everyone has left, and the friend's world keeps all of its own
-
-step saved
-need vm 'net status' 'status=joined' rejoin
-run repro/friends-settlement.sh saved
-expect exit 0 -- the host's save made in the session, loaded alone, has none of the friend's pieces

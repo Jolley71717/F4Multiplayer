@@ -9967,7 +9967,7 @@ player built there during the session, and which left the session as the runner 
 pieces from before the session are put away). A robot is the other way round: one a player made there earlier in the session counts as from
 before it once another player's game runs the place (`RobotsBefore` first looks at the workbench then), and is put away until the session ends. A settlement nobody runs is as it was (`bShareGuestBuilds`).
 
-Rig: `friends-settlement` (the host's frame time with and without the settlement is among its looks).
+Rig: `friends-settlement-saved` (the host's save) and `friends-settlement` (the host's frame time with and without the settlement is among its looks).
 
 ### Our own pieces at the host's settlements are put away for the session (src/game/PutAway.h, WorkshopSync.cpp)
 
