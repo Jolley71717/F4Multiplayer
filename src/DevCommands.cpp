@@ -51,6 +51,7 @@
 #include "game/MenuMessages.h"
 #include "game/MenuBadges.h"
 #include "game/PlacingPreview.h"
+#include "game/VehicleModels.h"
 #include "game/FriendMap.h"
 #include "game/MenuIcons.h"
 #include "game/MenuInput.h"
@@ -300,7 +301,8 @@ namespace DevCommands
 				return "reset";
 			}
 			if (!a_args.empty()) {
-				return "usage: perf [reset]";
+				const auto part = Perf::Global().DescribePart(a_args);
+				return part.empty() ? std::string{ "error: no part of that name has run; usage: perf [reset | <part>]" } : part;
 			}
 			return Perf::Global().Describe();
 		}
@@ -6852,6 +6854,8 @@ namespace DevCommands
 			Entry{ "menuicons", MenuIconsCommand },
 			Entry{ "menubadges", MenuBadgesCommand },
 			Entry{ "placing", PlacingCommand },
+			Entry{ "vehicles", [](std::string_view) { return VehicleModels::Describe(); } },
+			Entry{ "vehiclebody", [](std::string_view) { return VehicleModels::DescribeOurs(); } },
 			Entry{ "friendmap", FriendMapCommand },
 			Entry{ "input", Input },
 			Entry{ "controls", Controls },

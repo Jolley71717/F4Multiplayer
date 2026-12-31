@@ -9,6 +9,7 @@
 #include "game/SaveGuard.h"
 #include "game/Together.h"
 #include "game/TogetherPose.h"
+#include "game/VehicleModels.h"
 #include "game/WeaponFire.h"
 #include "game/WeaponOut.h"
 
@@ -291,7 +292,7 @@ namespace Emotes
 		if (!emote && a_action != ShotAction::kEmoteUp && a_action != ShotAction::kEmoteOver) {
 			return false;
 		}
-		if (Rides::FriendRides(a_player)) {
+		if (Rides::FriendRides(a_player) || VehicleModels::Sits(a_player)) {
 			return true;  // late: it would take their figure out of its seat's pose
 		}
 		const auto now = Now();

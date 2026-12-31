@@ -82,6 +82,7 @@ namespace ProtocolSamples
 		s.px = 12.5f;
 		s.py = -3.0f;
 		s.pz = 64.0f + a_seed;
+		s.vehicle = VehiclePose{ { 10.0f, -40.5f, 3.0f }, { 0.1f, -0.2f, 1.5f } };
 		return s;
 	}
 
@@ -336,6 +337,9 @@ namespace ProtocolSamples
 		s.push_back({ "Placing", Encode(Placing{ 1, 7, 0x0001D971, 0, 0x3C, { 100.0f, -200.0f, 300.5f }, { 0.0f, 0.0f, 1.5f }, 1.0f, true }), D(DecodePlacing) });
 		s.push_back({ "Placing(indoors)", Encode(Placing{ 1, 8, 0x0001D971, 0x0001A2B3, 0, { 1.0f, 2.0f, 3.0f }, {}, 0.5f, false }), D(DecodePlacing) });
 		s.push_back({ "Placing(ended)", Encode(Placing{ 1, 9 }), D(DecodePlacing) });
+		s.push_back({ "Vehicle(driving)", Encode(Vehicle{ 1, 7, 0x0001D971, true }), D(DecodeVehicle) });
+		s.push_back({ "Vehicle(parked)", Encode(Vehicle{ 1, 8, 0x0001D971, false, 0, 0x3C, { 100.0f, -200.0f, 300.5f }, { 0.1f, 0.0f, 1.5f } }), D(DecodeVehicle) });
+		s.push_back({ "Vehicle(gone)", Encode(Vehicle{ 1, 9 }), D(DecodeVehicle) });
 		for (const auto type : { MT::kReportLine, MT::kLineSpoken }) {
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!" }, type), D(DecodeLine) });
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!", 0x0002A2B3, 1, 0x0002F7A1 }, type), D(DecodeLine) });
@@ -533,6 +537,10 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportBenchNumbers, MT::kBenchNumbers }) {
 			s.push_back({ "BenchNumbers", Encode(BenchNumbers{ { BenchFigures{ REF_A, BenchFigures::kHosts | BenchFigures::kFoodShort, 5, 3, 2, 6, 8, 2, 3, 55, 50, 81, 0, 1 }, BenchFigures{ .bench = REF_B } } }, type), D(DecodeBenchNumbers) });
 			s.push_back({ "BenchNumbers(forget)", Encode(BenchNumbers{}, type), D(DecodeBenchNumbers) });
+		}
+		for (const auto type : { MT::kReportSettlerJobs, MT::kSettlerJobs }) {
+			s.push_back({ "SettlerJobs", Encode(SettlerJobs{ REF_A, { { REF_B, 2 }, { RUNTIME_REF, SettlerJob::JOB_UNKNOWN } } }, type), D(DecodeSettlerJobs) });
+			s.push_back({ "SettlerJobs(forget)", Encode(SettlerJobs{}, type), D(DecodeSettlerJobs) });
 		}
 		for (const auto type : { MT::kReportTakenPieces, MT::kTakenPieces }) {
 			s.push_back({ "TakenPieces", Encode(TakenPieces{ REF_A, { REF_B, RUNTIME_REF } }, type), D(DecodeTakenPieces) });
@@ -783,6 +791,7 @@ namespace ProtocolSamples
 		case MT::kPinged:
 		case MT::kPingWordOf:
 		case MT::kPlacing:
+		case MT::kVehicle:
 		case MT::kPartyXp:
 		case MT::kHeartbeatAck:
 		case MT::kQuestDone:
@@ -858,6 +867,8 @@ namespace ProtocolSamples
 		case MT::kBenchNumbers:
 		case MT::kReportSettlers:
 		case MT::kSettlers:
+		case MT::kReportSettlerJobs:
+		case MT::kSettlerJobs:
 		case MT::kReportTakenPieces:
 		case MT::kTakenPieces:
 		case MT::kReportHostSettlements:

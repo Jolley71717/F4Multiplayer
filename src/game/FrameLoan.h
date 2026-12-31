@@ -588,6 +588,13 @@ namespace FrameLoan
 	// (CoresToGiveBack), from what the copy holds, each stack at its charge: never more than was gone, never a named core,
 	// never one nobody's activate put there. So nothing is made, and the owner's core is never the borrower's.
 
+	// Whether our player's activate is one their cores are noted for: a copy (a_copy) of a friend's (a_owner, 0 none) power armor
+	// frame. Their spawned creatures and crates are copies with an owner too, and hold nothing the game puts cores into.
+	[[nodiscard]] constexpr bool NotesActivate(bool a_frame, bool a_copy, std::uint32_t a_owner)
+	{
+		return a_frame && a_copy && a_owner != 0;
+	}
+
 	// One stack of cores: its base, how many, and its charge (below 0: no charge noted, which is a full core: a core never
 	// used has no condition of its own).
 	struct CoreStack

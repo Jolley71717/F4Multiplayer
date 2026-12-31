@@ -558,6 +558,22 @@ namespace ServerParts
 		broadcast(Protocol::Encode(*word), turns, a_player.key);
 	}
 
+	// The vehicle a player drives or left standing, passed on as theirs. Its last word is kept for joiners.
+	void ServerRun::handleVehicle(Player& a_player, std::span<const std::uint8_t> a_data)
+	{
+		auto word = a_player.welcomed ? Protocol::DecodeVehicle(a_data) : std::nullopt;
+		if (!word || (a_player.vehicle && !Protocol::IsNewerSequence(word->sequence, a_player.vehicle->sequence))) {
+			return;
+		}
+		if (word->base == 0 ? !a_player.vehicle || a_player.vehicle->base == 0 : !a_player.vehicles.Take(Clock::now())) {
+			return;  // (the end of one always gets through, once)
+		}
+		word->playerId = a_player.id;
+		a_player.vehicle = *word;
+		a_player.vehicleAt = Clock::now();
+		broadcast(Protocol::Encode(*word), true, a_player.key);
+	}
+
 	// The name a player asked for last (pendingName) becomes theirs and is told to the others, two a second at most:
 	// one that comes sooner waits for the tick that may send it, so the last name sent is always the one that stays,
 	// even when the network brings two of a game's once-a-second changes together. A flood costs the others two

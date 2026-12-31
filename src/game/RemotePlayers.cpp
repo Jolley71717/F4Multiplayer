@@ -71,6 +71,7 @@
 #include "game/Rolls.h"
 #include "game/Spawns.h"
 #include "game/Together.h"
+#include "game/VehicleModels.h"
 #include "game/WeaponFire.h"
 
 #include <atomic>
@@ -245,6 +246,8 @@ namespace RemotePlayers
 			bool                 seatLogged = false;     // whether it got in, or did not, was logged for this seat
 			std::uint8_t         menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
 			Clock::time_point    statusAt{};             // when their latest status came (one comes every 2 s while their game runs, a menu open or not)
+			std::optional<VehicleRules::Drawn> vehicleDrawn;  // where their states have them this frame, with the vehicle they drive (DriverOf)
+			bool                                able = false;  // their stand-in could sit in it now (DriverOf)
 			LoadingNotice::Track loading;                // their game is loading (their notice), until a state from after it comes
 			StandInPipboy::Track pipboy;                 // the Pip-Boy raised on their stand-in while they are in theirs
 			DownRules::StandInDown standInDown;         // the stand-in lying down while they are down (Puppets::SetDown)
@@ -2088,6 +2091,7 @@ namespace RemotePlayers
 			facts.resting = a_player.seatTravel.Resting(a_now);
 			facts.ready = Seats::Ready(a_player.seatReadySince, a_actor, a_played);
 			facts.inArmor = Equipment::InPowerArmor(a_actor);
+			facts.vehicle = a_player.seat && VehicleModels::Shows(a_player.id, a_player.seat->base);
 			facts.inTarget = in && target && in.get() == target.get();
 			facts.inOther = in && !facts.inTarget && !in->As<RE::Actor>();
 			facts.tries = a_player.seatTries;
@@ -4308,6 +4312,30 @@ namespace RemotePlayers
 		}
 	}
 
+	Driver DriverOf(std::uint32_t a_id)
+	{
+		const auto it = players.find(a_id);
+		return it != players.end() ? Driver{ .drawn = it->second.vehicleDrawn, .figure = RE::NiPointer<RE::Actor>{ GetActor(it->second) }, .able = it->second.able, .loading = it->second.loading.Now(Clock::now()).has_value(), .placeless = it->second.place.beyond } : Driver{};
+	}
+
+	void EachStandIn(const std::function<void(std::uint32_t, RE::Actor&)>& a_each)
+	{
+		for (const auto& [id, player] : players) {
+			if (const RE::NiPointer<RE::Actor> actor{ GetActor(player) }) {
+				a_each(id, *actor);
+			}
+		}
+		for (const auto& grave : graveyard) {
+			if (!grave.puppet || grave.disabledAt) {
+				continue;
+			}
+			const auto ref = grave.actor.get();
+			if (const auto actor = ref && !ref->IsDeleted() ? ref->As<RE::Actor>() : nullptr) {
+				a_each(grave.player, *actor);
+			}
+		}
+	}
+
 	std::uint32_t ActorIdOf(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);
@@ -4997,6 +5025,11 @@ namespace RemotePlayers
 				state->y = at->y;
 				state->z = at->z;
 			}
+			remote.vehicleDrawn.reset();
+			remote.able = false;
+			if (state && state->vehicle) {
+				remote.vehicleDrawn = VehicleRules::Drawn{ .cell = state->cell, .worldspace = state->worldspace, .at = { state->x, state->y, state->z }, .vehicle = state->vehicle };
+			}
 
 			// A frame copy the engine unloaded with its cell (we walked or travelled off): back under its id with the cell, it
 			// is held again; gone, it is forgotten and its record dropped, so the cell never brings it back beside a new one.
@@ -5460,12 +5493,12 @@ namespace RemotePlayers
 			}
 
 			// In their Pip-Boy: the stand-in checks its own wrist, again and again, and lowers it as they close theirs
-			// (StandInPipboy). Only standing on its own feet and still: not in its frame or furniture, not down.
+			// (StandInPipboy). Only standing on its own feet and still: not in its frame, furniture or vehicle, not down.
 			StandInPipboy::Facts pipboyFacts;
 			pipboyFacts.inPipboy = remote.menu == Protocol::MenuKind::kPipboy;
 			pipboyFacts.standIn = actor->GetFormID();
 			pipboyFacts.ready = actor->Get3D() && !climbing && !riding && !inArmor && !remote.inPowerArmor && !remote.powerArmorOn && !remote.seat && !remote.seatHeld && !remote.downed &&
-			                    remote.health > 0 && state->speed < 1.0f;
+			                    !VehicleModels::Sits(remote.id) && remote.health > 0 && state->speed < 1.0f;
 			const auto pipboyDo = StandInPipboy::Frame(remote.pipboy, pipboyFacts, now);
 			if (pipboyDo != StandInPipboy::Do::kNothing) {
 				ClickWatch::Note(ClickRates::Source::kEmote);
@@ -5505,6 +5538,24 @@ namespace RemotePlayers
 				continue;
 			}
 
+			// Driving a mod's vehicle: whether it could sit in the one shown here (VehicleModels), and once it does, it goes with that
+			// one, put each frame where the same state puts the vehicle. (VehicleModels::Sits is of the frame before.)
+			const auto& drives = remote.vehicleDrawn;
+			remote.able = actor->Get3D() && Seats::Ready(remote.seatReadySince, actor, playedNow) && !actor->IsDead(false) && !inArmor && !remote.inPowerArmor && !switching && !climbing && !riding &&
+			              !remote.seatHeld && !remote.downed && !DownRules::IsDownState(LifeState(actor)) && !Puppets::FurnitureOf(actor) && !Together::PlaceOf(remote.id);
+			if (drives && drives->vehicle && remote.able && VehicleModels::Sits(remote.id)) {
+				const float heading = VehicleRules::HeadingOf(drives->vehicle->rotation);
+				const auto  shift = VehicleRules::Turned(VehicleModels::ShiftOf(remote.id), heading);
+				Puppets::SetTarget(actor, Puppets::Motion{
+					.position = { spot.x + shift[0], spot.y + shift[1], spot.z + shift[2] },
+					.heading = heading,
+					.rate = RealTime::PlayerRate(remote.id),
+					.place = true,
+					.ownHeight = true,  // on the seat, not on our ground
+				});
+				continue;
+			}
+
 			// In a hug or a high five with our player: beside them as the two belong together, not where the friend's game has them.
 			if (const auto place = Together::PlaceOf(remote.id)) {
 				Puppets::SetTarget(actor, Puppets::Motion{
@@ -5530,6 +5581,7 @@ namespace RemotePlayers
 				.path = sampled->PathFrom(spot.x, spot.y, spot.z),
 				.rate = RealTime::PlayerRate(remote.id),
 				.place = switching,  // not glided across the swap of its 3D (Puppets::Drive)
+				.ownHeight = remote.vehicleDrawn && remote.vehicleDrawn->vehicle,  // drives one that isn't shown here: at their seat's height
 			});
 		}
 		// Each friend near us, shown or not: after the pass above, whichever way it left them (StandInDraw.h).

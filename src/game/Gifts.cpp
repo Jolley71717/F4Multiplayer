@@ -1,12 +1,14 @@
 #include "game/Gifts.h"
 
 #include "MainThread.h"
+#include "Platform.h"
 #include "Text.h"
 #include "game/BaseScripts.h"
 #include "game/Drops.h"
 #include "game/Equipment.h"
 #include "game/FrameLoans.h"
 #include "game/GiftBook.h"
+#include "game/GiftNotes.h"
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
@@ -22,6 +24,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <vector>
 
 namespace Gifts
@@ -285,6 +288,14 @@ namespace Gifts
 
 			void Notify(GiftBook::Notice a_notice) override { Hud::Notify(Text::Get(TextKey(a_notice))); }
 
+			void Home(std::size_t a_got) override
+			{
+				REX::INFO("Gifts: {} of our player's own came back to them", a_got);
+				if (a_got != 0) {
+					Hud::Notify(Text::Format("gifts.home", { { "n", a_got } }));
+				}
+			}
+
 			std::uint64_t NewNonce() override
 			{
 				static std::mt19937_64 random{ (std::uint64_t{ std::random_device{}() } << 32) | std::random_device{}() };
@@ -437,6 +448,53 @@ namespace Gifts
 		};
 		CellSink cellSink;
 
+		// ---- playing alone (GiftNotes.h) ------------------------------------------------------------------------
+
+		constexpr std::string_view NOTES_FILE = "Data/F4SE/Plugins/F4Multiplayer.gifts";
+		constexpr auto             NOTE_EVERY = std::chrono::seconds{ 5 };
+		constexpr auto             SOLO_LOOK = std::chrono::milliseconds{ 250 };
+
+		std::optional<GiftNotes::Book> notes;          // read at its first use
+		std::uint64_t                  session = 0;    // the one we are welcomed in
+		Clock::time_point              notedAt{};
+		Clock::time_point              soloLookedAt{};
+		std::set<std::uint32_t>        told;           // containers our player was told of since the last load or session
+
+		GiftNotes::Book& Notes()
+		{
+			if (!notes) {
+				notes = GiftNotes::ReadFile(Platform::GamePath(NOTES_FILE));
+			}
+			return *notes;
+		}
+
+		// Where the session's gifts lie, for when our player plays alone. Nothing before the server's list is in: an empty
+		// list then would read as "none left".
+		void NoteDown()
+		{
+			if (session == 0 || !client.Listed() || !Notes().Note(Drops::WorldKey(), session, GiftNotes::PlacesOf(client.Lying(), client.LocalId()))) {
+				return;
+			}
+			if (!GiftNotes::WriteFile(Platform::GamePath(NOTES_FILE), Notes())) {
+				static bool said = false;
+				if (!std::exchange(said, true)) {
+					REX::WARN("Gifts: {} could not be written: a chest opened alone won't say what lies in it in the session", NOTES_FILE);
+				}
+			}
+		}
+
+		// Our player, alone, looks into a_ref: told once of what lies in it in their session.
+		void TellAlone(std::uint32_t a_ref)
+		{
+			if (a_ref == 0 || told.contains(a_ref)) {
+				return;
+			}
+			if (const auto n = Notes().In(Drops::WorldKey(), a_ref); n != 0) {
+				told.insert(a_ref);
+				Hud::NotifyToRead(Text::Format("gifts.in_session", { { "n", n } }));
+			}
+		}
+
 		std::uint32_t ParseHex(std::string_view a_text)
 		{
 			std::uint32_t value = 0;
@@ -445,8 +503,10 @@ namespace Gifts
 		}
 	}
 
-	void OnWelcome(std::uint32_t a_playerId, bool a_rule)
+	void OnWelcome(std::uint32_t a_playerId, std::uint64_t a_sessionId, bool a_rule)
 	{
+		session = a_sessionId;
+		told.clear();
 		client.Welcome(a_playerId, a_rule);
 		listening = true;
 		REX::INFO("Gifts: weapons and armor put in a container are {}", a_rule ? "given (the host's bContainerGifts)" : "kept in our game (the host's bContainerGifts off)");
@@ -499,10 +559,36 @@ namespace Gifts
 		}
 	}
 
+	void AloneFrame()
+	{
+		const auto now = Clock::now();
+		if (now - soloLookedAt < SOLO_LOOK || Notes().Empty()) {
+			return;
+		}
+		soloLookedAt = now;
+		TellAlone(QuickListContainer());
+	}
+
+	std::size_t Own()
+	{
+		return client.Own().size();
+	}
+
+	void TakeHome()
+	{
+		Drain();
+		client.TakeHome();
+		Publish();
+	}
+
 	void Frame()
 	{
 		const bool moved = Drain();
 		const auto now = Clock::now();
+		if (now - notedAt >= NOTE_EVERY) {
+			notedAt = now;
+			NoteDown();
+		}
 		if (!devView && !OpenMenus::Open(OpenMenus::Menu::kContainer)) {
 			Glance(now);
 		}
@@ -548,6 +634,7 @@ namespace Gifts
 			awayInbox.Clear();
 		}
 		client.GameLoaded();
+		told.clear();
 		devView = false;
 		glancing = false;
 		glanced = 0;
@@ -559,6 +646,8 @@ namespace Gifts
 	{
 		listening = false;
 		Drain();
+		NoteDown();
+		session = 0;
 		client.Reset();
 		outgoing.clear();
 		devView = false;
@@ -571,6 +660,11 @@ namespace Gifts
 	void OnMenuShown(RE::ObjectRefHandle a_container)
 	{
 		if (!listening) {
+			MainThread::Post([a_container] {
+				if (const auto ref = listening ? nullptr : a_container.get()) {
+					TellAlone(ref->GetFormID());
+				}
+			});
 			return;
 		}
 		MainThread::Post([a_container] {
