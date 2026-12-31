@@ -4,7 +4,8 @@
 # Real: the builds from the build menu, the looks, and the workshop's own Scrap, Store and Accept keys.
 # Set-up by console or the dev channel, said so: Sanctuary made both games' own (settle-trace.sh setup), and the link taken off
 # (wsunlink, the engine's own SetLinkedRef). What cut it in the player's game isn't known, so this proves what comes after the loss,
-# not the loss itself. Sanctuary, not The Castle. Nobody saves.
+# not the loss itself. Sanctuary, not The Castle. Nobody saves. The host opens its workshop once first, by a real E:
+# until then the mod refuses a friend's build there.
 
 title  A piece that lost its link to the workbench: a friend scraps, stores, moves and wires it
 cell   SanctuaryExt
@@ -16,6 +17,10 @@ step setup
 need vm 'net status' 'status=joined' rejoin
 need host rules 'sharedWorkshop=true .*sharedWorkshopEdit=true|sharedWorkshopEdit=true .*sharedWorkshop=true'
 run repro/settle-trace.sh setup
+expect exit 0
+run repro/settle-trace.sh enter host
+expect exit 0 -- the host opens the workshop once, as the mod asks before a friend may build there
+run repro/settle-trace.sh leave host
 expect exit 0
 run repro/settle-trace.sh enter vm
 expect exit 0 -- the friend is in workshop mode by a real E
