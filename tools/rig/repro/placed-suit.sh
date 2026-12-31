@@ -1,12 +1,12 @@
 #!/bin/bash
 # placed-suit.sh <part>: one power armor frame the game itself placed (000370E3, a T-45 without a core in the open, nobody's, which every
 # game has under the same id), used by the host, seen, borrowed and later used for themself by the friend.
-#   setup    both players beside it (console coc and setpos); neither game's inventory flag (0x20) is set on it by its first fill
+#   setup    both players beside it (console coc and setpos); in neither game its first fill counts as a change
 #   used     the host puts a core in (console), WALKS to it, gets in by a real E, walks off in it and climbs out. The friend sees a copy
 #            there with the host's pieces; the friend's own frame has not moved, holds what it held and is drawn
 #   under    the host's suit put back where the frame stood (console setpos, for the walk): the friend's own is not drawn while the copy
 #            stands on it, untouched. The friend makes a real F5
-#   alone    the friend leaves the session (dev net leave) and loads that save (a real F9): their own frame has its pieces, no 0x20, is
+#   alone    the friend leaves the session (dev net leave) and loads that save (a real F9): their own frame has its pieces, counts as unchanged, is
 #            drawn, and no copy is left
 #   borrow   (after joining again) the friend walks to the copy, E: lent by the host, walked in, given back, the host's pieces as before
 #   mine     the friend gets into their OWN frame: theirs from now on, the host's stays where it is, drawn, with its pieces
@@ -30,7 +30,7 @@ pieces() { local r; r=$(dc "$1" "contents $2"); grep -qi 'no inventory' <<<"$r" 
 look() { dc "$1" "mirror $R"; }
 spot() { dc "$1" "refinfo $2" | awk '{ for (i = 1; i <= NF; i++) { if ($i ~ /^x=/) x = substr($i, 3); if ($i ~ /^y=/) y = substr($i, 3) } } END { printf "%.0f %.0f", x, y }'; }
 near() { local n; n=$(dist_xy "$1" "$2"); is_int "$n" && [ "$n" -le "$3" ]; }
-changed() { local c; c=$(field "$(look "$1")" changes); [ -n "$c" ] && [ $((0x$c & 0x20)) -ne 0 ]; }
+changed() { [ "$(field "$(look "$1")" changed)" = true ]; }   # by what it holds against its base's fill (FrameShare::ChangedHere), the game's 0x20 alone is set by a leveled fill too
 copy_of() { local c; c=$(field "$(look "$1")" copy); [ "$c" = 00000000 ] || echo "$c"; }
 say_both() { local w; for w in host vm; do say "$1: $w: $(look $w)"; done; }
 get_in() {   # get_in <who> <ref>
@@ -42,7 +42,7 @@ get_in() {   # get_in <who> <ref>
 untouched_there() {   # untouched_there <label>: the friend's own frame, as it was at the set-up
 	near "$(spot vm $R)" "$X $Y" 40 || bad "$1: the friend's own frame moved to $(spot vm $R)"
 	[ "$(pieces vm $R)" = "$(kept vm0)" ] || bad "$1: the friend's own frame held '$(kept vm0)' and holds '$(pieces vm $R)'"
-	changed vm && bad "$1: the friend's own frame is marked changed (0x20)"
+	changed vm && bad "$1: the friend's own frame counts as changed"
 	return 0
 }
 finish() { [ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "$1"; }
@@ -56,7 +56,7 @@ setup)
 	i=0; for w in host vm; do for a in "x $((X + 300 + i * 200))" "y $((Y + 300))" "z $((Z + 120))"; do dc $w "console player.setpos $a" >/dev/null; done; i=$((i + 1)); done; sleep 8
 	for w in host vm; do [ "$(field "$(dc $w "refinfo $R")" 3d)" = true ] || verdict VOID "$w has no 3D of $R"; done
 	say_both setup
-	for w in host vm; do changed $w && bad "FIRST FILL: $w's frame has the inventory flag (0x20) with nobody ever at it: stop"; done
+	for w in host vm; do changed $w && bad "FIRST FILL: $w's frame counts as changed with nobody ever at it"; done
 	keep vm0 "$(pieces vm $R)"; keep host0 "$(pieces host $R)"; say "it holds: host '$(kept host0)', friend '$(kept vm0)'"
 	[ -n "$(kept vm0)" ] || verdict VOID "the frame is empty in the friend's game"
 	finish "beside it, untouched in both games" ;;
@@ -139,13 +139,14 @@ raider)   # raider: an NPC of the host's world walks off in the frame; the frien
 	dc vm "console cow Commonwealth -14 16" >/dev/null; sleep 20; wait_ingame vm 60 || verdict VOID "the friend's game did not come back"
 	dc vm "console player.setpos x $((${H% *} + 300))" >/dev/null; dc vm "console player.setpos y ${H#* }" >/dev/null; sleep 10
 	_there || bad "after a reload of the area the friend's frame stands at $(spot vm $R), the host's at $(spot host $R)"
-	one "reloaded"; changed vm && bad "the friend's frame is marked changed (0x20)"
+	one "reloaded"; changed vm && bad "the friend's frame counts as changed"
 	finish "one frame where the raider left it, in both games, also after a reload" ;;
 reports)   # reports: a suit the host has standing at hand, which the host never got into: the friend sees it with its plates (issue 1459), and still does once the host got in and out (issue 1460)
 	list() { dc "$1" "refs 42 $2" | grep -oE 'FF[0-9A-F]{6}' | sort -u; }
 	new() { comm -13 <(tr ' ' '\n' <<<"$1" | sort -u) <(list "$2" 3000) | head -1; }
 	h=$(list host 3000 | tr '\n' ' '); v=$(list vm 3000 | tr '\n' ' ')
 	dc host "console player.placeatme 0019DED9 1" >/dev/null; sleep 4; P=$(new "$h" host); [ -n "$P" ] || verdict VOID "no suit was made"
+	say "flags: the new suit before anything was added: $(dc host "mirror $P" | cut -c1-400)"
 	dc host "console $P.moveto player 0 260 5" >/dev/null; dc host "console $P.additem $CORE 1" >/dev/null
 	_copy() { C=$(new "$v" vm); [ -n "$C" ] && [ "$(field "$(dc vm "refinfo $C")" 3d)" = true ]; }
 	plates() { tr ' ' '\n' <<<"$(pieces "$1" "$2")" | grep -v "^$CORE" | grep . | tr '\n' ' '; }

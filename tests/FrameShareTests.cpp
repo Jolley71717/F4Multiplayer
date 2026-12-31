@@ -396,6 +396,36 @@ TEST("frame share: ours is not drawn only while a friend's copy stands on it and
 	CHECK(!KeepsSpot({}, SANCTUARY_STATION));
 }
 
+TEST("frame share: a frame its base filled from a leveled list counts as untouched while all in it is that fill's")
+{
+	using FrameShare::ChangedHere;
+	using FrameShare::Given;
+	using FrameShare::Held;
+	constexpr std::uint32_t FILLED = 0x9A000020;  // as the game had it on a frame nobody was ever at
+	constexpr std::uint32_t LIST = 0x19DED8;
+	constexpr std::uint32_t CORE = 0x75FE4;
+	const std::vector<Given> given{ { LIST, 1, true }, { CORE, 1, false } };
+	const auto               held = [](std::vector<Held> a_held) { return std::optional{ std::move(a_held) }; };
+	const auto               fill = held({ { 0x154ABD, 1, LIST, false }, { 0x154ABE, 1, LIST, false }, { CORE, 1, 0, true } });
+
+	CHECK(!ChangedHere(0, fill, given));                                                                    // no change kept at all
+	CHECK(!ChangedHere(0, std::nullopt, given));                                                            // the same, before it is filled
+	CHECK(!ChangedHere(FILLED, fill, given));                                                               // the fill, and no more
+	CHECK(!ChangedHere(FILLED, held({ { 0x154ABD, 1, LIST, false } }), given));                             // a piece the list didn't give
+	CHECK(!ChangedHere(FILLED, held({}), given));                                                           // it gave none
+	CHECK(ChangedHere(FrameShare::ITEMS_CHANGED, fill, given));                                             // no list was rolled: somebody changed it
+	CHECK(ChangedHere(FILLED | 0x2, fill, given));                                                          // moved
+	CHECK(ChangedHere(FILLED | 0x4, fill, given));                                                          // moved by the physics
+	CHECK(ChangedHere(FILLED, std::nullopt, given));                                                        // can't be read
+	CHECK(ChangedHere(FILLED, held({ { 0x154ABD, 1, LIST, false }, { 0x154AC3, 1, 0, true } }), given));    // a piece put in
+	CHECK(ChangedHere(FILLED, held({ { 0x154ABD, 1, LIST + 1, false } }), given));                          // from another frame's list
+	CHECK(ChangedHere(FILLED, held({ { 0x154ABD, 1, CORE, false } }), given));                              // an entry that is no list
+	CHECK(ChangedHere(FILLED, held({ { CORE, 2, 0, true } }), given));                                      // more than the base gives
+	CHECK(ChangedHere(FILLED, held({ { CORE, 1, 0, true }, { CORE, 1, 0, true } }), given));                // the same in two stacks
+	CHECK(ChangedHere(FILLED, held({ { CORE, 1, 0, false } }), given));                                     // a used one put back
+	CHECK(ChangedHere(FILLED, fill, {}));                                                                   // a base with nothing to give
+}
+
 TEST("frame share: the grid cell of a spot outdoors counts from the cell's lower edge, below zero too")
 {
 	using FrameShare::CellIndex;

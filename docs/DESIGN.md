@@ -1803,8 +1803,14 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
     made does, with their pieces. Our own reference is neither moved nor changed. Nothing is drawn on it any more.
   - Ours is not drawn (its 3D alone, never saved) only while such a copy stands within 32 units of it and nobody here ever
     touched it: not in the book, not used or worn here, not owned, not lent, held by no quest, switched by no other
-    reference, and with no change of its inventory in our save. The engine marks that change (0x20) as an item is added or taken
-    (+500BA0, ID 2200919; +522E30, ID 2201336), not as it first fills a frame from its base (+512240, ID 2201116).
+    reference, and with no change of what it holds in our save (`FrameShare::ChangedHere`). The engine marks that change (0x20) as
+    an item is added or taken (+502C70, ID 2200949; +500BA0, ID 2200919), and as it rolls the leveled lists of the frame's base
+    into it (+5045B0, ID 2200959), which marks 0x8000000 too. Each piece of such a roll carries its list's id
+    (`ExtraLeveledItem`, by +504040, ID 2200957), which a save keeps. So with both marks ours counts as unchanged only
+    while it stands where it was placed (or where the host's NPC left it) and each stack in it is from a list of its own base,
+    or is that base's plain entry and no more of it than the base gives. Anything else, or a list that can't be read, is a
+    change. A piece taken out is not seen by this (a list may give none), nor one from another frame of the same list:
+    ours is only not drawn meanwhile, and all in it is there when the copy has gone.
     A press on it goes to the copy. Any other frame of ours at that spot stays, and the copy is not placed there.
   - A friend borrows such a suit as they do one a game made (below), under the placed frame's own id.
   `net status`: `suits: own= usesSent= told= kitsSent= kitsHeard= hides= hiddenNow= shownAgain= npcLeftSent= npcLeftHeard= npcLeftMoved=`.

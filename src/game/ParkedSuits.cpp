@@ -77,11 +77,9 @@ namespace ParkedSuits
 		};
 		std::unordered_map<std::uint32_t, NpcFrame>  npcFrames;
 		std::unordered_map<std::uint32_t, LeftThere> leftThere;
+		std::unordered_map<std::uint32_t, FrameShare::Spot> leftSpots;  // the same words' spots, kept once a player took the frame back
 		RetryBudget::Budget                          leftBrings{ std::chrono::seconds(10) };
 		std::uint32_t                                leftSent = 0, leftHeard = 0, leftMoved = 0;
-
-		// The change our save keeps of what a reference holds (AddChange, vfunc 0x68, as +500BA0, ID 2200919, calls it).
-		constexpr std::uint32_t INVENTORY_CHANGED = 0x20;
 
 		// A power armor frame of our world by its id here, a plugin's or one our game made.
 		RE::TESObjectREFR* FrameOf(std::uint32_t a_id)
@@ -232,6 +230,41 @@ namespace ParkedSuits
 
 		// ---- Ours, where nobody here ever touched it and a friend's copy stands on it (FrameShare::Double) ----------
 
+		// What it holds, stack by stack; none when it has no list to read.
+		std::optional<std::vector<FrameShare::Held>> HeldBy(RE::TESObjectREFR* a_frame)
+		{
+			const auto list = a_frame->inventoryList;
+			if (!list) {
+				return std::nullopt;
+			}
+			std::vector<FrameShare::Held> out;
+			RE::BSAutoReadLock            l{ list->rwLock };
+			for (auto& entry : list->data) {
+				for (auto stack = entry.object ? entry.stackData.get() : nullptr; stack; stack = stack->nextStack.get()) {
+					const auto extra = stack->extra.get();
+					const auto level = extra ? extra->GetByType<RE::ExtraLeveledItem>() : nullptr;
+					out.push_back({ .base = entry.object->GetFormID(), .count = stack->GetCount(), .list = level ? level->levItem : 0, .plain = !extra });
+				}
+			}
+			return out;
+		}
+
+		// What its base fills it with.
+		std::vector<FrameShare::Given> GivenBy(RE::TESObjectREFR* a_frame)
+		{
+			std::vector<FrameShare::Given> out;
+			const auto                     base = a_frame->GetObjectReference()->As<RE::TESFurniture>();
+			if (const auto container = base ? base->GetContainer() : nullptr) {
+				container->ForEachContainerObject([&](RE::ContainerObject& a_entry) {
+					if (a_entry.obj && a_entry.count > 0) {
+						out.push_back({ .base = a_entry.obj->GetFormID(), .count = static_cast<std::uint32_t>(a_entry.count), .list = a_entry.obj->Is(RE::ENUM_FORM_ID::kLVLI) });
+					}
+					return true;
+				});
+			}
+			return out;
+		}
+
 		FrameShare::Double DoubleOf(RE::TESObjectREFR* a_frame)
 		{
 			FrameShare::Double out{ .ours = NpcSync::FrameFacts(a_frame) };
@@ -242,8 +275,12 @@ namespace ParkedSuits
 				out.usedHere = book.UsedAt(id) != 0;
 			}
 			out.lent = FrameLoans::LentOut(id);
-			const auto flags = EnableParents::ChangeFlags(a_frame);
-			out.changed = flags == EnableChain::CHANGES_UNKNOWN || (flags & INVENTORY_CHANGED) != 0;
+			auto flags = EnableParents::ChangeFlags(a_frame);
+			// Moved by this mod to where an NPC of the host's left it: nobody here touched it for that.
+			if (const auto left = leftSpots.find(id); flags != EnableChain::CHANGES_UNKNOWN && left != leftSpots.end() && RemoteEdits::Within(RemoteEdits::Distance(out.ours.at, left->second), FrameShare::SAME_SPOT)) {
+				flags &= ~FrameShare::PLACE_CHANGED;
+			}
+			out.changed = flags == EnableChain::CHANGES_UNKNOWN || ((flags & FrameShare::ITEMS_CHANGED) != 0 && FrameShare::ChangedHere(flags, HeldBy(a_frame), GivenBy(a_frame)));
 			out.parented = a_frame->extraList && a_frame->extraList->HasType(RE::EXTRA_DATA_TYPE::kEnableStateParent);
 			return out;
 		}
@@ -459,6 +496,7 @@ namespace ParkedSuits
 				OnNpcIn(a_kit.spawnId);  // ours to say again, from where it stands now
 			} else if (leftThere.size() < MAX_HEARD || leftThere.contains(a_kit.spawnId)) {
 				leftThere[a_kit.spawnId] = { .base = a_kit.base, .at = *a_kit.left };
+				leftSpots[a_kit.spawnId] = { a_kit.left->cell, a_kit.left->worldspace, a_kit.left->x, a_kit.left->y, a_kit.left->z };
 				leftBrings.Forget(a_kit.spawnId);
 			}
 			return;
@@ -514,6 +552,7 @@ namespace ParkedSuits
 		ShowAll();
 		npcFrames.clear();
 		leftThere.clear();
+		leftSpots.clear();
 		leftBrings.Clear();
 		heard.clear();
 		sent.clear();
@@ -585,7 +624,9 @@ namespace ParkedSuits
 				copy = ref->GetFormID();
 			}
 		}
-		return std::format("changes={:08X} untouched={} mine={} usedHere={} lent={} drawn={} hidden={} copy={:08X}", EnableParents::ChangeFlags(a_frame), FrameShare::Untouched(facts), facts.ours.mine, facts.usedHere, facts.lent,
+		const auto held = HeldBy(a_frame).value_or(std::vector<FrameShare::Held>{});
+		const auto rolled = std::ranges::count_if(held, [](const FrameShare::Held& a_one) { return a_one.list != 0; });
+		return std::format("stacks={} rolled={} changed={} changes={:08X} untouched={} mine={} usedHere={} lent={} drawn={} hidden={} copy={:08X}", held.size(), rolled, facts.changed, EnableParents::ChangeFlags(a_frame), FrameShare::Untouched(facts), facts.ours.mine, facts.usedHere, facts.lent,
 			root && !root->GetAppCulled(), hidden.contains(id), copy);
 	}
 

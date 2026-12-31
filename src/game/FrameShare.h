@@ -5,12 +5,16 @@
 #include "game/RemoteEdits.h"
 #include "game/StandInHold.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ranges>
+#include <span>
 #include <utility>
+#include <vector>
 
 // A power armor frame standing in the world, shared between games the way an NPC is (NpcSync): one game runs it (its
 // owner, granted by the server on a claim) and tells where it stands; every other game moves its own reference of
@@ -263,10 +267,62 @@ namespace FrameShare
 		Ours ours;
 		bool usedHere = false;  // our player used it in this session
 		bool lent = false;      // to a friend (FrameLoans): hidden by that already
-		bool changed = true;    // our save keeps a change of what it holds, or that can't be read. The engine marks one as an item is
-		                        // added or taken by it (0x20, by +500BA0 and +522E30), not as it first fills it from its base (+512240)
+		bool changed = true;    // our save keeps a change of what it holds, or that can't be read (ChangedHere)
 		bool parented = false;  // another reference switches it on and off (an enable parent)
 	};
+
+	// ---- What a frame holds, against what its base fills it with
+	// The engine marks a frame whose items changed (0x20, by +500BA0, ID 2200919, and +502C70, ID 2200949). Its first fill
+	// doesn't (+512240, ID 2201116), but the leveled lists in its base are rolled right after (+5045B0, ID 2200959) and each
+	// piece they give goes in by +502C70: 0x20 stands on a frame nobody was ever at, and 0x8000000 beside it says that lists
+	// were rolled into it. Each piece so given carries the id of its list (+504040, ID 2200957, by +27C9F0, ID 2190146: the
+	// extra data ExtraLeveledItem), saved with it. So such a frame is as it was filled while all in it is its base's own.
+	constexpr std::uint32_t PLACE_CHANGED = 0x6;  // the reference was moved, by a script or by the physics
+	constexpr std::uint32_t ITEMS_CHANGED = 0x20;
+	constexpr std::uint32_t LEVELED_ITEMS = 0x8000000;
+
+	struct Given  // an entry of the base's container
+	{
+		std::uint32_t base = 0;
+		std::uint32_t count = 0;
+		bool          list = false;  // a leveled list
+	};
+
+	struct Held  // a stack in the frame
+	{
+		std::uint32_t base = 0;
+		std::uint32_t count = 0;
+		std::uint32_t list = 0;      // the leveled list it came from, 0: none
+		bool          plain = true;  // no other data of its own on it (a mod, a name, a charge)
+	};
+
+	// Whether all that is held is what the base gives: from one of its own lists, or its plain entry, no more of it than that.
+	inline bool AsFilled(std::span<const Held> a_held, std::span<const Given> a_given)
+	{
+		return std::ranges::all_of(a_held, [&](const Held& a_one) {
+			if (a_one.list != 0) {
+				return std::ranges::any_of(a_given, [&](const Given& a_entry) { return a_entry.list && a_entry.base == a_one.list; });
+			}
+			std::uint64_t here = 0;
+			std::uint64_t given = 0;
+			for (const auto& other : a_held) {
+				here += other.list == 0 && other.base == a_one.base ? other.count : 0;
+			}
+			for (const auto& entry : a_given) {
+				given += !entry.list && entry.base == a_one.base ? entry.count : 0;
+			}
+			return a_one.plain && here <= given;
+		});
+	}
+
+	// Whether what ours holds was changed here, by the changes our save keeps of it. a_held is empty (nullopt) when it can't be read.
+	inline bool ChangedHere(std::uint32_t a_flags, const std::optional<std::vector<Held>>& a_held, std::span<const Given> a_given)
+	{
+		if ((a_flags & ITEMS_CHANGED) == 0) {
+			return false;
+		}
+		return (a_flags & LEVELED_ITEMS) == 0 || (a_flags & PLACE_CHANGED) != 0 || !a_held || !AsFilled(*a_held, a_given);
+	}
 
 	// Whether ours is one nobody here ever touched, that nothing of our world waits for.
 	constexpr bool Untouched(const Double& a_double)
