@@ -1,12 +1,12 @@
 # lost-link.plan: issue 1458. Pieces built at The Castle stood with no link to their workbench within seconds, and every scrap, store
 # and move a friend asked for was refused ("no such piece of the host's"). Here a friend builds three pieces at the host's Sanctuary,
-# the host's piece loses its link, and the friend scraps the first, stores the second and moves the third.
+# the host's piece loses its link, and the friend scraps the first, stores the second, moves the third and wires it to a lamp that lost its own.
 # Real: the builds from the build menu, the looks, and the workshop's own Scrap, Store and Accept keys.
 # Set-up by console or the dev channel, said so: Sanctuary made both games' own (settle-trace.sh setup), and the link taken off
 # (wsunlink, the engine's own SetLinkedRef). What cut it in the player's game isn't known, so this proves what comes after the loss,
 # not the loss itself. Sanctuary, not The Castle. Nobody saves.
 
-title  A piece that lost its link to the workbench: a friend scraps, stores and moves it
+title  A piece that lost its link to the workbench: a friend scraps, stores, moves and wires it
 cell   SanctuaryExt
 restore latest
 newsession
@@ -77,6 +77,48 @@ expect host has 'WorkshopSync: $C, a piece built there that had lost its link, l
 expect host has 'WorkshopSync: player [0-9]+.s request [0-9]+ \(move\) at workbench 000250FE: applied, moved $C'
 dc host wsinfo $C
 expect reply '00054BA6=000250FE' -- and the host's piece has its link again
+
+step power
+# The lamp is the host's own, made by the dev channel, and the friend's wire is asked by the dev channel too: the rig can't aim wiring.
+# The host's game answers both as it does for a real build and a real wire.
+walkrel host host 300 90
+set L host 'wsreport place 000560DF 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $L 000250FE' '^finished' 10 -- set-up: the host's lamp is built
+wait 1
+enduntil
+until vm 'wspower copies' '[0-9A-F]{8}( \(not loaded\))?=[0-9]+:$L' 15 -- the friend has a copy of the lamp
+wait 1
+enduntil
+set GC vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=[0-9]+:$C'
+set LC vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=[0-9]+:$L'
+dc host wsunlink $L -- set-up: the lamp loses its link before it is wired
+expect reply 'bench before=000250FE now=00000000 '
+wait 8 -- the host's compare reads it meanwhile
+dc host wsunlink $L
+expect reply 'bench before=00000000 now=00000000 .* disabled=false deleted=false ' -- it stands, still loose
+dc vm wswire $GC $LC -- the friend's wire from the generator to the lamp
+expect reply '^requested seq=[0-9]+ wire between'
+expect host has 'WorkshopSync: $L, a piece built there that had lost its link, linked to workbench 000250FE here too$'
+expect host has 'WorkshopSync: wire [0-9A-F]{8} strung from $C to $L at workbench 000250FE'
+until host 'wsuse $L' 'powered=true' 10 -- the lamp has power in the host's game
+wait 1
+enduntil
+until vm 'wsinfo $LC' 'theirPower=on' 10 -- and the friend's copy is told so
+wait 1
+enduntil
+# The link lost once it is wired: the grid still holds the lamp, and the engine no longer counts it as powered (+3868C0
+# asks +382530, which asks the link first). Read in the same moment, so it holds whether or not a later version ties such a piece back on its own.
+dc host wsres can $L
+expect reply 'canProduce=true' -- linked and wired, the engine counts it
+dc host wsunlink $L
+expect reply 'bench before=000250FE now=00000000 '
+dc host wsres can $L
+expect reply 'canProduce=false'
+dc host wsgrid 000250FE
+expect reply ' n$L'
+dc host wslink $L 000250FE -- set-up: tied back
+dc host wsres can $L
+expect reply 'canProduce=true' -- the link alone was missing
 
 final
 expect both none 'WorkshopSync: .*no such piece'
