@@ -16775,10 +16775,8 @@ namespace WorkshopSync
 			BuiltWalk::ActorFacts facts;
 			facts.ref = a_actor.GetFormID();
 			facts.copy = IsCopy(&a_actor) || InGraveyard(&a_actor) || Blocked(a_actor);
-			if (!facts.copy) {
-				const auto bench = BenchOf(a_actor);
-				facts.linked = bench && IsWorkbenchAnchor(bench);
-			}
+			const auto bench = facts.copy ? nullptr : BenchOf(a_actor);
+			facts.linked = bench && IsWorkbenchAnchor(bench);
 			if (facts.linked) {
 				const auto baseId = BaseIdOf(a_actor);
 				const auto base = baseId != 0 ? RE::TESForm::GetFormByID<RE::TESBoundObject>(baseId) : nullptr;
