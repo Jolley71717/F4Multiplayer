@@ -167,8 +167,30 @@ log says so. An item each player gets for themselves isn't a pick.
 | takes the controls or the screen, no move | set at once. If nothing gives the controls back, they are after 90 s of play with nothing of the quest running and the player in no scene | set, with the taking left out | the same |
 | turns a faction on the player | set at once | waits until none of that faction is near. Never skipped | the same |
 | its script waits | the next stage of the quest waits until the script has ended, 60 s at most | the same | the same |
+| damages a workbench's own pieces | marked done without its script, with its log entries and the objectives it always shows or completes. The host's game runs it, over the shared settlement's pieces | the same | the same |
 | takes caps | set, with the payment left out: the one who did it pays | the same | the same |
 | can't be read | set as a plain one, and logged with the reason | the same | set, with whatever moves the player or takes their controls or screen left out. They are told once for the whole catch-up, with the number of quests |
+
+**Damages a workbench's own pieces** is read off the script: it takes the workbench's list of what was built there and damages
+what is in it. Run in a friend's game, that would be the friend's own settlement. So a friend's own script can't set such a
+stage either: the call is left out, and if a timer made it, the timer is started again, so a player who leaves the session or
+loads its save alone still gets there. The stage waits until the host's own game reaches it, also while the link is down and
+the friend's game joins again. On a dedicated server nobody's game hosts, and the stage is a plain one. The blast itself isn't
+shown to a friend.
+
+**A piece the player builds for a quest** (a desk, a machine) goes into an alias of the quest, by its script and in the game of
+the one whose settlement it is. A friend's game has only a copy of the piece, and its alias stayed empty. The host's game now
+tells which built piece each alias of the plan's plugins holds (`kAliasPiece` 304), and a friend's game puts its copy there
+(`common/AliasPieces.h`, `src/game/AliasFills.h`):
+
+- only once the copy stands, and only into an alias that is empty or whose reference is gone: what the friend's own save has
+  there stays;
+- never into an alias the game can't leave empty: the log names it;
+- out again before the copy goes, when the host's alias lets go of the piece, when the session ends and before every save, and
+  in again after the save. Should a save be made just as the quest starts or stops, when the engine takes no change, the save's
+  record names the alias, and it is emptied after a load.
+
+A value a script sets beside the alias (a global) is not carried over.
 
 A scene or a line can move the player too, with no stage. The doer's game sees its own script call and names the scene or
 line that made it. It tells the others at once (they are warned), and again when the doer has landed (they are brought

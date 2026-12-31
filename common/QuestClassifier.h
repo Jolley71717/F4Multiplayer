@@ -58,6 +58,15 @@ namespace QuestClassifier
 		bool        sure = false;  // every run of the stage makes the call; false: it may (a branch, a scene, a line)
 	};
 
+	// What a stage's own script does to an objective of its quest, whatever happens as it runs.
+	struct ObjectiveSet
+	{
+		int  objective = 0;
+		bool done = false;  // else shown
+
+		bool operator==(const ObjectiveSet&) const = default;
+	};
+
 	struct Verdict
 	{
 		std::optional<std::string> moves;         // how it moves the player (a MoveTo on them, a fade out, their controls taken, a door), or none
@@ -73,6 +82,12 @@ namespace QuestClassifier
 		// stage does, to be taken as unsafe, never as "no effect"
 		bool                       unknown = false;
 		std::string                why;        // the first reason it is unknown
+		// how its script, with the functions it calls, damages or destroys what a workbench lists as its own, or none. In a
+		// friend's game that would be the friend's own settlement, so only the host's game runs such a stage. Not what the stages
+		// it sets do (each has a verdict of its own), nor known where the walk stopped short
+		std::optional<std::string> breaks;
+		std::vector<ObjectiveSet>  objectives;  // of a stage that breaks: what every run does to its quest's objectives, in order
+		std::vector<int>           untold;      // ... and the objectives it sets only sometimes, or fails or hides, for the log
 		std::size_t                steps = 0;  // functions, stages and scenes entered for it
 		std::size_t                work = 0;   // instructions read for it (each function's code each time it is entered)
 		int                        depth = 0;  // the deepest it went

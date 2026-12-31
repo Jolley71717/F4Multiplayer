@@ -79,6 +79,7 @@
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
 #include "game/StoreLinks.h"
+#include "game/StoryAliases.h"
 #include "game/StoryHandOver.h"
 #include "game/StoryNatives.h"
 #include "game/CombatReactions.h"
@@ -508,6 +509,7 @@ namespace
 						step("the unworn loans", [] { FrameLoans::EndUnwornBeforeSave(); });  // before the rest: an unworn loan's copy and kit go with it, before Spawns discards copies
 						step("the settlement attacks", [] { SettlementAttacks::BeforeSave(); });  // no save holds a run of the host's attack that rolls damage in ours
 						step("the stores' chests", [] { StoreLinks::BeforeSave(); });  // before Spawns discards copies: no save holds a friend's store's links
+						step("the quests' aliases", [] { StoryAliases::BeforeSave(); });  // before any copy goes: no save holds the host's piece in one
 						step("the session", [&name] { Session::OnBeforeSaveOrLoad(false, name); });
 						step("the loans", [] { FrameLoans::BeforeSave(); });  // after Spawns kept the frame our player wears on loan: what this save's LOAN record holds
 						step("the ghosts", [] { WeaponFire::HideGhostsFromSave(); });  // after the shields end there: a ghost against a friend's explosion is never saved
@@ -549,6 +551,7 @@ namespace
 			// The copies of friends' powered pieces, shown unpowered for the save, run again (whatever the game's state: the
 			// pre-save step hushed them, and no later message may come).
 			MainThread::Post([] { WorkshopSync::AfterSave(); });
+			MainThread::Post([] { StoryAliases::AfterSave(); });
 			// The host's weather, unforced for the save, forced again before the sky's next update can change it.
 			try {
 				if (OnMainThread()) {
