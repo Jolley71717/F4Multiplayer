@@ -536,6 +536,8 @@ namespace SpawnBook
 		// Where their game has it, a copy would stand in our player's way out of the frame a loaded save had them in, while
 		// they are sent out of it (FrameLoans::KeepsClear): no copy there until they are out.
 		bool                keptClear = false;
+		// A placed one its player is in now (Spawns::PlacedSuit): it is on their stand-in. One made in play is over by then.
+		bool                worn = false;
 	};
 
 	class Theirs
@@ -581,11 +583,16 @@ namespace SpawnBook
 				return false;
 			}
 			if (!copies.contains(a_spawn.refId)) {
-				const bool absent = !Protocol::IsSpawnRef(a_spawn.refId);
+				const bool absent = !Protocol::IsSpawnRef(a_spawn.refId) && !PlacedSuit(a_spawn);
+				if (PlacedSuit(a_spawn) && SuitCount(a_spawn.playerId) >= Protocol::MAX_FRAME_USES) {
+					return false;
+				}
 				if (absent && AbsentCount() >= MAX_ABSENT) {
 					return false;
 				}
-				if (copies.size() >= MAX && (absent || !LetGoUnplacedAbsent())) {
+				// The suits have places of their own beside MAX.
+				const auto suits = static_cast<std::size_t>(std::ranges::count_if(copies, [](const auto& a_entry) { return PlacedSuit(a_entry.second.spawn); }));
+				if (!PlacedSuit(a_spawn) && copies.size() - suits >= MAX && (absent || !LetGoUnplacedAbsent())) {
 					return false;
 				}
 			}
@@ -903,7 +910,7 @@ namespace SpawnBook
 				if (a_facts.occupied) {
 					return Act::kAbandon;
 				}
-				if (copy.gone || !a_facts.copyAt || a_facts.oursThere || a_facts.keptClear) {
+				if (copy.gone || !a_facts.copyAt || a_facts.oursThere || a_facts.keptClear || a_facts.worn) {
 					return Act::kDiscard;
 				}
 				if (!a_facts.inView && a_facts.outOfView >= FrameShare::VIEW_GRACE) {
@@ -927,7 +934,7 @@ namespace SpawnBook
 			if (copy.taken || !a_facts.baseOk || copy.tries >= PLACE_TRIES || (copy.tries > 0 && a_now - copy.triedAt < PLACE_RETRY)) {
 				return Act::kNone;
 			}
-			return a_facts.inView && !a_facts.oursThere && !a_facts.keptClear ? Act::kPlace : Act::kNone;
+			return a_facts.inView && !a_facts.oursThere && !a_facts.keptClear && !a_facts.worn ? Act::kPlace : Act::kNone;
 		}
 
 		// Whether our copy of it stays as a corpse when we let go of it (Spawns hands it to our game with what lies on it,
@@ -1056,17 +1063,26 @@ namespace SpawnBook
 			byLocal.clear();
 		}
 
+		// A friend's own suit a plugin placed (Spawns::PlacedSuit): under the reference's id as an absent NPC is, but no NPC,
+		// and ours to have as well.
+		static bool PlacedSuit(const Protocol::Spawn& a_spawn) { return !Protocol::IsSpawnRef(a_spawn.refId) && a_spawn.kind == Protocol::SpawnKind::kFrame; }
+
 		// Friends' plugin NPCs our game lacks in the book (Spawns::Absent: not under a spawn id).
 		[[nodiscard]] std::size_t AbsentCount() const
 		{
-			return static_cast<std::size_t>(std::ranges::count_if(copies, [](const auto& a_entry) { return !Protocol::IsSpawnRef(a_entry.first); }));
+			return static_cast<std::size_t>(std::ranges::count_if(copies, [](const auto& a_entry) { return !Protocol::IsSpawnRef(a_entry.first) && !PlacedSuit(a_entry.second.spawn); }));
+		}
+
+		[[nodiscard]] std::size_t SuitCount(std::uint32_t a_owner) const
+		{
+			return static_cast<std::size_t>(std::ranges::count_if(copies, [&](const auto& a_entry) { return a_entry.second.spawn.playerId == a_owner && PlacedSuit(a_entry.second.spawn); }));
 		}
 
 	private:
 		// Lets go of one absent NPC with no copy of ours placed, to make room for a friend's spawn. False when there is none.
 		bool LetGoUnplacedAbsent()
 		{
-			const auto it = std::ranges::find_if(copies, [](const auto& a_entry) { return !Protocol::IsSpawnRef(a_entry.first) && a_entry.second.local == 0; });
+			const auto it = std::ranges::find_if(copies, [](const auto& a_entry) { return !Protocol::IsSpawnRef(a_entry.first) && !PlacedSuit(a_entry.second.spawn) && a_entry.second.local == 0; });
 			if (it == copies.end()) {
 				return false;
 			}

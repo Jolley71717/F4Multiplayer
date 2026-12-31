@@ -190,11 +190,18 @@ TEST("ride rules: every travel of a mission's script and of ours to a friend is 
 	const auto code = [](const char* a_file) { return SourceTree::CodeOnly(SourceTree::Read(a_file)); };
 	const auto natives = code("src/game/StoryNatives.cpp"), party = code("src/game/Party.cpp"), start = code("src/game/LoadStart.cpp");
 	CHECK(natives.contains("Rides::ScriptMoves(caller.quest, friends);"));
-	std::size_t said = 0;
-	for (auto at = party.find("Rides::WeTravel();"); at != std::string::npos; at = party.find("Rides::WeTravel();", at + 1)) {
-		++said;
-	}
-	CHECK(said == 2);  // the coc and the cow
+	// The coc and the cow go to the console in one place (LoadThenMove), and the travel is said right before it.
+	const auto count = [&](std::string_view a_text) {
+		std::size_t n = 0;
+		for (auto at = party.find(a_text); at != std::string::npos; at = party.find(a_text, at + 1)) {
+			++n;
+		}
+		return n;
+	};
+	CHECK(count("Rides::WeTravel();") == 1);
+	CHECK(count("ConsoleQueue::Run(a_command);") == 1);
+	const auto said = party.find("Rides::WeTravel();"), run = party.find("ConsoleQueue::Run(a_command);");
+	CHECK(said != std::string::npos && said < run && run - said < 100);
 	const auto off = start.find("Rides::BeforeTravel();");
 	CHECK(off != std::string::npos && off < start.find("sender.Frame(queued)"));
 }

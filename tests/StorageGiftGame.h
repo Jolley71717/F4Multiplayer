@@ -165,6 +165,7 @@ namespace GearTest
 		std::uint64_t session = 0;
 		Side::Save    host, guest, other;
 		bool          guestIn = true;  // false: the friend is away as it goes on
+		bool          hostTells = true;  // false: the host's game doesn't say yet how far it is
 	};
 
 	// The host and two friends in a session; or, from the states of their games, in one that goes on from a file.
@@ -192,6 +193,7 @@ namespace GearTest
 			f(std::move(a_options))
 		{
 			f.fake->SetLocal(HOST_PEER);
+			host.game.tellsDone = a_states.hostTells;
 			for (auto [side, save] : { std::pair{ &host, &a_states.host }, std::pair{ &guest, &a_states.guest }, std::pair{ &other, &a_states.other } }) {
 				if (side == &guest && !a_states.guestIn) {
 					Restored(guest, a_states.session, *save);

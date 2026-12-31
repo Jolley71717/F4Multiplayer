@@ -74,6 +74,26 @@ namespace Spawns
 	// stands in for it (Spawns::LocalOf names it). Never ours to run: what our player hits is a copy, no NPC of ours.
 	[[nodiscard]] bool IsAbsent(std::uint32_t a_id);
 
+	// A friend's own suit that a plugin placed (ParkedSuits): a copy of it stands where their game has it, as of a frame their
+	// game made, booked under the reference's id. Ours of that id is left alone (FrameShare::Double). a_state: their word of it.
+	enum class Suit
+	{
+		kNone,   // the book took none
+		kKnown,
+		kNew,    // booked now: its pieces are to be told (OnFrameKit)
+	};
+	Suit               PlacedSuit(const Protocol::ActorState& a_state, std::uint32_t a_owner, std::uint32_t a_base);
+	void               DropPlacedSuit(std::uint32_t a_id);  // no friend's suit any more: its copy goes
+	[[nodiscard]] bool IsPlacedSuit(std::uint32_t a_id);
+
+	struct SuitCopy
+	{
+		std::uint32_t       id = 0;     // the placed frame's
+		std::uint32_t       owner = 0;  // whose suit it is
+		RE::ObjectRefHandle handle;     // our copy
+	};
+	[[nodiscard]] std::vector<SuitCopy> SuitCopies();
+
 	// Whether a friend's spawn a_id is known here, alive and still theirs, so a copy of it is placed or may be about to
 	// be (Conversations holds its line for the copy a moment). False for one over, or none known.
 	[[nodiscard]] bool Expects(std::uint32_t a_id);

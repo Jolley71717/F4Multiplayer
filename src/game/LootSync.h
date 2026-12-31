@@ -39,7 +39,16 @@ namespace LootSync
 		std::uint32_t item = 0;   // base form
 		std::int32_t  count = 0;  // < 0: taken from the holder
 		std::uint32_t taker = 0;  // 0: our player's move; else who has it now (only our companion's take is the session's: World::OurCompanion)
+		bool          others = false;  // the taker is an NPC and nobody's companion, at storage our game keeps (Report sets it)
 	};
+
+	// A change at a workbench shared storage keeps that is no move of our player's (WorldSync's OnBenchChanged): a_count into it
+	// (> 0) or out of it, to a_to (0: to nobody, a build's components). In the game that keeps the true copy, what somebody took
+	// has its taker, as a take from a chest has. In a friend's game it is a move at the copy they view, whoever made it.
+	constexpr Move BenchMove(std::uint32_t a_bench, std::uint32_t a_item, std::int32_t a_count, std::uint32_t a_to, bool a_keepsTrueCopies)
+	{
+		return { a_bench, a_item, a_count, a_keepsTrueCopies && a_count < 0 ? a_to : 0, false };
+	}
 
 	// One stack a holder has, as the game reads it.
 	struct Stack
@@ -126,6 +135,8 @@ namespace LootSync
 		virtual void                         CopyShort(std::uint32_t) {}
 		// Our own player put something into storage our game keeps, reported now.
 		virtual void                         OwnPut(std::uint32_t) {}
+		// Somebody who is neither our player nor their companion took something out of storage our game keeps. It isn't reported.
+		virtual void                         OthersTook(std::uint32_t) {}
 		// A friend's numbered take (a_index) our storage held a_missing fewer of than taken.
 		virtual void                         Short(std::uint32_t, const Protocol::ContainerChange&, std::int32_t) {}
 		// The first change numbered while a friend's storage was kept: our takes before it were ordinary loot, never undone.
@@ -160,6 +171,9 @@ namespace LootSync
 		virtual std::optional<BuiltHolders::Key> BuiltKeyOf(std::uint32_t) { return std::nullopt; }
 		// Our copy of someone else's piece, while it is here (in a cell of ours, in memory): its reference ID, 0 when none.
 		virtual std::uint32_t                    CopyOf(const BuiltHolders::Key&) { return 0; }
+		// A friend's change at a piece of ours that was scrapped before it came, made at the workbench its contents went to
+		// (Loot::Scrapped): a_change names the workbench, and the session is told of it as a move of ours there. Apply, by default.
+		virtual void                             AtScrapBench(const Protocol::ContainerChange& a_change) { Apply(a_change); }
 		// Our player's own inventory, to undo a move of theirs at one of those that the session never numbered (BuiltRefused):
 		// a_count of the item given back to them (> 0) or taken back (< 0: no more than they have). What moved. Nothing, by
 		// default.
@@ -177,6 +191,9 @@ namespace LootSync
 		virtual bool                         PerPlayerLoot() { return false; }
 		// Whether a Move's taker is our player's companion, run by our game (CompanionRules::TakesForUs). None, by default.
 		virtual bool                         OurCompanion(std::uint32_t) { return false; }
+		// Whether that is an NPC, no player and nobody's companion: what it takes of friends' shares is put back (kReportOthersTook).
+		// Never for a container: a move from one to another (a script's, a supply line's day of food) loses nothing.
+		virtual bool                         IsNpc(std::uint32_t) { return false; }
 	};
 
 	// With the session's per-player loot on (World::PerPlayerLoot), whether a_holder is each player's own: the one judge both
@@ -289,6 +306,7 @@ namespace LootSync
 			std::uint32_t builtShown = 0;      // stacks moved in our copies of those to show the book (a change, or a menu opened)
 			std::uint32_t builtOurs = 0;       // other players' changes at a container our player built, put in
 			std::uint32_t builtGone = 0;       // ...left out: no such piece of ours now (scrapped since)
+			std::uint32_t builtLate = 0;       // ...made at the workbench the scrapped piece's contents went to (AtBench)
 			std::uint32_t builtElsewhere = 0;  // changes at a piece of another of our characters' worlds (nothing here)
 			std::uint32_t builtRescued = 0;    // stacks taken out of a copy as it went, as its builder's piece has them
 			std::uint32_t builtUnknown = 0;    // copies that went with what in them was our player's not known: nothing given
@@ -296,6 +314,7 @@ namespace LootSync
 			std::uint32_t builtRefusedOld = 0; // ...answered for a move not made in the world we have now (a load since): left
 			std::uint32_t builtStale = 0;      // other players' changes at a piece of ours numbered before its emptying: left out
 			std::uint32_t builtCaughtUp = 0;   // copies brought to the book as they were found behind it (ShowCopies: made again)
+			std::uint32_t othersTook = 0;      // NPCs' takes at storage our game keeps, told
 			std::uint32_t reordered = 0;       // friends' changes put in before our own moves of the item there (FriendBeforeOurs)
 			std::uint32_t tookFirst = 0;       // ...that took back out of our player's inventory what their take had first
 			std::uint32_t tookFirstItems = 0;  // ...the items those moved out (less what a friend's put filled again)
@@ -319,10 +338,22 @@ namespace LootSync
 				packets.push_back(Protocol::Encode(change, Protocol::MessageType::kReportContainer));
 				++counts.sent;
 			}
-			// Somebody else's takes: our companion's are the session's, in their place among the player's. Any other NPC's stay ours.
+			// Somebody else's takes: our companion's are the session's, in their place among the player's. Any other NPC's stay ours,
+			// and storage our game keeps is told as it is now: the session would count what they took as there still. There an NPC's
+			// take is told as one too, in its place, so the session puts back what was friends'.
 			if (std::ranges::any_of(a_moves, [](const Move& a_move) { return a_move.taker != 0; })) {
 				std::vector<Move> ours;
-				std::ranges::copy_if(a_moves, std::back_inserter(ours), [&](const Move& a_move) { return a_move.taker == 0 || (a_move.count < 0 && a_world.OurCompanion(a_move.taker)); });
+				for (const auto& move : a_moves) {
+					if (move.taker == 0 || (move.count < 0 && a_world.OurCompanion(move.taker))) {
+						ours.push_back(move);
+					} else if (a_world.Keeper(move.holder) == StorageView::Keeper::kUs) {
+						a_world.OthersTook(move.holder);
+						if (move.count < 0 && a_world.IsNpc(move.taker)) {
+							ours.push_back(move);
+							ours.back().others = true;
+						}
+					}
+				}
 				std::ranges::move(ReportMoves(ours, a_world), std::back_inserter(packets));
 				return packets;
 			}
@@ -337,6 +368,14 @@ namespace LootSync
 			std::vector<std::uint32_t>             takenFrom;
 			Restocked(a_moves, a_world);
 			for (const auto& move : a_moves) {
+				if (move.others) {
+					const Protocol::OthersTook took{ move.holder, move.item, -move.count };
+					if (LootScope::Of(a_world.Holder(move.holder), a_world.Item(move.item), LootScope::Direction::kTake) == LootScope::Scope::kShared) {
+						packets.push_back(Protocol::Encode(took));
+						++counts.othersTook;
+					}
+					continue;
+				}
 				const auto direction = move.count < 0 ? LootScope::Direction::kTake : LootScope::Direction::kPut;
 				// A reference our game made at runtime is shared only as a container a player built: ours, or our copy of
 				// someone else's (BuiltHolders). Anything else our game made no other game has.
@@ -523,6 +562,7 @@ namespace LootSync
 				builtFlights.clear();
 				ourPieces.clear();
 				ownEmptied.clear();
+				scrappedTo.clear();
 				corrections.clear();
 			}
 		}
@@ -564,6 +604,7 @@ namespace LootSync
 			ourPieces.clear();
 			waitingContents.clear();
 			builtFlights.clear();  // our moves on their way were made in the world before: the save's has none of them
+			scrappedTo.clear();    // our scraps were too
 			// In session order, whatever order the record holds them in: a container's changes go in in that order.
 			std::ranges::stable_sort(pending, {}, &Pending::index);
 		}
@@ -986,6 +1027,15 @@ namespace LootSync
 			return true;
 		}
 
+		// Our player's (or a friend's request's) scrap or store of a piece of ours put what it held into a_bench. A friend's move
+		// at it that the session numbered before it heard of the scrap goes there too, as if it had come in time (AtBench).
+		void Scrapped(std::uint32_t a_piece, std::uint32_t a_bench)
+		{
+			if (Protocol::IsBuiltHolderRef(a_piece) && a_bench != 0) {
+				scrappedTo[a_piece] = { a_bench, EmptiedAt(a_piece) };
+			}
+		}
+
 		[[nodiscard]] const BuiltHolders::Book& Built() const { return book; }
 
 		// ---- what is known ---------------------------------------------------------------------------
@@ -1159,7 +1209,7 @@ namespace LootSync
 			std::vector<std::uint32_t> touched;
 			for (const auto& move : a_moves) {
 				const auto told = toldBare.find(move.holder);
-				if (told == toldBare.end()) {
+				if (told == toldBare.end() || move.others) {
 					continue;
 				}
 				told->second[move.item] += move.count;
@@ -1393,14 +1443,18 @@ namespace LootSync
 				Emptied({ a_index, 0, a_change });
 				return Applied::kDone;
 			}
-			if (Stale(a_index, a_change)) {
+			const auto key = a_world.BuiltKeyOf(a_change.container);
+			const bool stale = Stale(a_index, a_change);
+			if (const auto bench = ScrapBenchOf(a_change.container, stale, key && key->builder == 0); bench != 0) {
+				return AtBench(bench, a_change, a_world);
+			}
+			if (stale) {
 				++counts.builtStale;
 				return Applied::kDone;
 			}
 			if (!Reachable(a_change.container, a_world)) {
 				return Applied::kNotLoaded;
 			}
-			const auto key = a_world.BuiltKeyOf(a_change.container);
 			if (!key || key->builder != 0) {
 				++counts.builtGone;
 				return Applied::kDone;
@@ -1410,6 +1464,41 @@ namespace LootSync
 			const auto applied = TryApply(a_index, plain, a_world, a_menuOpen, true);
 			counts.builtOurs += applied == Applied::kDone ? 1 : 0;
 			return applied;
+		}
+
+		// The workbench a friend's change at a piece of ours is made at instead, our scrap having put there what the piece held;
+		// 0: none. a_stale: the change is numbered before the piece's emptying. a_stands: a piece of ours stands under its ID now.
+		// Before the emptying is heard, a change at a piece that is gone is the scrapped one's. After it, a change that isn't
+		// stale is a new piece's, never the old one's. Nothing is known of a scrap from before a load: the world is another.
+		[[nodiscard]] std::uint32_t ScrapBenchOf(std::uint32_t a_piece, bool a_stale, bool a_stands) const
+		{
+			const auto it = scrappedTo.find(a_piece);
+			if (it == scrappedTo.end()) {
+				return 0;
+			}
+			return a_stale || (!a_stands && it->second.emptied == EmptiedAt(a_piece)) ? it->second.bench : 0;
+		}
+
+		// A friend's change that came after our scrap of the piece: their game made it already, and the session numbered it, so
+		// nobody gives it back. A put goes where the scrap put the rest, or it would be lost; a take comes out of there, or what
+		// they took would be had twice. It waits while the workbench can't be changed.
+		Applied AtBench(std::uint32_t a_bench, const Protocol::ContainerChange& a_change, World& a_world)
+		{
+			if (!Reachable(a_bench, a_world)) {
+				return Applied::kNotLoaded;
+			}
+			const auto direction = a_change.count < 0 ? LootScope::Direction::kTake : LootScope::Direction::kPut;
+			// Judged as at the piece, a container: a workbench is no holder of loot to the rule.
+			if (const auto scope = LootScope::Of({ .kind = LootScope::Holder::kContainer }, a_world.Item(a_change.item), direction); scope != LootScope::Scope::kShared) {
+				++counts.keptApplied[static_cast<std::size_t>(scope)];
+				return Applied::kDone;
+			}
+			const auto count = a_change.count < 0 ? -(std::min)(CountOf(a_bench, a_change.item, a_world), -std::int64_t{ a_change.count }) : std::int64_t{ a_change.count };
+			if (count != 0) {
+				a_world.AtScrapBench({ a_bench, a_change.item, static_cast<std::int32_t>(count) });
+				++counts.builtLate;
+			}
+			return Applied::kDone;
 		}
 
 		// Our copy of a_key's piece (a_local) brought to show the book.
@@ -1668,6 +1757,13 @@ namespace LootSync
 			return it != ownEmptied.end() && a_index <= it->second;
 		}
 
+		// The number of the latest emptying of a piece of ours heard; none: Protocol::NO_CHANGE.
+		[[nodiscard]] std::uint32_t EmptiedAt(std::uint32_t a_piece) const
+		{
+			const auto it = ownEmptied.find(a_piece);
+			return it != ownEmptied.end() ? it->second : Protocol::NO_CHANGE;
+		}
+
 		// What waits at a piece of ours from before its emptying goes, the emptying too (a save's record, or one held while our
 		// player id wasn't known yet, may hold them).
 		void DropStale()
@@ -1684,7 +1780,8 @@ namespace LootSync
 				return;
 			}
 			counts.builtStale += static_cast<std::uint32_t>(std::erase_if(pending, [&](const Pending& a_pending) {
-				return ours(a_pending) && Stale(a_pending.index, a_pending.change);
+				return ours(a_pending) && Stale(a_pending.index, a_pending.change) &&
+				       (a_pending.change.item == Protocol::CONTAINER_EMPTIED || !scrappedTo.contains(a_pending.change.container));  // (AtBench has those)
 			}));
 		}
 
@@ -1753,6 +1850,14 @@ namespace LootSync
 		std::deque<Protocol::BuiltContents> waitingContents;
 		// The pieces of ours whose emptying the session numbered, by ID: the latest emptying's number (Emptied).
 		std::unordered_map<std::uint32_t, std::uint32_t> ownEmptied;
+		// The pieces of ours scrapped or stored in this world, by ID: the workbench that got what each held, and the emptying
+		// heard for the ID by then (Scrapped, ScrapBenchOf).
+		struct ScrapBench
+		{
+			std::uint32_t bench = 0;
+			std::uint32_t emptied = Protocol::NO_CHANGE;
+		};
+		std::unordered_map<std::uint32_t, ScrapBench> scrappedTo;
 		Counts                    counts;
 	};
 }

@@ -1071,3 +1071,60 @@ TEST("session file: what machines left in built containers takes layout 50, and 
 	CHECK(!SessionFile::Decode(bytes));
 	CHECK(!SessionFile::Readable(SessionFile::QUEST_ALIAS_DEATHS_TEST));
 }
+
+// Layout 63 adds who last used each placed power armor frame (common/FrameUseBook.h), so a restarted server's session still
+// knows whose suit it is. A session where nobody used one is written as before.
+TEST("session file: who last used each placed suit survives the file as layout 63, a session with none is written as before, and a damaged list is refused")
+{
+	const auto layoutOf = [](const std::vector<std::uint8_t>& a_bytes) {
+		std::uint16_t version = 0;
+		std::memcpy(&version, a_bytes.data() + 4, sizeof(version));
+		return version;
+	};
+	auto in = MakeSnapshot();
+	CHECK(layoutOf(SessionFile::Encode(in)) < SessionFile::FRAME_USES);
+	in.frameUses = { { 0x0001A2B3, 0x0004B001, 11, 1'700'000'000 }, { 0x0001A2B4, 0x0004B002, 22, 0 } };
+	const auto bytes = SessionFile::Encode(in);
+	CHECK(layoutOf(bytes) == SessionFile::FRAME_USES);
+	const auto out = SessionFile::Decode(bytes);
+	REQUIRE(out);
+	CHECK(out->frameUses == in.frameUses);
+	CHECK(out->deadActors == in.deadActors);  // what follows it is read as before
+
+	// Beside what layout 62 holds: both are in one file.
+	auto both = in;
+	both.access = { { 0x0004B003, 11, SessionFile::AccessMode::kChosen, { 22 } } };
+	const auto together = SessionFile::Encode(both);
+	CHECK(layoutOf(together) == SessionFile::FRAME_USES);
+	const auto again = SessionFile::Decode(together);
+	REQUIRE(again);
+	CHECK(again->access == both.access);
+	CHECK(again->frameUses == both.frameUses);
+	CHECK(again->deadActors == both.deadActors);
+
+	SessionFile::Snapshot alone;
+	CHECK(alone.Empty());
+	alone.frameUses = in.frameUses;
+	CHECK(!alone.Empty());
+
+	for (const auto& bad : { FrameUseBook::Record{ 0, 1, 1, 0 }, FrameUseBook::Record{ 9, 0, 1, 0 }, FrameUseBook::Record{ 9, 1, 0, 0 } }) {
+		auto damaged = in;
+		damaged.frameUses = { bad };
+		CHECK(!SessionFile::Decode(SessionFile::Encode(damaged)));
+	}
+	auto twice = in;
+	twice.frameUses[1].frame = twice.frameUses[0].frame;
+	CHECK(!SessionFile::Decode(SessionFile::Encode(twice)));
+
+	// Where an NPC left one is kept too, also with no suit of a player's beside it.
+	SessionFile::Snapshot left;
+	left.framesLeft = { { 0x0001A2B5, 0x0004B001, { 0, 0x3C, -55701.0f, 68383.0f, 6828.0f, 1.5f } } };
+	CHECK(!left.Empty());
+	const auto kept = SessionFile::Encode(left);
+	CHECK(layoutOf(kept) == SessionFile::FRAME_USES);
+	const auto read = SessionFile::Decode(kept);
+	REQUIRE(read);
+	CHECK(read->framesLeft == left.framesLeft);
+	left.framesLeft.push_back(left.framesLeft[0]);
+	CHECK(!SessionFile::Decode(SessionFile::Encode(left)));
+}

@@ -69,13 +69,14 @@ namespace
 
 TEST("settler requests: a settlement is the host's to run only on evidence, and never once an answer said it isn't")
 {
-	CHECK(SettlerRequests::HostRuns(true, false, true, false));   // an applied answer
-	CHECK(SettlerRequests::HostRuns(true, false, false, true));   // one of the host's pieces stands there
-	CHECK(SettlerRequests::HostRuns(true, false, true, true));
-	CHECK(!SettlerRequests::HostRuns(true, false, false, false));  // nothing known: as before the rule
-	CHECK(!SettlerRequests::HostRuns(true, true, false, true));    // an answer said the workbench isn't the host's
-	CHECK(!SettlerRequests::HostRuns(true, true, true, true));
-	CHECK(!SettlerRequests::HostRuns(false, false, true, true));   // the rule off, or we are the host
+	CHECK(SettlerRequests::HostRuns(true, false, true, false, false));   // an applied answer
+	CHECK(SettlerRequests::HostRuns(true, false, false, true, false));   // one of the host's pieces stands there
+	CHECK(SettlerRequests::HostRuns(true, false, true, true, false));
+	CHECK(!SettlerRequests::HostRuns(true, false, false, false, false));  // nothing known: as before the rule
+	CHECK(!SettlerRequests::HostRuns(true, true, false, true, false));    // an answer said the workbench isn't the host's
+	CHECK(!SettlerRequests::HostRuns(true, true, true, true, false));
+	CHECK(!SettlerRequests::HostRuns(false, false, true, true, false));   // the rule off, or we are the host
+	CHECK(!SettlerRequests::HostRuns(true, false, true, true, true));      // a friend's game runs it, ours or another's
 }
 
 TEST("settler requests: a job for the host's settler at the host's piece is asked of the host's game")

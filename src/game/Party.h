@@ -62,6 +62,9 @@ namespace Party
 	// A mission's move took a friend somewhere and our player goes along (StoryShare): beside where they landed, with none of the
 	// key's refusals, which the caller waits out. False: the place can't be named here. TeleportedTo says when they arrived.
 	bool BringTo(std::uint32_t a_id, std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& a_position);
+	// Our player back to a spot of their own by the same load, when the game dropped them out of the world (PlayerOutOfWorld.h):
+	// they are in no cell then. False: the place can't be named here.
+	bool BringBack(std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& a_position);
 	// A teleport is on its way: the place loads.
 	[[nodiscard]] bool Arriving();
 

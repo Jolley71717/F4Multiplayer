@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "FrameUseBook.h"
 #include "VersionCheck.h"
 
 // Wire protocol shared by the game plugin, the server and test tools.
@@ -271,8 +272,17 @@ namespace Protocol
 	// (kNameGear 290, kGearTable 291). New message ids only, no welcome bytes; session layout 62, only once there is
 	// such a number, a gift in the pile or a container for some only. Nothing sends them yet.
 	//
+	// After 0.46.0 (the release that takes it is a new minor version): the settlements each player owns and those a friend's game runs
+	// (kReportOwnSettlements 298, kSettlementRunners 299). New message ids only, no welcome bytes; session layout 64, only once a friend's game runs one.
+	//
 	// The same: who may use a container of shared storage (kSetStorageAccess 292, kStorageAccess 293), and the answer to a move or a
 	// stash of one who may not (StorageReason::kNoAccess, StashReason::kNoAccess).
+	// After 0.46.0 (the release that takes it is a new minor version): who last used each power armor frame a plugin placed
+	// (kFrameUsed 296, FrameUses), and such a frame in a loan by its own id (FrameBorrow, FrameLending, FrameReturn). Its pieces (FrameKit)
+	// name its base and whether it is worn, last, for such a frame alone. A new message id only, no welcome bytes; session layout 63, only once somebody used such a frame.
+	//
+	// The same: what an NPC took out of shared storage (kReportOthersTook 297, OthersTook). A new message id only, no welcome bytes,
+	// no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -481,6 +491,9 @@ namespace Protocol
 	//   290, 291  the numbers that stand for weapons and armor in shared storage (kNameGear, kGearTable)
 	//   292, 293  who may use a container of shared storage (kSetStorageAccess, kStorageAccess)
 	//   294, 295  the host's settlers and their jobs (kReportSettlerJobs, kSettlerJobs)
+	//   296       the placed power armor frames a player used (kFrameUsed)
+	//   297       what an NPC in the host's game took out of shared storage (kReportOthersTook)
+	//   298, 299  the settlements each player owns, and those a friend's game runs (kReportOwnSettlements, kSettlementRunners)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -704,6 +717,9 @@ namespace Protocol
 		kPlayerFactions = 273,    // both ways: the factions the sender's player is in, or another player's (PlayerFactions; a joiner gets everyone's)
 		kReportSettlerJobs = 294,  // the host's game: the settlers of one of its settlements, loaded or not, with their jobs, when they change (SettlerJobs; workbench 0: forget them all)
 		kSettlerJobs = 295,       // the same, as the host's game said (SettlerJobs; a joiner gets them all)
+		kReportOthersTook = 297,  // the host's game: an NPC took something out of a container it keeps (OthersTook)
+		kReportOwnSettlements = 298,  // (client -> server) every settlement the sender's player owns, when that changes (OwnSettlements)
+		kSettlementRunners = 299,     // the settlements a friend's game runs, and whose: all of them, when that changes (SettlementRunners; a joiner gets them)
 		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
 		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
 		kReportNpcSeat = 276,     // the furniture an NPC the sender runs sits or lies in now, or that it is in none any more (NpcSeat)
@@ -725,6 +741,7 @@ namespace Protocol
 		kSetStorageAccess = 292,  // (client -> server) who may use a container of shared storage, from its owner alone (SetStorageAccess)
 		kStorageAccess = 293,     // whether the receiver may use a container of shared storage, and what its owner set (StorageAccessRight)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
+		kFrameUsed = 296,         // (client -> server) the placed power armor frames the sender's player used: just now, or as their save remembers them (FrameUses)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -1698,6 +1715,19 @@ namespace Protocol
 		std::int32_t  missing = 0;  // 1 to MAX_ITEM_COUNT
 
 		bool operator==(const StorageShort&) const = default;
+	};
+
+	// kReportOthersTook: an NPC in the host's game, no player and no companion, took `count` of an item out of a container it
+	// keeps, in its place among the host's own moves. The server gives it no number: it goes off nobody's and the host's shares, and
+	// what was friends' is put back (StoragePile::Book::OthersTook). Told once, as a move is: one made while the link is down goes
+	// after the next welcome, one sent never again. A move to another container (a script's, a supply line's) is never told.
+	struct OthersTook
+	{
+		std::uint32_t container = 0;
+		std::uint32_t item = 0;   // a weapon or armor: the host's game's own number for it (OwnGearItem), named before
+		std::int32_t  count = 0;  // 1 to MAX_ITEM_COUNT
+
+		bool operator==(const OthersTook&) const = default;
 	};
 
 	// The one pile of shared storage (common/StoragePile.h): everyone's own stash at a shared container goes into the true copy,
@@ -3955,7 +3985,7 @@ namespace Protocol
 	struct FrameBorrow
 	{
 		std::uint32_t playerId = 0;
-		std::uint32_t spawnId = 0;  // the frame, by the spawn id its owner's game shares it under
+		std::uint32_t spawnId = 0;  // the frame, by the spawn id its owner's game shares it under, or a placed one's reference
 
 		bool operator==(const FrameBorrow&) const = default;
 	};
@@ -4019,8 +4049,42 @@ namespace Protocol
 		std::uint32_t         playerId = 0;
 		std::uint32_t         spawnId = 0;  // or the placed frame's reference
 		std::vector<LentItem> kit;
+		// 0.47.0, for a placed frame alone (0 for a spawn, which names its base itself): the frame's base, so a game that has not
+		// loaded the frame's cell knows what to place the suit from.
+		std::uint32_t         base = 0;
+		// Its player is in it and its pieces are on them: whose suit it is, with the kit left unsaid (empty).
+		bool                  worn = false;
+		// Nobody's suit: an NPC got out of it there (a raider walked off in it) and no player ever used it (FrameUseBook::Left).
+		// The host's game's word alone, from what it saw; the others' own untouched frame goes there. The kit is empty.
+		std::optional<FrameUseBook::Place> left;
+		// ... and that word is over: a player used the frame. The server's to say.
+		bool                  leftOver = false;
 
 		bool operator==(const FrameKit&) const = default;
+	};
+
+	// The power armor frames plugins placed that the sender's player used (common/FrameUseBook.h). Live: they got in or out, or put
+	// a piece on, just now: the server notes them as its last user at its own time, and their game takes the frame over as a
+	// claim would. Not live: every such frame their save holds as their own suit, told once after a join and after each load,
+	// also with none (the server judges friends' lists only once it has the host's): the frame goes to them only if the
+	// session doesn't know of a later user. Answered with kActorOwners. Up to 0.46.0 a game claimed the last suit its save knew.
+	inline constexpr std::size_t MAX_FRAME_USES = 256;  // as many suits as a game keeps for its player (src/game/SuitBook.h)
+
+	struct FrameUse
+	{
+		std::uint32_t frame = 0;   // the placed reference
+		std::uint32_t base = 0;    // its furniture
+		std::uint64_t usedAt = 0;  // UTC seconds by the sender's clock, or 0: not known (and always 0 when live)
+
+		bool operator==(const FrameUse&) const = default;
+	};
+
+	struct FrameUses
+	{
+		bool                  live = false;
+		std::vector<FrameUse> uses;  // each frame once
+
+		bool operator==(const FrameUses&) const = default;
 	};
 
 	// playerId: whose clock it is (ignored client -> server).
@@ -7049,6 +7113,27 @@ namespace Protocol
 		return r.AtEnd() ? std::optional{ std::move(out) } : std::nullopt;
 	}
 
+	inline std::vector<std::uint8_t> Encode(const OthersTook& a_msg)
+	{
+		Writer w{ MessageType::kReportOthersTook };
+		w.U32(a_msg.container);
+		w.U32(a_msg.item);
+		w.U32(static_cast<std::uint32_t>(a_msg.count));
+		return w.Data();
+	}
+
+	inline std::optional<OthersTook> DecodeOthersTook(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		OthersTook msg;
+		msg.container = r.U32();
+		msg.item = r.U32();
+		msg.count = static_cast<std::int32_t>(r.U32());
+		const bool valid = IsShareableRef(msg.container) && msg.item != 0 && msg.item != CONTAINER_EMPTIED && ((msg.item >> 24) != 0xFF || IsGearNumber(msg.item)) && msg.count > 0 && msg.count <= MAX_ITEM_COUNT;
+		return r.AtEnd() && valid ? std::optional{ msg } : std::nullopt;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const StorageShort& a_msg)
 	{
 		Writer w{ MessageType::kReportStorageShort };
@@ -9620,6 +9705,134 @@ namespace Protocol
 		return msg;
 	}
 
+	// Whose settlement it is (common/SettlementRunners.h). Every game names the settlements its player owns, with the place of
+	// each one's workbench, so the server can tell whether anybody stands there; the server answers everyone with those a friend's
+	// game runs. The host's own are not in that list: they are the host's, as a settlement in no list is.
+	struct OwnSettlement
+	{
+		std::uint32_t bench = 0;       // the workbench (a plugin's reference)
+		std::uint32_t cell = 0;        // its interior cell, or 0 outside
+		std::uint32_t worldspace = 0;  // ...and then its worldspace
+		float         x = 0.0f;
+		float         y = 0.0f;
+		float         z = 0.0f;
+
+		[[nodiscard]] bool Valid() const
+		{
+			return IsShareableRef(bench) && (cell != 0) != (worldspace != 0) && InWorld(x) && InWorld(y) && InWorld(z);
+		}
+
+		bool operator==(const OwnSettlement&) const = default;
+	};
+
+	struct OwnSettlements
+	{
+		std::vector<OwnSettlement> owned;  // at most MAX_HOST_SETTLEMENTS, each once, ascending; none: the player owns none
+
+		bool operator==(const OwnSettlements&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const OwnSettlements& a_msg, MessageType a_type = MessageType::kReportOwnSettlements)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.owned.size(), MAX_HOST_SETTLEMENTS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& one = a_msg.owned[i];
+			w.U32(one.bench);
+			w.U32(one.cell);
+			w.U32(one.worldspace);
+			w.F32(one.x);
+			w.F32(one.y);
+			w.F32(one.z);
+		}
+		return w.Data();
+	}
+
+	// None if one is no settlement's (OwnSettlement::Valid), or they are not each once in ascending order.
+	inline std::optional<OwnSettlements> DecodeOwnSettlements(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		OwnSettlements msg;
+		const auto     count = r.U16();
+		if (!r.Ok() || count > MAX_HOST_SETTLEMENTS) {
+			return std::nullopt;
+		}
+		msg.owned.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			OwnSettlement one;
+			one.bench = r.U32();
+			one.cell = r.U32();
+			one.worldspace = r.U32();
+			one.x = r.F32();
+			one.y = r.F32();
+			one.z = r.F32();
+			if (!r.Ok() || !one.Valid() || (!msg.owned.empty() && one.bench <= msg.owned.back().bench)) {
+				return std::nullopt;
+			}
+			msg.owned.push_back(one);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	struct SettlementRunner
+	{
+		std::uint32_t bench = 0;
+		std::uint32_t player = 0;  // whose game runs it (they may have left: their pieces stand)
+
+		bool operator==(const SettlementRunner&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_SETTLEMENT_RUNNERS = 1024;
+
+	struct SettlementRunners
+	{
+		std::vector<SettlementRunner> runners;  // at most MAX_SETTLEMENT_RUNNERS, each workbench once, ascending
+
+		bool operator==(const SettlementRunners&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const SettlementRunners& a_msg, MessageType a_type = MessageType::kSettlementRunners)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.runners.size(), MAX_SETTLEMENT_RUNNERS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.runners[i].bench);
+			w.U32(a_msg.runners[i].player);
+		}
+		return w.Data();
+	}
+
+	// None if a workbench is no plugin's reference, one has no player, or they are not each once in ascending order.
+	inline std::optional<SettlementRunners> DecodeSettlementRunners(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		SettlementRunners msg;
+		const auto        count = r.U16();
+		if (!r.Ok() || count > MAX_SETTLEMENT_RUNNERS) {
+			return std::nullopt;
+		}
+		msg.runners.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			const auto bench = r.U32();
+			const auto player = r.U32();
+			if (!r.Ok() || !IsShareableRef(bench) || player == 0 || (!msg.runners.empty() && bench <= msg.runners.back().bench)) {
+				return std::nullopt;
+			}
+			msg.runners.push_back({ bench, player });
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	// VATS and time (src/game/VatsTime.h, common/TimeScaleBook.h). Each game reports whether its player is in VATS (its
 	// menu, or a shot playing out) and the global time multiplier it runs at (kReportTimeScale), on each change and again
 	// every few seconds (a dropped report is not lost for good); the server
@@ -11739,7 +11952,57 @@ namespace Protocol
 		return msg;
 	}
 
-	// ---- power armor lent between players -------------------------------------------------------------
+	// ---- power armor frames: who used them, and lent between players ------------------------------------
+
+	inline std::vector<std::uint8_t> Encode(const FrameUses& a_msg)
+	{
+		Writer     w{ MessageType::kFrameUsed };
+		const auto count = (std::min)(a_msg.uses.size(), MAX_FRAME_USES);
+		w.U8(a_msg.live ? 1 : 0);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.uses[i].frame);
+			w.U32(a_msg.uses[i].base);
+			w.U64(a_msg.uses[i].usedAt);
+		}
+		return w.Data();
+	}
+
+	// None if a frame or its base is no plugin's, a frame is named twice, or a live one says a time or names nothing.
+	inline std::optional<FrameUses> DecodeFrameUses(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		FrameUses  msg;
+		const auto live = r.U8();
+		const auto count = r.U16();
+		if (!r.Ok() || live > 1 || count > MAX_FRAME_USES || (live == 1 && count == 0)) {
+			return std::nullopt;
+		}
+		msg.live = live == 1;
+		msg.uses.reserve(count);
+		std::set<std::uint32_t> named;
+		for (std::uint16_t i = 0; i < count; ++i) {
+			FrameUse use;
+			use.frame = r.U32();
+			use.base = r.U32();
+			use.usedAt = r.U64();
+			if (!r.Ok() || !IsShareableRef(use.frame) || !IsShareableRef(use.base) || (msg.live && use.usedAt != 0) || !named.insert(use.frame).second) {
+				return std::nullopt;
+			}
+			msg.uses.push_back(use);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// A frame a loan can name: a spawn's id, or a placed frame's own.
+	inline bool IsLoanFrame(std::uint32_t a_id)
+	{
+		return IsSpawnRef(a_id) || IsShareableRef(a_id);
+	}
 
 	inline std::vector<std::uint8_t> Encode(const FrameBorrow& a_msg, MessageType a_type)
 	{
@@ -11756,7 +12019,7 @@ namespace Protocol
 		FrameBorrow msg;
 		msg.playerId = r.U32();
 		msg.spawnId = r.U32();
-		if (!r.Ok() || !r.AtEnd() || !IsSpawnRef(msg.spawnId)) {
+		if (!r.Ok() || !r.AtEnd() || !IsLoanFrame(msg.spawnId)) {
 			return std::nullopt;
 		}
 		return msg;
@@ -11858,7 +12121,7 @@ namespace Protocol
 			slots |= 1u << item->slot;
 			msg.kit.push_back(std::move(*item));
 		}
-		if (!r.Ok() || !r.AtEnd() || !IsSpawnRef(msg.spawnId) || msg.borrowerId == 0) {
+		if (!r.Ok() || !r.AtEnd() || !IsLoanFrame(msg.spawnId) || msg.borrowerId == 0) {
 			return std::nullopt;
 		}
 		return msg;
@@ -11901,7 +12164,7 @@ namespace Protocol
 		msg.ownerId = r.U32();
 		msg.spawnId = r.U32();
 		const auto ended = r.U8();
-		if (!r.Ok() || ended > 1 || !IsSpawnRef(msg.spawnId)) {
+		if (!r.Ok() || ended > 1 || !IsLoanFrame(msg.spawnId)) {
 			return std::nullopt;
 		}
 		msg.ended = ended == 1;
@@ -11951,6 +12214,17 @@ namespace Protocol
 		for (std::size_t i = 0; i < count; ++i) {
 			detail::WriteLent(w, a_msg.kit[i]);
 		}
+		if (a_msg.base != 0) {
+			w.U32(a_msg.base);
+			w.U8(a_msg.leftOver ? 3 : a_msg.left ? 2 : a_msg.worn ? 1 : 0);
+			if (a_msg.left && !a_msg.leftOver) {
+				w.U32(a_msg.left->cell);
+				w.U32(a_msg.left->worldspace);
+				for (const float one : { a_msg.left->x, a_msg.left->y, a_msg.left->z, a_msg.left->heading }) {
+					w.F32(one);
+				}
+			}
+		}
 		return w.Data();
 	}
 
@@ -11974,6 +12248,28 @@ namespace Protocol
 			}
 			slots |= 1u << item->slot;
 			msg.kit.push_back(std::move(*item));
+		}
+		if (r.Ok() && !r.AtEnd()) {
+			msg.base = r.U32();
+			const auto what = r.U8();
+			if (IsSpawnRef(msg.spawnId) || msg.base == 0 || what > 3 || (what != 0 && count != 0)) {
+				return std::nullopt;
+			}
+			msg.worn = what == 1;
+			msg.leftOver = what == 3;
+			if (what == 2) {
+				FrameUseBook::Place at;
+				at.cell = r.U32();
+				at.worldspace = r.U32();
+				at.x = r.F32();
+				at.y = r.F32();
+				at.z = r.F32();
+				at.heading = r.F32();
+				if (!r.Ok() || !at.IsFinite()) {
+					return std::nullopt;
+				}
+				msg.left = at;
+			}
 		}
 		if (!r.Ok()) {
 			return std::nullopt;

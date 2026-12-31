@@ -474,12 +474,21 @@ namespace SessionBack
 		}
 
 		// Settlements: the host's own pieces are its world's, so the copy's; a friend's stand in the friend's world, so as they
-		// are now. A piece of the world has one mover: a friend's last word on it stands, else the copy's.
+		// are now. A piece of the world has one mover: a friend's last word on it stands, else the copy's. At a settlement a
+		// friend's game runs now (SettlementRunners.h) what the host had there from before has left the session, as its game was
+		// told, and stays out: of the host's pieces there only those the session still has.
 		std::set<Key> stoodThen;   // the host's pieces in the copy
 		std::set<Key> friendsLost; // friends' pieces their own world went back from (a save loaded), not scrapped
 		{
 			std::set<std::uint32_t> friendsWord;
+			std::set<Key>           still;  // the host's pieces the session has now
+			const auto              takenOut = [&](const Protocol::WorkshopItem& a_item) {
+				return std::ranges::binary_search(a_current.settlementRunners, a_item.workshop, {}, &Protocol::SettlementRunner::bench) && !still.contains({ a_item.playerId, a_item.refId });
+			};
 			for (const auto& item : a_current.workshopItems) {
+				if (isHosts(item.playerId)) {
+					still.insert({ item.playerId, item.refId });
+				}
 				if (Protocol::IsShareableRef(item.refId) && !isHosts(item.playerId)) {
 					friendsWord.insert(item.refId);
 				}
@@ -490,7 +499,7 @@ namespace SessionBack
 			out.workshopItems.clear();
 			for (const auto& item : a_copy.workshopItems) {
 				const bool world = Protocol::IsShareableRef(item.refId);
-				if (world ? !friendsWord.contains(item.refId) : isHosts(item.playerId)) {
+				if (world ? !friendsWord.contains(item.refId) : isHosts(item.playerId) && !takenOut(item)) {
 					out.workshopItems.push_back(item);
 				}
 				if (detail::Piece(item) && isHosts(item.playerId)) {

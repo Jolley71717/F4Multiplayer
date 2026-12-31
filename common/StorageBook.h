@@ -668,6 +668,18 @@ namespace StorageBook
 			return it != entries.end() && (it->second.held.contains(a_item) || it->second.held.size() < Protocol::MAX_STORAGE_STACKS);
 		}
 
+		// Somebody in the keeper's game who is no player took a_count of an item: no numbered change, and in no listing yet.
+		void OthersTook(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count)
+		{
+			const auto it = entries.find(a_container);
+			if (it == entries.end() || !it->second.fresh) {
+				return;
+			}
+			if (const auto held = it->second.held.find(a_item); held != it->second.held.end() && (held->second -= a_count) <= 0) {
+				it->second.held.erase(held);
+			}
+		}
+
 		[[nodiscard]] std::size_t Size() const { return entries.size(); }
 
 		// The owner table, for the games and the session file (in container order): the containers kept now.

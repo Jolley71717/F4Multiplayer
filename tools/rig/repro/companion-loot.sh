@@ -38,6 +38,7 @@ commanded() { [ "$(field "$(dc "$1" wsmode)" assignCommanded)" = "$2" ]; }
 aimed() { dc "$1" "crosshair $2" | grep -q 'ok crosshair='; }
 far_off() { dist_xy "$(pos_of "$1")" "$(box_xy "$1")"; }
 box_xy() { local r; r=$(dc "$1" "refinfo $BOX"); echo "$(field "$r" x) $(field "$r" y)"; }
+ref_xy() { local r; r=$(dc "$1" "refinfo $2"); echo "$(field "$r" x) $(field "$r" y)"; }
 plug() { dc "$1" 'pad stick l 0 0 300' >/dev/null; sleep 1.5; }        # the press a pad starts with is lost
 awake() { local i; for i in 1 2 3; do dc "$1" controls | grep -q ' camera=1' || return 0; dc "$1" 'pad stick r 0.4 0 300' >/dev/null; sleep 1.5; done; }
 FULL="$AMMO_N $AID_N"
@@ -104,8 +105,10 @@ loots() {   # <who> <companion>: that player's companion is ordered to loot the 
 	in_sight "$who" "$comp" || void "the $who never had the crosshair on the container from out of reach: $(dc "$who" "crosshair $BOX" | cut -c1-160)"
 	box_is "$who" "$FULL" && box_is "$other" "$FULL" || void "the container changed before the order: $(both_in "$who" $BOX), the other's $(both_in "$other" $BOX)"
 	dc "$who" 'pad button a 100' >/dev/null; say "LOOT: $STEP: the $who's A on the container from $OFF units: the order"
-	_looted() { [ "$(grown "$had0" "$(both_in "$who" "$comp")")" = "$FULL" ]; }
-	wait_for 60 _looted || void "the companion took $(grown "$had0" "$(both_in "$who" "$comp")") of $FULL; the $who themself $(grown "$own0" "$(both_in "$who" 00000014)")"
+	_looted() { TRACK="$TRACK $(dist_xy "$(ref_xy "$who" "$comp")" "$(box_xy "$who")")"; [ "$(grown "$had0" "$(both_in "$who" "$comp")")" = "$FULL" ]; }; TRACK=""
+	wait_for 120 _looted || { say "LOOT: $STEP: $comp at the end: $(dc "$who" "refinfo $comp" | cut -c1-300); combat: $(dc "$who" "combat $comp" | cut -c1-200); $(dc "$who" companions | cut -c1-200)"
+		void "way to the container, units off at each look:$TRACK; the companion took $(grown "$had0" "$(both_in "$who" "$comp")") of $FULL; the $who themself $(grown "$own0" "$(both_in "$who" 00000014)")"; }
+	say "LOOT: $STEP: the way of $comp to the container, units off at each look:$TRACK"
 	[ "$(both_in "$who" 00000014)" = "$own0" ] || void "the $who took something themself: $(grown "$own0" "$(both_in "$who" 00000014)")"
 	box_is "$who" "0 0" || void "the $who's container still holds $(both_in "$who" $BOX)"
 	commanded "$who" "$comp" && dc "$who" "console $comp.cf \"Actor.SetDoingFavor\" 0" >/dev/null

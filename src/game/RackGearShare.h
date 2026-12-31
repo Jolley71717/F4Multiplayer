@@ -14,7 +14,7 @@
 #include <vector>
 
 // The armor on armor racks, across games (docs/DESIGN.md, "Armor racks"): the rules, free of the game so they can be tested.
-// WorkshopSync does them in the game.
+// WorkshopRacks.cpp does them in the game.
 //
 // A rack's armor is its builder's alone. Their game says what each of its own racks wears (Reporter), and a friend's copy of
 // the rack is dressed in copies of it, to be looked at (Heard, Dressed). Nobody gets anything from a copy, so the same armor

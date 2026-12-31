@@ -152,13 +152,15 @@ namespace WorkshopSync
 	// forget them). At a settlement the host's game runs, the caravan menu (Supply Line, Move) lists those, and workshop mode
 	// is told the host's rank (SettlerTransfers.h). The main thread.
 	void OnHostSettlements(const Protocol::HostSettlements& a_told);
+	// Every game: the settlements a friend's game runs, and whose (kSettlementRunners; SettlementRunners.h). The main thread.
+	void OnSettlementRunners(const Protocol::SettlementRunners& a_told);
 	// The host's own game: the workbench whose settler that actor of ours is, when it is one to share with friends as a
 	// settler (SettlerSpawns::BenchToName: the rule in force and ours the host's game, the actor alive, no companion of our
 	// player's, commandable and no robot, and linked as a workshop's own to a settlement's workbench our player owns); 0 when not.
 	// For an actor our game made at run time (Spawns::Share); a plugin's settler is every game's and NpcSync's. The main
 	// thread.
 	[[nodiscard]] std::uint32_t SettlerBenchToShare(RE::Actor& a_actor);
-	// A friend's game: whether that actor of ours is a settler of our own world at one of the host's settlements, waiting to be
+	// A friend's game: whether that actor of ours is a settler, robot or turret of our own world at one of the host's settlements, waiting to be
 	// put away for the session (PutAway::SettlerAwaits). Never shared meanwhile (Spawns::Share). The main thread.
 	[[nodiscard]] bool AwaitsPutAway(RE::Actor& a_actor);
 	// Dev (wsmode): the settlers' counts.

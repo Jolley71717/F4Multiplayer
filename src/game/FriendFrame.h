@@ -200,6 +200,7 @@ namespace FriendFrame
 		std::uint32_t owner = 0;    // a friend's frame, our copy of it (KeptOutFor)
 		const char*   kind = "";    // which copy of ours it is
 		std::uint32_t spawnId = 0;  // the spawn owner's game shares it as (Spawns): our player may borrow it (FrameLoans)
+		std::uint32_t under = 0;    // our own, not drawn while this copy of a friend's stands on it (ParkedSuits)
 	};
 
 	inline const Kept* Find(const std::vector<Kept>& a_kept, std::uint32_t a_frame)
@@ -216,6 +217,7 @@ namespace FriendFrame
 		kIn,       // nothing keeps our player out
 		kLent,     // our own frame, lent out: kept out, and told to whom
 		kBorrow,   // a friend's shared frame: FrameLoans lets them in once it is lent to us, or asks its owner
+		kPassOn,   // our own under a friend's copy: that copy is what our player sees, and is pressed in its place
 		kKeptOut,  // a friend's frame: kept out, and told whose
 	};
 
@@ -227,6 +229,9 @@ namespace FriendFrame
 		if (a_kept->lentTo != 0) {
 			return Enter::kLent;
 		}
+		if (a_kept->under != 0) {
+			return Enter::kPassOn;
+		}
 		if (a_kept->owner == 0) {
 			return Enter::kIn;
 		}
@@ -236,6 +241,6 @@ namespace FriendFrame
 	// The look (the log's, paframes'): whether our player would be kept out as a friend's frame, as the main thread says.
 	constexpr bool Looked(const Kept* a_kept)
 	{
-		return a_kept && a_kept->owner != 0;
+		return a_kept && (a_kept->owner != 0 || a_kept->under != 0);
 	}
 }

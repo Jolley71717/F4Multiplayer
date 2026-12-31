@@ -58,6 +58,7 @@
 #include "GroupBook.h"
 #include "NpcNames.h"
 #include "NpcSeats.h"
+#include "SettlementRunners.h"
 #include "SettlerJobs.h"
 #include "StorageAccess.h"
 #include "StoragePile.h"
@@ -155,6 +156,7 @@ namespace CountedProtocol
 	COUNTED(DecodeSetBuilders)
 	COUNTED(DecodeHostInfoRequest)
 	COUNTED(DecodeHostSettlements)
+	COUNTED(DecodeOwnSettlements)
 	COUNTED(DecodeKillMove)
 	COUNTED(DecodeLine)
 	COUNTED(DecodeLoadOrderRequest)
@@ -203,6 +205,7 @@ namespace CountedProtocol
 	COUNTED(DecodeStorageRelease)
 	COUNTED(DecodeStorageSettle)
 	COUNTED(DecodeStorageShort)
+	COUNTED(DecodeOthersTook)
 	COUNTED(DecodeStorageView)
 	COUNTED(DecodeStoryMove)
 	COUNTED(DecodeStoryOffer)
