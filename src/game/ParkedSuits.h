@@ -51,4 +51,5 @@ namespace ParkedSuits
 	void                      LoadTimes(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve);
 
 	std::string Describe();
+	std::string DescribeFrame(RE::TESObjectREFR* a_frame);  // dev `mirror`: what the hiding of ours goes by
 }

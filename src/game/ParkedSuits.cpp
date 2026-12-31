@@ -457,6 +457,21 @@ namespace ParkedSuits
 		book.Clear();
 	}
 
+	std::string DescribeFrame(RE::TESObjectREFR* a_frame)
+	{
+		const auto id = a_frame->GetFormID();
+		const auto facts = DoubleOf(a_frame);
+		const auto root = a_frame->Get3D();
+		std::uint32_t copy = 0;
+		for (const auto& one : Spawns::SuitCopies()) {
+			if (const auto ref = one.id == id ? one.handle.get() : nullptr) {
+				copy = ref->GetFormID();
+			}
+		}
+		return std::format("changes={:08X} untouched={} mine={} usedHere={} lent={} drawn={} hidden={} copy={:08X}", EnableParents::ChangeFlags(a_frame), FrameShare::Untouched(facts), facts.ours.mine, facts.usedHere, facts.lent,
+			root && !root->GetAppCulled(), hidden.contains(id), copy);
+	}
+
 	std::string Describe()
 	{
 		std::scoped_lock l{ bookLock };

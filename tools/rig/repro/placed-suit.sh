@@ -1,0 +1,118 @@
+#!/bin/bash
+# placed-suit.sh <part>: one power armor frame the game itself placed (000370E3, a T-45 without a core in the open, nobody's, which every
+# game has under the same id), used by the host, seen, borrowed and later used for themself by the friend.
+#   setup    both players beside it (console coc and setpos); neither game's inventory flag (0x20) is set on it by its first fill
+#   used     the host puts a core in (console), WALKS to it, gets in by a real E, walks off in it and climbs out. The friend sees a copy
+#            there with the host's pieces; the friend's own frame has not moved, holds what it held and is drawn
+#   under    the host's suit put back where the frame stood (console setpos, for the walk): the friend's own is not drawn while the copy
+#            stands on it, untouched. The friend makes a real F5
+#   alone    the friend leaves the session (dev net leave) and loads that save (a real F9): their own frame has its pieces, no 0x20, is
+#            drawn, and no copy is left
+#   borrow   (after joining again) the friend walks to the copy, E: lent by the host, walked in, given back, the host's pieces as before
+#   mine     the friend gets into their OWN frame: theirs from now on, the host's stays where it is, drawn, with its pieces
+# REPRO: NO all as said (exit 0). YES something else, named (exit 1). VOID the scene was not reached (exit 2).
+cd "$(dirname "$0")" || exit 2
+REPRO_OUT=${REPRO_OUT:-${PLAN_OUT:+$PLAN_OUT/placed-suit}}
+. ./lib.sh
+RUNPLAN_LIB=1; . "$RIG/assert.sh" >/dev/null 2>&1; . "$RIG/state.sh"; . "$RIG/steps.sh"; . "$RIG/rigops.sh"
+REPRO_YES_EXIT=1; run_cap 400
+R=000370E3; CORE=00075FE4; X=-55701; Y=68383; Z=6828; BAD=""; PART=$1; KEEP=$REPRO_OUT/keep
+bad() { BAD="$BAD $1;"; say "BAD $1"; }
+ops_say() { say "$*"; }
+clean() { dc vm 'pad unplug' >/dev/null; dc host 'pad unplug' >/dev/null; }
+on_end clean
+keep() { grep -v "^$1=" "$KEEP" > "$KEEP.new" 2>/dev/null; echo "$1=$2" >> "$KEEP.new"; mv -f "$KEEP.new" "$KEEP"; }
+kept() { grep "^$1=" "$KEEP" 2>/dev/null | cut -d= -f2-; }
+pieces() { local r; r=$(dc "$1" "contents $2"); grep -qi 'no inventory' <<<"$r" && return; grep -oE '[0-9A-F]{8}x[0-9]+' <<<"$r" | sort | tr '\n' ' '; }
+look() { dc "$1" "mirror $R"; }
+spot() { dc "$1" "refinfo $2" | awk '{ for (i = 1; i <= NF; i++) { if ($i ~ /^x=/) x = substr($i, 3); if ($i ~ /^y=/) y = substr($i, 3) } } END { printf "%.0f %.0f", x, y }'; }
+near() { local n; n=$(dist_xy "$1" "$2"); is_int "$n" && [ "$n" -le "$3" ]; }
+changed() { local c; c=$(field "$(look "$1")" changes); [ -n "$c" ] && [ $((0x$c & 0x20)) -ne 0 ]; }
+copy_of() { local c; c=$(field "$(look "$1")" copy); [ "$c" = 00000000 ] || echo "$c"; }
+say_both() { local w; for w in host vm; do say "$1: $w: $(look $w)"; done; }
+get_in() {   # get_in <who> <ref>
+	local f t; f=$(spot "$1" "$2"); rwalk "$1" "${f% *}" "${f#* }" 110; say "$1 walked: $WALKED"
+	for t in 1 2 3 4; do rpress_e "$1" "$2"; say "$1's E $t: crosshair '$ROLLOVER', $PRESS_DIST units"; wait_for 9 pa_in "$1" && return 0
+		[ $t = 2 ] && { dc "$1" 'pad stick l 1 0 500' >/dev/null; sleep 1; dc "$1" 'pad unplug' >/dev/null; }; done
+	return 1
+}
+untouched_there() {   # untouched_there <label>: the friend's own frame, as it was at the set-up
+	near "$(spot vm $R)" "$X $Y" 40 || bad "$1: the friend's own frame moved to $(spot vm $R)"
+	[ "$(pieces vm $R)" = "$(kept vm0)" ] || bad "$1: the friend's own frame held '$(kept vm0)' and holds '$(pieces vm $R)'"
+	changed vm && bad "$1: the friend's own frame is marked changed (0x20)"
+	return 0
+}
+finish() { [ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "$1"; }
+
+[ "$PART" = alone ] || need_session
+case "$PART" in
+setup)
+	: > "$KEEP"
+	for w in host vm; do dc $w "god on" >/dev/null; dc $w "console cow Commonwealth -14 16" >/dev/null; done; sleep 15
+	wait_ingame host 60 && wait_ingame vm 60 || verdict VOID "a game did not come back from its loading"
+	i=0; for w in host vm; do for a in "x $((X + 300 + i * 200))" "y $((Y + 300))" "z $((Z + 120))"; do dc $w "console player.setpos $a" >/dev/null; done; i=$((i + 1)); done; sleep 8
+	for w in host vm; do [ "$(field "$(dc $w "refinfo $R")" 3d)" = true ] || verdict VOID "$w has no 3D of $R"; done
+	say_both setup
+	for w in host vm; do changed $w && bad "FIRST FILL: $w's frame has the inventory flag (0x20) with nobody ever at it: stop"; done
+	keep vm0 "$(pieces vm $R)"; keep host0 "$(pieces host $R)"; say "it holds: host '$(kept host0)', friend '$(kept vm0)'"
+	[ -n "$(kept vm0)" ] || verdict VOID "the frame is empty in the friend's game"
+	finish "beside it, untouched in both games" ;;
+used)
+	dc host "console $R.additem $CORE 1" >/dev/null; sleep 2; rmark host used; rmark vm used
+	get_in host $R || verdict VOID "the host did not get in"
+	sleep 4; say_both worn; untouched_there "while the host wears theirs"
+	a=$(pos_of host); dc host 'pad stick l 0 1 4000' >/dev/null; sleep 5; dc host 'pad unplug' >/dev/null; say "the host walked $(dist_xy "$a" "$(pos_of host)") units in it"
+	pa_climb_out host 3 || verdict VOID "the host doesn't get out: $PA_DIAG"
+	sleep 5; keep host1 "$(pieces host $R)"; H=$(spot host $R); say "the host's suit stands at $H with '$(kept host1)'"
+	near "$H" "$X $Y" 100 && verdict VOID "the host's suit was not moved from its first spot"
+	_seen() { C=$(copy_of vm); [ -n "$C" ] && near "$(spot vm "$C")" "$H" 40; }
+	wait_for 30 _seen || bad "the friend has no copy at the host's suit ($(look vm))"
+	say_both parked
+	[ -z "$C" ] || { p=$(pieces vm "$C"); say "the friend's copy $C holds '$p'"; [ -n "$p" ] || bad "the friend's copy is empty"; }
+	untouched_there "the host's parked elsewhere"
+	[ "$(field "$(look vm)" drawn)" = true ] || bad "the friend's own frame is not drawn with nothing on its spot"
+	finish "the host's suit is shown as a copy; the friend's own frame is as it was" ;;
+under)
+	for a in "x $X" "y $Y" "z $Z"; do dc host "console $R.setpos $a" >/dev/null; done
+	_hid() { [ "$(field "$(look vm)" hidden)" = true ]; }
+	wait_for 40 _hid || bad "the friend's own frame is still drawn under the copy ($(look vm))"
+	say_both under; untouched_there "under the copy"; sleep 2
+	rquicksave vm || verdict VOID "the friend's F5 made no save"; say "saved: $QUICK_SAVED"
+	sleep 3; say_both saved; _hid || bad "after the save the friend's own frame is drawn under the copy"
+	finish "not drawn under the copy, untouched, and saved so" ;;
+alone)
+	dc vm "net leave" >/dev/null; sleep 5; say "left: $(look vm)"
+	[ "$(field "$(look vm)" drawn)" = true ] || bad "the friend left and their own frame is still not drawn"
+	rquickload vm || verdict VOID "the friend's F9 loaded nothing"; say "loaded: $QUICK_LOADED"; sleep 6
+	say "alone: $(look vm)"; untouched_there "the save loaded without a session"
+	[ "$(field "$(look vm)" drawn)" = true ] || bad "loaded without a session, the friend's own frame is not drawn"
+	f=$(dc vm "paframes 400"); say "frames there: $f"; n=$(grep -o ' at [0-9]* owner=' <<<"$f" | wc -l); [ "$n" = 1 ] || bad "$n frames there, not 1: a copy came with the save"
+	finish "the save holds the friend's own frame alone, whole and drawn" ;;
+borrow)
+	wait_for 40 eval '[ -n "$(copy_of vm)" ]' || verdict VOID "the friend has no copy of the host's suit after joining again ($(look vm))"
+	h0=$(pieces host $R); rmark host borrow; rmark vm borrow; C=$(copy_of vm); say "the copy: $C; the host's holds '$h0'"
+	get_in vm "$C" || { rsince vm borrow | grep -E "FrameLoans|FriendFrame" | tail -6 | cut -c1-260 | while read -r l; do say "vm: $l"; done; verdict YES "the friend did not get into the copy"; }
+	rsince vm borrow | grep -q 'FrameLoans: player [0-9]* lent us frame' || bad "the friend is in it and no loan took place"
+	sleep 4; untouched_there "while the friend wears the host's"
+	a=$(pos_of vm); dc vm 'pad stick l 0 1 4000' >/dev/null; sleep 5; dc vm 'pad unplug' >/dev/null; say "the friend walked $(dist_xy "$a" "$(pos_of vm)") units in it"
+	pa_climb_out vm 3 || verdict YES "the friend doesn't get out: $PA_DIAG;$BAD"
+	_back() { rsince host borrow | grep -qE "FrameLoans: player [0-9]+ gave our frame $R back"; }
+	wait_for 20 _back || bad "the host's log doesn't say the suit came back"; sleep 5
+	h1=$(pieces host $R); [ "$h1" = "$h0" ] || bad "the host's suit held '$h0' and holds '$h1'"
+	say_both given-back; untouched_there "given back"
+	[ "$(field "$(look host)" mine)" = true ] || bad "the host's suit is no longer the host's"
+	finish "lent, walked in, given back whole; the friend's own frame untouched" ;;
+mine)
+	H=$(spot host $R); h0=$(pieces host $R); dc vm "console $R.additem $CORE 1" >/dev/null; sleep 2
+	get_in vm $R || verdict VOID "the friend did not get into their own frame"
+	sleep 4; a=$(pos_of vm); dc vm 'pad stick l 0 1 4000' >/dev/null; sleep 5; dc vm 'pad unplug' >/dev/null; say "the friend walked $(dist_xy "$a" "$(pos_of vm)") units"
+	pa_climb_out vm 3 || verdict YES "the friend doesn't get out of their own: $PA_DIAG"
+	sleep 6; V=$(spot vm $R); say_both two-suits
+	_theirs() { C=$(copy_of host); [ -n "$C" ] && near "$(spot host "$C")" "$V" 40; }
+	wait_for 30 _theirs || bad "the host has no copy of the friend's suit ($(look host))"
+	near "$(spot host $R)" "$H" 5 || bad "the host's own suit moved from $H to $(spot host $R)"
+	[ "$(pieces host $R)" = "$h0" ] || bad "the host's own suit held '$h0' and holds '$(pieces host $R)'"
+	[ "$(field "$(look host)" drawn)" = true ] || bad "the host's own suit is not drawn"
+	finish "two suits of the same id: each player's own stands where they left it" ;;
+*) verdict VOID "no such part '$PART'" ;;
+esac

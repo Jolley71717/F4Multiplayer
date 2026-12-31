@@ -4802,9 +4802,9 @@ namespace NpcSync
 		if (const auto frame = FrameRef(a_refId)) {
 			const auto space = SpaceOf(frame);
 			const auto sent = sentFrames.find(a_refId);
-			return std::format("frame owner={} owned={} standing={} used={} loaded={} off={} created={} ours=({:.0f},{:.0f},{:.0f}) heading={:.2f} cell={:08X} ws={:08X} sent={}", OwnerOf(a_refId), owned.contains(a_refId),
+			return std::format("frame owner={} owned={} standing={} used={} loaded={} off={} created={} ours=({:.0f},{:.0f},{:.0f}) heading={:.2f} cell={:08X} ws={:08X} sent={} {}", OwnerOf(a_refId), owned.contains(a_refId),
 				standingFrames.contains(a_refId), usedFrames.contains(a_refId), frame->Get3D() != nullptr, frame->IsDisabled(), frame->IsCreated(), frame->data.location.x, frame->data.location.y, frame->data.location.z, frame->data.angle.z,
-				space.first, space.second, sent != sentFrames.end());
+				space.first, space.second, sent != sentFrames.end(), ParkedSuits::DescribeFrame(frame));
 		}
 		const auto it = mirrors.find(a_refId);
 		const auto actor = LoadedActor(a_refId);
