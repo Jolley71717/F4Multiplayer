@@ -264,6 +264,9 @@ namespace FormTranslate
 		// a loan's kit, and the copy there shows one piece fewer.
 		inline bool MapFrameKit(Context& a_ctx, Protocol::FrameKit& a_msg)
 		{
+			if (!a_ctx.Key(a_msg.spawnId)) {
+				return false;  // a frame of a plugin the other side lacks (a spawn id stays)
+			}
 			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
 				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
 			});
@@ -614,6 +617,18 @@ namespace FormTranslate
 					return false;
 				}
 				ctx.Ids(m.settlers);
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportSettlerJobs:
+		case MessageType::kSettlerJobs:
+			// The workbench, or not at all; a settler the other side can't name is left out.
+			Apply<SettlerJobs>(a_packet, ctx, DecodeSettlerJobs, [&](SettlerJobs& m) {
+				if (!ctx.Key(m.bench)) {
+					return false;
+				}
+				ctx.Entries(m.settlers, [&](SettlerJob& a_entry) { return ctx.Key(a_entry.settler); });
+				std::ranges::sort(m.settlers, {}, &SettlerJob::settler);
 				return true;
 			}, typed);
 			break;
@@ -983,6 +998,15 @@ namespace FormTranslate
 		case MessageType::kPlacing:
 			// (an object the reader's game lacks: nothing is shown. The end of the piece before it came on its own.)
 			Apply<Placing>(a_packet, ctx, DecodePlacing, [&](Placing& m) { return ctx.Key(m.base) && ctx.Place(m.cell, m.worldspace); }, plain);
+			break;
+		case MessageType::kVehicle:
+			// (one the reader's game lacks: they are told of none, so the one before it goes too.)
+			Apply<Vehicle>(a_packet, ctx, DecodeVehicle, [&](Vehicle& m) {
+				if (m.base != 0 && !(ctx.Key(m.base) && (m.driving || ctx.Place(m.cell, m.worldspace)))) {
+					m = { .playerId = m.playerId, .sequence = m.sequence };
+				}
+				return true;
+			}, plain);
 			break;
 		case MessageType::kReportObjectRest:
 		case MessageType::kObjectRested:

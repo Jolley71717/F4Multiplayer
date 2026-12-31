@@ -34,6 +34,7 @@
 #include "game/LoadingNotice.h"
 #include "game/MirrorClock.h"
 #include "game/MirrorFrames.h"
+#include "game/ParkedSuits.h"
 #include "game/MirrorGait.h"
 #include "game/MirrorGear.h"
 #include "game/MotionDrive.h"
@@ -2942,6 +2943,19 @@ namespace NpcSync
 				if (made && !FrameShare::Copy(CopyFactsOf(made)) && usedMade.size() < MAX_MADE_SEEN && usedMade.insert(local).second) {
 					REX::INFO("NpcSync: our player put a piece on frame {:08X}, made in our game; it is shared as a spawn while it stands", local);
 				}
+				// One a plugin placed: the last to use it has it, and fitting it out is a use.
+				if (FrameRef(local)) {
+					usedFrames.insert(local);
+					OnLocalInteraction(local);
+				}
+			}
+			// The suits our player used before this session, or parked at home before those were written down.
+			for (const auto local : standingMade) {
+				const auto made = usedMade.contains(local) || usedMade.size() >= MAX_MADE_SEEN ? nullptr : MadeFrameRef(local);
+				if (made && !FrameShare::Copy(CopyFactsOf(made)) && ParkedSuits::Mine(made)) {
+					usedMade.insert(local);
+					REX::INFO("NpcSync: frame {:08X}, made in our game, is a suit of our player's; it is shared as a spawn while it stands", local);
+				}
 			}
 			ShareMade(a_loaded);
 
@@ -4761,13 +4775,21 @@ namespace NpcSync
 
 	void OnPlayerPutInMade(std::uint32_t a_container)
 	{
-		if (!Protocol::IsSpawnRef(a_container)) {
-			return;
-		}
 		std::scoped_lock l{ putInMadeLock };
 		if (putInMade.size() < MAX_MADE_SEEN && std::ranges::find(putInMade, a_container) == putInMade.end()) {
 			putInMade.push_back(a_container);
 		}
+	}
+
+	std::vector<std::uint32_t> OwnParkedFrames()
+	{
+		std::vector<std::uint32_t> out;
+		for (const auto& [id, track] : owned) {
+			if (const auto frame = FrameRef(id); frame && (usedFrames.contains(id) || ParkedSuits::Mine(frame))) {
+				out.push_back(id);
+			}
+		}
+		return out;
 	}
 
 	bool InFrame(const RE::TESObjectREFR* a_frame)

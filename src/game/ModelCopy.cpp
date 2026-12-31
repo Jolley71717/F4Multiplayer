@@ -63,6 +63,11 @@ namespace ModelCopy
 		return error == RE::BSResource::ErrorCode::kNone ? loaded : RE::NiPointer<RE::NiNode>{};
 	}
 
+	RE::NiPointer<RE::NiNode> Duplicate(RE::NiNode* a_source)
+	{
+		return CopyOf(a_source);
+	}
+
 	Made Make(RE::NiNode* a_source)
 	{
 		Made       made;

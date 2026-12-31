@@ -237,6 +237,7 @@ namespace ServerParts
 		BenchNumbersBook::Book                                benchNumbers;   // what the host's settlements' workshop bars show, as its game said (protocol 74; not saved: its game says again)
 		SettlerRoster::Book                                   settlerRoster;  // the settlers of the host's settlements, as its game said (protocol 76; not saved: its game says again)
 		TakenPieces::Book                                     takenPieces;    // the pieces there that have a settler (0.43.0; the same)
+		SettlerJobs::Book                                     settlerJobs;    // the settlers there, loaded or not, and their jobs (the same)
 		SettlerTransfers::Heard                               hostSettlements;  // the host's settlements and Local Leader rank, as its game said (the same)
 		RadioBook::PipBoys                                    pipBoys;        // whose Pip-Boy radio is on, and where (not saved)
 		RadioBook::Tapes                                      tapes;          // who plays a holotape, and what of it (not saved)
@@ -270,8 +271,9 @@ namespace ServerParts
 		static constexpr auto TERMINAL_CHOICE_LIFE = std::chrono::minutes{ 10 };
 		std::array<std::optional<TerminalRow>, Protocol::TERMINAL_ROWS> terminalChoices;
 		std::unordered_map<std::uint32_t, Loan> loans;
-		// The pieces on each frame a game made and shares as a spawn (Protocol::FrameKit, 0.33.0), by spawn id: its owner's latest
-		// word, told to a joiner after the spawn. One whose spawn is gone is dropped as a joiner is welcomed and as a kit comes.
+		// The pieces on each frame a game made and shares as a spawn (Protocol::FrameKit, 0.33.0), by spawn id, and on each a
+		// plugin placed, by its own (0.46.0): its owner's latest word, told to a joiner after the spawns. One its teller runs no
+		// more is dropped as a joiner is welcomed and as a kit comes (forgetFrameKits).
 		// Not saved, as spawns are not.
 		std::unordered_map<std::uint32_t, Protocol::FrameKit> frameKits;
 		std::unordered_map<std::uint32_t, Protocol::NpcEquipment> npcEquipment;  // each run NPC's gear (and its own mods and frame), from its owner
@@ -593,6 +595,7 @@ namespace ServerParts
 		void handleGroupDown(Player& a_player, std::span<const std::uint8_t> a_data);
 		void startGroupAgain(Clock::time_point a_now);
 		void handlePlacing(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleVehicle(Player& a_player, std::span<const std::uint8_t> a_data);
 		void flushRename(Player& a_player, Clock::time_point a_now);
 		void handleRename(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleLine(Player& a_player, std::span<const std::uint8_t> a_data);
@@ -626,6 +629,10 @@ namespace ServerParts
 		void sendOwners(const std::vector<Protocol::ActorOwner>& a_owners, ConnectionKey a_to);
 		void settleVendor(std::uint32_t a_ref, std::uint32_t a_by);
 		void forgetVendorWord(std::uint32_t a_playerId);
+		// Whether the frame is that player's to tell of: a spawn of theirs, or a frame a plugin placed that their game runs.
+		bool runsFrame(std::uint32_t a_ref, std::uint32_t a_playerId) const;
+		// A kit lasts as long as the one who told it runs the frame: the next to run it tells its own.
+		void forgetFrameKits();
 		void releaseAll(std::uint32_t a_playerId);
 		void tellCompanions(const std::vector<CompanionBook::Change>& a_changes, ConnectionKey a_except);
 		void tellAskOver(const Protocol::FrameLending& a_loan);
@@ -738,6 +745,7 @@ namespace ServerParts
 		void handleSettlementOwner(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleBenchNumbers(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleSettlers(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleSettlerJobs(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleTakenPieces(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleHostSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleBuiltStates(Player& a_player, std::span<const std::uint8_t> a_data);

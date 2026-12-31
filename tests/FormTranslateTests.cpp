@@ -447,6 +447,17 @@ TEST("form translate: a station whose song or line the other side lacks still sa
 	CHECK((DecodeRadioState(*here) == RadioState{ .playerId = 3, .flags = RadioState::kOn, .source = SHARED }));
 }
 
+TEST("form translate: the pieces on a frame a plugin placed go under the session's id of it, and not at all where it is missing")
+{
+	const auto there = After(Encode(FrameKit{ 0, SHARED, { LentItem{ .slot = 0, .base = SHARED } } }, MT::kReportFrameKit), MISSING, Way::kToSession);
+	REQUIRE(there);
+	const auto sent = DecodeFrameKit(*there);
+	REQUIRE(sent);
+	CHECK(sent->spawnId == SESSION_SHARED);
+	CHECK(!After(Encode(FrameKit{ 0, MINE, {} }, MT::kReportFrameKit), MISSING, Way::kToSession));
+	CHECK(!After(Encode(FrameKit{ 3, THEIRS, {} }, MT::kFrameKit), MISSING, Way::kToLocal));
+}
+
 TEST("form translate: a piece on a shared frame whose base or mod the other side lacks is left out, the rest go")
 {
 	FrameKit kit{ 0, RUNTIME_REF, {} };
@@ -634,6 +645,28 @@ TEST("form translate: the host's settlers of a settlement leave out an NPC the o
 	const auto list = DecodeBenchSettlers(*in);
 	REQUIRE(list);
 	CHECK((list->settlers == std::vector<std::uint32_t>{ SHARED, RUNTIME_REF }));
+}
+
+TEST("form translate: the host's settlers and their jobs leave out one the other side lacks, in the other side's order")
+{
+	using Protocol::SettlerJobs;
+	const auto packet = After(Encode(SettlerJobs{ SHARED, { { 0x0001'2345, 1 }, { MINE, 2 }, { RUNTIME_REF, 3 } } }, MT::kReportSettlerJobs), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	CHECK((DecodeSettlerJobs(*packet) == SettlerJobs{ SESSION_SHARED, { { 0x0001'2345, 1 }, { RUNTIME_REF, 3 } } }));
+	CHECK((!After(Encode(SettlerJobs{ MINE, { { SHARED, 1 } } }, MT::kReportSettlerJobs), MISSING, Way::kToSession)));
+	const auto forget = After(Encode(SettlerJobs{}, MT::kSettlerJobs), MISSING, Way::kToLocal);
+	REQUIRE(forget);
+	CHECK((DecodeSettlerJobs(*forget) == SettlerJobs{}));
+	// P1's settler comes after P2's in the other order: each keeps its own job.
+	const FormIds::Mapper moved(Every(false), Every(true));
+	const auto            turned = After(Encode(SettlerJobs{ 0x0001'2345, { { MINE, 4 }, { SHARED, 5 } } }, MT::kReportSettlerJobs), moved, Way::kToSession);
+	REQUIRE(turned);
+	const auto list = DecodeSettlerJobs(*turned);
+	REQUIRE(list);
+	REQUIRE(list->settlers.size() == 2);
+	CHECK(list->settlers[0].settler == SESSION_SHARED);
+	CHECK(list->settlers[0].job == 5);
+	CHECK(list->settlers[1].job == 4);
 }
 
 TEST("form translate: the host's pieces with a settler leave out one the other side lacks, in the other side's order")

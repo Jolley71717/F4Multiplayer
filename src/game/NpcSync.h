@@ -169,6 +169,8 @@ namespace NpcSync
 	// that is a power armor frame our game made counts as our player's own from the next scan, and is shared as a spawn
 	// with its pieces (FrameKit.h), as one they got into is. A frame our player dresses without ever getting in is shown too.
 	void OnPlayerPutInMade(std::uint32_t a_container);
+	// The frames a plugin placed that our game runs and our player calls theirs: used this session, or ParkedSuits::Mine.
+	[[nodiscard]] std::vector<std::uint32_t> OwnParkedFrames();
 
 	// Whether an actor of ours (not our player) is in this power armor frame.
 	[[nodiscard]] bool InFrame(const RE::TESObjectREFR* a_frame);
