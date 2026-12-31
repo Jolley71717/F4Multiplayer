@@ -12171,8 +12171,9 @@ namespace WorkshopSync
 
 		const char* KindName(const PutAway::SettlerFacts& a_facts) { return a_facts.turret ? "turret" : a_facts.robot ? "robot" : "settler"; }
 
-		// The facts of one of our actors for PutAway::SettlerEligible, linked to a_bench.
-		PutAway::SettlerFacts SettlerAwayFacts(RE::Actor& a_actor, std::uint32_t a_bench)
+		// The facts of one of our actors for PutAway::SettlerEligible, linked to a_bench. a_lookForCover: whether a turret's
+		// cover is looked for, a walk over the references near it (never inside another such walk: TurretYields).
+		PutAway::SettlerFacts SettlerAwayFacts(RE::Actor& a_actor, std::uint32_t a_bench, bool a_lookForCover = true)
 		{
 			PutAway::SettlerFacts facts;
 			const auto            id = a_actor.GetFormID();
@@ -12196,7 +12197,7 @@ namespace WorkshopSync
 			facts.turret = !facts.robot && IsTurretBase(BaseIdOf(a_actor));
 			if (facts.turret && facts.hostOwns) {
 				facts.madeNow = IsPendingPiece(id) || keptOwnPieces.contains(id);
-				facts.covered = PutAwayCovered(a_actor, a_bench);
+				facts.covered = a_lookForCover && PutAwayCovered(a_actor, a_bench);
 				facts.powered = IsPowerPieceRef(a_actor) || TiedToPower(a_actor);
 			}
 			if (facts.robot || facts.turret) {
@@ -12261,6 +12262,7 @@ namespace WorkshopSync
 
 		bool WatchScriptDisables();  // below: a script's and the console's Disable, watched before their already-disabled check
 
+		// Asked inside AtSpot's walk over the references at the spot, so it starts none of its own.
 		bool TurretYields(RE::TESObjectREFR& a_ref)
 		{
 			const auto actor = a_ref.As<RE::Actor>();
@@ -12268,7 +12270,7 @@ namespace WorkshopSync
 				return false;
 			}
 			const auto bench = BenchOf(a_ref);
-			return bench && PutAway::Yields(SettlerAwayFacts(*actor, bench->GetFormID()));
+			return bench && PutAway::Yields(SettlerAwayFacts(*actor, bench->GetFormID(), false));
 		}
 
 		void SettlersAwayFrame(Clock::time_point a_now)

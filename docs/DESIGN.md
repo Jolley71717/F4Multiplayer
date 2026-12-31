@@ -10316,7 +10316,9 @@ in the moment between our call and the queued disable is not covered.
 **Limits.** A friend's own brahmin there still stand: the host's own are not shared while they are calm, so putting the friend's
 away would leave none. A supply line's brahmin is linked to its provisioner and to no workbench, so no look finds it, and it stays
 when its provisioner is put away. A robot put away can't be recruited or taken to the robot workbench until the session ends. A robot not
-in the workbench's list at the first look stands. A turret fighting in our player's sight stands beside the host's copy until it is
+in the workbench's list at the first look stands. That first look comes when putting away becomes active: with
+`bPutAwayOwnSettlements` turned on in the middle of a session, a robot made earlier in it counts as from before it and is put away.
+A robot made in one session is from before the next, so it is put away in that one and comes back when the friend plays alone. A turret fighting in our player's sight stands beside the host's copy until it is
 done. None of the robots' and turrets' rules was run in a game. One reading there: a turret built in workshop mode, and its workbench
 at Sanctuary, are persistent.
 Not watched: the debug console's `DisableAllActors` (a disable of ours it repeats stays ours, and is undone when we let go).
@@ -10358,7 +10360,7 @@ the VM's `settlersReady=true`):
 6. The VM's own save has a robot, never recruited, and a machinegun turret at Sanctuary, both from before the session, and the host has the
    same turret at the same spot. In the session: `robotsPutAway=1 turretsPutAway=1`, and one turret stands there in the VM's game, the
    host's copy. The VM saves, leaves and loads that save alone: the robot stands and can be talked to and sent to a job, the turret
-   stands and shoots.
+   stands and shoots. The settlement's defense in the VM's own world is the same before the session and after that load.
 7. A recruit of the VM's that dropped its weapon before the session: `settlersDropped=1`, it stands, and the weapon still lies there.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
