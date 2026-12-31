@@ -85,6 +85,7 @@ namespace
 			}
 		}
 
+		int                     told = 0;  // the passes the log would say
 		std::set<std::uint32_t> refused;  // gives that fail here (AddInventoryItem took none)
 
 		// Equipment::LendCompanionGear's one item work: give back, lend, take off what is in the way and can be replaced, then
@@ -103,14 +104,18 @@ namespace
 					lent.push_back(item);
 				}
 			}
+			const auto before = loan.putAway.size();
 			CompanionGear::Record(loan, plan, lent);
+			told += CompanionGear::Tells(plan, before, loan.putAway.size()) ? 1 : 0;
 			for (const auto item : CompanionGear::ToTakeOff(plan, a_wanted, inFrame, has, SlotsOf)) {
 				std::erase(worn, item);
 			}
 			const auto piece = [](std::uint32_t a_item) { return a_item == T45_TORSO || a_item == T45_HELMET; };
-			for (const auto item : GearPlan::Equip(worn, a_wanted, inFrame, has, piece, SlotsOf)) {
+			const auto equip = GearPlan::Equip(worn, a_wanted, inFrame, has, piece, SlotsOf);
+			for (const auto item : equip) {
 				Equip(item);
 			}
+			CompanionGear::RecordPutOn(loan, equip);
 			return plan;
 		}
 
@@ -335,4 +340,31 @@ TEST("companion gear: a suit the host puts on and takes off again goes on and of
 	piper.Dress({ RED_COAT });  // the host took the suit off again
 	REQUIRE(!piper.Has(COMBAT_SUIT));
 	REQUIRE(piper.Wears(RED_COAT));
+}
+
+TEST("companion gear: a companion that changes between two weapons of its own gets back the one it had, and is said once")
+{
+	// A player's log: Codsworth, a friend's, changed his weapon every 2 s of a fight, both his own here too. Every change was said as a
+	// loan, and a give-back put the other of the two on, whichever he had.
+	constexpr std::uint32_t OWN_RIFLE = COMBAT_RIFLE;  // carried here too, so never lent
+	auto                    piper = OurPiper();        // she has the pistol in hand
+	piper.carried.insert(OWN_RIFLE);
+	const List armor{ RED_COAT, NEWSBOY_CAP };
+	const auto with = [&](std::uint32_t a_weapon) { auto out = armor; out.push_back(a_weapon); return out; };
+	for (int i = 0; i < 4; ++i) {
+		piper.Dress(with(OWN_RIFLE));
+		REQUIRE(piper.Wears(OWN_RIFLE));
+		REQUIRE(!piper.Wears(PIPE_PISTOL));
+		piper.Dress(with(PIPE_PISTOL));
+		REQUIRE(piper.Wears(PIPE_PISTOL));
+	}
+	REQUIRE(piper.told == 1);
+	piper.GiveBack();  // while she has her own on: nothing to do
+	REQUIRE(piper.Wears(PIPE_PISTOL));
+	REQUIRE(!piper.Wears(OWN_RIFLE));
+	piper.Dress(with(OWN_RIFLE));
+	piper.GiveBack();  // and while the other is on: hers goes back on
+	REQUIRE(piper.Wears(PIPE_PISTOL));
+	REQUIRE(!piper.Wears(OWN_RIFLE));
+	REQUIRE(piper.Has(OWN_RIFLE));
 }

@@ -1648,6 +1648,7 @@ namespace Equipment
 				lent.push_back(item);
 			}
 		}
+		const auto putAwayBefore = a_loan.putAway.size();
 		CompanionGear::Record(a_loan, plan, lent);
 		out.lent = static_cast<std::uint32_t>(lent.size());
 		const auto has = [&](std::uint32_t a_item) {
@@ -1671,13 +1672,14 @@ namespace Equipment
 		for (const auto item : equip) {
 			++(EquipOnCopy(a_actor, item) ? quietEquips : loudEquips);
 		}
+		CompanionGear::RecordPutOn(a_loan, equip);
 		out.equipped = static_cast<std::uint32_t>(equip.size());
 		// A replayed throw's grenade, as Wear holds it.
 		const bool threw = !inFrame && HoldThrowable(a_actor, a_items);
 		if (out.givenBack != 0 || !lent.empty() || !equip.empty() || !off.empty() || threw) {
 			ItemWorkDone(a_actor);
 		}
-		if (plan.Changes() || !plan.lost.empty()) {
+		if (CompanionGear::Tells(plan, putAwayBefore, a_loan.putAway.size())) {
 			REX::INFO("Equipment: {:08X}, a friend's companion or the host's settler, lent {} of their companion's items ({} not taken), {} given back, {} taken from it (never lent again), {} put on, "
 					  "{} of its own taken off ({} in the way, the rest kept on till what replaces it is held), and on loan now are {} lent and {} put away",
 				a_actor->GetFormID(), out.lent, plan.lend.size() - lent.size(), out.givenBack, plan.lost.size(), out.equipped, out.putAway, plan.putAway.size(), a_loan.lent.size(),

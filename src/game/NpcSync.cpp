@@ -754,6 +754,7 @@ namespace NpcSync
 					}
 					loan->second.lent.clear();  // gone with the actor
 					loan->second.putAway.clear();
+					loan->second.putOn.clear();
 					KeepTakenOnly(loan);
 				}
 			}
