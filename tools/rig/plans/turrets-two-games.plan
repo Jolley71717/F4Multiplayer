@@ -98,6 +98,15 @@ run repro/island-weather.sh weather side-fog fog
 run repro/island-weather.sh rads side-fog
 run repro/island-weather.sh weather side-mist mist
 run repro/island-weather.sh weather side-storm storm
+run repro/island-weather.sh rads side-storm
+run repro/island-weather.sh weather side-commonwealth commonwealth
+run repro/island-weather.sh rads side-commonwealth 60
+run repro/island-weather.sh send vm indoors
+run repro/island-weather.sh rads commonwealth-friend-indoors 60
+run repro/island-weather.sh send vm wild
+run repro/island-weather.sh send host indoors
+run repro/island-weather.sh rads commonwealth-host-indoors
+run repro/island-weather.sh send host wild
 run repro/island-weather.sh go wild apart
 run repro/island-weather.sh weather apart-fog fog
 run repro/island-weather.sh rads apart-fog
