@@ -342,9 +342,9 @@ TEST("story runs: a save's record of the scripts it keeps reads back whole, up t
 	CHECK(Unpack(1, std::vector<std::uint8_t>(42, 1)).empty());
 	CHECK(Unpack(RECORD_VERSION, std::vector<std::uint8_t>(43, 1)).empty());
 	// The game's own reading goes by the same two numbers.
-	const auto main = SourceTree::Read(*SourceTree::Root() / "src/main.cpp");
-	CHECK(main.contains("STORY_VERSION = StoryRuns::RECORD_VERSION;"));
-	CHECK(main.contains("StoryRuns::RECORD_SIZE * StoryRuns::MAX_RECORDS"));
+	const auto rows = SourceTree::Read(*SourceTree::Root() / "src/SaveRecords.cpp");
+	CHECK(rows.contains(".oldest = StoryRuns::RECORD_VERSION, .newest = StoryRuns::RECORD_VERSION"));
+	CHECK(rows.contains("StoryRuns::RECORD_SIZE * StoryRuns::MAX_RECORDS"));
 }
 
 TEST("story runs: a stage this player does while an old script loops is theirs")

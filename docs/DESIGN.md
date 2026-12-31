@@ -4829,9 +4829,13 @@ safely. Container changes can't (that would duplicate items), so:
 
 - each session has a random ID, and container changes are numbered in session order;
 - each player tracks which numbers its world contains (`containerNext`, plus the changes still waiting
-  for their container to load) and stores that in the save's F4SE co-save (record `CONT`, v1);
+  for their container to load) and stores that in the save's F4SE co-save (record `CONT`);
 - a co-save record's form IDs are read back through F4SE's `ResolveFormID` (`src/game/SavedIds.h`), so a mod added, removed
   or moved since the save never makes one name another item; what a removed mod had is left out;
+- each record is one row of `src/SaveRecords.cpp` (its tag, the versions and lengths read, and how it is saved, loaded and
+  forgotten), and `src/game/SaveTable.h` is the only code that walks them (`tests/SaveTableTests.cpp`). The build stops at a
+  row that lacks a part. A record that can't be read, or a part that throws, is one `Save:` line in the log and costs no
+  other record;
 - Hello and RequestWorldState say what the world has, and the server sends only the rest.
 
 The receiving end is `ContainerLedger` (src/game/ContainerLedger.h, game-free and tested). Changes are
@@ -7177,8 +7181,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   or one holding pieces (fitted out by a player, or their own suit an earlier session took over: deleting it would
   lose them), is left alone. The session file is not needed for it: NpcSync's frame walk (every 2 s in a session) finds
   any such copy standing loaded (`FrameShare::Ghost`: made at runtime, the keyword, empty, nobody in it, not the frame
-  our player wears or left last, with no owner (the engine gives a frame its wearer's ownership as they get in, so one
-  our player ever used has one), no quest's, no copy of this run's, loaded) and buries it as a frame copy of ours
+  our player wears or left last, with no owner, no quest's, no copy of this run's, loaded) and buries it as a frame copy of ours
   (`SaveGuard::Track`, `RemotePlayers::Discard`: disabled, deleted, kept out of saves, handed to a load that comes first;
   `ghostsCleared` in `net status`, `paframes` shows `marked=` and `holds=`). Left standing, the host's game shared it as
   a frame of its own (`FrameShare::SharesMade` took any created frame standing loaded), and every joiner placed a copy
