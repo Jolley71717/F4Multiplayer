@@ -851,6 +851,7 @@ namespace LootTest
 		std::set<std::uint32_t> odd;
 		int                     stuck = 0;  // takes of guns the engine won't do
 		int                     refuseHands = 0;  // changes of the player's inventory that are refused
+		std::int64_t            refuseBut = 0;    // but for so many of each
 
 		bool KeepsPile() override { return host; }
 		std::optional<std::int64_t> GearHere(std::uint32_t a_holder, std::uint32_t a_item) override
@@ -907,7 +908,7 @@ namespace LootTest
 		{
 			if (refuseHands > 0) {
 				--refuseHands;
-				return 0;
+				return refuseBut == 0 ? 0 : Change(carried[a_change.Item()], (std::min)(a_change.Count(), refuseBut));
 			}
 			if (!playerHere) {
 				return 0;

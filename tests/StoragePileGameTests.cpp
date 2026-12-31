@@ -2090,17 +2090,25 @@ TEST("storage pile: the host's share waits in the chest while their inventory ca
 
 TEST("storage pile: what of the host's share doesn't get into their hands stays in the chest, and comes later")
 {
-	FriendsChest c;
-	Session      s{ c.With(), c.host, c.guest };
-	s.host.refuseHands = 1;  // refused in between: PlayerHere said yes
-	FriendsChest::Shut(s);
-	s.Settle(8);
-	CHECK(s.host.refuseHands == 0);
-	CHECK(s.Total(TAPE) == 3);
-	(void)s.host.loot.Retry(CHEST, s.host);
-	CHECK(s.host.In(CHEST, TAPE) == 0);
-	CHECK(s.host.Carried(TAPE) == 3);
-	CHECK(s.host.storage.State().Stats().shorts == 0u);
+	for (const std::int64_t some : { 0, 2 }) {  // (none of it, or a part)
+		FriendsChest c;
+		Session      s{ c.With(), c.host, c.guest };
+		const auto   stimpaks = s.host.In(CHEST, STIMPAK);
+		REQUIRE(stimpaks > some);
+		s.host.refuseHands = 1;  // refused in between: PlayerHere said yes
+		s.host.refuseBut = some;
+		FriendsChest::Shut(s);
+		s.Settle(8);
+		CHECK(s.host.refuseHands == 0);
+		CHECK(s.Total(TAPE) == 3);
+		CHECK(s.Total(STIMPAK) == stimpaks);
+		(void)s.host.loot.Retry(CHEST, s.host);
+		CHECK(s.host.In(CHEST, TAPE) == 0);
+		CHECK(s.host.Carried(TAPE) == 3);
+		CHECK(s.host.In(CHEST, STIMPAK) == 0);  // what was refused, whichever came first
+		CHECK(s.host.Carried(STIMPAK) == stimpaks);
+		CHECK(s.host.storage.State().Stats().shorts == 0u);
+	}
 }
 
 TEST("storage pile: the record of the host's shares that wait reads as it was written, and one that is cut short or too long doesn't")

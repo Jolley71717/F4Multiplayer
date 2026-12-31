@@ -668,6 +668,33 @@ TEST("gear in play: a friend's gun the host's game can't make waits, is listed, 
 	}
 }
 
+TEST("gear in play: a gun that can't be made, found out behind a take that waited, doesn't hold back what came after it")
+{
+	for (const bool sweep : { false, true }) {
+		Both s;
+		s.host.holders[CHEST] = { { AMMO, 40 }, { s.host.Number(Gun(GUN)), 1 } };
+		s.guest.carried = { { s.guest.Number(Legendary()), 1 }, { AMMO, 5 } };
+		s.host.unmade.insert(s.host.Number(Legendary()));
+		s.Start();
+		s.Open();
+		s.host.stuck = 100;
+		s.guest.Take(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+		s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+		s.guest.Put(s.f, CHEST, AMMO, 5);
+		s.Settle();
+		REQUIRE(s.host.loot.Waiting().size() == 3u);
+		s.host.stuck = 0;
+		if (sweep) {
+			s.host.loot.Retry(s.host, std::chrono::seconds{ 1 });
+		} else {
+			(void)s.host.loot.Retry(CHEST, s.host);
+		}
+		CHECK(s.host.In(CHEST, AMMO) == 45);
+		CHECK(Both::In(s.host, Gun(GUN)) == 0);
+		CHECK(s.host.loot.Waiting().size() == 1u);
+	}
+}
+
 TEST("gear in play: a take the host's game can't do just now waits, and only a gun that isn't there is given back")
 {
 	Both s;
