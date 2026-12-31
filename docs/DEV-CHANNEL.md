@@ -271,6 +271,8 @@ The commands it uses:
 - `armpose <actorHex> left|right <x> <y> <z>`, `armpose <actorHex> off`, `armpose`: holds the actor's hand at a place in the
   world over whatever it plays, our player's too (in third person). `off=` is how far the hand is from the place, `slip=` how
   far the engine's own hand was a frame later from where it was put (near 0: it holds). Another actor needs a puppet about.
+- `crawlpose`: each downed player allowed to be shown crawling (`CrawlPose`): how much of the crawl shows (`weight=` 0 to 1), how
+  far through a round it is (`phase=`), its speed in units a second, and the frames it was laid over the downed pose.
 - `nopush <actorHex> on|off`: other people and the actor no longer push each other apart (the character controller's own flag). The world still
   stops them. For two who stand arm in arm.
 - `gamekeys`: the letters, digits and F keys the game leaves free in play, then each other key with what it does.

@@ -23,6 +23,7 @@
 #include "game/EngineTrace.h"
 #include "game/EventTap.h"
 #include "game/CopyWatch.h"
+#include "game/CrawlPose.h"
 #include "game/Conversations.h"
 #include "game/Dialogue.h"
 #include "game/Drops.h"
@@ -6894,6 +6895,7 @@ namespace DevCommands
 			Entry{ "syncanims", SyncAnims },
 			Entry{ "armpose", ArmPoseCommand },
 			Entry{ "idlefile", IdleFileCommand },
+			Entry{ "crawlpose", [](std::string_view) { return CrawlPose::Describe(); } },
 			Entry{ "nopush", NoPushCommand },
 			Entry{ "gamekeys", [](std::string_view) { return GameKeys::Describe(); } },
 			Entry{ "pairidle", PairIdle },

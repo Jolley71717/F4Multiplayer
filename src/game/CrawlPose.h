@@ -1,0 +1,341 @@
+#pragma once
+
+#include "game/ArmReach.h"
+#include "game/CrawlClip.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <numbers>
+#include <optional>
+#include <span>
+#include <string>
+
+namespace RE
+{
+	class Actor;
+}
+
+// A downed player who crawls (bDownedCrawl) is seen crawling, in their own game and in their friends'. The game has no human
+// crawl, and its behavior graph takes no animation file of ours while it lies in its downed state (docs/DESIGN.md), so the
+// crawl is laid over the downed pose bone by bone after the graph's step, as ArmPose lays an arm. The graph is told
+// nothing, so its downed pose and its get-up play as ever underneath.
+//
+// First what is free of the game and tested: when the crawl shows and how far through it is (Motion), and the pose (Lay). Then
+// the part that reads and writes the bones (CrawlPose.cpp).
+namespace CrawlPose
+{
+	using ArmReach::Bone;
+	using ArmReach::Turn;
+	using ArmReach::Vec;
+
+	// The bones it turns, parents first.
+	enum Index : std::size_t
+	{
+		kCom,
+		kPelvis,
+		kSpine1,
+		kSpine2,
+		kChest,
+		kNeck,
+		kHead,
+		kLeftCollar,
+		kLeftUpperArm,
+		kLeftForeArm1,
+		kLeftForeArm2,
+		kLeftForeArm3,
+		kLeftHand,
+		kRightCollar,
+		kRightUpperArm,
+		kRightForeArm1,
+		kRightForeArm2,
+		kRightForeArm3,
+		kRightHand,
+		kLeftThigh,
+		kLeftCalf,
+		kLeftFoot,
+		kRightThigh,
+		kRightCalf,
+		kRightFoot,
+		kBones,
+	};
+
+	struct Joint
+	{
+		const char* name;
+		std::size_t parent;  // kBones: the actor's root
+		std::size_t part;    // its turn in CrawlClip's table; PARTS: the forearm's lower bones, which share the hand's twist
+	};
+	inline constexpr std::array<Joint, kBones> JOINTS{ {
+		{ "COM", kBones, 0 },
+		{ "Pelvis", kCom, 0 },
+		{ "Spine1", kCom, 1 },
+		{ "Spine2", kSpine1, 2 },
+		{ "Chest", kSpine2, 3 },
+		{ "Neck", kChest, 4 },
+		{ "Head", kNeck, 5 },
+		{ "LArm_Collarbone", kChest, 6 },
+		{ "LArm_UpperArm", kLeftCollar, 7 },
+		{ "LArm_ForeArm1", kLeftUpperArm, 8 },
+		{ "LArm_ForeArm2", kLeftForeArm1, CrawlClip::PARTS },
+		{ "LArm_ForeArm3", kLeftForeArm2, CrawlClip::PARTS },
+		{ "LArm_Hand", kLeftForeArm3, 9 },
+		{ "RArm_Collarbone", kChest, 10 },
+		{ "RArm_UpperArm", kRightCollar, 11 },
+		{ "RArm_ForeArm1", kRightUpperArm, 12 },
+		{ "RArm_ForeArm2", kRightForeArm1, CrawlClip::PARTS },
+		{ "RArm_ForeArm3", kRightForeArm2, CrawlClip::PARTS },
+		{ "RArm_Hand", kRightForeArm3, 13 },
+		{ "LLeg_Thigh", kPelvis, 14 },
+		{ "LLeg_Calf", kLeftThigh, 15 },
+		{ "LLeg_Foot", kLeftCalf, 16 },
+		{ "RLeg_Thigh", kPelvis, 17 },
+		{ "RLeg_Calf", kRightThigh, 18 },
+		{ "RLeg_Foot", kRightCalf, 19 },
+	} };
+
+	// How far the body goes in one round of the crawl, in game units: what a hand on the ground goes back under a body of the
+	// game's size. The crawl goes on by the way made, not by time, so that a hand on the ground stays where it is.
+	inline constexpr float STRIDE = 59.0f;
+	inline constexpr float TURN_REACH = 20.0f;     // units of crawl for a turn on the spot by a radian
+	inline constexpr float STARTS_AT = 6.0f;       // units a second: slower is lying still (a stand-in settling into its place)
+	inline constexpr float STARTS_AFTER = 3.0f;    // units made on end before the body goes over into the crawl
+	inline constexpr float CARRIED = 120.0f;       // faster (DownRules::CRAWL_SPEED is 40): an elevator, a new start, a friend's catching up
+	inline constexpr float SPEED_OVER = 0.15f;     // seconds the speed is taken over
+	inline constexpr float STAYS = 2.0f;           // seconds still before they turn back into the game's downed pose
+	inline constexpr float DOWN_INTO = 0.6f;       // seconds from the downed pose into the crawl
+	inline constexpr float BACK = 0.8f;            // ... and back into it
+	inline constexpr float LET_GO = 0.25f;         // ... and out of it when they get up, are knocked over or die: the game's own comes through
+	inline constexpr float LONGEST_STEP = 0.1f;    // seconds: a hitch counts as this much
+
+	// One actor's crawl, from where they are as their animation steps. Our own player and a friend's stand-in alike, so nothing
+	// about it is sent.
+	class Motion
+	{
+	public:
+		struct Seen
+		{
+			bool  may = false;  // down, not knocked over, and allowed (Allow)
+			float x = 0.0f;
+			float y = 0.0f;
+			float heading = 0.0f;  // radians, clockwise from north
+		};
+
+		void Step(const Seen& a_seen, float a_seconds)
+		{
+			if (!(a_seconds > 0.0f) || !std::isfinite(a_seen.x) || !std::isfinite(a_seen.y) || !std::isfinite(a_seen.heading)) {
+				return;  // the game stands still
+			}
+			const float ran = std::min(a_seconds, LONGEST_STEP);
+			float       ahead = 0.0f;
+			float       turned = 0.0f;
+			if (last) {
+				const float x = a_seen.x - last->x;
+				const float y = a_seen.y - last->y;
+				const float way = std::hypot(x, y);
+				ahead = x * std::sin(a_seen.heading) + y * std::cos(a_seen.heading) < 0.0f ? -way : way;
+				turned = std::fabs(std::remainder(a_seen.heading - last->heading, 2.0f * std::numbers::pi_v<float>)) * TURN_REACH;
+				if (way > CARRIED * a_seconds) {
+					ahead = turned = 0.0f;
+				}
+			}
+			last = a_seen;
+			const float made = std::fabs(ahead) + turned;
+			speed += (made / a_seconds - speed) * std::min(1.0f, ran / SPEED_OVER);
+			if (a_seen.may && speed >= STARTS_AT) {
+				on += made;
+				still = 0.0f;
+			} else {
+				on = 0.0f;
+				still += ran;
+			}
+			const bool shows = a_seen.may && (on >= STARTS_AFTER || (weight > 0.0f && still < STAYS));
+			weight = shows ? std::min(1.0f, weight + ran / DOWN_INTO) : std::max(0.0f, weight - ran / (a_seen.may ? BACK : LET_GO));
+			if (a_seen.may) {
+				phase += (ahead < 0.0f ? ahead - turned : ahead + turned) / STRIDE;
+				phase -= std::floor(phase);
+			}
+		}
+
+		// How much of the crawl shows: 0, the game's own pose, to 1.
+		[[nodiscard]] float Weight() const { return weight * weight * (3.0f - 2.0f * weight); }
+		[[nodiscard]] float Phase() const { return phase; }  // 0 to 1, how far through a round
+		[[nodiscard]] float Speed() const { return speed; }
+
+	private:
+		std::optional<Seen> last;
+		float               speed = 0.0f;   // units a second
+		float               on = 0.0f;      // units made without lying still
+		float               still = 0.0f;   // seconds
+		float               weight = 0.0f;  // before it is eased
+		float               phase = 0.0f;
+	};
+
+	struct Quat
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+		float z = 0.0f;
+		float w = 1.0f;
+	};
+	inline Turn TurnOf(const Quat& a)
+	{
+		return { { Vec{ 1 - 2 * (a.y * a.y + a.z * a.z), 2 * (a.x * a.y + a.z * a.w), 2 * (a.x * a.z - a.y * a.w) },
+			Vec{ 2 * (a.x * a.y - a.z * a.w), 1 - 2 * (a.x * a.x + a.z * a.z), 2 * (a.y * a.z + a.x * a.w) },
+			Vec{ 2 * (a.x * a.z + a.y * a.w), 2 * (a.y * a.z - a.x * a.w), 1 - 2 * (a.x * a.x + a.y * a.y) } } };
+	}
+	inline Quat QuatOf(const Turn& a)
+	{
+		const auto& [x, y, z] = a.row;
+		// Each part's size, the largest first, and the others' signs by it.
+		const std::array<float, 4> size{ 1 + x.x - y.y - z.z, 1 - x.x + y.y - z.z, 1 - x.x - y.y + z.z, 1 + x.x + y.y + z.z };
+		const auto                 most = std::ranges::max_element(size) - size.begin();
+		const float                r = std::sqrt(std::max(size[most], 1e-12f));
+		const float                h = 0.5f / r;
+		switch (most) {
+		case 0:
+			return { 0.5f * r, (x.y + y.x) * h, (x.z + z.x) * h, (y.z - z.y) * h };
+		case 1:
+			return { (x.y + y.x) * h, 0.5f * r, (y.z + z.y) * h, (z.x - x.z) * h };
+		case 2:
+			return { (x.z + z.x) * h, (y.z + z.y) * h, 0.5f * r, (x.y - y.x) * h };
+		default:
+			return { (y.z - z.y) * h, (z.x - x.z) * h, (x.y - y.x) * h, 0.5f * r };
+		}
+	}
+	// From one to the other the short way, at an even pace.
+	inline Quat Between(const Quat& a, Quat b, float a_part)
+	{
+		float dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+		if (dot < 0.0f) {
+			b = { -b.x, -b.y, -b.z, -b.w };
+			dot = -dot;
+		}
+		float from = 1.0f - a_part;
+		float to = a_part;
+		if (dot < 0.9995f) {
+			const float angle = std::acos(dot);
+			from = std::sin(from * angle) / std::sin(angle);
+			to = std::sin(to * angle) / std::sin(angle);
+		}
+		const Quat  out{ a.x * from + b.x * to, a.y * from + b.y * to, a.z * from + b.z * to, a.w * from + b.w * to };
+		const float length = std::sqrt(out.x * out.x + out.y * out.y + out.z * out.z + out.w * out.w);
+		return { out.x / length, out.y / length, out.z / length, out.w / length };
+	}
+	// a turn about the bone's own length, below the bone it is in.
+	inline Turn Twisted(float a_angle) { return TurnOf({ std::sin(a_angle * 0.5f), 0.0f, 0.0f, std::cos(a_angle * 0.5f) }); }
+
+	// The clip's hips (in leg lengths) and turns at a_phase, each in the space of the actor, who looks along +Y with +Z up.
+	struct Key
+	{
+		Vec                                hips;
+		std::array<Turn, CrawlClip::PARTS> turns;
+	};
+	inline Key KeyAt(float a_phase)
+	{
+		const float at = (a_phase - std::floor(a_phase)) * CrawlClip::KEYS;
+		const auto  first = static_cast<std::size_t>(at) % CrawlClip::KEYS;
+		const auto& a = CrawlClip::TABLE[first];
+		const auto& b = CrawlClip::TABLE[(first + 1) % CrawlClip::KEYS];
+		const float part = at - std::floor(at);
+		const auto  value = [&](std::size_t a_i) { return (a[a_i] + (b[a_i] - a[a_i]) * part) * 1e-4f; };
+		const auto  quat = [](const auto& a_row, std::size_t a_i) { return Quat{ a_row[a_i] * 1e-4f, a_row[a_i + 1] * 1e-4f, a_row[a_i + 2] * 1e-4f, a_row[a_i + 3] * 1e-4f }; };
+		Key         out;
+		out.hips = { value(0), value(1), value(2) };
+		for (std::size_t i = 0; i < CrawlClip::PARTS; ++i) {
+			out.turns[i] = TurnOf(Between(quat(a, 3 + i * 4), quat(b, 3 + i * 4), part));
+		}
+		return out;
+	}
+
+	using Bones = std::array<Bone, kBones>;  // each below its parent
+
+	// Each bone in the space of the actor.
+	inline Bones InActor(const Bones& a_bones)
+	{
+		Bones out;
+		for (std::size_t i = 0; i < kBones; ++i) {
+			out[i] = JOINTS[i].parent == kBones ? a_bones[i] : ArmReach::Under(out[JOINTS[i].parent], a_bones[i]);
+		}
+		return out;
+	}
+
+	// A joint is no lower than this over the ground they lie on, once the crawl shows in full.
+	inline constexpr float LOWEST = 3.0f;
+
+	// The crawl at a_phase over the pose the game has them in, a_weight of it (1: all). The bones keep their lengths, so that
+	// only the hips' place changes. The downed pose sits with its legs ahead and the crawl has them behind: straight from one to
+	// the other they would stand up on the way, so the legs go round by the sides, and the body is lifted as far as the ground takes.
+	// False, and nothing changed, when it can't be told.
+	inline bool Lay(Bones& a_bones, float a_phase, float a_weight)
+	{
+		const float leg = ArmReach::Length(a_bones[kLeftCalf].place) + ArmReach::Length(a_bones[kLeftFoot].place);
+		if (!(a_weight > 0.0f) || !(leg > 1.0f) || !std::isfinite(leg) || !std::isfinite(a_phase)) {
+			return false;
+		}
+		const auto key = KeyAt(a_phase);
+		const auto turnOf = [&](std::size_t a_bone) -> const Turn& { return key.turns[JOINTS[a_bone].part]; };
+		Bones      crawl = a_bones;
+		crawl[kCom].place = key.hips * leg;
+		for (std::size_t i = 0; i < kBones; ++i) {
+			if (JOINTS[i].part < CrawlClip::PARTS && i != kLeftHand && i != kRightHand) {
+				crawl[i].turn = JOINTS[i].parent == kBones ? turnOf(i) : ArmReach::LocalTurn(turnOf(JOINTS[i].parent), turnOf(i));
+			}
+		}
+		// The hand's turn about the forearm's length, but for the quarter it always has there, is spread over the forearm, or the
+		// skin at the wrist is wrung.
+		for (const auto hand : { kLeftHand, kRightHand }) {
+			const auto  below = ArmReach::LocalTurn(turnOf(hand - 3), turnOf(hand));
+			const auto  quat = QuatOf(below);
+			const float quarter = std::numbers::pi_v<float> * (hand == kLeftHand ? -0.5f : 0.5f);
+			const float third = std::remainder(2.0f * std::atan2(quat.x, quat.w) - quarter, 2.0f * std::numbers::pi_v<float>) / 3.0f;
+			crawl[hand - 2].turn = crawl[hand - 1].turn = Twisted(third);
+			crawl[hand].turn = ArmReach::LocalTurn(Twisted(2.0f * third), below);
+		}
+		// Half way, the knees are out to the sides and bent, with the shins back along the ground.
+		constexpr Turn LEFT{ { Vec{ -1, 0, 0 }, Vec{ 0, 1, 0 }, Vec{ 0, 0, -1 } } };
+		constexpr Turn RIGHT{ { Vec{ 1, 0, 0 }, Vec{ 0, 1, 0 }, Vec{ 0, 0, 1 } } };
+		constexpr Turn BENT{ { Vec{ 0, -1, 0 }, Vec{ 1, 0, 0 }, Vec{ 0, 0, 1 } } };
+		const float    weight = std::min(a_weight, 1.0f);
+		const auto     by = [&](const Turn& a, const Turn& a_half, const Turn& b) {
+			const auto half = QuatOf(a_half);
+			return TurnOf(Between(Between(QuatOf(a), half, weight), Between(half, QuatOf(b), weight), weight));
+		};
+		// The body bends down ahead of the legs, so that the head stays low.
+		const float bent = weight * (2.0f - weight);
+		Bones out = a_bones;
+		for (std::size_t i = 0; i < kBones; ++i) {
+			out[i].turn = TurnOf(Between(QuatOf(a_bones[i].turn), QuatOf(crawl[i].turn), bent));
+		}
+		out[kCom].place = a_bones[kCom].place + (crawl[kCom].place - a_bones[kCom].place) * weight;
+		// The thighs by where they point for the actor, not for the hips, which turn over meanwhile.
+		const auto  from = InActor(a_bones);
+		const Turn  hips = InActor(out)[kPelvis].turn;
+		for (const auto thigh : { kLeftThigh, kRightThigh }) {
+			out[thigh].turn = ArmReach::LocalTurn(hips, by(from[thigh].turn, thigh == kLeftThigh ? LEFT : RIGHT, turnOf(thigh)));
+			out[thigh + 1].turn = by(a_bones[thigh + 1].turn, BENT, crawl[thigh + 1].turn);
+		}
+		const auto all = InActor(out);
+		float      lowest = all[kCom].place.z;
+		for (const auto& bone : all) {
+			if (!ArmReach::Finite(bone.place)) {
+				return false;
+			}
+			lowest = std::min(lowest, bone.place.z);
+		}
+		out[kCom].place.z += std::max(0.0f, LOWEST * weight - lowest);
+		a_bones = out;
+		return true;
+	}
+
+	// Whether a_actor is shown crawling while they are down and their place changes. Asked every frame they are down; it ends by
+	// itself once they are not. Main thread.
+	void Allow(RE::Actor* a_actor, bool a_may);
+
+	// The animation of a_actor just stepped by a_seconds. Any thread steps one; nothing while nobody may crawl.
+	void AfterAnimation(RE::Actor* a_actor, float a_seconds);
+
+	std::string Describe();
+}

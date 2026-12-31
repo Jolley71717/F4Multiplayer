@@ -31,6 +31,9 @@ namespace Downed
 	// (the save gate, AutoSave, asks it inside the engine's SaveGame); as of the last frame's, help-up's or load's change.
 	[[nodiscard]] bool HoldsSaves();
 
+	// The session lets downed players crawl (bDownedCrawl).
+	[[nodiscard]] bool CrawlRule();
+
 	// Down and still waiting for help: what friends are told (status `downed`), so they stop helping once one has.
 	[[nodiscard]] bool WaitsForHelp();
 

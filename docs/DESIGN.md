@@ -7843,7 +7843,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`DownRules::CrawlStops`, railings and grates included): the rays start inside our own body, and
   characters, loose clutter and triggers are passed through. A step is `SetPosition` and `SetHeading`, as teleport does. The position
   goes to friends in `PlayerState` as always, and their stand-in, lying, is placed at it every update,
-  so it drags itself along in the downed pose. Nothing new is saved, and a load while down stands the
+  so it crawls there as they do (below). Nothing new is saved, and a load while down stands the
   player up as before. A game from before the rule ignores the welcome's bit and does not crawl.
   The input can't come from `PlayerControls::data.moveInputVec`: the game clears it at the start of each input
   step (+DDBE50, ID 2234814, from +DDBE59) and then drops the step's events for a player whose life state is not
@@ -7856,6 +7856,24 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   our input blocked. Each step starts from none and each frame takes what the step left, so a key let go, a menu or
   the game in the background ends the crawl by the next frame. The first input of a down is logged ("crawl input
   while down").
+- How the crawl looks (GitHub #1442; `CrawlPose`, its pose and timing tested in `CrawlPoseTests.cpp`; not yet seen in a game). The game has
+  no crawl for a human, and no way to be given one while they are down. In all three human graphs (MTBehavior.hkx,
+  WeaponBehavior.hkx, MeleeBehavior.hkx) the downed pose is state 55 (`EssentialDownState`) of the outermost state machine, and the
+  events that play an animation by its file (`dyn_ActivationLoop` and the others `IdleFile` uses) are transitions of a machine
+  inside another of its states, marked as that machine's own. While 55 is on, that machine isn't, so the graph refuses them.
+  Leaving 55 for it would lose the get-up, which only 55 has (`EssentialDownExit`), and going back plays the fall again.
+  So the crawl is laid over the downed pose bone by bone, right after the graph's step and before the engine works out the bones'
+  places in the world, where `ArmPose` lays an arm. The graph is told nothing, and its downed pose and get-up play on underneath.
+  - The clip is `Crawl_Fwd_Loop` of Quaternius's Universal Animation Library (CC0), as 16 keys of 20 bones' turns in
+    `CrawlClip.h`, written by `tools/crawl-clip.py`. No file goes into Data. The skeleton keeps its own bone lengths, and the
+    hands and fingers keep what they hold.
+  - `CrawlPose::Motion` goes by the actor's own place and heading at each step of their animation, for our own player and a
+    friend's stand-in alike, so nothing is sent. It goes on by the way made (59 units a round), so a hand on the ground stays there at any
+    speed, and backward it runs in reverse. They go over into it in 0.6 s, the legs round by the
+    sides so that they never stand up between the two, stay in it for 2 s after the last move, and turn back in
+    0.8 s. Helped up, knocked over or dead, it lets go within 0.25 s. A move faster than 120 units a second is no crawl.
+  - Not in power armor, whose skeleton is another: there they slide as before. The body lies level, so on a steep slope or stairs
+    part of it is in the ground. `crawlpose` on the dev channel says what it does.
 - A death loads the newest save (`src/game/AutoSaveRules.h`, tested; `AutoSave.cpp`). The teleport key's
   `coc`/`cow` is not travel to the engine, so it made none of the autosaves a load door or fast travel makes,
   and a bleed-out could take a player back ten minutes or more while the world, caught up from the session,
