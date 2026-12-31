@@ -5,6 +5,7 @@
 #          The change of owner is last but one in worth and needs the session, so it runs before the save.
 # ALONE    Each step runs by itself: its script makes what it needs when no step before it did (joinplans.sh friends-settlement:<step>).
 # SAVES    One quick save on the host, in the saved step: what is tested is that very save. The runner puts both games' saves back.
+#          Play that step on the Intel PC's rig only: no plan saves on the host of the other one. The other two steps run on either.
 # SET-UP   By console and the dev channel, said so in each step's output (repro/friends-settlement.sh names all of it).
 # LOOKS    The host's frame times are "look:" lines, for reading, not checks: alone, with the friend and the pieces, with the pieces alone.
 # It builds 300 pieces first (PIECES), one by one: about an hour in all (an estimate, not timed).

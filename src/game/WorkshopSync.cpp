@@ -718,17 +718,17 @@ namespace WorkshopSync
 		// emptied when the session is left. The sinks report off the game thread: under its own lock.
 		constexpr std::size_t             MAX_ACTOR_PIECES = 4096;
 		std::mutex                        actorPiecesLock;
-		std::unordered_set<std::uint32_t> actorPieces;  // under actorPiecesLock
+		std::unordered_map<std::uint32_t, std::uint32_t> actorPieces;  // by id, the workbench it was reported at. Under actorPiecesLock
 
-		void NoteActorPiece(const RE::TESObjectREFR& a_ref, std::uint8_t a_op)
+		void NoteActorPiece(const RE::TESObjectREFR& a_ref, std::uint32_t a_bench, std::uint8_t a_op)
 		{
 			if (!a_ref.As<RE::Actor>()) {
 				return;
 			}
 			std::scoped_lock l{ actorPiecesLock };
 			if (a_op == Protocol::WorkshopOp::kPlaced) {
-				if (actorPieces.size() < MAX_ACTOR_PIECES) {
-					actorPieces.insert(a_ref.GetFormID());
+				if (actorPieces.size() < MAX_ACTOR_PIECES || actorPieces.contains(a_ref.GetFormID())) {
+					actorPieces[a_ref.GetFormID()] = a_bench;
 				}
 			} else {
 				actorPieces.erase(a_ref.GetFormID());
@@ -821,7 +821,7 @@ namespace WorkshopSync
 			if (!Push(item, a_ref->GetHandle().get_handle())) {
 				return false;
 			}
-			NoteActorPiece(*a_ref, a_op);
+			NoteActorPiece(*a_ref, a_workshop ? a_workshop->GetFormID() : 0, a_op);
 			return true;
 		}
 
@@ -5454,13 +5454,14 @@ namespace WorkshopSync
 		}
 
 		// Whether another player's move (a_move) or scrap of a piece the settlement of a_bench came with is made here
-		// (RemoteEdits::WorldPieceEditApplies): the host's game's always; anyone's at a settlement our player doesn't own here;
+		// (RemoteEdits::WorldPieceEditApplies): the host's game's always, and so that of the friend whose game runs the settlement;
+		// anyone's at a settlement our player doesn't own here;
 		// at one we own, a friend's live one if they were at that settlement (NoteWorldEdit) or this game can't tell, and one the
 		// session sends again unless it was refused live here this session. Counted and logged (the first few) when refused.
 		bool WorldPieceEditApplies(const Protocol::WorkshopItem& a_item, RE::TESObjectREFR& a_bench, bool a_move)
 		{
 			const auto host = hostId.load();
-			const bool fromHost = host != 0 && a_item.playerId == host;
+			const bool lastWord = SettlementRunners::HasLastWord(a_item.playerId, host, RunnerOf(a_bench.GetFormID()));
 			const Key  key{ a_item.playerId, a_item.refId };
 			auto       edit = RemoteEdits::WorldEdit::kCatchUp;
 			if (const auto live = liveEdits.find(key); live != liveEdits.end()) {
@@ -5472,7 +5473,7 @@ namespace WorkshopSync
 				}
 				edit = live->second.judged.value_or(RemoteEdits::WorldEdit::kUnjudged);
 			}
-			if (RemoteEdits::WorldPieceEditApplies(fromHost, OwnBench(&a_bench), edit, refusedLive.contains(key))) {
+			if (RemoteEdits::WorldPieceEditApplies(lastWord, OwnBench(&a_bench), edit, refusedLive.contains(key))) {
 				if (edit == RemoteEdits::WorldEdit::kLiveAt) {
 					refusedLive.erase(key);
 				} else if (edit == RemoteEdits::WorldEdit::kUnjudged && worldEditsUnjudged++ < 8) {
@@ -7027,7 +7028,7 @@ namespace WorkshopSync
 			copies.emplace(a_key, copy);
 			NoteCopy(copy, a_pending.bench, a_key.first);
 			BlockInteraction(*ref);
-			NoteActorPiece(*ref, Protocol::WorkshopOp::kScrapped);  // a turret: the host's piece now, a copy like any
+			NoteActorPiece(*ref, 0, Protocol::WorkshopOp::kScrapped);  // a turret: the host's piece now, a copy like any
 			ToPlayersSide(*ref);  // ...and the workbench's scripts let go of it below
 			madeHere.Add(a_piece, HandleOf(a_piece));
 			++adoptedHere;
@@ -7444,7 +7445,7 @@ namespace WorkshopSync
 				return false;
 			}
 			MarkAsked(a_item->GetFormID(), Protocol::WorkshopRequestOp::kBuild);
-			NoteActorPiece(*a_item, Protocol::WorkshopOp::kPlaced);  // a turret that waits for its answer is a piece, never a spawn of ours
+			NoteActorPiece(*a_item, benchId, Protocol::WorkshopOp::kPlaced);  // a turret that waits for its answer is a piece, never a spawn of ours
 			Protocol::WorkshopRequest request;
 			request.seq = *seq;
 			request.op = Protocol::WorkshopRequestOp::kBuild;
@@ -13731,13 +13732,22 @@ namespace WorkshopSync
 		for (const auto bench : changed) {
 			const auto runner = RunnerOf(bench);
 			REX::INFO("WorkshopSync: the settlement of workbench {:08X} is run by {}", bench, runner == 0 ? "nobody but the host" : runner == ourId ? "our game" : "a friend's game");
-			for (const auto ref : builtWalk.ForgetAt(bench)) {
-				if (!SharesBuiltAt(bench)) {
-					compare.Forget(ref);  // out of the session by the server's word: not compared, and no piece of the others'
-					std::scoped_lock l{ actorPiecesLock };
-					actorPieces.erase(ref);
-				}
+			const auto walked = builtWalk.ForgetAt(bench);
+			if (SharesBuiltAt(bench)) {
+				continue;  // told anew as the cells are looked over again, those built in the session too
 			}
+			// Out of the session by the server's word (WorkshopStore::TakeOut), those built in it too: not compared, and no pieces
+			// of the others'. Reports of ours the comparison hasn't heard of yet are the same pieces'.
+			{
+				std::scoped_lock r{ reportedLock };
+				std::erase_if(compareInbox, [&](const auto& a_entry) { return a_entry.first.workshop == bench; });
+			}
+			compare.ForgetAt(bench);
+			for (const auto ref : walked) {
+				compare.Forget(ref);
+			}
+			std::scoped_lock l{ actorPiecesLock };
+			std::erase_if(actorPieces, [&](const auto& a_entry) { return a_entry.second == bench; });
 		}
 		lookAgain = true;
 		nextCellLook = {};

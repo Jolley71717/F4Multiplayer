@@ -209,14 +209,18 @@ public:
 		return scrap;
 	}
 
-	// Every piece the player built at a workbench is out of the session (another player's settlement stands there from now on:
-	// SettlementRunners): the scraps to pass on to the others. The player's world still has them, so none is kept as lost either:
-	// nothing of theirs there is asked for or comes back until their game tells of it anew.
+	// Whether a piece anyone but the player built at the workbench is kept: what TakeOut would take out.
+	[[nodiscard]] bool OthersBuiltAt(std::uint32_t a_player, std::uint32_t a_bench) const
+	{
+		return std::ranges::any_of(built, [&](const auto& a_entry) { return OfAnother(a_entry.first, a_entry.second, a_player, a_bench); });
+	}
+
+	// Every piece anyone but the player built at a workbench is out of the session (only the player's settlement stands there
+	// from now on: SettlementRunners): the scraps to pass on to the others, by builder. The builders' worlds still have them, so
+	// none is kept as lost either: nothing of theirs there is asked for or comes back until their game tells of it anew.
 	std::vector<Protocol::WorkshopItem> TakeOut(std::uint32_t a_player, std::uint32_t a_bench)
 	{
-		const auto theirs = [&](const Key& a_key, const Protocol::WorkshopItem& a_item) {
-			return PlayerOf(a_key.first) == a_player && a_item.workshop == a_bench && !Protocol::IsShareableRef(a_key.second);
-		};
+		const auto theirs = [&](const Key& a_key, const Protocol::WorkshopItem& a_item) { return OfAnother(a_key, a_item, a_player, a_bench); };
 		std::vector<Protocol::WorkshopItem> out;
 		for (auto it = built.begin(); it != built.end();) {
 			if (!theirs(it->first, it->second)) {
@@ -375,6 +379,12 @@ private:
 		Protocol::WorkshopItem item;   // kLost
 		std::uint64_t          order;  // when it was lost (the longest lost goes first)
 	};
+
+	// A piece someone other than the player built at the workbench (no piece of the world).
+	[[nodiscard]] static bool OfAnother(const Key& a_key, const Protocol::WorkshopItem& a_item, std::uint32_t a_player, std::uint32_t a_bench)
+	{
+		return PlayerOf(a_key.first) != a_player && a_item.workshop == a_bench && !Protocol::IsShareableRef(a_key.second);
+	}
 
 	// Whether what is kept under the key (built, or lost) is a piece another character's world built: both characters
 	// known and not the same. Never a piece of the world itself (the same reference in every world).

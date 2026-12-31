@@ -272,7 +272,7 @@ namespace Protocol
 	// such a number, a gift in the pile or a container for some only. Nothing sends them yet.
 	//
 	// After 0.46.0 (the release that takes it is a new minor version): the settlements each player owns and those a friend's game runs
-	// (kReportOwnSettlements 298, kSettlementRunners 299). New message ids only, no welcome bytes, no session layout change.
+	// (kReportOwnSettlements 298, kSettlementRunners 299). New message ids only, no welcome bytes; session layout 64, only once a friend's game runs one.
 	//
 	// The same: who may use a container of shared storage (kSetStorageAccess 292, kStorageAccess 293), and the answer to a move or a
 	// stash of one who may not (StorageReason::kNoAccess, StashReason::kNoAccess).

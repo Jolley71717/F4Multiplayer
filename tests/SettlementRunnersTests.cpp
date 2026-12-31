@@ -3,8 +3,12 @@
 #include "ServerFixture.h"
 
 #include "FormTranslate.h"
+#include "SessionBack.h"
+#include "SessionFile.h"
 #include "SettlementRunners.h"
 #include "WorkshopStore.h"
+
+#include "game/BuiltWalk.h"
 
 using namespace TestServer;
 
@@ -30,6 +34,8 @@ namespace
 
 	constexpr auto NOBODY = [](const OwnSettlement&) { return false; };
 	constexpr auto SOMEBODY = [](const OwnSettlement&) { return true; };
+	constexpr auto ALONE = [](std::uint32_t, std::uint32_t) { return false; };   // nobody else has built there
+	constexpr auto OTHERS = [](std::uint32_t, std::uint32_t) { return true; };  // somebody else has
 
 	Server::Options Hosted(bool a_shared = true)
 	{
@@ -121,13 +127,13 @@ TEST("settlement runners: the host runs what it owns, a friend what the host doe
 {
 	SettlementRunners::Book book;
 	book.Report(2, { SANCTUARYS, RED_ROCKETS });
-	CHECK(book.Decide(true, 0, NOBODY).empty());  // the host's game isn't in yet
-	CHECK(book.Decide(true, 1, NOBODY).empty());  // ...or hasn't said
+	CHECK(book.Decide(true, 0, NOBODY, ALONE).empty());  // the host's game isn't in yet
+	CHECK(book.Decide(true, 1, NOBODY, ALONE).empty());  // ...or hasn't said
 	book.Report(3, { RED_ROCKETS });
 	book.Report(1, { SANCTUARYS });
-	CHECK((book.Decide(true, 1, SOMEBODY) == Changes{ { SANCTUARY, 0, 1 }, { RED_ROCKET, 0, 2 } }));  // at once: nobody ran them
+	CHECK((book.Decide(true, 1, SOMEBODY, ALONE) == Changes{ { SANCTUARY, 0, 1 }, { RED_ROCKET, 0, 2 } }));  // at once: nobody ran them
 	CHECK((book.Message().runners == Runners{ { RED_ROCKET, 2 } }));                                 // the host's isn't told
-	CHECK(book.Decide(true, 1, NOBODY).empty());
+	CHECK(book.Decide(true, 1, NOBODY, ALONE).empty());
 }
 
 TEST("settlement runners: a change waits while anybody stands there")
@@ -135,34 +141,34 @@ TEST("settlement runners: a change waits while anybody stands there")
 	SettlementRunners::Book book;
 	book.Report(1, {});
 	book.Report(2, { SANCTUARYS });
-	CHECK((book.Decide(true, 1, SOMEBODY) == Changes{ { SANCTUARY, 0, 2 } }));
+	CHECK((book.Decide(true, 1, SOMEBODY, ALONE) == Changes{ { SANCTUARY, 0, 2 } }));
 	book.Report(1, { SANCTUARYS });  // the host becomes the owner with the friend's settlement around them
-	CHECK(book.Decide(true, 1, SOMEBODY).empty());
+	CHECK(book.Decide(true, 1, SOMEBODY, ALONE).empty());
 	CHECK(book.Of(SANCTUARY) == 2);
 	const auto elsewhere = [](const OwnSettlement& a_at) { return a_at.bench != SANCTUARY; };
-	CHECK((book.Decide(true, 1, elsewhere) == Changes{ { SANCTUARY, 2, 1 } }));
+	CHECK((book.Decide(true, 1, elsewhere, ALONE) == Changes{ { SANCTUARY, 2, 1 } }));
 	CHECK(book.Message().runners.empty());
 	// And back: the host's world is one from before it was theirs.
 	book.Report(1, {});
-	CHECK(book.Decide(true, 1, SOMEBODY).empty());
-	CHECK((book.Decide(true, 1, NOBODY) == Changes{ { SANCTUARY, 1, 2 } }));
+	CHECK(book.Decide(true, 1, SOMEBODY, ALONE).empty());
+	CHECK((book.Decide(true, 1, NOBODY, ALONE) == Changes{ { SANCTUARY, 1, 2 } }));
 }
 
 TEST("settlement runners: one who left or lost the settlement stays named until somebody else is to run it")
 {
 	SettlementRunners::Book book;
 	book.Report(2, { SANCTUARYS });
-	CHECK((book.Decide(false, 0, NOBODY).size() == 1));  // a dedicated server: nobody's word to wait for
+	CHECK((book.Decide(false, 0, NOBODY, ALONE).size() == 1));  // a dedicated server: nobody's word to wait for
 	book.Report(2, {});
-	CHECK(book.Decide(false, 0, NOBODY).empty());
+	CHECK(book.Decide(false, 0, NOBODY, ALONE).empty());
 	book.Left(2);
-	CHECK(book.Decide(false, 0, NOBODY).empty());
+	CHECK(book.Decide(false, 0, NOBODY, ALONE).empty());
 	CHECK(book.Of(SANCTUARY) == 2);
 	book.Report(3, { SANCTUARYS });
-	CHECK(book.Decide(false, 0, SOMEBODY).empty());
-	CHECK((book.Decide(false, 0, NOBODY) == Changes{ { SANCTUARY, 2, 3 } }));
+	CHECK(book.Decide(false, 0, SOMEBODY, ALONE).empty());
+	CHECK((book.Decide(false, 0, NOBODY, ALONE) == Changes{ { SANCTUARY, 2, 3 } }));
 	book.Report(2, { SANCTUARYS });  // back, and it is 3's now
-	CHECK(book.Decide(false, 0, NOBODY).empty());
+	CHECK(book.Decide(false, 0, NOBODY, ALONE).empty());
 }
 
 TEST("settlement runners: while the host's game is away nothing changes")
@@ -170,13 +176,13 @@ TEST("settlement runners: while the host's game is away nothing changes")
 	SettlementRunners::Book book;
 	book.Report(1, { SANCTUARYS });
 	book.Report(2, { SANCTUARYS, RED_ROCKETS });
-	CHECK(book.Decide(true, 1, NOBODY).size() == 2);
+	CHECK(book.Decide(true, 1, NOBODY, ALONE).size() == 2);
 	book.Left(1);
-	CHECK(book.Decide(true, 0, NOBODY).empty());
+	CHECK(book.Decide(true, 0, NOBODY, ALONE).empty());
 	CHECK((book.Message().runners == Runners{ { RED_ROCKET, 2 } }));
-	CHECK(book.Decide(true, 1, NOBODY).empty());  // back, and not said yet
+	CHECK(book.Decide(true, 1, NOBODY, ALONE).empty());  // back, and not said yet
 	book.Report(1, { SANCTUARYS });
-	CHECK(book.Decide(true, 1, NOBODY).empty());
+	CHECK(book.Decide(true, 1, NOBODY, ALONE).empty());
 }
 
 TEST("settlement runners: a game's table says what changed, who runs what, and whose older pieces are told")
@@ -211,25 +217,88 @@ TEST("settlement runners: a game tells its list once, on a change, and again aft
 	CHECK((reporter.Round({ SANCTUARYS, RED_ROCKETS })));
 }
 
-TEST("workshop store: a player's pieces at one workbench are taken out, and nothing else")
+TEST("settlement runners: a friend as the first runner waits too while somebody stands there, if others have built there")
+{
+	SettlementRunners::Book book;
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> asked;
+	const auto others = [&](std::uint32_t a_bench, std::uint32_t a_player) {
+		asked.emplace_back(a_bench, a_player);
+		return true;
+	};
+	book.Report(1, { RED_ROCKETS });
+	book.Report(2, { SANCTUARYS });
+	CHECK((book.Decide(true, 1, SOMEBODY, others) == Changes{ { RED_ROCKET, 0, 1 } }));  // the host at once: no game hears of it
+	CHECK((asked == std::vector<std::pair<std::uint32_t, std::uint32_t>>{ { SANCTUARY, 2 } }));
+	CHECK(book.Of(SANCTUARY) == 0);
+	CHECK(book.Message().runners.empty());
+	CHECK((book.Decide(true, 1, NOBODY, OTHERS) == Changes{ { SANCTUARY, 0, 2 } }));
+	CHECK(!book.TakesOut({ RED_ROCKET, 0, 1 }));
+	CHECK(book.TakesOut({ SANCTUARY, 0, 2 }));
+	CHECK(book.TakesOut({ SANCTUARY, 2, 1 }));
+
+	SettlementRunners::Book dedicated;  // no host to be the first
+	dedicated.Report(1, { SANCTUARYS });
+	CHECK(dedicated.Decide(false, 0, SOMEBODY, OTHERS).empty());
+	CHECK((dedicated.Decide(false, 0, SOMEBODY, ALONE) == Changes{ { SANCTUARY, 0, 1 } }));
+	CHECK(dedicated.TakesOut({ SANCTUARY, 0, 1 }));
+}
+
+TEST("settlement runners: those kept with the session are no first naming, and one kept as the host's is left out")
+{
+	SettlementRunners::Book book;
+	book.Restore({ { SANCTUARY, 2 }, { RED_ROCKET, 1 } }, 1);
+	CHECK((book.Message().runners == Runners{ { SANCTUARY, 2 } }));  // before anyone has said anything
+	book.Report(1, {});
+	CHECK(book.Decide(true, 1, NOBODY, OTHERS).empty());
+	book.Report(2, { SANCTUARYS });
+	CHECK(book.Decide(true, 1, NOBODY, OTHERS).empty());  // theirs already: nothing goes
+	book.Report(1, { SANCTUARYS });
+	CHECK(book.Decide(true, 1, SOMEBODY, ALONE).empty());  // a change, which waits
+	CHECK((book.Decide(true, 1, NOBODY, ALONE) == Changes{ { SANCTUARY, 2, 1 } }));
+	book.Clear();
+	CHECK(book.Of(SANCTUARY) == 0);
+}
+
+TEST("settlement runners: the last word on a settlement's own pieces is the host's, and its runner's")
+{
+	using SettlementRunners::HasLastWord;
+	CHECK(HasLastWord(1, 1, 0));
+	CHECK(HasLastWord(1, 1, 2));
+	CHECK(HasLastWord(2, 1, 2));
+	CHECK(!HasLastWord(3, 1, 2));
+	CHECK(!HasLastWord(2, 1, 0));
+	CHECK(HasLastWord(2, 0, 2));  // a dedicated server
+	CHECK(!HasLastWord(0, 0, 0));
+}
+
+TEST("workshop store: everybody's pieces at one workbench but the runner's are taken out, and nothing else")
 {
 	WorkshopStore store(100, 100);
-	const auto    built = [](std::uint32_t a_player, std::uint32_t a_ref, std::uint32_t a_bench) {
-        return WorkshopItem{ .playerId = a_player, .refId = a_ref, .op = Protocol::WorkshopOp::kPlaced, .base = WALL, .workshop = a_bench, .character = 7 };
+	const auto    built = [](std::uint32_t a_player, std::uint32_t a_ref, std::uint32_t a_bench, std::uint64_t a_character = 7) {
+        return WorkshopItem{ .playerId = a_player, .refId = a_ref, .op = Protocol::WorkshopOp::kPlaced, .base = WALL, .workshop = a_bench, .character = a_character };
 	};
+	store.Report(built(3, PIECE, SANCTUARY));
+	CHECK(store.Report(built(3, PIECE, SANCTUARY, 8)).builder != 3);  // the runner's, in another world of theirs
+	store.Report(built(2, 0x00012345, SANCTUARY));  // a piece of the world they moved: it is everyone's
+	store.Report(built(2, PIECE + 2, RED_ROCKET));
+	CHECK(!store.OthersBuiltAt(3, SANCTUARY));
+	CHECK(store.TakeOut(3, SANCTUARY).empty());
 	store.Report(built(2, PIECE, SANCTUARY));
 	store.Report(built(2, PIECE + 1, SANCTUARY));
-	store.Report(built(2, PIECE + 2, RED_ROCKET));
-	store.Report(built(3, PIECE, SANCTUARY));
-	store.Report(built(2, 0x00012345, SANCTUARY));  // a piece of the world they moved: it is everyone's
+	store.Report(built(1, PIECE + 5, SANCTUARY));
+	const auto second = store.Report(built(2, PIECE, SANCTUARY, 8)).builder;  // a second character's
+	CHECK(WorkshopStore::IsBuilderId(second));
 	store.Gone(built(2, PIECE + 1, SANCTUARY), 7);  // kept as lost
-	const auto out = store.TakeOut(2, SANCTUARY);
-	REQUIRE(out.size() == 1);
-	CHECK(out[0].refId == PIECE);
-	CHECK(out[0].op == Protocol::WorkshopOp::kScrapped);
-	CHECK(store.Built().size() == 3);
+	CHECK(store.OthersBuiltAt(3, SANCTUARY));
+	std::vector<WorkshopStore::Key> gone;
+	for (const auto& item : store.TakeOut(3, SANCTUARY)) {
+		CHECK(item.op == Protocol::WorkshopOp::kScrapped);
+		gone.emplace_back(item.playerId, item.refId);
+	}
+	CHECK((gone == std::vector<WorkshopStore::Key>{ { 1, PIECE + 5 }, { 2, PIECE }, { second, PIECE } }));
+	CHECK(store.Built().size() == 4);
 	CHECK(store.BuiltBy(2, 7).size() == 1);  // the one at the other workbench: the lost one isn't asked for either
-	CHECK(store.TakeOut(2, SANCTUARY).empty());
+	CHECK(!store.OthersBuiltAt(3, SANCTUARY));
 	CHECK(store.Report(built(2, PIECE, SANCTUARY)).relay);  // told anew, should it be theirs again
 }
 
@@ -310,4 +379,274 @@ TEST("server runners: with the rule off nobody runs anything")
 	Owns(f, 1, {});
 	Owns(f, 2, { SANCTUARYS });
 	CHECK(Tables(Received(f, 1)).empty());
+}
+
+namespace
+{
+	using Kept = std::set<WorkshopStore::Key>;
+
+	// What a game of the session keeps by what it is told: its player's own pieces it has told of (src/game/BuiltWalk.h, as
+	// OnSettlementRunners goes by), and the copies it has of everyone else's.
+	struct Game
+	{
+		std::uint32_t            player = 0;
+		SettlementRunners::Table table;
+		BuiltWalk::Walk          walk;
+		Kept                     copies;
+		std::set<std::uint32_t>  forgot;
+
+		void Hear(const std::vector<std::vector<std::uint8_t>>& a_packets)
+		{
+			for (const auto& packet : a_packets) {
+				if (Protocol::PeekType(packet) == MT::kSettlementRunners) {
+					const auto changed = table.Take(*Protocol::DecodeSettlementRunners(packet));
+					for (const auto bench : changed) {
+						for (const auto ref : walk.ForgetAt(bench)) {
+							if (!SettlementRunners::SharesOlder(table.Of(bench), player, false)) {
+								forgot.insert(ref);
+							}
+						}
+					}
+				} else if (Protocol::PeekType(packet) == MT::kWorkshopItem) {
+					Take(*Protocol::DecodeWorkshopItem(packet));
+				} else if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
+					const auto list = Protocol::DecodeWorkshopItems(packet);
+					REQUIRE(list);
+					for (const auto& item : *list) {
+						Take(item);
+					}
+				}
+			}
+		}
+
+		void Take(const WorkshopItem& a_item)
+		{
+			CHECK(WorkshopStore::PlayerOf(a_item.playerId) != player);  // never told of their own
+			if (a_item.op == Protocol::WorkshopOp::kPlaced) {
+				copies.emplace(a_item.playerId, a_item.refId);
+			} else {
+				copies.erase({ a_item.playerId, a_item.refId });
+			}
+		}
+
+		// Told of, by the walk over what stands or as it is built.
+		void Told(Fixture& a_f, PeerId a_peer, std::uint32_t a_ref, std::uint32_t a_bench)
+		{
+			CHECK(walk.Offer({ .ref = a_ref, .bench = a_bench, .buildable = true }));
+			Builds(a_f, a_peer, a_ref, a_bench);
+		}
+	};
+
+	// What a joiner is told stands.
+	Kept Standing(Fixture& a_f, PeerId a_peer, std::uint64_t a_identity)
+	{
+		Game game;
+		game.player = JoinAs(a_f, a_peer, "Newcomer", a_identity);
+		game.Hear(Received(a_f, a_peer));
+		return game.copies;
+	}
+}
+
+TEST("server runners: on a dedicated server, of two friends who both own it and told their pieces, only the runner's stay")
+{
+	Fixture f;
+	Game    ann, bob;
+	ann.player = JoinAs(f, 1, "Ann", 0x21);
+	bob.player = JoinAs(f, 2, "Bob", 0x22);
+	At(f, 1, 1000.0f);
+	At(f, 2, 500000.0f);
+	ann.Told(f, 1, PIECE, SANCTUARY);
+	ann.Told(f, 1, PIECE + 9, RED_ROCKET);
+	bob.Told(f, 2, PIECE, SANCTUARY);
+	bob.Told(f, 2, PIECE + 1, SANCTUARY);
+	Owns(f, 1, { SANCTUARYS });
+	Owns(f, 2, { SANCTUARYS });
+	ann.Hear(Received(f, 1));
+	bob.Hear(Received(f, 2));
+	CHECK(ann.table.Of(SANCTUARY) == 0);  // Ann stands among them: it waits
+	CHECK(ann.copies.size() == 2);
+	At(f, 1, 500000.0f);
+	std::vector<std::vector<std::uint8_t>> got;
+	REQUIRE(Await(f, 1, MT::kSettlementRunners, got));
+	ann.Hear(got);
+	bob.Hear(Received(f, 2));
+	CHECK(ann.table.Of(SANCTUARY) == ann.player);
+	CHECK(ann.copies.empty());
+	CHECK(ann.forgot.empty());
+	CHECK((bob.forgot == std::set<std::uint32_t>{ PIECE, PIECE + 1 }));
+	CHECK((bob.copies == Kept{ { ann.player, PIECE }, { ann.player, PIECE + 9 } }));
+	CHECK((Standing(f, 3, 0x33) == bob.copies));
+}
+
+TEST("server runners: what the host built at a place it doesn't own goes as a friend becomes its first runner, and what it owns is no change")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	Game host, bob;
+	host.player = JoinAs(f, 1, "Host", HOST);
+	bob.player = JoinAs(f, 2, "Bob", 0x22);
+	At(f, 1, 1000.0f);
+	At(f, 2, 500000.0f);
+	host.Told(f, 1, PIECE, SANCTUARY);
+	host.Told(f, 1, PIECE + 1, RED_ROCKET);
+	bob.Told(f, 2, PIECE + 2, RED_ROCKET);
+	Owns(f, 2, { SANCTUARYS });
+	Owns(f, 1, { RED_ROCKETS });
+	host.Hear(Received(f, 1));
+	CHECK(host.table.Size() == 0);  // the host stands there
+	CHECK((host.copies == Kept{ { bob.player, PIECE + 2 } }));  // at the host's: a guest's piece stays
+	At(f, 1, 500000.0f);
+	std::vector<std::vector<std::uint8_t>> got;
+	REQUIRE(Await(f, 1, MT::kSettlementRunners, got));
+	host.Hear(got);
+	bob.Hear(Received(f, 2));
+	CHECK((host.forgot == std::set<std::uint32_t>{ PIECE }));
+	CHECK((bob.copies == Kept{ { host.player, PIECE + 1 } }));
+	CHECK(bob.forgot.empty());
+}
+
+TEST("server runners: what a third player added goes with the former runner's as the runner changes")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	Game host, bob, carol;
+	host.player = JoinAs(f, 1, "Host", HOST);
+	bob.player = JoinAs(f, 2, "Bob", 0x22);
+	carol.player = JoinAs(f, 3, "Carol", 0x33);
+	for (const PeerId peer : { 1, 2, 3 }) {
+		At(f, peer, 500000.0f);
+	}
+	Owns(f, 1, {});
+	Owns(f, 2, { SANCTUARYS });
+	bob.Hear(Received(f, 2));
+	host.Hear(Received(f, 1));
+	carol.Hear(Received(f, 3));
+	CHECK(host.table.Of(SANCTUARY) == bob.player);  // at once: nobody else had built there
+	bob.Told(f, 2, PIECE, SANCTUARY);
+	carol.Told(f, 3, PIECE, SANCTUARY);
+	host.Told(f, 1, PIECE + 1, SANCTUARY);
+	Owns(f, 1, { SANCTUARYS });
+	host.Hear(Received(f, 1));
+	bob.Hear(Received(f, 2));
+	carol.Hear(Received(f, 3));
+	CHECK(host.table.Of(SANCTUARY) == 0);
+	CHECK(host.copies.empty());
+	CHECK(host.forgot.empty() == false);  // (its game looks its own over again there and tells them anew: the server keeps them)
+	CHECK((bob.forgot == std::set<std::uint32_t>{ PIECE }));
+	CHECK((carol.forgot == std::set<std::uint32_t>{ PIECE }));
+	CHECK((bob.copies == Kept{ { host.player, PIECE + 1 } }));
+	CHECK(bob.copies == carol.copies);
+}
+
+TEST("server runners: a kept session carries on with its runners, and one from before them gets its first anew")
+{
+	TempSessionFile file;
+	auto            options = Hosted();
+	options.sessionFile = file.path.string();
+	Game host, bob, carol;
+	{
+		Fixture f{ options };
+		f.fake->SetLocal(1);
+		host.player = JoinAs(f, 1, "Host", HOST);
+		bob.player = JoinAs(f, 2, "Bob", 0x22);
+		carol.player = JoinAs(f, 3, "Carol", 0x33);
+		for (const PeerId peer : { 1, 2, 3 }) {
+			At(f, peer, 500000.0f);
+		}
+		Owns(f, 1, {});
+		Owns(f, 2, { SANCTUARYS });
+		Builds(f, 2, PIECE, SANCTUARY);
+		Builds(f, 3, PIECE, SANCTUARY);
+	}
+	auto saved = SessionFile::Load(file.path);
+	REQUIRE(saved);
+	CHECK((saved->settlementRunners == Runners{ { SANCTUARY, bob.player } }));
+	const Kept all{ { bob.player, PIECE }, { carol.player, PIECE } };
+	for (const bool before : { false, true }) {
+		if (before) {
+			saved->settlementRunners.clear();
+			CHECK(SessionFile::Encode(*saved)[4] < SessionFile::SETTLEMENT_RUNNERS);
+			REQUIRE(SessionFile::Save(file.path, *saved));
+		}
+		Fixture f{ options };
+		f.fake->SetLocal(1);
+		Game h;
+		h.player = JoinAs(f, 1, "Host", HOST);
+		CHECK(h.player == host.player);
+		h.Hear(Received(f, 1));
+		CHECK(h.table.Of(SANCTUARY) == (before ? 0 : bob.player));
+		CHECK(h.copies == all);
+		At(f, 1, 500000.0f);
+		Owns(f, 1, {});
+		CHECK(JoinAs(f, 2, "Bob", 0x22) == bob.player);
+		At(f, 2, 500000.0f);
+		Owns(f, 2, { SANCTUARYS });
+		h.Hear(Received(f, 1));
+		CHECK(h.table.Of(SANCTUARY) == bob.player);
+		CHECK((h.copies == (before ? Kept{ { bob.player, PIECE } } : all)));
+	}
+}
+
+TEST("session file: the settlements friends run take layout 64, a session with none is written as before, and a damaged list is refused")
+{
+	const auto layoutOf = [](const std::vector<std::uint8_t>& a_bytes) {
+		std::uint16_t layout = 0;
+		std::memcpy(&layout, a_bytes.data() + 4, sizeof(layout));
+		return layout;
+	};
+	SessionFile::Snapshot s;
+	s.contentHash = 0x1234;
+	s.sessionId = 9;
+	s.nextId = 4;
+	s.identities = { { HOST, 1 }, { 0x22, 2 } };
+	CHECK(s.Empty());
+	s.deadActors = { 0x0001'D41F };
+	CHECK(layoutOf(SessionFile::Encode(s)) < SessionFile::OTHERS_63);
+	CHECK(!SessionFile::Readable(SessionFile::OTHERS_63));
+
+	auto run = s;
+	run.settlementRunners = { { SANCTUARY, 2 }, { RED_ROCKET, 3 } };
+	run.access = { { 0x0004'B003, 0x22, SessionFile::AccessMode::kOwner, {} } };  // beside what 62 holds
+	const auto bytes = SessionFile::Encode(run);
+	CHECK(layoutOf(bytes) == SessionFile::SETTLEMENT_RUNNERS);
+	const auto out = SessionFile::Decode(bytes);
+	REQUIRE(out);
+	CHECK(out->settlementRunners == run.settlementRunners);
+	CHECK(out->access == run.access);
+	CHECK(out->deadActors == s.deadActors);  // what follows is read as before
+	SessionFile::Snapshot alone;
+	alone.settlementRunners = run.settlementRunners;
+	CHECK(!alone.Empty());
+
+	for (const Runners& bad : { Runners{ { 0, 2 } }, Runners{ { PIECE, 2 } }, Runners{ { SANCTUARY, 0 } }, Runners{ { SANCTUARY, 2 }, { SANCTUARY, 3 } }, Runners{ { RED_ROCKET, 2 }, { SANCTUARY, 2 } } }) {
+		auto damaged = s;
+		damaged.settlementRunners = bad;
+		CHECK(!SessionFile::Decode(SessionFile::Encode(damaged)));
+	}
+}
+
+TEST("session back: what the host had at a settlement a friend runs since stays out as the session goes back")
+{
+	const auto built = [](std::uint32_t a_player, std::uint32_t a_ref, std::uint32_t a_bench) {
+		return WorkshopItem{ .playerId = a_player, .refId = a_ref, .op = Protocol::WorkshopOp::kPlaced, .base = WALL, .workshop = a_bench };
+	};
+	SessionFile::Snapshot then;
+	then.contentHash = 0x1234;
+	then.sessionId = 9;
+	then.nextId = 3;
+	then.identities = { { HOST, 1 }, { 0x22, 2 } };
+	then.plugins = { "Fallout4.esm" };
+	then.workshopItems = { built(1, PIECE, SANCTUARY), built(1, PIECE + 1, SANCTUARY), built(1, PIECE + 2, RED_ROCKET) };
+	auto now = then;
+	now.settlementRunners = { { SANCTUARY, 2 } };
+	now.workshopItems = { built(1, PIECE + 1, SANCTUARY), built(2, PIECE, SANCTUARY) };  // the one the host has built there since, say
+	std::string why;
+	const auto  merged = SessionBack::Merge(then, now, HOST, [] { return std::uint64_t{ 1 }; }, why);
+	REQUIRE(merged);
+	CHECK(merged->session.settlementRunners == now.settlementRunners);
+	Kept kept;
+	for (const auto& item : merged->session.workshopItems) {
+		kept.emplace(item.playerId, item.refId);
+	}
+	CHECK((kept == Kept{ { 1, PIECE + 1 }, { 1, PIECE + 2 }, { 2, PIECE } }));
 }
