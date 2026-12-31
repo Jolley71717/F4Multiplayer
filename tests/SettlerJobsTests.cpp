@@ -88,6 +88,8 @@ TEST("settler jobs: the host's game tells a list when it changes, and keeps a jo
 	CHECK((host.Round(Now{ { RECRUIT, { { STURGES, FOOD } } } }).empty()));  // no workbench the others could name
 	CHECK((host.Round(Now{ { SANCTUARY, {} } }) == std::vector<List>{ { SANCTUARY, {} } }));
 
+	CHECK((host.Round(Now{ { SANCTUARY, {} } }).empty()));  // told once
+
 	// All again after a welcome or a load.
 	CHECK(!host.Forget());
 	CHECK((host.Round(Now{ { RED_ROCKET, { { STURGES, FOOD } } } }).size() == 1));

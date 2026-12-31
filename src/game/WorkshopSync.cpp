@@ -11442,6 +11442,7 @@ namespace WorkshopSync
 		constexpr REL::ID        SETTLER_JOB{ 2194878 };
 		constexpr REL::ID        IN_FACTION_CONDITION{ 2203813 };
 		constexpr std::uint32_t  WORKSHOP_NPC_FACTION = 0x000337F3;
+		constexpr auto           RECRUITS_EVERY = std::chrono::seconds(1);
 		constexpr int            ALL_BENCHES_EVERY = 5;  // rounds: the settlements that aren't loaded are looked at this seldom
 
 		using SettlerJobFn = std::uint8_t (*)(RE::Actor*);
@@ -11451,6 +11452,8 @@ namespace WorkshopSync
 		SettlerJobs::Reporter                                      jobsSent;   // the host's game (main thread)
 		Clock::time_point                                          nextJobsRound{};
 		Clock::time_point                                          nextJobsLook{};
+		Clock::time_point                                          nextRecruitsLook{};
+		bool                                                       jobsStale = false;  // told, then the rule went off: the server may still keep it
 		int                                                        jobsRounds = 0;
 		std::mutex                                                 jobsLock;       // the two below, which the hooks read on any thread
 		std::vector<std::pair<const RE::Actor*, std::uint8_t>>     jobsHere;       // the open settlement's, ascending: only ever compared
@@ -11494,7 +11497,8 @@ namespace WorkshopSync
 		}
 
 		// The host's recruits, for the condition: the plugins' own NPCs, since the runtime ones' copies are in the faction by
-		// the roll (NpcRoll::Shared). Not one of the companions' kind: a friend's own may be travelling with them.
+		// the roll (NpcRoll::Shared). Not one of the companions' kind: a friend's own may be travelling with them. Looked up again
+		// every RECRUITS_EVERY: most of them (Sheffield too) are no form of ours until their cell is loaded.
 		void ShowRecruited()
 		{
 			std::vector<std::uint32_t> here;
@@ -11525,10 +11529,13 @@ namespace WorkshopSync
 			}
 			for (const auto& bench : AllBenches()) {
 				const bool loaded = bench && bench->Get3D();
-				if (!bench || !(loaded || a_all) || !OwnBench(bench.get()) || !Protocol::IsShareableRef(bench->GetFormID())) {
+				if (!bench || !(loaded || a_all) || !Protocol::IsShareableRef(bench->GetFormID())) {
 					continue;
 				}
-				auto&      list = out[bench->GetFormID()];
+				auto& list = out[bench->GetFormID()];
+				if (!OwnBench(bench.get())) {
+					continue;  // none of ours: one told before, and lost since, is told empty
+				}
 				const auto children = bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
 				if (!children) {
 					continue;
@@ -11570,18 +11577,27 @@ namespace WorkshopSync
 			if (Serves()) {
 				if (a_now >= nextJobsRound) {
 					nextJobsRound = a_now + ROSTER_EVERY;
+					if (std::exchange(jobsStale, false)) {
+						PushShared(Protocol::Encode(Protocol::SettlerJobs{}, Protocol::MessageType::kReportSettlerJobs));
+					}
 					for (const auto& list : jobsSent.Round(OurJobs(jobsRounds++ % ALL_BENCHES_EVERY == 0))) {
 						REX::INFO("WorkshopSync: our settlers and their jobs at workbench {:08X} told to friends: {}", list.bench, list.settlers.size());
 						PushShared(Protocol::Encode(list, Protocol::MessageType::kReportSettlerJobs));
 					}
 				}
 			} else {
-				jobsSent.Forget();  // the rule off, or out of the session: the server forgets ours as the host leaves
+				// The rule off, or out of the session. The server forgets ours as the host leaves, but not for the rule: once we
+				// serve again it is told to, before the lists.
+				jobsStale = jobsSent.Forget() || jobsStale;
 				jobsRounds = 0;
 			}
 			if (originalSettlerJob && a_now >= nextJobsLook) {
 				nextJobsLook = a_now + OFFER_EVERY;
 				LookJobs();
+			}
+			if (originalInFaction && a_now >= nextRecruitsLook && hostsJobs.Benches() != 0) {
+				nextRecruitsLook = a_now + RECRUITS_EVERY;
+				ShowRecruited();
 			}
 		}
 

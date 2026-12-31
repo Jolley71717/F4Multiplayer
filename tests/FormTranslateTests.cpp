@@ -643,6 +643,9 @@ TEST("form translate: the host's settlers and their jobs leave out one the other
 	REQUIRE(packet);
 	CHECK((DecodeSettlerJobs(*packet) == SettlerJobs{ SESSION_SHARED, { { 0x0001'2345, 1 }, { RUNTIME_REF, 3 } } }));
 	CHECK((!After(Encode(SettlerJobs{ MINE, { { SHARED, 1 } } }, MT::kReportSettlerJobs), MISSING, Way::kToSession)));
+	const auto forget = After(Encode(SettlerJobs{}, MT::kSettlerJobs), MISSING, Way::kToLocal);
+	REQUIRE(forget);
+	CHECK((DecodeSettlerJobs(*forget) == SettlerJobs{}));
 	// P1's settler comes after P2's in the other order: each keeps its own job.
 	const FormIds::Mapper moved(Every(false), Every(true));
 	const auto            turned = After(Encode(SettlerJobs{ 0x0001'2345, { { MINE, 4 }, { SHARED, 5 } } }, MT::kReportSettlerJobs), moved, Way::kToSession);
