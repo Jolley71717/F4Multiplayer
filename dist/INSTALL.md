@@ -234,7 +234,8 @@ host: choose *Stop hosting*, then *Host a session* again.
   to end in `.earlier` (then `.earlier2` and so on), and you can rename it back to carry on with it. Turned off while you
   host, nothing more is written and the file stays as it was last saved.
 - `bShareGuestBuilds` (false): off, what a guest built in their own save before joining does not come into the host's
-  world: only building done during the session is shared. On, a guest's earlier settlement building comes into the
+  world: only building done during the session is shared. With `bSharedWorkshop` on, a settlement that a guest owns and the
+  host doesn't is shown to everyone all the same. On, a guest's earlier settlement building comes into the
   host's world too. Two saves with different building at the same settlement then show both. It can be
   turned on and off while you host. Turned off, what has come in already stays; only earlier building not yet shared is
   kept out.

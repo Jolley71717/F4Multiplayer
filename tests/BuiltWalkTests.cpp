@@ -156,6 +156,42 @@ TEST("built walk: let in as the session runs, the cells that attached long ago a
 	CHECK((walk.CellsToLook(true, {}, here) == Cells{ 1, 2, 3 }));
 }
 
+TEST("built walk: whose settlement it is changes: all of it is looked over again, and what was told of it is told anew")
+{
+	using Cells = std::vector<std::uint32_t>;
+	const std::set<std::uint32_t> here{ 1, 2 };
+	constexpr std::uint32_t       OTHER = 0x00FEFEFE;
+	const auto                    piece = [](std::uint32_t a_ref, std::uint32_t a_bench) { return BuiltWalk::Piece{ .ref = a_ref, .bench = a_bench, .buildable = true }; };
+	struct Engine
+	{
+		std::vector<std::uint32_t> told;
+		bool                       Report(const BuiltWalk::Piece& a_piece)
+		{
+			told.push_back(a_piece.ref);
+			return true;
+		}
+	} engine;
+
+	BuiltWalk::Walk walk;
+	CHECK((walk.CellsToLook(true, {}, here) == Cells{ 1, 2 }));
+	CHECK((walk.CellsToLook(true, {}, here, true) == Cells{ 1, 2 }));
+	CHECK(walk.CellsToLook(false, {}, here, true).empty());
+	CHECK(walk.Offer(piece(0xFF000801, BENCH)));
+	CHECK(walk.Offer(piece(0xFF000802, OTHER)));
+	walk.ReportSome(engine);
+	CHECK(walk.Offer(piece(0xFF000803, BENCH)));  // still in line
+	auto had = walk.ForgetAt(BENCH);
+	std::ranges::sort(had);
+	CHECK((had == Cells{ 0xFF000801, 0xFF000803 }));
+	CHECK(walk.Queued() == 0);
+	CHECK(walk.ForgetAt(BENCH).empty());
+	CHECK(!walk.Offer(piece(0xFF000802, OTHER)));  // the other settlement's was told
+	CHECK(walk.Offer(piece(0xFF000801, BENCH)));
+	CHECK(walk.Offer(piece(0xFF000803, BENCH)));
+	walk.ReportSome(engine);
+	CHECK((engine.told == Cells{ 0xFF000801, 0xFF000802, 0xFF000801, 0xFF000803 }));
+}
+
 TEST("built walk: a turret shared as a spawn until its game reported it as a piece ends as a spawn, and a dead one or one not reported doesn't")
 {
 	using BuiltWalk::ActorFacts;

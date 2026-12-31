@@ -8841,7 +8841,7 @@ the one value put on a friend's workbench at the host's settlement (`WorkshopNum
 no workshop event, so the quest's `HandleWorkshopEvent` is called when it has changed. A friend's smoke grenade counts the
 host's guns too, as `MinArtilleryScript` reads the same value.
 
-## Using what someone built (src/game/BuiltUse.h, WorkshopSync.cpp)
+## Using what someone built (src/game/BuiltUse.h, WorkshopBuiltUse.cpp)
 
 Every built piece is a reference its builder's game made at runtime, with an id that means nothing in another game, and
 every other game holds a copy of it (`WorkshopSync`). WorldSync shares presses on the world's own activators only
@@ -8957,7 +8957,7 @@ maintainer's PC with xEdit, form lists expanded), 2294 in all.
   builder's next press, the bookkeeping's later updates and the save read it wrong. So after a friend's press on one,
   the builder's game sets `bRadioOn` as the player's press would have (`BuiltUse::RadioOnAfter`: on exactly when the
   switch is closed, as the player's presses keep them from the piece's start, or flipped for a radio that isn't a switch)
-  and queues the parent's own `UpdateRadioObject(self)` (`SetRadioOn` in WorkshopSync.cpp). The keyword is matched as
+  and queues the parent's own `UpdateRadioObject(self)` (`SetRadioOn` in WorkshopBuiltUse.cpp). The keyword is matched as
   the script's own `HasKeyword` does, by the property's VM handle. Only the script by its own name, so the Nuka-World
   raider transmitter, whose script extends it and updates its station for anyone, is left to its own press. The
   friend's copy is consistent as it is. Its base carries only the bookkeeping script, so the copy starts no scripts
@@ -8986,7 +8986,7 @@ presser's, blocked, its open state, and for a
 copy its builder's key and the open state and power its builder's game said, for our piece whether it's tracked and
 powered), `wsuse copy <theirRef>` (our copy of a piece by its builder's id).
 
-## Machines players build (src/game/MachineShare.h, WorldSync.cpp, WorkshopSync.cpp)
+## Machines players build (src/game/MachineShare.h, WorldSync.cpp, WorkshopBuiltUse.cpp)
 
 Contraptions Workshop's builders, hoppers, sorters, storage, mortars and elevators, and any mod's that work the same way.
 Told by what the pieces are and what their scripts do (a built container, a scripted animation, a part linked to its
@@ -9896,6 +9896,69 @@ for another held piece.
 refusal re-placing the copy from the server's kept report; repair, settler assignment and the host's settlement numbers. **Phase 3.** Items on belts and machine products shared as drops; a friend's pre-session pieces
 adopted; per-workbench owners for dedicated servers.
 
+### A friend's settlement (common/SettlementRunners.h, WorkshopSync.cpp)
+
+A settlement a friend owns and the host doesn't is that friend's in the session: everybody sees what they built there, before the
+session too, whatever `bShareGuestBuilds` says. Until 0.47.0 the others saw only what was built during it.
+
+**Each settlement has one runner**, the player whose game's pieces everybody sees there. The host runs what the host owns. What the
+host doesn't own is run by a friend who does: the one who runs it already, else the one whose game told of settlements first. Every
+game tells the server the settlements its player owns, each with its workbench's place (`kReportOwnSettlements` 298: read every 5 s,
+told on a change, and once after each welcome and load, also when there is none). The server alone decides (`SettlementRunners::Book`)
+and tells everyone the settlements run by friends (`kSettlementRunners` 299; the host's need no entry; a joiner gets them ahead of
+what is built). It decides nothing before the host's game has told its own, nor while that game is away; a dedicated server
+has nobody to wait for. All of it only under `bSharedWorkshop`. What each player owns is not saved, the games say it again; the
+settlements friends run are (session layout 64: workbench and player), so an evening later nothing changes hands by itself.
+
+**A runner never changes while anybody stands at the settlement** (within 16384 units of the workbench in the same worldspace, or in
+its interior cell; a player whose place isn't known yet counts as there), since pieces would go from under them. A host who becomes
+the owner in the session stays a guest there until everyone has left it, and then the host's game runs it. A settlement nobody ran
+gets its runner at once, unless that is a friend and somebody else's pieces stand there in the session (built there by the host or
+a third player, or told under `bShareGuestBuilds`, on a dedicated server, or by an older version): then it waits as a change does.
+Until then everything there is as before. A runner who left the session, or lost the settlement, stays named until somebody else is to run it: their
+pieces go on standing for the others, as any player's who left do.
+
+**What the runner's game does.** It reports what its player built there before the session (`BuiltWalk`, as the host's game does; the
+cells already loaded are looked over again when the list changes), and asks nobody for what its player builds there now. The pieces
+are copies for the others, as any friend's: linked to no workbench, on no grid, out of workshop mode's reach, and removed as the
+session ends or a save that holds them is next loaded alone. 4,000 a settlement for one friend and 20,000 in the session, as before.
+
+**What the others' games do.** Their own pieces there are put away as at the host's settlements (below), the host's included, and
+aren't reported. So are their own settlers, robots, turrets and animals there (`PutAwayBenches`: the host's settlements and those friends run
+alike), and each still counts in its own world's figures (`PutAwayCount`), the host's own at a friend's settlement too. While a friend runs a settlement the host's game tells nothing of it as the host's (`HostsBench`: settlements,
+figures, settlers, jobs, power of the settlement's own pieces) and turns down requests there, though its player may own it by now.
+
+**The runner's recruits** (settlers their game made at run time) are shared as the host's are at the host's settlements: calm, from
+the moment their game has them loaded, as a settler spawn that names the workbench (`SettlerBenchToShare`). The server takes one as a
+settler only from the game that runs that settlement (`SettlementRunners::Speaks`); anyone else's is a plain spawn. The copies
+wear what the settler wears, are linked to no workbench, are in no settlement's figures, and their trade window stays shut. The
+128 settlers' places are the session's: the host's and friends' take them first come. They go as their player leaves, or is
+away from the place, though the pieces stand on; so none is about when the runner changes, as nobody stands there then. Anyone else's own recruits there are put away as at the host's settlements (`PutAwayBenches`), the host's included.
+Settlers the plugins place (Sturges) stand as each game's own.
+
+**When the runner changes, and when a friend becomes the first**, everything anybody but the new runner had built there leaves the
+session: it goes from every game but its builder's first (`WorkshopStore::TakeOut`: scraps), in whose own world it stands, then the
+new list goes out, and the new runner's game tells of its own. Every other game forgets its own pieces there as the list reaches it
+(`OnSettlementRunners`: the walk, the comparison with the workbench's list, the turrets it shares as pieces), so what the games forgot
+and what the server took out are the same. Nothing is kept as lost, so nothing brings it back until its builder's game tells of it
+again. What the session knows of a container among them is kept (its builder still has it); gifts lying in one fall loose where it
+stood, and a build that waited for the host's game isn't built there any more. What a third player adds there afterwards stays, also
+over a restart, until the next change. The host as a settlement's first runner is no change: no game hears of it, and nothing goes.
+A session gone back to with an older save of the host's keeps the settlement as it is now, without the host's pieces taken out since
+(`SessionBack::Merge`).
+
+**The settlement's own pieces** (its houses, trees and junk): a move or scrap of one by the runner is made in every world wherever the
+runner stood, as the host's is (`SettlementRunners::HasLastWord`).
+
+Not covered: others can't build, wire, scrap or give jobs there; the settlement's figures and what the friend
+scrapped of the settlement's own junk aren't shown; attacks there are the friend's own; the workbench of a settlement the host comes to
+own is listed as shared storage while a friend still runs it, and an attack there is shared as one on the host's
+(`SettlementAttacks` goes by the owner alone). Of two friends who own a place, the other becomes the runner if they come back first after a restart. A piece a
+player built there during the session, and which left the session as the runner changed, stands on in that player's own game (only
+pieces from before the session are put away). A settlement nobody runs is as it was (`bShareGuestBuilds`).
+
+Rig: `friends-settlement` (the host's frame time with and without the settlement is among its looks).
+
 ### Our own pieces at the host's settlements are put away for the session (src/game/PutAway.h, WorkshopSync.cpp)
 
 A friend and the host who both own Sanctuary each have their own version of it. Under the shared workshop everyone sees the host's
@@ -9923,8 +9986,8 @@ each settlement and "shown again" when they come back; the dev command `wsputawa
 `cull`, `collision`, `both` or `off`, hides or shows one by hand. Rig: `sharedws-putaway`.
 
 Our own settlers made at run time, robots, turrets and animals are put away as actors, below (a plugin's settler is every game's). Not covered: a loose object
-resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); the stage 2 rule (one owner per
-settlement, a friend-owned settlement shown to everyone) is not here.
+resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); a settlement a
+friend runs is put away for the others in the same way (above).
 
 ### Settlers at the host's settlement: a job is a request (src/game/SettlerRequests.h, common/SettlerRoster.h, WorkshopSync.cpp)
 

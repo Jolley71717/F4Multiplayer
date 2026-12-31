@@ -1,0 +1,11 @@
+Everyone in a session needs 0.47.x, so update together. A 0.46 game and a 0.47 game can't join each other, and a dedicated server needs 0.47.x too.
+Everybody sees the settlement a friend built in their own game, when the host doesn't own that settlement. Only the friend can build and scrap there for now.
+Everybody sees the settlers a friend recruited there too, while that friend is in the session.
+Friends see the brahmin and other animals at the host's settlements.
+A power armor that stands in the world can be yours and your friend's at the same time, each with its own place and pieces.
+Your own settlement no longer fills up with settlers while you play in a friend's world. Settlers you already got that way stay.
+Your own robots and turrets no longer stand beside the host's at a settlement you both own.
+A settler of yours that had dropped its weapon keeps it when it is put away for a session.
+Something you store in the very moment a friend scraps the container is no longer lost.
+What an NPC takes from shared storage no longer comes off a friend's share.
+A rare freeze while the game blended two animations should be gone.
