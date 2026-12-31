@@ -2105,7 +2105,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   one waits unshared, and is killed once they are set (`Book::KilledFor`). After a welcome or a load a single alias's creature waits, not shared, until the list has come
   (`aliasWaited=`). This also carries the death of one that was not paired (unloaded or far off in our game while the
   owner killed theirs). Ours, loaded later, is killed rather than shared back. `net status` spawns gains `aliasDeaths:
-  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited= aliasTold=`.
+  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited= aliasTold=
+  aliasToldLate=`.
 
   A creature can die without being a spawn: killed in one blow while calm, past its player's share of spawns, or before the
   server answered its report. No spawn's death lists its alias then, so its game says it (`kReportQuestAliasDeath` 231, the
@@ -2114,8 +2115,18 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   The server takes it as it takes a death report. The quest is one of a plugin the session has, the place is near a joiner,
   and a joiner has the budget of deaths and a quarter of the list (`MAX_ALIAS_DEATHS_PER_PLAYER`). `friendNear` decides
   whether it is the host's own, as for a spawn. A live spawn of that alias stands over the report, unless it is the very one
-  the sender asked for and had no answer to, which ends as a spawn that died does. A death while a player is out of the
-  session is not told.
+  the sender asked for and had no answer to, which ends as a spawn that died does.
+
+  A death while a player's link is down in a session reaches nobody, and one told just before their game noticed the
+  failure may have gone into a link the server had dropped (60 s, as `LinkOutbox`). Both are kept
+  (`QuestAliasDeaths::Kept`, at most 32) and told once the list has come after a welcome back into the same session, as
+  the quests' stages are. The message is the same `kReportQuestAliasDeath`, with no place, as the player may have moved on.
+  A kept death goes, and the creature stays alive for the session, whenever it may not be the session's: another
+  session or a leave, a load, a link down for five minutes or more, a session that went back with a save of the host's
+  meanwhile, or a living creature in that alias here. Only a creature our game noted while the session ran is kept,
+  and the host's own game keeps none. With no place the server could take a death no friend saw for a shared one, and a save
+  of the host's from before the fight would find the creature dead.
+  `aliasToldLate=` counts them.
 
   Only a quest the engine runs once is judged (`QuestAliasDeaths::Judged`: the run-once flag, `TESQuest::data.flags`
   0x100). Its start (+66E340, ID 2207784) sets `TESQuest::alreadyRun` (+0x2B6), EnsureQuestStarted (+66B440, ID 2207742)
@@ -2137,7 +2148,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   the list was.
 
   Not covered are a collection's members and a script's placings (neither names one creature by its alias), a death
-  while its player is out of the session, a joiner's own fight seen by nobody before it loads an older save (only
+  while its player plays alone or whose game is restarted before it is back, a joiner's own fight seen by nobody before it loads an older save (only
   the host's world is the truth about its own fights, as for NPCs), and Quest.Reset on a run-once quest that starts
   enabled, which starts it again (+1185E50 calls BeginStartUpQuest +7FF280, ID 2214209, with no run-once check). The
   game's scripts that reset their own quest reset ones that run again (MS04MemoryDenSceneHandler, the Institute's InstR
@@ -2604,11 +2615,74 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   placed at the picked place, the same in every game; the troublemaker is made at a marker there (`Entry::spawned`: the
   owner's stands in every game, the friend's own removed). Either player may kill or collar the target (each game
   allows its collar on its own copy); the 100 sets the giver's affinity stages and the 150 pays the reward
-  (`RewardPlayer`) once in each game, the chooser's outcome for both. Not yet: the cache jobs (`StealCache`,
-  `DefendCache`: their enemies made at runtime by script, the enemy faction rolled in each game and turned on the
-  player by their 11, a random encounter's trigger turned off and on) and the four raids (their gang set up only from
-  the story event's value, their 20 taking the raided settlement from the player) stay each player's own
+  (`RewardPlayer`) once in each game, the chooser's outcome for both. Not yet: the four raids (their gang set up only
+  from the story event's value, their 20 taking the raided settlement from the player) stay each player's own
   (QuestFilter::PER_GAME).
+- Nuka-World's gang jobs on a cache (`DLC04_RQ_StealCache`, `DLC04_RQ_DefendCache`) are shared by their run too, a
+  raider's only (`RAIDER_JOBS`) and given the same way. Their 0 picks a random encounter's trigger by conditions (TRIGGER,
+  alias 1, the cache's container and markers linked near it) and places the attackers and defenders at the markers by
+  script (`DLC04_RQ_QuestScript.SpawnAliasesIfNeeded`: PlaceActorAtMe, forced into aliases that make nothing). So
+  `Entry::placed`: an actor made at runtime that one of the quest's aliases holds counts as the quest's own
+  (Spawns' `ForCreators` and `GatherRunActors`, through `RadiantSync::PlacesByScript`), shared calm as a spawned
+  radiant's, removed in a friend's game that follows the owner's run (the owner's copies forced in), and removed with a
+  run this mod stops. Their 10 turns the trigger off (`RETriggerScript.QuestStarted`) and their 255 deletes what the 0
+  placed, resets the container and arms the trigger again, so they are a second trigger family
+  (`RadiantRules::TRIGGER_FAMILIES`: one run per trigger, `JudgeClash` by the family's engaged stages 11, 40, 50, 100
+  and 150; a run stopped by this mod gets its 255 first once its 10 turned the trigger off, `TriggerFamily::off`; they
+  hold no `DLC01PlayerOnRadiant`). A friend's own job untaken at the giver is replaced through that stop, so what its 0
+  placed goes too. Their 255 is the owner's (`OWNER_STAGES`): REScript's clean-up sets it once the actors its aliases
+  registered are dead or unloaded, which in a friend's game (copies, unloaded as the friend goes elsewhere) would end the
+  owner's job mid-fight. The enemy side's faction association is rolled in each game, and the 11 turns the crime faction
+  of one of the enemies (`EnemyCrimeFaction`) on the player (`MakeEnemyCrimeFactionAngry`: SetPlayerEnemy), for good in the
+  save. That is for the player whose job it is alone: a friend's save never gets an enemy from it. So nothing of the faction
+  is sent, and a friend's game keeps the variable at None in its own script of the run it follows (`RadiantSync::FactionFrame`;
+  kept by quest and run, `RadiantRules::FactionBook`), never in its own job, a run turned down, or another friend's of the same
+  quest. The variable holds the crime faction of the placed enemy (GetCrimeFaction): none for the raiders, Gunners and super
+  mutants, CrimeRailroadHQ for the Railroad's agents, CrimeInstituteExterior for the Institute's synths, and the main faction
+  itself for the Brotherhood and the Minutemen (seen on the rig, where a friend's own roll, the Brotherhood, stood in a run whose
+  owner had raiders). A friend's 11, and any later stage of the run that comes meanwhile (under a new number too), wait until
+  None has stood for `FACTION_SETTLE` with its 0 done, or `FACTION_LIMIT` at most (then written once more and set, with a
+  warning). None is written back every frame while the run is followed (`FactionWriteOf`): a roll of the friend's own 0 is
+  written over at once. A run of ours that gave way to a friend's reports none of the owner's stages
+  (`ReportsAsOwner`), its 255 among them. The 150 pays `RewardPlayer` in each game, the chooser's outcome for both.
+  The 255 is the jobs' shutdown stage: the game runs it as the quest stops, and no script of theirs sets it (only 9, a
+  refusal, and 250, a failure, call Stop; their REScript stops nothing). Set as a stage it leaves the quest running, its
+  giver counted busy (`DLC04_RQ_CountActiveQuests`, so the RQ manager rolls no more jobs there) and the next run of the
+  quest turned down in a friend's game. So the owner's 255 (their quest stopped) stops a friend's copy too
+  (`StopsAtShutdown`, `RadiantSync::ShutdownFrame`; kept by quest and run, `ShutStops`, so a next run started between two
+  looks has its own). A new start of the quest from the same owner says their older run is over even where its 255
+  hasn't come yet (their game stopped it and rolled the next at once): our copy of the older run is stopped (its 255
+  first, where due) and theirs started after, never turned down for running here already (`SupersedesOld`). It is asked
+  before the targets are compared (`SupersededBy`): a next run with the same fills, at the same trigger, is never joined
+  onto the old copy, where its stages shared with the old run would count as done and the old run's 255 would stop it.
+  The same run sent again under a new number after the owner's load is restarted too, or, paid here and there already
+  (its 150: `PaidAlready`), stopped and turned down, never paid twice. So is one from an owner whose load lost the record of our copy's run,
+  while our copy was paid (`ReloadMarks`): their load from before the run, its trigger rolling it again under a new
+  number without the 150 when they next come to a giver, however much later, whose later 150 would pay this player again.
+  An event, not a time. The owner's load marks the copy (`OnPlayerReloaded`); their sending the same run again under its
+  own number clears the mark as it arrives (not when its turn in the queue comes), since their save kept the record and no re-roll of it can come (the usual death and
+  reload), as does a send of it in the grace just before the word of the load; the copy's end drops it. All of that is
+  decided in `ReloadMarks`, which the tests drive. Without such a load (the rig's race, or a reload that kept the run) it
+  restarts. The price, accepted: an owner who loads a save without the run (one from after its 255) and rolls a really
+  new run of the quest has that one run turned down here, final for that run alone, rather than a reward paid twice.
+  A paid copy their load let go and never sent again stands for a run their game no longer has: its 255 never comes,
+  and with its objectives done it isn't hollow, so it would hold its giver busy. Once the re-send window
+  (`RELOAD_GRACE`) has passed it is stopped (`OrphanDue`), and its mark is kept as a tomb, so their next new run of the
+  quest is turned down as the copy's would have been (`TurnsDown`), once. Our own run is left to the game: by the jobs' scripts, one finished at its
+  150 keeps running (nothing in them stops it after that; not checked in a game without the mod), and a 255 set by the
+  console stops nothing (rig, at the second test).
+  Known limits:
+  - A friend's 255 (its own clean-up) deletes its copies of the owner's actors there.
+  - The friendly side's copies keep their own factions.
+  - The cache's item is put in each game's container by its own 10.
+  - The start-up gap: the friend's own script sets its 11 itself as its player comes to the cache, without waiting for
+    the hold. If that happens while its own 0 is still placing its enemies (before the next frame writes the value
+    back), the 11 reads the friend's own roll. The friend's game warns when its 11 ran with a faction there
+    (`FactionMisread`).
+  - The same class of problem waits for the Nuka-World raids: WipeOut and Subdue call
+    `SetPlayerEnemy(MinutemenFaction)` at their stage 50, for good in the save, so sharing them must decide whose
+    game that runs in.
+  Not tested in a game.
 - Not yet (radiants with actors made at runtime): the other families of group A of the quest audit (the add-ons');
   Automatron's Brotherhood vertibird job (`Assault05_BOS`); High Ground's vertibird; To the Mattresses shows each game its own objective text (its
   `RRR08DisplayNumber`, which boss this is, is each game's, though the stages and the boss are the owner's); a calm
