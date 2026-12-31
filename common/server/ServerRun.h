@@ -320,14 +320,18 @@ namespace ServerParts
 		StorageBook::Book                                     storage;
 		// The one pile (Options::storagePile): whose share of what those containers hold is how much. Saved with the session.
 		StoragePile::Book                                     pile;
-		// The numbers of the weapons and armor in it (Options::storageGear), and how many each friend's game added, by player id: a
-		// number is never given back, so no friend may use them all up. The host has no limit. Not saved yet.
+		// The numbers of the weapons and armor in it (Options::storageGear), and how many each friend's game added in this run, by player
+		// id: a number is never given back, so no friend may use them all up. The host has no limit. The numbers are saved with the session.
 		struct GearAdded
 		{
 			std::size_t classes = 0;
 			bool        fullLogged = false;
 		};
 		GearTable::Table                                      gear;
+		bool                                                  gearKept = false;  // the session file had numbers
+		// The gifts taken into the pile, and who may use its containers: kept with the session, and used by nothing yet.
+		std::vector<SessionFile::GiftMark>                    giftMarks;
+		std::vector<SessionFile::Access>                      storageAccess;
 		std::unordered_map<std::uint32_t, GearAdded>          gearAdded;
 		static constexpr std::size_t                          MAX_GEAR_ADDED = Protocol::MAX_GEAR_NUMBERS / 4;
 		std::uint32_t                                         pileDone = 0;  // the host's game has every numbered change before this one in the world it has now (Protocol::PileDone)

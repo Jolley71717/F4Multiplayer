@@ -129,10 +129,11 @@ namespace ServerParts
 	// ---- weapons and armor in it (common/GearTable.h) ----
 
 	// Whether the rule is on doesn't matter here: it can come on as the session runs, and a name missed until then would leave a gap
-	// that shifts all of that game's later ones. Nothing is shown while it is off (handleViewStorage).
+	// that shifts all of that game's later ones. Nothing is shown while it is off (handleViewStorage). Nor does the option matter once
+	// the session has numbers: its log and its pile hold them, and no game could say what they are.
 	bool ServerRun::gearOn()
 	{
-		return options.storageGear && options.storagePile;
+		return gearKept || (options.storageGear && options.storagePile);
 	}
 
 	// A game says what its own next numbers stand for. Not against the event budget: one left out would shift every later number of

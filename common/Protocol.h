@@ -260,7 +260,8 @@ namespace Protocol
 	// welcome bytes, no session layout change.
 	//
 	// After 0.45.0 (the release that takes it is a new minor version): the numbers that stand for weapons and armor in shared storage
-	// (kNameGear 290, kGearTable 291). New message ids only, no welcome bytes, no session layout change. Nothing sends them yet.
+	// (kNameGear 290, kGearTable 291). New message ids only, no welcome bytes; session layout 62, only once there is
+	// such a number, a gift in the pile or a container for some only. Nothing sends them yet.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.

@@ -834,6 +834,9 @@ TEST("session back: a save loaded while hosting is compared by the server, with 
 		CHECK(!f.server.TakeBackAnswer());  // given once
 		return answer->second;
 	};
+	// (Made in one game: a copy is read without it, and so is the session it is held against.)
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::ContainerChange{ CHEST, Protocol::FIRST_GEAR_NUMBER, 1 }, MT::kReportContainer));
+	Sync(f, HOST_PEER);
 	AskCopy(f, folder.path, 1, 1);
 	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostInfoRequest{}));
 	REQUIRE(f.LoggedSoon("a copy of the session is kept with the save"));

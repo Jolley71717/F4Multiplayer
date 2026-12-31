@@ -3929,6 +3929,10 @@ counts every item across the host's chest and the players' inventories in each s
     it. It would have carried on from the `.bak`, still the older layout, without the shares; so the first save with a pile writes the
     `.bak` in the new layout too and keeps the session *from before the stashes went in* as `.before-pile`, and the log says so. Going
     back to that file by hand loses what friends had put in, unless they load saves from before it too.
+    Layout 62, written once there is any of it, adds what the numbers of weapons and armor stand for (`kGearTable`, 291, as it is sent),
+    which gifts went into the pile and who may use a container; the session from before is kept as `.before-gear`. A file with numbers has them
+    used with the switch for gear off too. In one without them, a change of an item that looks like such a number (made at runtime in one
+    game) is blanked as it is read, and what the pile knew of it goes.
   - *Room.* The pile uses at most a third of the session's log (20000 of 60000 changes), ways back included; ordinary loot always has
     the rest. Past it a stash stays its player's own, and they and the host are told once.
   - *The game's part* (`Storage.cpp`, `StashWorld.h`). Used: the engine marks a reference whose inventory anything was put in or taken from

@@ -186,6 +186,13 @@ namespace ServerParts
 					}
 					options.rules.storageKept = true;  // with the rule off too: shares go home, and loads settle (SessionRules::storageKept)
 				}
+				// Its numbers for weapons and armor stand in the log and the pile, so they stay in use with the option off too (gearOn).
+				if (auto table = GearTable::Table::From(saved->gear); table && table->Size() != 0) {
+					gear = std::move(*table);
+					gearKept = true;
+				}
+				giftMarks = saved->giftMarks;
+				storageAccess = saved->access;
 				for (const auto& destruction : saved->destructions) {
 					destructions[destruction.refId] = destruction;
 				}
@@ -342,6 +349,9 @@ namespace ServerParts
 				snapshot.pileRecords.push_back(std::move(record));
 			}
 		}
+		snapshot.gear = gear.Entries();
+		snapshot.giftMarks = giftMarks;
+		snapshot.access = storageAccess;
 		for (const auto& [id, destruction] : destructions) {
 			snapshot.destructions.push_back(destruction);
 		}
@@ -462,7 +472,9 @@ namespace ServerParts
 			if (!options.saveSession || sessionContentHash == 0) {
 				why = "the session is not kept";
 			} else {
-				differs = SessionBack::Compare(check->folder, check->dev, check->character, check->key, snapshotNow(), options.hostIdentity, [] { return std::uint64_t{ 1 }; }, why).has_value();
+				auto now = snapshotNow();
+				SessionFile::LeaveOutRawGear(now);  // as the copy is read: the two logs are compared
+				differs = SessionBack::Compare(check->folder, check->dev, check->character, check->key, now, options.hostIdentity, [] { return std::uint64_t{ 1 }; }, why).has_value();
 			}
 		} catch (const std::exception&) {
 			why = "the copy could not be read";  // (what() may have the path)
@@ -530,6 +542,9 @@ namespace ServerParts
 		pile.Clear();
 		gear = {};
 		gearAdded.clear();
+		gearKept = false;
+		giftMarks.clear();
+		storageAccess.clear();
 		pileDone = 0;
 		pileWaiting.clear();
 		pileReleasing.clear();
