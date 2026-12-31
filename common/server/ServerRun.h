@@ -553,7 +553,7 @@ namespace ServerParts
 		void sendMarkers(ConnectionKey a_to);
 		void sendWorldState(ConnectionKey a_to, std::uint32_t a_containerFrom);
 		void sendCaughtUp(const Player& a_player);
-		void sendShorts(const Player& a_player, std::uint32_t a_containerFrom);
+		void sendShorts(Player& a_player, std::uint32_t a_containerFrom);
 		void giveWorldState(Player& a_player, std::uint32_t a_containerFrom);
 		void handleWorldOrigin(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handlePickup(Player& a_player, std::span<const std::uint8_t> a_data);
@@ -717,7 +717,10 @@ namespace ServerParts
 		bool gearOn();
 		void handleNameGear(Player& a_player, std::span<const std::uint8_t> a_data);
 		void listGear(const Player& a_player, std::vector<Protocol::StorageStack>& a_stacks);
-		void tellGear(Player& a_player, const std::vector<Protocol::StorageStack>& a_stacks);
+		std::uint32_t sessionGear(const Player& a_player, std::uint32_t a_item);
+		bool canHold(std::uint32_t a_player, std::uint32_t a_item);
+		void tellGear(Player& a_player, const std::set<std::uint32_t>& a_items);
+		void tellGearIn(Player& a_player, std::span<const Protocol::IndexedContainerChange> a_changes);
 		void showContents(Player& a_player, const Protocol::StorageListing& a_contents);
 		void handleReportStorage(Player& a_player, std::span<const std::uint8_t> a_data);
 		void releaseStorage(std::uint32_t a_keeper, std::uint32_t a_container);

@@ -193,7 +193,7 @@ namespace ServerParts
 				return;
 			}
 			++storageRefused;
-			send(a_player.key, Protocol::Encode(Protocol::StorageRefusal{ change->container, change->item, change->count, Protocol::STORAGE_NOT_NUMBERED, a_reason }), true);
+			send(a_player.key, Protocol::Encode(Protocol::StorageRefusal{ sent->container, sent->item, sent->count, Protocol::STORAGE_NOT_NUMBERED, a_reason }), true);
 		};
 		if (!allowed) {
 			if (atFriends || a_late || built) {
@@ -211,6 +211,13 @@ namespace ServerParts
 		// is refused, so their game undoes it and the builder's own things stay. The host's own game is not judged so.
 		if (built && change->item == Protocol::CONTAINER_EMPTIED) {
 			refusedOnce(a_player, "emptying of a built container", std::format("{:08X}", change->container));
+			return;
+		}
+		// Weapons and armor (common/GearTable.h) are counted in storage alone. In a built container the session has no count of them:
+		// refused to whoever made the move, the host and the piece's builder too, as no listing would put it right.
+		const bool gearMove = gearOn() && Protocol::IsGearNumber(change->item);
+		if (gearMove && built) {
+			refuse(Protocol::StorageReason::kCantHold);
 			return;
 		}
 		if (built && !a_player.local && sent->builder != a_player.id && !builtStock.TakeFits(*change)) {
@@ -243,15 +250,24 @@ namespace ServerParts
 			refuse(Protocol::StorageReason::kClosed);
 			return;
 		}
-		const auto verdict = !atFriends ? (keeper ? StorageBook::Verdict::kKeeper : StorageBook::Verdict::kNotStorage) :
-		                                  storage.Check(a_player.id, *change, [&](std::uint32_t a_keeper, std::uint32_t a_item) {
-			if ((a_item >> 24) == 0xFF) {
-				return false;  // made in their game alone: no other has it
+		// The sender's own number for a weapon or armor becomes the session's before the book, the pile or the log see it. One that has
+		// none, or at a container nobody keeps (gear goes there as a gift), is never numbered. The host's own is let go without an
+		// answer: its container has it already, and its next listing puts the count right.
+		if (gearMove) {
+			const auto number = sessionGear(a_player, change->item);
+			if (!keeper || number == 0) {
+				if (a_player.local && !atFriends) {
+					refusedOnce(a_player, keeper ? "move of a weapon or armor it never named" : "move of a weapon or armor at a container nobody keeps",
+						std::format("{} of {:08X} at {:08X}", change->count, change->item, change->container));
+				} else {
+					refuse(keeper ? Protocol::StorageReason::kCantHold : Protocol::StorageReason::kClosed);
+				}
+				return;
 			}
-			const auto holder = std::ranges::find_if(players, [&](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.id == a_keeper; });
-			const auto numbering = holder != players.end() ? numberingOf(holder->second) : nullptr;
-			return !numbering || numbering->ToLocal(a_item).has_value();
-		}, a_late);
+			change->item = number;
+		}
+		const auto verdict = !atFriends ? (keeper ? StorageBook::Verdict::kKeeper : StorageBook::Verdict::kNotStorage) :
+		                                  storage.Check(a_player.id, *change, [&](std::uint32_t a_keeper, std::uint32_t a_item) { return canHold(a_keeper, a_item); }, a_late);
 		const bool checked = verdict == StorageBook::Verdict::kAccept;  // (and a built holder's: answered too, below)
 		switch (verdict) {
 		case StorageBook::Verdict::kClosed:
@@ -319,8 +335,9 @@ namespace ServerParts
 		// count of what it has past changes its save lacks. A built holder is told each game as its key is to it
 		// (containerChangeFor): the builder's own game hears its own piece named as its own.
 		const auto packet = Protocol::Encode(containerChanges.back());
-		for (const auto& [key, other] : players) {
+		for (auto& [key, other] : players) {
 			if (other.welcomed && !other.worldStateOwed && other.waitingHello.empty()) {
+				tellGearIn(other, std::span{ containerChanges }.last(1));
 				send(key, built ? Protocol::Encode(containerChangeFor(containerChanges.back(), other)) : packet, true);
 			}
 		}

@@ -1833,6 +1833,9 @@ namespace Protocol
 	// with item 0: storage others keep is closed to the sender altogether, as their settle after a load could not be made
 	// (past their share of the log, or a full one), until a later load's settle can.
 	//
+	// Without an index it answers the sender's own move, so a weapon or armor in it has the number their own game sent
+	// (OwnGearItem). With one it is about a numbered change, and has the session's number, as that change has.
+	//
 	// A move of the sender's at a container a player built (a built holder: ContainerChange::builder) that the session
 	// didn't number is answered the same way (kClosed: no such piece kept now; kCantHold: past a budget, a share or the
 	// session's table), with the builder as the sender named it, so their game undoes it (LootSync::Loot::BuiltRefused).

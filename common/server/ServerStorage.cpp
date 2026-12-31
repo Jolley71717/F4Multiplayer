@@ -97,8 +97,9 @@ namespace ServerParts
 		for (auto i = a_first; i < containerChanges.size(); ++i) {
 			packets.push_back(Protocol::Encode(containerChanges[i]));
 		}
-		for (const auto& [key, other] : players) {
+		for (auto& [key, other] : players) {
 			if (other.welcomed && !other.worldStateOwed && other.waitingHello.empty()) {
+				tellGearIn(other, std::span{ containerChanges }.subspan(a_first));
 				for (const auto& packet : packets) {
 					send(key, packet, true);
 				}
@@ -161,6 +162,12 @@ namespace ServerParts
 		}
 	}
 
+	// A game's own number for a weapon or armor as the session's. 0: it never named it, or it got none.
+	std::uint32_t ServerRun::sessionGear(const Player& a_player, std::uint32_t a_item)
+	{
+		return gearOn() ? a_player.gearNames.Of(Protocol::OwnGearNumber(a_item)) : 0;
+	}
+
 	// The gear in the host's listing, from its game's own numbers to the session's. One it never named, or that got no number, is left
 	// out. Two of its own may be one of the session's (a name loses what can't be shown on its way): the book adds them up (List).
 	void ServerRun::listGear(const Player& a_player, std::vector<Protocol::StorageStack>& a_stacks)
@@ -169,38 +176,68 @@ namespace ServerParts
 			if (!Protocol::IsGearNumber(a_stack.item)) {
 				return false;
 			}
-			a_stack.item = gearOn() ? a_player.gearNames.Of(Protocol::OwnGearNumber(a_stack.item)) : 0;
+			a_stack.item = sessionGear(a_player, a_stack.item);
 			return a_stack.item == 0;
 		});
 	}
 
-	// What the numbers in a_stacks stand for, those this connection wasn't told yet: before the message that has them.
-	void ServerRun::tellGear(Player& a_player, const std::vector<Protocol::StorageStack>& a_stacks)
+	// Whether a player's game has what an item of the session's is made of: for a weapon or armor its base and every mod on it, as a
+	// copy without one of them would be another gun. Nothing is held against a game whose plugins aren't known (numberingOf).
+	bool ServerRun::canHold(std::uint32_t a_player, std::uint32_t a_item)
 	{
-		if (!gearOn()) {
-			return;
+		const auto entry = gearOn() ? gear.Find(a_item) : nullptr;
+		if (!entry && (a_item >> 24) == 0xFF) {
+			return false;  // made in one game alone: no other has it
 		}
-		std::set<std::uint32_t> untold;  // in order, as the message has them
-		for (const auto& stack : a_stacks) {
-			if (gear.Find(stack.item) && !a_player.gearTold.contains(stack.item)) {
-				untold.insert(stack.item);
+		const auto player = playerById(a_player);
+		const auto numbering = player ? numberingOf(*player) : nullptr;
+		if (!numbering) {
+			return true;
+		}
+		const auto has = [&](std::uint32_t a_form) { return numbering->ToLocal(a_form).has_value(); };
+		return entry ? has(entry->base) && std::ranges::all_of(entry->mods, has, &Protocol::ItemMod::mod) : has(a_item);
+	}
+
+	// What the numbers among a_items stand for, those this connection wasn't told yet: before the message that has them.
+	void ServerRun::tellGear(Player& a_player, const std::set<std::uint32_t>& a_items)
+	{
+		std::vector<Protocol::GearNumbers::Numbered> entries;  // in order, as the message has them
+		for (const auto item : a_items) {
+			if (const auto entry = gear.Find(item); entry && a_player.gearTold.insert(item).second) {
+				entries.push_back({ item, *entry });
 			}
-		}
-		std::vector<Protocol::GearNumbers::Numbered> entries;
-		entries.reserve(untold.size());
-		for (const auto number : untold) {
-			entries.push_back({ number, *gear.Find(number) });
 		}
 		Protocol::ForEachChunk(entries, Protocol::MAX_GEAR_PER_PACKET, [&](auto a_first, auto a_last, bool) {
 			send(a_player.key, Protocol::Encode(Protocol::GearNumbers{ { a_first, a_last } }), true);
 		});
-		a_player.gearTold.merge(untold);
+	}
+
+	// ... among numbered changes: before each way one goes to a player (its echo, sendNumbered, a world state, what it was found short
+	// of). Everybody hears every change, so everybody may be told; a container only some may use would be asked about here.
+	void ServerRun::tellGearIn(Player& a_player, std::span<const Protocol::IndexedContainerChange> a_changes)
+	{
+		if (!gearOn()) {
+			return;
+		}
+		std::set<std::uint32_t> items;
+		for (const auto& numbered : a_changes) {
+			if (Protocol::IsGearNumber(numbered.change.item)) {
+				items.insert(numbered.change.item);
+			}
+		}
+		tellGear(a_player, items);
 	}
 
 	// What a container holds, to a player who views it: the one way contents are sent.
 	void ServerRun::showContents(Player& a_player, const Protocol::StorageListing& a_contents)
 	{
-		tellGear(a_player, a_contents.stacks);
+		if (gearOn()) {
+			std::set<std::uint32_t> items;
+			for (const auto& stack : a_contents.stacks) {
+				items.insert(stack.item);
+			}
+			tellGear(a_player, items);
+		}
 		send(a_player.key, Protocol::Encode(a_contents, Protocol::MessageType::kStorageContents), true);
 	}
 
@@ -460,6 +497,7 @@ namespace ServerParts
 		}
 		log(std::format("server: player {} took {} of {:08X} from storage {:08X} that held less (change #{}); their game is asked to give it back", refusal->first,
 			-refusal->second.count, refusal->second.item, refusal->second.container, refusal->second.index));
+		tellGearIn(taker->second, std::span{ containerChanges }.subspan(report->index, 1));  // (not told the take yet while owed the world state)
 		send(taker->first, Protocol::Encode(refusal->second), true);
 	}
 

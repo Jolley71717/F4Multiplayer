@@ -154,6 +154,9 @@ namespace ServerParts
 					send(a_to, Protocol::Encode(Protocol::PileMarks{ std::move(marks) }), true);
 				}
 			}
+			if (receiver != players.end()) {
+				tellGearIn(receiver->second, world.containerChanges);
+			}
 			send(a_to, Protocol::Encode(world), true);
 			offset += Protocol::WORLD_STATE_CHUNK;
 		} while (offset < longest);
@@ -225,12 +228,13 @@ namespace ServerParts
 
 	// After a world state from a_containerFrom on, what the player's takes at storage others keep were found short of, for those
 	// their world has numbered: the word of it may have been lost with their connection (StorageBook::ShortsOf).
-	void ServerRun::sendShorts(const Player& a_player, std::uint32_t a_containerFrom)
+	void ServerRun::sendShorts(Player& a_player, std::uint32_t a_containerFrom)
 	{
 		if (!options.rules.KeepsStorage()) {
 			return;
 		}
 		for (const auto& refusal : storage.ShortsOf(a_player.id, a_containerFrom, containerChanges)) {
+			tellGearIn(a_player, std::span{ containerChanges }.subspan(refusal.index, 1));  // (from before this world state)
 			send(a_player.key, Protocol::Encode(refusal), true);
 		}
 	}
