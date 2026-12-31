@@ -123,6 +123,15 @@ TEST("stand-in move: one put at a height of its own never falls between two upda
 	CHECK(StandInMove::Kept(fall, StandInMove::Mode::kAir, air.Airborne(now)).z == -13.0f);
 }
 
+TEST("stand-in move: the physics' place is left out only for one at a height of its own that our update puts")
+{
+	CHECK(StandInMove::KeepsPlace(true, true, false, false));
+	CHECK(!StandInMove::KeepsPlace(false, true, false, false));  // on our ground: its footing
+	CHECK(!StandInMove::KeepsPlace(true, false, false, false));  // the engine's to put
+	CHECK(!StandInMove::KeepsPlace(true, true, true, false));    // its own AI's turn
+	CHECK(!StandInMove::KeepsPlace(true, true, false, true));    // held for furniture
+}
+
 TEST("stand-in move: the tally shows the fall held in the air and the footing let on the ground")
 {
 	StandInMove::Tally tally;

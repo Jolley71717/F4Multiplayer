@@ -273,6 +273,15 @@ namespace Puppets
 	};
 	[[nodiscard]] EngineMoves EngineMovesOf(const RE::Actor* a_actor);
 
+	// Dev (vehicles): how often the physics' place for one at a height of its own was left out (StandInMove::KeepsPlace), and the
+	// last one, up or down from where our update had put it.
+	struct Pushes
+	{
+		std::uint32_t kept = 0;
+		float         up = 0.0f;
+	};
+	[[nodiscard]] Pushes PushesOf(const RE::Actor* a_actor);
+
 	// Which locomotion graph any actor has (MirrorGait::Identify), and for a creature's the variable its state is in.
 	// Three variable reads: its users keep the answer per actor (a puppet's entry, NpcSync's owned entry), asking again
 	// only while it was kNone, since a graph loads after its actor.

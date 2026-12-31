@@ -268,6 +268,7 @@ namespace Puppets
 			std::optional<Put>                    put;               // dev (trace): where its update last put it, and when
 			bool                                  putLast = false;   // its last update was ours and put it at put (not held, not its own AI)
 			EngineMoves                           engineMoves;       // net status: found elsewhere than it was put (CheckEngineMoved)
+			Pushes                                pushes;            // dev: the physics' places left out (MoveFinishHook)
 			// Gliding (Drive::kGlide, MotionDrive.h): its drive, its legs' Direction and the cell it was driven in; how often it
 			// was put on its path instead (its first frame, a stall, far off), and how far off its path it last was (dev).
 			MotionDrive::State                    drive;
@@ -2706,6 +2707,47 @@ namespace Puppets
 				reinterpret_cast<std::uintptr_t>(originalPlayerAddTarget) - base);
 		}
 
+		// Actor's sink for bhkCharacterMoveFinishEvent (+CAC7D0, ID 2230474), which writes where a step of the physics left the body
+		// into the actor's place (+E1C7F0, ID 2236495). An NPC's character controller is a rigid body (+C5F600, ID 2229704), pushed
+		// about by what it stands in whether or not the actor's own collision is off: a driver's stand-in on a motorcycle, inside the
+		// bike's solid body and with nothing under its feet, was put 4 to 16 units lower after each of our updates.
+		constexpr std::size_t MOVE_FINISH_INDEX = 1;
+		using MoveFinishSink = RE::BSTEventSink<RE::bhkCharacterMoveFinishEvent>;
+		using MoveFinishFn = RE::BSEventNotifyControl (*)(MoveFinishSink*, const float*, void*);
+		std::uintptr_t hookedMoveFinishVtable = 0;
+		MoveFinishFn   originalMoveFinish = nullptr;
+
+		RE::BSEventNotifyControl MoveFinishHook(MoveFinishSink* a_this, const float* a_event, void* a_source)
+		{
+			if (puppetCount.load(std::memory_order_relaxed) != 0) {
+				const auto       actor = static_cast<RE::Actor*>(a_this);
+				std::scoped_lock l{ lock };
+				const auto       entry = Find(actor);
+				if (entry && entry->put && StandInMove::KeepsPlace(entry->target.ownHeight, entry->putLast, std::chrono::steady_clock::now() < entry->aiUntil, entry->held)) {
+					++entry->pushes.kept;
+					entry->pushes.up = a_event[2] - entry->put->position.z;
+					return RE::BSEventNotifyControl::kContinue;
+				}
+			}
+			return originalMoveFinish(a_this, a_event, a_source);
+		}
+
+		void InstallMoveFinishHook(RE::Actor* a_actor)
+		{
+			const auto vtable = *reinterpret_cast<std::uintptr_t*>(static_cast<MoveFinishSink*>(a_actor));
+			if (hookedMoveFinishVtable != 0) {
+				return;
+			}
+			const auto slot = vtable + sizeof(void*) * MOVE_FINISH_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Puppets: an actor's place after the physics");
+			originalMoveFinish = *reinterpret_cast<MoveFinishFn*>(slot);
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&MoveFinishHook));
+			hookedMoveFinishVtable = vtable;
+			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+			REX::INFO("Puppets: hooked the actor's place after a step of the physics (vtable {:X}, +{:X}): a driver's stand-in stays on the seat", vtable,
+				reinterpret_cast<std::uintptr_t>(originalMoveFinish) - base);
+		}
+
 		void InstallMagicHook(RE::Actor* a_actor)
 		{
 			const auto target = static_cast<RE::MagicTarget*>(a_actor);
@@ -2732,6 +2774,7 @@ namespace Puppets
 			InstallPostChannelsHook(a_actor);
 			InstallMagicHook(a_actor);
 			InstallPlayerMagicHook();
+			InstallMoveFinishHook(a_actor);
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(a_actor);
 			if (hookedVtable == vtable) {
 				return;
@@ -3522,6 +3565,13 @@ namespace Puppets
 		std::scoped_lock l{ lock };
 		const auto entry = Find(a_actor);
 		return entry ? entry->engineMoves : EngineMoves{};
+	}
+
+	Pushes PushesOf(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ lock };
+		const auto       entry = Find(a_actor);
+		return entry ? entry->pushes : Pushes{};
 	}
 
 	const RE::BSFixedString& VariableName(const char* a_name)

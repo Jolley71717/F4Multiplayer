@@ -5563,6 +5563,7 @@ namespace RemotePlayers
 				.path = sampled->PathFrom(spot.x, spot.y, spot.z),
 				.rate = RealTime::PlayerRate(remote.id),
 				.place = switching,  // not glided across the swap of its 3D (Puppets::Drive)
+				.ownHeight = remote.vehicleDrawn && remote.vehicleDrawn->vehicle,  // drives one that isn't shown here: at their seat's height
 			});
 		}
 		// Each friend near us, shown or not: after the pass above, whichever way it left them (StandInDraw.h).

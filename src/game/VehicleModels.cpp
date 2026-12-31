@@ -8,6 +8,7 @@
 #include "game/IdleFile.h"
 #include "game/ModelCopy.h"
 #include "game/OpenMenus.h"
+#include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/Seats.h"
@@ -748,6 +749,11 @@ namespace VehicleModels
 			const auto& at = vehicle.copy->world.translate;
 			const auto shift = ShiftOf(a_player);
 			out += std::format(" hung={} solid={} hollow={} group={:X} sits={} shift=({:.0f},{:.0f},{:.0f}) bodies={} inWorld={} at=({:.0f},{:.0f},{:.0f})", vehicle.under != nullptr, vehicle.solid.IsSolid(), vehicle.hollow, vehicle.group.Has(), Sits(a_player), shift[0], shift[1], shift[2], all, added, at.x, at.y, at.z);
+			if (const auto figure = RemotePlayers::DriverOf(a_player).figure) {
+				const auto pushes = Puppets::PushesOf(figure.get());
+				const auto put = Puppets::LastPut(figure.get());
+				out += std::format(" z={:.1f} put={:.1f} kept={} push={:.1f}", figure->data.location.z, put ? put->position.z : 0.0f, pushes.kept, pushes.up);
+			}
 		});
 		return out;
 	}
