@@ -15,6 +15,7 @@
 #include "game/GearMoves.h"
 #include "game/GearWire.h"
 #include "game/LootSync.h"
+#include "game/PileStacks.h"
 #include "game/ResyncRecord.h"
 #include "game/ShareRecord.h"
 #include "game/StashWorld.h"
@@ -269,7 +270,9 @@ namespace LootTest
 		std::set<std::uint32_t> TakeNotes()
 		{
 			std::set<std::uint32_t> again;
-			for (const auto& note : std::exchange(notes, {})) {
+			const auto              made = std::exchange(notes, {});
+			const auto              others = std::exchange(unnoted, {});
+			for (const auto& note : made) {
 				const auto told = GearMoves::Of(note, wire, [&](const auto& a_gun) { return giftsAt.contains(wire.Number(a_gun)); });
 				moves.insert(moves.end(), told.moves.begin(), told.moves.end());
 				unknown += static_cast<std::uint32_t>(told.unknown);
@@ -277,7 +280,43 @@ namespace LootTest
 					again.insert(note.container);
 				}
 			}
+			if (!host) {
+				for (const auto& [container, bases] : others.All()) {
+					again.insert(container);
+				}
+				return again;
+			}
+			const auto by = [&](std::uint32_t a_who) {
+				return a_who == Protocol::PLAYER_REF_ID ? PileStacks::By::kPlayer : OurCompanion(a_who) ? PileStacks::By::kCompanion : IsNpc(a_who) ? PileStacks::By::kNpc : PileStacks::By::kOther;
+			};
+			for (const auto& [container, told] : looked.Take(others, made, [&](auto a_c) { return ReadGuns(a_c); }, by, wire, [&](auto, const auto& a_gun) { return giftsAt.contains(wire.Number(a_gun)); })) {
+				moves.insert(moves.end(), told.moves.begin(), told.moves.end());
+				unknown += static_cast<std::uint32_t>(told.unknown);
+				npcKnown += told.npcKnown;
+				npcUnknown += told.npcUnknown;
+				if (told.again) {
+					again.insert(container);
+				}
+			}
 			return again;
+		}
+
+		// Guns that moved at a container of the pile with no note of ours: StorageGuard's events, and what it looked at last.
+		PileStacks::Events unnoted;
+		PileStacks::Book   looked;
+		std::int64_t       npcKnown = 0;
+		std::int64_t       npcUnknown = 0;
+
+		std::optional<PileStacks::Stacks> ReadGuns(std::uint32_t a_holder) { return unreadable.contains(a_holder) ? std::nullopt : std::optional{ GunStacks(a_holder) }; }
+
+		[[nodiscard]] bool GunsMovedAt(std::uint32_t a_holder) const { return unnoted.At(a_holder) || std::ranges::contains(notes, a_holder, &StorageGate::Note::container); }
+
+		// StorageGuard::Look.
+		void Look(std::uint32_t a_holder, bool a_changed)
+		{
+			if (gear && (a_changed || !GunsMovedAt(a_holder))) {
+				looked.Keep(a_holder, ReadGuns(a_holder));
+			}
 		}
 
 		// Storage::GearUnknown.
@@ -295,6 +334,13 @@ namespace LootTest
 		{
 			const auto n = -Change(holders[a_holder][a_item], -a_count);
 			holders[a_npc][a_item] += n;
+			if (Protocol::IsGearNumber(a_item) && gear) {
+				unnoted.Moved(a_holder, wire.Find(a_item)->base, -n, a_npc);
+				if (a_frame) {
+					Frame(a_f);
+				}
+				return;
+			}
 			Moved(a_f, { a_holder, a_item, -static_cast<std::int32_t>(n), a_npc }, a_frame);
 		}
 
@@ -392,6 +438,7 @@ namespace LootTest
 				} else if (IsType(packet, MT::kStorageOwners)) {
 					if (const auto msg = Protocol::DecodeStorageOwners(packet)) {
 						storage.OnOwners(*msg, menu, [&](std::uint32_t a_id) { return loot.Ours(a_id); });
+						LookAtKept();
 						for (const auto& owner : msg->entries) {
 							if (owner.ownerId == 0) {
 								reporter.Forget(owner.container);  // Storage::OnOwners: one given back
@@ -527,6 +574,7 @@ namespace LootTest
 
 		// ---- shared storage (Storage.cpp) ----------------------------------------------------------------------
 
+		std::vector<Protocol::MessageType> sent;  // what went out, in order
 		Packets outbox;  // what WorldSync and Storage queued, in order, sent with the frame (Session::SendOut)
 
 		// The host's game lists the storage it has loaded that it hasn't listed since its world last loaded (Storage's scan).
@@ -546,7 +594,8 @@ namespace LootTest
 				if (whileListing) {
 					whileListing(holder);
 				}
-				if (listing && side.SendsListing(holder, std::ranges::any_of(moves, [&](const auto& a_move) { return a_move.holder == holder; }))) {
+				Look(holder, false);
+				if (listing && side.SendsListing(holder, GunsMovedAt(holder) || std::ranges::any_of(moves, [&](const auto& a_move) { return a_move.holder == holder; }))) {
 					outbox.push_back(Protocol::Encode(*listing, MT::kReportStorage));
 					side.MarkListed(holder);
 				}
@@ -815,7 +864,9 @@ namespace LootTest
 				return 0;
 			}
 			++applied;
-			return Change(holders[a_change.container][a_change.item], a_change.count);
+			const auto done = Change(holders[a_change.container][a_change.item], a_change.count);
+			Look(a_change.container, true);
+			return done;
 		}
 		std::int64_t TakeGear(const Protocol::ContainerChange& a_change, bool a_toPlayer) override
 		{
@@ -825,6 +876,7 @@ namespace LootTest
 			}
 			const auto took = -Change(holders[a_change.container][a_change.item], a_change.count);
 			carried[a_change.item] += a_toPlayer ? took : 0;
+			Look(a_change.container, true);
 			++applied;
 			return took;
 		}
@@ -1227,6 +1279,9 @@ namespace LootTest
 					}
 				}
 				auto out = wire.ToServer(packet);  // Session::SendOut
+				if (const auto type = Protocol::PeekType(packet)) {
+					sent.push_back(*type);
+				}
 				gearSent += static_cast<std::uint32_t>(out.names.size()) + (out.packet ? 1 : 0);
 				for (auto& name : out.names) {
 					a_f.fake->Deliver(peer, std::move(name));
@@ -1257,6 +1312,9 @@ namespace LootTest
 		{
 			holders = a_save.holders;
 			carried = a_save.carried;
+			notes.clear();  // StorageGuard::OnLoad
+			unnoted = {};
+			looked.Clear();
 			dead.clear();  // WorldSync::Reset
 			loot.LoadRecord(0, 0, {});
 			built = a_save.built;
@@ -1274,6 +1332,17 @@ namespace LootTest
 			storage.OnLoad(session, same ? a_save.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0,
 				loot.Point().sessionId == session ? loot.Point().containerFrom : 0, same ? a_save.gaveBack : std::vector<std::uint32_t>{},
 				a_save.pile, same);
+			LookAtKept();
+		}
+
+		// StorageGuard::OnLoad and Storage::OnOwners: before the first listing.
+		void LookAtKept()
+		{
+			for (const auto& [holder, facts] : holderFacts) {
+				if (host && facts.storage && Keeper(holder) == StorageView::Keeper::kUs && !away.contains(holder)) {
+					Look(holder, false);
+				}
+			}
 		}
 	};
 }

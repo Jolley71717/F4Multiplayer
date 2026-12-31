@@ -868,3 +868,230 @@ TEST("gear in play: a refused put and a refused take of a kind that both wait co
 	CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 1);
 	CHECK(s.All(Legendary()) == 2);
 }
+
+// ---- somebody else takes a gun ------------------------------------------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint32_t RAIDER = 0x0004'0001;
+	constexpr std::uint32_t COMPANION = 0x0004'0002;
+
+	// A named gun of the friend's in the host's chest, with a plain one of the host's of the same base.
+	struct Theirs : Both
+	{
+		Theirs()
+		{
+			host.npcs.insert(RAIDER);
+			host.companions[COMPANION] = 0;
+			host.holders[CHEST] = { { host.Number(Gun(1)), 1 } };
+			guest.carried = { { guest.Number(Legendary()), 1 } };
+			Start();
+			Open();
+			guest.Put(f, CHEST, guest.Number(Legendary()), 1);
+			Settle();
+			Close();
+			REQUIRE(In(host, Legendary()) == 1);
+			REQUIRE(host.wire.Find(host.Number(Legendary()))->base == host.wire.Find(host.Number(Gun(1)))->base);
+		}
+
+		void NpcTakes(const GearEntry& a_gun, std::uint32_t a_who = RAIDER, bool a_frame = true) { host.NpcTakes(f, a_who, CHEST, host.Number(a_gun), 1, a_frame); }
+
+		void Later()
+		{
+			Settle();
+			f.Advance(std::chrono::seconds{ 2 });
+			(void)host.Wait(f, std::chrono::seconds{ 3 });
+			Settle();
+		}
+
+		// The friend takes out what is there of a class, and has it.
+		std::int64_t FriendGets(const GearEntry& a_gun)
+		{
+			Open();
+			guest.Take(f, CHEST, guest.Number(a_gun), 1);
+			Settle();
+			Close();
+			return guest.Carried(guest.Number(a_gun));
+		}
+	};
+}
+
+TEST("gear in play: a friend's named gun an NPC takes is put back as it was, told before the container is listed again")
+{
+	Theirs s;
+	s.host.sent.clear();
+	s.NpcTakes(Legendary());
+	s.Later();
+	CHECK(s.host.npcKnown == 1);
+	CHECK(s.host.npcUnknown == 0);
+	const auto told = std::ranges::find(s.host.sent, MT::kReportOthersTook);
+	const auto listed = std::ranges::find(s.host.sent, MT::kReportStorage);
+	REQUIRE(told != s.host.sent.end());
+	REQUIRE(listed != s.host.sent.end());
+	CHECK(told < listed);
+	CHECK(Both::In(s.host, Legendary()) == 1);
+	CHECK(Both::In(s.host, Gun(1)) == 1);
+	CHECK(s.FriendGets(Legendary()) == 1);
+}
+
+TEST("gear in play: an NPC's take as the container is due to be listed is told before that listing too")
+{
+	Theirs s;
+	s.host.sent.clear();
+	s.host.storage.State().Unlist(CHEST);
+	s.NpcTakes(Legendary(), RAIDER, false);
+	s.host.Frame(s.f);
+	const auto told = std::ranges::find(s.host.sent, MT::kReportOthersTook);
+	REQUIRE(told != s.host.sent.end());
+	CHECK(std::ranges::find(s.host.sent, MT::kReportStorage) > told);
+	s.Later();
+	CHECK(s.FriendGets(Legendary()) == 1);
+}
+
+TEST("gear in play: an NPC's take while the container is being read is told by its kind, and that reading isn't sent")
+{
+	Theirs s;
+	s.host.sent.clear();
+	s.host.storage.State().Unlist(CHEST);
+	bool once = false;
+	s.host.whileListing = [&](std::uint32_t a_holder) {
+		if (a_holder == CHEST && !std::exchange(once, true)) {
+			s.NpcTakes(Legendary(), RAIDER, false);
+		}
+	};
+	s.host.Frame(s.f);
+	CHECK(once);
+	CHECK(!std::ranges::contains(s.host.sent, MT::kReportStorage));
+	s.Later();
+	CHECK(s.host.npcKnown == 1);
+	CHECK(s.FriendGets(Legendary()) == 1);
+}
+
+TEST("gear in play: of two alike an NPC takes the host's, and the friend's is there still")
+{
+	Theirs s;
+	s.host.carried[s.host.Number(Legendary())] = 1;
+	s.host.Put(s.f, CHEST, s.host.Number(Legendary()), 1);
+	s.Settle();
+	s.NpcTakes(Legendary());
+	s.Later();
+	CHECK(s.host.npcKnown == 1);
+	CHECK(Both::In(s.host, Legendary()) == 1);
+	CHECK(s.FriendGets(Legendary()) == 1);
+	CHECK(Both::In(s.host, Legendary()) == 0);
+}
+
+TEST("gear in play: an NPC takes the host's plain gun, and nothing is put back for it")
+{
+	Theirs s;
+	s.NpcTakes(Gun(1));
+	s.Later();
+	CHECK(s.host.npcKnown == 1);
+	CHECK(Both::In(s.host, Gun(1)) == 0);
+	CHECK(Both::In(s.host, Legendary()) == 1);
+}
+
+TEST("gear in play: which gun an NPC took is known though the host moved another of its base in the same frame")
+{
+	Theirs s;
+	s.host.carried[s.host.Number(Gun(2))] = 1;
+	s.host.Put(s.f, CHEST, s.host.Number(Gun(2)), 1, false);
+	s.host.Take(s.f, CHEST, s.host.Number(Gun(1)), 1, false);
+	s.NpcTakes(Legendary());
+	s.Later();
+	CHECK(s.host.npcKnown == 1);
+	CHECK(s.host.unknown == 0u);
+	CHECK(Both::In(s.host, Gun(2)) == 1);
+	CHECK(Both::In(s.host, Gun(1)) == 0);
+	CHECK(s.FriendGets(Legendary()) == 1);
+}
+
+TEST("gear in play: when an NPC and a companion take two guns of a base at once nobody can say who took which, and nothing is paid")
+{
+	Theirs s;
+	s.host.sent.clear();
+	s.NpcTakes(Legendary(), RAIDER, false);
+	s.NpcTakes(Gun(1), COMPANION);
+	s.Later();
+	CHECK(s.host.npcKnown == 0);
+	CHECK(s.host.npcUnknown == 1);
+	CHECK(s.host.unknown == 1u);
+	CHECK(!std::ranges::contains(s.host.sent, MT::kReportOthersTook));
+	CHECK(std::ranges::contains(s.host.sent, MT::kReportStorage));
+	CHECK(Both::In(s.host, Legendary()) == 0);
+}
+
+TEST("gear in play: what our companion takes of the pile is our player's take, by its kind")
+{
+	Theirs s;
+	s.host.sent.clear();
+	s.NpcTakes(Legendary(), COMPANION);
+	s.Later();
+	CHECK(std::ranges::contains(s.host.sent, MT::kReportContainer));
+	CHECK(!std::ranges::contains(s.host.sent, MT::kReportOthersTook));
+	CHECK(s.host.unknown == 0u);
+	CHECK(Both::In(s.host, Legendary()) == 0);
+	CHECK(s.FriendGets(Legendary()) == 0);
+}
+
+TEST("gear in play: a script's move between the container and the host's player is told by its kind")
+{
+	Theirs s;
+	const auto gun = s.host.Number(Gun(1));
+	const auto base = s.host.wire.Find(gun)->base;
+	s.host.sent.clear();
+	s.host.holders[CHEST][gun] = 0;
+	s.host.unnoted.Moved(CHEST, base, -1, Protocol::PLAYER_REF_ID);
+	s.host.Frame(s.f);
+	CHECK(s.host.unknown == 0u);
+	s.host.holders[CHEST][s.host.Number(Gun(2))] = 1;
+	s.host.unnoted.Moved(CHEST, base, 1, Protocol::PLAYER_REF_ID);
+	s.host.Frame(s.f);
+	CHECK(s.host.unknown == 0u);
+	CHECK(std::ranges::count(s.host.sent, MT::kReportContainer) == 2);
+	s.Later();
+	CHECK(s.FriendGets(Gun(2)) == 1);
+}
+
+TEST("gear in play: a take that could have been a gift's copy, or of which the container can't be read, is counted and not paid")
+{
+	for (const bool gift : { true, false }) {
+		Theirs s;
+		s.host.sent.clear();
+		if (gift) {
+			s.host.giftsAt.insert(s.host.Number(Legendary()));
+		} else {
+			s.host.unreadable.insert(CHEST);
+		}
+		s.NpcTakes(Legendary());
+		CHECK(s.host.npcUnknown == 1);
+		CHECK(s.host.npcKnown == 0);
+		CHECK(!std::ranges::contains(s.host.sent, MT::kReportOthersTook));
+	}
+}
+
+TEST("gear in play: an NPC's take after the host's load and before the first listing is paid")
+{
+	Theirs s;
+	const auto save = s.host.SaveGame(s.f);
+	s.host.LoadGame(s.f, save);
+	s.NpcTakes(Legendary(), RAIDER, false);
+	s.host.Frame(s.f);
+	CHECK(s.host.npcKnown == 1);
+	s.Later();
+	CHECK(s.FriendGets(Legendary()) == 1);
+}
+
+TEST("gear in play: a take the last look at the container had already isn't put down to the gun that is left")
+{
+	Theirs s;
+	s.NpcTakes(Legendary(), RAIDER, false);
+	s.host.Look(CHEST, true);  // a friend's change was made there before the frame
+	s.host.Frame(s.f);
+	CHECK(s.host.npcUnknown == 1);
+	CHECK(s.host.npcKnown == 0);
+	s.host.Look(CHEST, false);
+	s.host.unnoted.Lost(CHEST);  // more moved than was kept of
+	s.NpcTakes(Gun(1));
+	CHECK(s.host.npcKnown == 0);
+}

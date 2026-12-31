@@ -2712,7 +2712,12 @@ namespace WorldSync
 		// ... and with them the weapons and armor moved at containers of the pile (StorageGuard::Take), by our numbers.
 		void ReportWithGear(std::vector<Move> a_moves)
 		{
-			const auto gear = StorageGuard::Take();
+			const auto gear = StorageGuard::Take([](std::uint32_t a_who) {
+				return a_who == Protocol::PLAYER_REF_ID ? PileStacks::By::kPlayer :
+				       engine.OurCompanion(a_who)       ? PileStacks::By::kCompanion :
+				       engine.IsNpc(a_who)              ? PileStacks::By::kNpc :
+				                                          PileStacks::By::kOther;
+			});
 			a_moves.insert(a_moves.end(), gear.moves.begin(), gear.moves.end());
 			ReportMoves(a_moves);
 			for (const auto container : gear.again) {

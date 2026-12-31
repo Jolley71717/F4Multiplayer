@@ -4010,6 +4010,11 @@ counts every item across the host's chest and the players' inventories in each s
     A move the server refuses is undone on the player's side by kind too: a gun put in is made again for them with its mods, name and
     condition, one taken out goes again, what is worn last and never another of its base. Where they no longer have it both have one. While
     their inventory can't be changed it waits (`StorageView::Client::HandsFrame`), in and out of a session.
+    What anybody else takes out of the host's containers the engine tells by its base alone. The host's game knows what each held when it
+    last looked (at a listing, a change made there, a load), and what is missing since, less our player's own moves, says which it was
+    (`src/game/PileStacks.h`). An NPC's is told by its kind before the container is listed again (`kReportOthersTook`, 297), so a friend's
+    share is put back; a companion's is a take of its player's. Where more than one could be meant, or what is missing isn't what the
+    events add up to, nothing is paid: it is logged and counted (`net status`, `npcGuns=` known+unknown), and the container is listed again.
     A friend's view counts the weapons and armor it put into their copy, and takes out no others as it ends or its contents come again:
     one nobody could tell stays where it is. Their own are set aside meanwhile, unless their game couldn't make them again. One their game
     can't make, or makes as another kind, isn't shown (`StorageView::Client::ChangeView`, `Storage`'s `MoveGear`).

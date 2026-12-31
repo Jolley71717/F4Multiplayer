@@ -916,6 +916,7 @@ namespace Storage
 			listingNow = a_id;
 			auto listing = WorldSync::StorageListing(a_id);
 			listingNow = 0;
+			StorageGuard::Look(a_id, false);
 			if (listing && !side.SendsListing(a_id, WorldSync::MovedSince(a_id))) {
 				return std::nullopt;
 			}
@@ -1221,6 +1222,9 @@ namespace Storage
 		client.OnOwners(a_owners, menuOn, [](std::uint32_t a_id) { return WorldSync::Loot().Ours(a_id); });
 		for (const auto& owner : a_owners.entries) {
 			StorageGuard::SetKept(owner.container, owner.ownerId != 0);
+			if (hosting && owner.ownerId != 0) {
+				StorageGuard::Look(owner.container, false);  // an NPC may take from it before it is listed
+			}
 			if (owner.ownerId == 0) {
 				// Given back (the host's player owns its settlement no longer): nobody's shared pile, each player's own again.
 				ForgetBench(owner.container);
@@ -1436,6 +1440,7 @@ namespace Storage
 
 	void OnGameLoaded()
 	{
+		StorageGuard::OnLoad();
 		// Connected, our world is the session's from here (a save from another adopts it): the save's unanswered moves count
 		// only when they were made in it. Alone, they wait for a welcome into the save's session.
 		if (live != 0) {
@@ -1626,6 +1631,7 @@ namespace Storage
 	{
 		MainThread::Assert("Storage::PutGear");
 		const auto done = ChangeCopy(a_change.container, a_change.item, a_change.count, true);
+		StorageGuard::Look(a_change.container, true);
 		HostChanged(a_change, done);
 		return done;
 	}
@@ -1640,6 +1646,7 @@ namespace Storage
 			return 0;
 		}
 		const auto done = MoveGear(ref, a_change.item, a_change.count, true, player);
+		StorageGuard::Look(a_change.container, true);
 		if (done != 0 && !std::ranges::contains(copiesChanged, a_change.container)) {
 			copiesChanged.push_back(a_change.container);
 		}

@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "game/LootSync.h"
+#include "game/PileStacks.h"
 
 #include <cstdint>
 #include <functional>
@@ -38,9 +39,14 @@ namespace StorageGuard
 		std::vector<LootSync::Move> moves;
 		std::set<std::uint32_t>     again;
 	};
-	[[nodiscard]] Taken Take();
+	// a_by: whose move one is, of who has the thing now or had it before.
+	[[nodiscard]] Taken Take(const std::function<PileStacks::By(std::uint32_t)>& a_by);
 	// Any thread: whether something moved there that Take hasn't told of yet, or is moving.
 	[[nodiscard]] bool MovedAt(std::uint32_t a_container);
+	// Main thread, the host's game: a container it keeps was read for a listing (a_changed: a friend's change was made in it), so what
+	// moves there next is told from what it holds now.
+	void Look(std::uint32_t a_container, bool a_changed);
+	void OnLoad();  // another world's containers
 
 	void Install();  // the quick list's take, what a companion told to loot a container finds there, and the weapons a fighting NPC finds
 
