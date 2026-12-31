@@ -27,6 +27,7 @@
 #include "game/PlacedByPlayer.h"
 #include "game/PlacingRules.h"
 #include "game/PutAway.h"
+#include "game/PutAwayCount.h"
 #include "game/RefSet.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -1490,6 +1491,10 @@ namespace WorkshopSync
 		std::unordered_set<std::uint32_t> settlersSwitchesSeen;   // ...with others switched on and off with them (the same)
 		PutAway::RobotsBefore             robotsBefore;           // our robots there from before the session. Main thread
 		std::uint64_t                     robotsPutAway = 0, turretsPutAway = 0;  // of settlersPutAway
+		PutAwayCount::Due                 settlersRecounts;        // workbenches to recount once what we did there has landed. Main thread
+		bool                              settlersRecountPosted = false;  // SettlersRecountCheck is posted. Main thread
+		std::uint64_t                     settlersRecounted = 0;   // recounts asked for so
+		std::atomic<std::uint64_t>        settlersCounted{ 0 };    // times one put away was added to a recount (any thread)
 		std::unordered_map<std::uint32_t, Clock::time_point> settlersGameDisabling;  // the game's Disable calls lately (the lock)
 
 		// Gives a copy the keyword that keeps workshop mode from picking it. Saved with the copy, so one left in a save
@@ -4988,6 +4993,9 @@ namespace WorkshopSync
 		constexpr REL::ID UPDATE_DYNAMIC_NAVMESH{ 2201206 };   // TESObjectREFR::UpdateDynamicNavmesh(bool)
 		constexpr REL::ID CALCULATE_POWER_RATING{ 2194985 };   // Workshop::CalculatePowerRating(TESObjectREFR& bench)
 		constexpr REL::ID RECALCULATE_RESOURCES{ 2194984 };    // Workshop::RecalculateResources(TESObjectREFR& bench)
+		constexpr REL::ID COUNT_LINKED{ 2195260 };             // +3A71D0: its count of the workbench's linked references (PutAwayCount.h)
+		constexpr REL::ID COUNTS_FOR_BENCH{ 2194917 };         // +382610: char(TESObjectREFR*), asked of each once; not 0: it counts
+		constexpr REL::ID ADD_RESOURCE{ 2195481 };             // +3B5670: (a reference's and the workbench's addresses, a value); 0: no more
 		// Workshop::Repair(TESObjectREFR&): what workshop mode's Repair runs once the cost is paid (1.11.240, read statically):
 		// BGSDestructibleObjectForm::ClearDestruction and the destroyed flag cleared, the piece's ItemRepairedEvent, its "Reset"
 		// animation event, PowerUtils::SetInitialState, and the recount of the workbench the piece is linked to, queued. It
@@ -12041,6 +12049,104 @@ namespace WorkshopSync
 
 		void SettlersShowThese(const std::vector<PutAway::SettlerRelease>& a_these, const char* a_why);
 
+		// ---- Those put away still count in our own world's figures (PutAwayCount.h) ----
+
+		// The recount's count of the references linked to a workbench (+3A71D0): (the workbench's linked children, the
+		// workbench, the workshop item keyword).
+		using CountLinkedFn = void (*)(void*, RE::TESObjectREFR**, RE::BGSKeyword*);
+		CountLinkedFn originalCountLinked = nullptr;
+
+		struct AwayCounted
+		{
+			RE::NiPointer<RE::TESObjectREFR> ref;
+			PutAwayCount::Facts              facts;
+		};
+
+		// Those of ours put away at the workbench, held, with their flags now. The lock is let go before the game is called.
+		std::vector<AwayCounted> AwayToCount(std::uint32_t a_bench)
+		{
+			std::vector<AwayCounted> out;
+			std::scoped_lock         l{ settlersAwayLock };
+			for (const auto id : settlersAway.OursAt(a_bench)) {
+				if (auto ref = SettlerFlags{}.Ref(id)) {
+					const bool disabled = ref->IsDisabled();
+					out.push_back({ std::move(ref), { .ours = true, .disabledBefore = disabled } });
+				}
+			}
+			return out;
+		}
+
+		// On whichever thread recounts: a script's RecalculateResources comes on a script thread, the rest on the main one. It
+		// does for each of ours what the game's count does for one it counts, and touches no flag.
+		void CountLinkedHook(void* a_children, RE::TESObjectREFR** a_bench, RE::BGSKeyword* a_item)
+		{
+			const auto bench = a_bench ? *a_bench : nullptr;
+			auto       away = bench && a_item ? AwayToCount(bench->GetFormID()) : std::vector<AwayCounted>{};
+			originalCountLinked(a_children, a_bench, a_item);
+			if (away.empty()) {
+				return;
+			}
+			const auto data = RE::TESDataHandler::GetSingleton();
+			if (!data) {
+				return;
+			}
+			using asked_t = char (*)(RE::TESObjectREFR*);
+			using add_t = std::uint64_t (*)(void**, RE::ActorValueInfo*);
+			static REL::Relocation<asked_t> countsThere{ COUNTS_FOR_BENCH };
+			static REL::Relocation<add_t>   addResource{ ADD_RESOURCE };
+			for (auto& one : away) {
+				one.facts.linked = LinkedTargets::Linked(*one.ref, a_item) == bench;
+				one.facts.disabledAfter = one.ref->IsDisabled();
+				one.facts.deleted = one.ref->IsDeleted();
+				RE::TESObjectREFR* piece = one.ref.get();
+				if (!PutAwayCount::Adds(one.facts) || countsThere(piece) == 0) {
+					continue;
+				}
+				std::array<void*, 2> pair{ static_cast<void*>(&piece), static_cast<void*>(a_bench) };
+				for (const auto value : data->GetFormArray<RE::ActorValueInfo>()) {
+					if (value && PutAwayCount::CountsValue(static_cast<std::int32_t>(value->avType.underlying()), static_cast<std::uint32_t>(value->flags.underlying())) &&
+						addResource(pair.data(), value) == 0) {
+						break;
+					}
+				}
+				settlersCounted.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+
+		void RecountBench(RE::TESObjectREFR& a_bench);
+
+		std::uint64_t SettlersNowMs()
+		{
+			return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+		}
+
+		// Checked before every frame's game work, in a session or out of it, until none is due. Only a workbench whose cell is
+		// attached: the game's own recount of a settlement that isn't loaded comes to 0. One left keeps its last figures.
+		void SettlersRecountCheck()
+		{
+			settlersRecountPosted = false;
+			for (const auto id : settlersRecounts.Take(SettlersNowMs())) {
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(id);
+				if (IsWorkbenchAnchor(bench) && bench->parentCell && bench->parentCell->IsAttached()) {
+					RecountBench(*bench);
+					++settlersRecounted;
+				}
+			}
+			if (!settlersRecounts.Empty()) {
+				settlersRecountPosted = true;
+				MainThread::Post(&SettlersRecountCheck);
+			}
+		}
+
+		void SettlersAskRecount(std::uint32_t a_bench)
+		{
+			settlersRecounts.Ask(a_bench, SettlersNowMs());
+			if (!settlersRecountPosted && !settlersRecounts.Empty()) {
+				settlersRecountPosted = true;
+				MainThread::Post(&SettlersRecountCheck);
+			}
+		}
+
 		// One let go while our disable of it was still queued stays in the book until it lands (PutAway::Settlers::Landed):
 		// checked before every frame's game work (MainThread::Post, in a session or out of it) until none is left.
 		void SettlersLandingCheck()
@@ -12071,6 +12177,7 @@ namespace WorkshopSync
 		{
 			std::size_t shown = 0, leftGames = 0;
 			for (const auto& one : a_these) {
+				SettlersAskRecount(one.bench);
 				RE::ObjectRefHandle handle;
 				{
 					std::scoped_lock l{ settlersAwayLock };
@@ -12126,6 +12233,7 @@ namespace WorkshopSync
 			settlersDroppedSeen.clear();
 			settlersSwitchesSeen.clear();
 			robotsBefore.Loaded();
+			settlersRecounts.Clear();
 			settlersGameDisabling.clear();
 		}
 
@@ -12454,6 +12562,7 @@ namespace WorkshopSync
 						break;
 					case PutAway::SettlerDo::kPutAway:
 						DisableOurSettler(*actor);
+						SettlersAskRecount(bench);
 						robotsPutAway += facts.robot ? 1 : 0;
 						turretsPutAway += facts.turret ? 1 : 0;
 						if (++settlersPutAway <= 16) {
@@ -12463,6 +12572,7 @@ namespace WorkshopSync
 						break;
 					case PutAway::SettlerDo::kAgain:
 						DisableOurSettler(*actor);
+						SettlersAskRecount(bench);
 						if (++settlersAgain <= 16) {
 							REX::INFO("WorkshopSync: our settler {:08X} at workbench {:08X}, put away, was enabled since (its own game's script, or our disable not landed): put away again", id,
 								bench);
@@ -12694,8 +12804,32 @@ namespace WorkshopSync
 			return true;
 		}
 
-		// The Disable hook and the cell-detach sink. Without both, none of our settlers is put away: a disable we could not tell
-		// from the game's, or one we could not let go before its cell unloads, is not ours to make.
+		// The recount's count of a workbench's linked references, with those put away added (CountLinkedHook).
+		bool InstallCountAway()
+		{
+			if (originalCountLinked) {
+				return true;
+			}
+			const auto where = HookChain::Site(RECALCULATE_RESOURCES.id(), PutAwayCount::COUNT_CALL, COUNT_LINKED.address());
+			const auto found = HookChain::AtCall(where, COUNT_LINKED.address());
+			if (!HookChain::Note(found, "WorkshopSync: the workshop recount's count")) {
+				REX::WARN("WorkshopSync: the workshop's recount doesn't count its linked references where 1.11.240 does (another plugin's patch?); our own runtime settlers at the host's settlements are left standing beside the host's, for put away they would not count and our own world would go on gaining more");
+				return false;
+			}
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("WorkshopSync: no room for the workshop recount's hook ({} bytes free); our own runtime settlers at the host's settlements are left standing beside the host's", trampoline.free_size());
+				return false;
+			}
+			originalCountLinked = reinterpret_cast<CountLinkedFn>(found.target);  // first: a script thread may recount as the call is written
+			trampoline.write_call<5>(where, reinterpret_cast<void*>(&CountLinkedHook));
+			REX::INFO("WorkshopSync: the workshop's recount hooked: our own settlers put away at the host's settlements still count in our own world");
+			return true;
+		}
+
+		// The Disable hook, the cell-detach sink and the recount's hook. Without all three, none of our settlers is put away: a
+		// disable we could not tell from the game's, one we could not let go before its cell unloads, or one that would leave our
+		// own world short of a settler, is not ours to make.
 		void InstallSettlersAway()
 		{
 			if (settlersAwayReady) {
@@ -12706,6 +12840,9 @@ namespace WorkshopSync
 			if (current != ACTOR_DISABLE.address()) {
 				REX::WARN("WorkshopSync: Actor's Disable (slot {:X} of {:X}) is {:X}, not 1.11.240's {:X} as read (another plugin's hook?); our own runtime settlers at the host's settlements are left standing",
 					DISABLE_SLOT, ACTOR_VTABLE.address(), current, ACTOR_DISABLE.address());
+				return;
+			}
+			if (!InstallCountAway()) {
 				return;
 			}
 			auto& source = RE::CellAttachDetachEventSource::CellAttachDetachEventSourceSingleton::GetSingleton().source;
@@ -12720,11 +12857,11 @@ namespace WorkshopSync
 		// The dev command (wsputaway): what is put away, and a piece hidden or shown by hand for the experiment.
 		std::string DescribePutAwayState()
 		{
-			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={} settlersScriptWatched={} settlersDropped={} settlersSwitches={} robotsPutAway={} turretsPutAway={}",
+			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={} settlersScriptWatched={} settlersDropped={} settlersSwitches={} robotsPutAway={} turretsPutAway={} settlersCounted={} settlersRecounted={}",
 				PutAwayActive(), Config::Get().putAwayOwnSettlements, Config::Get().putAwayWalkThrough, putAway.Size(), putAwayShown, putAwayDone, keptOwnPieces.size(),
 				hostSettlements.Owned().size(), settlersAway.Size(), settlersPutAway, settlersAgain, settlersShownAgain, settlersWaits, settlersSaved,
 				settlersGameDisabled, settlersLeftGames, settlersDetached, settlersGuarded, settlersTemporarySeen.size(), settlersAwayReady, scriptDisablesWatched,
-				settlersDroppedSeen.size(), settlersSwitchesSeen.size(), robotsPutAway, turretsPutAway);
+				settlersDroppedSeen.size(), settlersSwitchesSeen.size(), robotsPutAway, turretsPutAway, settlersCounted.load(std::memory_order_relaxed), settlersRecounted);
 		}
 
 		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Theirs): a
