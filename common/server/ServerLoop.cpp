@@ -294,6 +294,9 @@ namespace ServerParts
 		case MessageType::kPlacing:
 			handlePlacing(a_player, a_data);
 			break;
+		case MessageType::kVehicle:
+			handleVehicle(a_player, a_data);
+			break;
 		case MessageType::kReportLine:
 			handleLine(a_player, a_data);
 			break;

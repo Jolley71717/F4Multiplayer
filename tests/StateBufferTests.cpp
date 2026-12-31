@@ -57,6 +57,8 @@ namespace
 		bool  workApart = false;
 		float skipWork = 0.1f;
 		bool  byPath = true;  // the update puts it where the sampled path is at its moment (Puppets); false: where our work sampled it
+		float speed = RUN;    // units a second
+		bool  driving = false;  // they drive a mod's vehicle (PlayerState::vehicle): seated, so their own speed is 0
 		bool  drive = false;  // the update moves it along the sampled path (MotionDrive, Puppets' glide) instead of putting it there
 	};
 
@@ -107,9 +109,12 @@ namespace
 				Protocol::PlayerState state;
 				state.sequence = ++sequence;
 				state.worldspace = 0x3C;
-				state.x = RUN * std::chrono::duration<float>(now - start).count();
+				state.x = a_setup.speed * std::chrono::duration<float>(now - start).count();
 				state.heading = 1.5708f;
-				state.speed = RUN;
+				state.speed = a_setup.driving ? 0.0f : a_setup.speed;
+				if (a_setup.driving) {
+					state.vehicle = Protocol::VehiclePose{};
+				}
 				state.sentMs = a_setup.sendsTime ? Protocol::SentMs((a_setup.senderStampsFrame ? now : workAt) + a_setup.senderClock) : 0;
 				sent.emplace_back(workAt, state);
 			}
@@ -187,7 +192,7 @@ namespace
 				x = at->x;
 				drive.started = false;  // held: Puppets holds it, and its drive starts again from there
 			}
-			const float behind = std::chrono::duration<float>(a_now - start).count() - x / RUN;
+			const float behind = std::chrono::duration<float>(a_now - start).count() - x / a_setup.speed;
 			drawn.push_back({ a_now, seconds, x, target->held, buffer.delay, behind });
 		};
 		for (auto now = start; now < end;) {
@@ -229,12 +234,12 @@ namespace
 	};
 
 	// From frame a_from on (the step into a_from counts).
-	Counts Count(const std::vector<Drawn>& a_drawn, std::size_t a_from = 1)
+	Counts Count(const std::vector<Drawn>& a_drawn, std::size_t a_from = 1, float a_speed = RUN)
 	{
 		Counts out;
 		for (std::size_t i = (std::max)(a_from, std::size_t{ 1 }); i < a_drawn.size(); ++i) {
 			const float step = a_drawn[i].x - a_drawn[i - 1].x;
-			const float ran = RUN * a_drawn[i].seconds;
+			const float ran = a_speed * a_drawn[i].seconds;
 			++out.frames;
 			out.held += a_drawn[i].held;
 			out.backwards += step < -0.5f;
@@ -441,6 +446,111 @@ TEST("state buffer: put where our work last sampled it, the same stand-in ran un
 		const auto counts = Count(Play(setup));
 		CHECK(counts.uneven > counts.frames / 5);
 	}
+}
+
+TEST("state buffer: a friend driving is drawn as evenly at 100 and 260 km/h as a runner is, on a line that loses and holds up states")
+{
+	// 30 states a second. One in ten batches is lost, and now and then one comes 80 ms late.
+	const auto play = [](float a_speed, bool a_driving, unsigned a_seed) {
+		Setup setup;
+		setup.speed = a_speed;
+		setup.driving = a_driving;
+		setup.dropChance = 0.1f;
+		setup.lateChance = 0.03f;
+		setup.lateBy = 80ms;
+		setup.queued = true;
+		setup.seed = a_seed;
+		return Count(Play(setup), 1, a_speed);
+	};
+	int stuck = 0;
+	for (unsigned seed = 1; seed <= 5; ++seed) {
+		const auto runner = play(RUN, false, seed);
+		for (const float speed : { 1944.0f, 5132.0f }) {
+			const auto driver = play(speed, true, seed);
+			CHECK(driver.frames == runner.frames);
+			CHECK(driver.held <= runner.held);
+			CHECK(driver.uneven <= runner.uneven + runner.frames / 100);
+			CHECK(driver.leaps <= runner.leaps + runner.frames / 200);
+			stuck += play(speed, false, seed).held - driver.held;
+		}
+	}
+	CHECK(stuck > 0);  // what a runner's limits made of them
+}
+
+TEST("state buffer: only between two states of a drive are the limits a driver's")
+{
+	// Two states 500 units and 100 ms apart, then none: where it is drawn between them and just past the second.
+	const auto play = [](bool a_first, bool a_second, float a_apart) {
+		StateBuffer::Buffer buffer;
+		for (int i = 0; i < 2; ++i) {
+			Protocol::PlayerState state{ .sequence = static_cast<std::uint32_t>(i + 1), .worldspace = 0x3C, .x = static_cast<float>(i) * a_apart, .speed = 400.0f, .sentMs = Protocol::SentMs(start + i * 100ms) };
+			if (i == 0 ? a_first : a_second) {
+				state.vehicle = Protocol::VehiclePose{};
+			}
+			buffer.Push(state, start + i * 100ms);
+		}
+		const auto behind = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(buffer.delay));
+		const auto between = buffer.Sample(start + 50ms + behind);
+		const auto past = buffer.Sample(start + 150ms + behind);
+		REQUIRE(between);
+		REQUIRE(past);
+		return std::array{ between->state.x, past->state.x };
+	};
+	const auto driven = play(true, true, 500.0f);
+	CHECK(std::abs(driven[0] - 250.0f) < 5.0f);
+	CHECK(std::abs(driven[1] - 750.0f) < 5.0f);
+	for (const auto& other : { play(false, false, 500.0f), play(true, false, 500.0f), play(false, true, 500.0f) }) {
+		CHECK(other[0] == 0.0f);  // a jump: where it was, then there
+		CHECK(other[1] == 500.0f);
+	}
+	const auto travelled = play(true, true, 1100.0f);  // a vehicle put elsewhere is a jump too
+	CHECK(travelled[0] == 0.0f);
+	CHECK(travelled[1] == 1100.0f);
+}
+
+TEST("state buffer: a driver's path runs through states far apart, a late one is eased back from, and a hill is carried on in the air")
+{
+	const auto at = [](int a_ms, float a_x, float a_z = 0.0f, std::uint8_t a_flags = 0) {
+		Protocol::PlayerState state{ .sequence = static_cast<std::uint32_t>(a_ms + 1), .worldspace = 0x3C, .x = a_x, .z = a_z, .flags = a_flags, .sentMs = Protocol::SentMs(start + a_ms * 1ms) };
+		state.vehicle = Protocol::VehiclePose{};
+		return state;
+	};
+	const auto behind = [](const StateBuffer::Buffer& a_buffer) { return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(a_buffer.delay)); };
+
+	// Halfway between two states 900 units apart: the engine's update finds it anywhere on the way, a moment earlier or later.
+	StateBuffer::Buffer far;
+	far.Push(at(0, 0.0f), start);
+	far.Push(at(100, 900.0f), start + 100ms);
+	const auto now = start + 50ms + behind(far);
+	const auto drawn = far.Sample(now);
+	REQUIRE(drawn);
+	REQUIRE(drawn->path.At(now - 25ms));
+	CHECK(std::abs(drawn->path.At(now - 25ms)->x - 225.0f) < 10.0f);
+	CHECK(std::abs(drawn->path.At(now + 25ms)->x - 675.0f) < 10.0f);
+
+	// At 5000 units a second the next state is late, and they had stopped: back from about 400 units on, eased, not in one frame.
+	StateBuffer::Buffer late;
+	for (int ms = 0; ms <= 300; ms += 20) {
+		late.Frame(start + ms * 1ms);
+		late.Push(at(ms, 5.0f * static_cast<float>(ms)), start + ms * 1ms);
+	}
+	const auto then = start + 380ms + behind(late);
+	late.Frame(then);
+	const auto before = late.Sample(then);
+	REQUIRE(before);
+	REQUIRE(before->state.x > 1500.0f + 300.0f);
+	late.Push(at(320, 1500.0f), then);
+	const auto after = late.Sample(then);
+	REQUIRE(after);
+	CHECK(std::abs(after->state.x - before->state.x) < 1.0f);
+
+	// A car that leaves the ground goes on up: it isn't a jump that falls back.
+	StateBuffer::Buffer up;
+	up.Push(at(0, 0.0f, 0.0f, Protocol::kInAir), start);
+	up.Push(at(100, 200.0f, 100.0f, Protocol::kInAir), start + 100ms);
+	const auto on = up.Sample(start + 150ms + behind(up));
+	REQUIRE(on);
+	CHECK(std::abs(on->state.z - 150.0f) < 5.0f);
 }
 
 TEST("state buffer: a friend raising their gun has their stand-in's pitch swept between their states, not stepped")

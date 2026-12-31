@@ -594,6 +594,7 @@ namespace ServerParts
 		void handleGroupDown(Player& a_player, std::span<const std::uint8_t> a_data);
 		void startGroupAgain(Clock::time_point a_now);
 		void handlePlacing(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleVehicle(Player& a_player, std::span<const std::uint8_t> a_data);
 		void flushRename(Player& a_player, Clock::time_point a_now);
 		void handleRename(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleLine(Player& a_player, std::span<const std::uint8_t> a_data);

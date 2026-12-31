@@ -259,6 +259,10 @@ namespace Protocol
 	// plugins placed (IsPoweredRef), and a piece's worth has a seventh value, its artillery (RESOURCE_KINDS). No new message ids, no
 	// welcome bytes, no session layout change.
 	//
+	// After 0.45.0 (the release that takes it is a new minor version): the vehicle of a mod that a player drives (kVehicle 289, Vehicle),
+	// and where it is from its driver, in their state (PlayerState::vehicle: a byte last in the state, six F32 after it when it is 1).
+	// No welcome bytes, no session layout change.
+	//
 	// After 0.45.1 (the release that takes it is a new minor version): the host's settlers and the job each does
 	// (kReportSettlerJobs 294, kSettlerJobs 295, SettlerJobs). New message ids only, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
@@ -465,6 +469,7 @@ namespace Protocol
 	//   286       what the pile's changes did in all, after a world state (kPileTotals)
 	//   287       which saves a world was made from (kWorldOrigin, the same number both ways)
 	//   288       what the session had put into a viewer's own copy of storage before anybody kept it (kStorageEarlier)
+	//   289       the vehicle a player drives, or where they left it (kVehicle, the same number both ways)
 	//   294, 295  the host's settlers and their jobs (kReportSettlerJobs, kSettlerJobs)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
@@ -704,6 +709,7 @@ namespace Protocol
 		kPileTotals = 286,        // after a world state: what the receiver's game has done with the pile in all, by container and item (PileTotals)
 		kWorldOrigin = 287,       // both ways: whose saves the sender's world was made from; the server hands friends the host's (WorldOrigin)
 		kStorageEarlier = 288,    // before the contents a view shows: what the session had put into the viewer's own copy before anybody kept it (StorageListing)
+		kVehicle = 289,           // both ways: the vehicle the sender (or another player) drives or left standing, or that there is none any more (Vehicle)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -718,6 +724,26 @@ namespace Protocol
 		kSwimming = 1 << 5,
 		kOwnDirection = 1 << 6,  // an NPC's direction is its owner's graph's own (ActorState::direction)
 		kOwnGait = 1 << 7,       // an NPC's gait is its owner's graph's own (ActorState::gait and gaitRate), a person's or a creature's
+	};
+
+	// Where the vehicle a player drives is from where their state has them, and how it is turned (radians, as a reference's angles),
+	// at that moment.
+	struct VehiclePose
+	{
+		std::array<float, 3> offset{};
+		std::array<float, 3> rotation{};
+
+		// The largest are airships a few hundred metres long, driven from one end.
+		static constexpr float MAX_OFFSET = 16384.0f;
+		static constexpr float MAX_ANGLE = 64.0f;  // ten turns: no engine angle is near it
+
+		bool operator==(const VehiclePose&) const = default;
+
+		[[nodiscard]] bool Valid() const
+		{
+			const auto within = [](const std::array<float, 3>& a_values, float a_most) { return std::ranges::all_of(a_values, [&](float a_v) { return a_v >= -a_most && a_v <= a_most; }); };
+			return within(offset, MAX_OFFSET) && within(rotation, MAX_ANGLE);
+		}
 	};
 
 	// A player's transform and movement, sampled on the owning client.
@@ -745,6 +771,8 @@ namespace Protocol
 		std::uint32_t platform = 0;
 		std::string   platformNode;
 		float         px = 0, py = 0, pz = 0;
+		// The vehicle of a mod they drive (Vehicle says which): in the same packet as their own place, so the two are never drawn apart.
+		std::optional<VehiclePose> vehicle;
 
 		static constexpr std::size_t MAX_PLATFORM_NODE = 64;
 		// A car is a room, and its node is in it or near it: a longer way from the node is no place on it.
@@ -764,7 +792,7 @@ namespace Protocol
 		[[nodiscard]] bool IsFinite() const
 		{
 			return InWorld(x) && InWorld(y) && InWorld(z) &&
-			       std::isfinite(heading) && std::isfinite(speed) && PlatformValid();
+			       std::isfinite(heading) && std::isfinite(speed) && PlatformValid() && (!vehicle || vehicle->Valid());
 		}
 	};
 
@@ -4052,6 +4080,50 @@ namespace Protocol
 		return IsShareableRef(a_msg.base) && (a_msg.cell == 0) != (a_msg.worldspace == 0) && SaneTransform(item);
 	}
 
+	// The vehicle of a mod that a player drives, or where it stands since they got out: what the others show a copy of (the rules:
+	// src/game/VehicleRules.h). base 0: there is none any more, and the rest is nothing. While they drive, their states say where it
+	// is (VehiclePose), so it has no place here. Said on each change and every 2 s, reliably. The server keeps the newest for whoever
+	// joins. Never the reference: most are made as the game runs, and its number means nothing in another game.
+	struct Vehicle
+	{
+		std::uint32_t        playerId = 0;  // whose (set by the server)
+		std::uint32_t        sequence = 0;
+		std::uint32_t        base = 0;  // furniture of a plugin
+		bool                 driving = false;
+		std::uint32_t        cell = 0;  // parked: its interior cell, or 0 outside
+		std::uint32_t        worldspace = 0;
+		std::array<float, 3> position{};
+		std::array<float, 3> rotation{};
+		// Driving, once they sit still in it: where their hips are from their own place (right, ahead, up as they face). Each
+		// seat has a pose of its own, and the others' games play another one, so they put it where this says.
+		std::optional<std::array<float, 3>> hips;
+
+		static constexpr float MAX_HIPS = 256.0f;
+
+		friend bool operator==(const Vehicle&, const Vehicle&) = default;
+	};
+
+	// How many words of a vehicle the server passes on at once, and a second after that (a game sends four at most).
+	inline constexpr int VEHICLE_BURST = 10;
+	inline constexpr int VEHICLE_PER_SECOND = 5;
+	// One not said again for this long is not told to a joiner: the others show it no more either.
+	inline constexpr std::chrono::seconds VEHICLE_SILENCE{ 5 };
+
+	[[nodiscard]] inline bool IsSaneVehicle(const Vehicle& a_msg)
+	{
+		if (a_msg.base == 0) {
+			return true;
+		}
+		if (!IsShareableRef(a_msg.base)) {
+			return false;
+		}
+		if (a_msg.hips && !(a_msg.driving && std::ranges::all_of(*a_msg.hips, [](float a_v) { return std::isfinite(a_v) && std::abs(a_v) <= Vehicle::MAX_HIPS; }))) {
+			return false;
+		}
+		return a_msg.driving || ((a_msg.cell == 0) != (a_msg.worldspace == 0) && std::ranges::all_of(a_msg.position, [](float a_v) { return InWorld(a_v); }) &&
+		                            VehiclePose{ .rotation = a_msg.rotation }.Valid());
+	}
+
 	// A line of dialogue. speaker: the NPC who said it (a plugin's reference, or the spawn id of an NPC the sender's game
 	// made and shares: IsActorRef), or 0 for the player (playerId) themselves.
 	// playerId is ignored client -> server. info and response name the recorded line (its voice file)
@@ -4481,6 +4553,14 @@ namespace Protocol
 			a_writer.F32(a_state.py);
 			a_writer.F32(a_state.pz);
 		}
+		a_writer.U8(a_state.vehicle ? 1 : 0);
+		if (a_state.vehicle) {
+			for (const auto* values : { &a_state.vehicle->offset, &a_state.vehicle->rotation }) {
+				for (const auto v : *values) {
+					a_writer.F32(v);
+				}
+			}
+		}
 	}
 
 	inline PlayerState ReadState(Reader& a_reader)
@@ -4505,6 +4585,14 @@ namespace Protocol
 			state.px = a_reader.F32();
 			state.py = a_reader.F32();
 			state.pz = a_reader.F32();
+		}
+		if (a_reader.U8() != 0) {
+			auto& vehicle = state.vehicle.emplace();
+			for (auto* values : { &vehicle.offset, &vehicle.rotation }) {
+				for (auto& v : *values) {
+					v = a_reader.F32();
+				}
+			}
 		}
 		return state;
 	}
@@ -10168,6 +10256,63 @@ namespace Protocol
 		const auto canPlace = r.U8();
 		msg.canPlace = canPlace == 1;
 		return r.Ok() && r.AtEnd() && canPlace <= 1 && IsSanePlacing(msg) ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Vehicle& a_msg)
+	{
+		Writer w{ MessageType::kVehicle };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.sequence);
+		w.U32(a_msg.base);
+		if (a_msg.base == 0) {
+			return w.Data();
+		}
+		w.U8(a_msg.driving ? 1 : 0);
+		if (a_msg.driving) {
+			w.U8(a_msg.hips ? 1 : 0);
+			if (a_msg.hips) {
+				for (const auto v : *a_msg.hips) {
+					w.F32(v);
+				}
+			}
+			return w.Data();
+		}
+		w.U32(a_msg.cell);
+		w.U32(a_msg.worldspace);
+		for (const auto* values : { &a_msg.position, &a_msg.rotation }) {
+			for (const auto v : *values) {
+				w.F32(v);
+			}
+		}
+		return w.Data();
+	}
+
+	inline std::optional<Vehicle> DecodeVehicle(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		Vehicle msg;
+		msg.playerId = r.U32();
+		msg.sequence = r.U32();
+		msg.base = r.U32();
+		const auto driving = msg.base != 0 ? r.U8() : std::uint8_t{ 0 };
+		msg.driving = driving == 1;
+		const auto hips = msg.driving ? r.U8() : std::uint8_t{ 0 };
+		if (hips == 1) {
+			for (auto& v : msg.hips.emplace()) {
+				v = r.F32();
+			}
+		}
+		if (msg.base != 0 && !msg.driving) {
+			msg.cell = r.U32();
+			msg.worldspace = r.U32();
+			for (auto* values : { &msg.position, &msg.rotation }) {
+				for (auto& v : *values) {
+					v = r.F32();
+				}
+			}
+		}
+		return r.Ok() && r.AtEnd() && driving <= 1 && hips <= 1 && IsSaneVehicle(msg) ? std::optional{ msg } : std::nullopt;
 	}
 
 	// Whether a ping's target fits its kind: a spot names nothing; an NPC or an item names, if anything, a base form and

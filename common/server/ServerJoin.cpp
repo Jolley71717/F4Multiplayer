@@ -734,6 +734,12 @@ namespace ServerParts
 				send(a_player.key, Protocol::Encode(Protocol::NpcSeat{ owner->second.playerId, ref, seat }, Protocol::MessageType::kNpcSeat), true);
 			}
 		}
+		// ... and the vehicles players drive or left standing.
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && key != a_player.key && other.ShowsVehicle(Clock::now())) {
+				send(a_player.key, Protocol::Encode(*other.vehicle), true);
+			}
+		}
 		// ... and the names players gave NPCs, run now or not.
 		for (const auto& [ref, kept] : npcNames.All()) {
 			send(a_player.key, Protocol::Encode(Protocol::NpcName{ kept.playerId, ref, false, kept.name }, Protocol::MessageType::kNpcName), true);

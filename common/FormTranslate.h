@@ -996,6 +996,15 @@ namespace FormTranslate
 			// (an object the reader's game lacks: nothing is shown. The end of the piece before it came on its own.)
 			Apply<Placing>(a_packet, ctx, DecodePlacing, [&](Placing& m) { return ctx.Key(m.base) && ctx.Place(m.cell, m.worldspace); }, plain);
 			break;
+		case MessageType::kVehicle:
+			// (one the reader's game lacks: they are told of none, so the one before it goes too.)
+			Apply<Vehicle>(a_packet, ctx, DecodeVehicle, [&](Vehicle& m) {
+				if (m.base != 0 && !(ctx.Key(m.base) && (m.driving || ctx.Place(m.cell, m.worldspace)))) {
+					m = { .playerId = m.playerId, .sequence = m.sequence };
+				}
+				return true;
+			}, plain);
+			break;
 		case MessageType::kReportObjectRest:
 		case MessageType::kObjectRested:
 			Apply<ObjectRest>(a_packet, ctx, DecodeObjectRest, [&](ObjectRest& m) { return ctx.Key(m.refId) && ctx.Place(m.cell, m.worldspace); }, typed);

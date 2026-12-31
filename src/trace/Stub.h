@@ -254,6 +254,16 @@ namespace Trace::Stub
 		return w.code;
 	}
 
+	// Where a save's stub left the probed function's own return address, counted in 8 bytes from the recorder's: the recorder's
+	// return address itself, then the save's 0x88 bytes, the flags and seven registers.
+	inline constexpr std::size_t CALLER_SLOT = 1 + 0x88 / 8 + 8;
+
+	// The return address as an RVA of the image [a_begin, a_end); 0 outside it.
+	constexpr std::uint32_t CallerRva(std::uint64_t a_address, std::uintptr_t a_begin, std::uintptr_t a_end)
+	{
+		return a_address >= a_begin && a_address < a_end ? static_cast<std::uint32_t>(a_address - a_begin) : 0;
+	}
+
 	// The x64 unwind data for a stub's two framed stretches (Code's saveBegin..saveEnd, and a wrap's wrapBegin..wrapEnd),
 	// so a stack walk taken inside Record (a crash report, a profiler, the exception dispatch) steps over the stub to the
 	// engine's caller. Outside them (the off check's push and pop, the restore, the moved instructions) a stub is taken for

@@ -626,6 +626,15 @@ if ($null -ne $bleedUpdate -and $null -ne $bleedTable -and $null -ne $bleedStop)
 	Report ((HexMatches (BytesAt ($bleedUpdate + 0xB1) 7) '0F 10 83 40 01 00 00') -and (HexMatches (BytesAt ($bleedUpdate + 0x340) 8) 'F3 0F 10 A3 70 01 00 00') -and $call[0] -eq 0xE8 -and
 		($bleedUpdate + 0x3C7 + [BitConverter]::ToInt32([byte[]]$call, 1)) -eq $bleedStop) 'the bleed-out camera''s update reads its rotation (+0x140) and distance (+0x170) and stops at the world'
 }
+# The player's movement handler, as Downed.cpp's crawl reads its events: what it takes (slot 1), its stick (slot 4) and
+# its buttons (slot 8), and the player's input step dropping everything while the life state is not alive.
+$moveTable = Resolve 577025
+$inputStep = Resolve 2234814
+if ($null -ne $moveTable -and $null -ne $inputStep) {
+	$slots = foreach ($slot in 1, 4, 8) { [BitConverter]::ToUInt64([byte[]](BytesAt ($moveTable + 8 * $slot) 8), 0) - $imageBase }
+	Report ($slots[0] -eq (Resolve 2234920) -and $slots[1] -eq (Resolve 2234885) -and $slots[2] -eq (Resolve 2234884)) 'the movement handler''s vtable has its ShouldHandleEvent, stick and button in slots 1, 4 and 8'
+	Report (HexMatches (BytesAt ($inputStep + 0x111) 10) 'F7 81 30 01 00 00 00 00 1E 00') 'the player''s input step tests the life state before any handler has the input'
+}
 # The player camera's push of a state onto its return stack (Downed.cpp's PushHook, DownRules::Camera::Pushed): the
 # return stack's push (+102BCC0) and the ten calls to it Downed::Install hooks, each in the camera's code pushing its
 # current state (+28) on its return stack (+68). The plugin checks each call itself at load and hooks those that match.

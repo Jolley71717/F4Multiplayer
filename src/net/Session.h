@@ -32,7 +32,7 @@ namespace Session
 
 	// A load begins (before OnBeforeSaveOrLoad): from here on the character's ID is the save's (CharacterBinding). The
 	// others are told first (OnLoadStarting, a save's load).
-	void OnBeforeLoad();
+	void OnBeforeLoad(std::string_view a_save);
 
 	// Our game starts a load (a_kind: Protocol::LoadingKind) and its main thread is about to stop in it: everyone in the
 	// session is told (kReportLoading, with the number of our last state; our next state says we are back), so their
