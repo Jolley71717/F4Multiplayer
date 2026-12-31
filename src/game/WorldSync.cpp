@@ -79,6 +79,7 @@
 #include "game/SpawnHealths.h"
 #include "game/Spawns.h"
 #include "game/Storage.h"
+#include "game/StorageGuard.h"
 #include "game/Story.h"
 #include "game/Traps.h"
 #include "game/WeaponFire.h"
@@ -1908,6 +1909,7 @@ namespace WorldSync
 				if (Storage::Applying() || Gifts::Applying() || Trades::Applying() || Trades::IsBox(a_event.oldContainerFormID) || Trades::IsBox(a_event.newContainerFormID)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
+				StorageGuard::OnChanged(a_event.oldContainerFormID, a_event.newContainerFormID, a_event.baseObjectFormID, a_event.itemCount);
 				// Only moves the local player makes. Changes we apply for other players go between a
 				// container and nothing, so they never match and never echo back.
 				using Protocol::PLAYER_REF_ID;

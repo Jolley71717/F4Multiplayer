@@ -3979,7 +3979,7 @@ counts every item across the host's chest and the players' inventories in each s
     things. In a container a player built, a move of a weapon or armor is refused: the session has no count of them there.
     A game tells which one moved from its stacks of the base before and after, summed by kind, since the engine's event has only a base
     and a count; when the two don't fit together it says so and doesn't guess. It takes one out by its kind alone, condition and name
-    too, or none (`src/game/GearStacks.h`, game-free; nothing uses it yet).
+    too, or none (`src/game/GearStacks.h`, game-free). Its moves are asked about first (`src/game/StorageGate.h`).
   - *A container for some players only.* Its owner says who may use it (`kSetStorageAccess`, 292: everyone, those chosen, or its owner
     alone); the owner is the host for a container without a rule. The server keeps the rule by identity (`common/StorageAccess.h`, in
     layout 62), tells each player whether they may as they join and at each change (`kStorageAccess`, 293; the rule and who is chosen to

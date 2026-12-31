@@ -375,6 +375,7 @@ drops.container_hint = Waffen und Rüstungen, die du in einen Behälter legst, b
 drops.not_given = Freunde können diesen Gegenstand nicht aufheben: Er bleibt nur in deinem Spiel liegen
 drops.taken_first = Ein Freund hat ihn zuerst aufgehoben
 storage.closed = Die Kopie des Hosts von diesem Behälter ist gerade nicht offen (er ist nicht in der Nähe, oder sein Spiel hat geladen): Er wurde geschlossen, versuch es wieder, wenn der Host in der Nähe ist
+storage.no_access = Dieser Behälter wird nicht mit dir geteilt: Sein Besitzer hat festgelegt, wer ihn benutzen darf. Nichts wurde bewegt
 storage.take_refused = Das war nicht mehr im Behälter des Hosts (hat ein Freund es zuerst genommen?): Es ging zurück
 storage.put_refused = Das konnte nicht in den Behälter des Hosts (fehlt seinem Spiel die Mod?): Du hast es zurückbekommen
 storage.short = Der Behälter hatte weniger, als er zeigte: Was nicht da war, wurde wieder abgezogen
