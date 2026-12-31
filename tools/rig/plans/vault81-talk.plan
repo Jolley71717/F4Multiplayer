@@ -3,8 +3,6 @@
 # Set by command: both players in the entrance cave, and the cores in the host's pack.
 # With the cores in the pack from the start the last answer is "I have them" and the door opens on the first visit; played once on
 # 0.40.3 (2026-12-26), it went the same way for the friend.
-# On 0.40.3 this FAILS at the friend (fixed by #1317): their game opens its own copy of the talk while it catches up on stage 15, and the later
-# stages, the door's with them, wait until that talk ends.
 title  Vault 81: the intercom talk played, the door opens for both players
 cell   SanctuaryExt
 restore latest
@@ -30,11 +28,13 @@ aim host 0015076A 9
 press host 0015076A pad button a 120 -- the vault door's console
 talk host pick '^vault 111$' 40
 talk host pick '^let me in$'
+dc host pad stick r 1 0 700 -- the host looks away from the speaker, which hides the answers
 talk host pick '^i.m interested$'
 talk host pick '^i.ll do it$'
 talk host over
 wait 15
 need host 'stages 000B8464' 'done\([0-9]+\)=.*100' -- the errand taken
+agree 000B8464 40 -- the errand in both games
 dc vm dialogue
 expect reply 'dialogueMenu=false' -- the friend is not pulled into a talk they never began
 expect vm has 'QuestSync: caught up on 000B8464 .* to stage 100' -- and no stage is left waiting behind one (a second or two is the fix's own wait)
@@ -53,6 +53,19 @@ dc vm openstate 000A9B71
 expect reply 'r=810' -- and for the friend
 dc vm stages 000B8464
 expect reply 'done\([0-9]+\)=.*300.* waiting=none'
+agree 000B8464 40 -- and the open door
+
+step fight
+dc host console player.additem 4822 1 -- set-up: a pistol, its rounds, and three ghouls a few steps off
+dc host console player.additem 1F276 200
+dc host console player.equipitem 4822
+wait 3
+dc host spawnenemies 001D475E 3 700
+wait 3
+fight host 2500 120
+wait 3
+dc vm enemies 2500
+expect reply '^none' -- nobody is left for the friend either
 
 final
 expect vm has 'set 000B8464 .* stage 55'
