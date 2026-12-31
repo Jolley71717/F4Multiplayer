@@ -84,7 +84,7 @@ namespace Pex
 
 	inline constexpr std::uint8_t kIAdd = 1, kFAdd = 2, kSumsFirst = 1, kComparesLast = 19, kPropSet = 29;
 	inline constexpr std::uint8_t kNot = 10, kAssign = 13, kCast = 14, kCmpEq = 15, kJmp = 20, kJmpT = 21, kJmpF = 22, kCallMethod = 23, kCallParent = 24,
-								  kCallStatic = 25, kReturn = 26, kPropGet = 28, kArrayFind = 34, kArrayRFind = 35, kArrayFindStruct = 40, kArrayRFindStruct = 41;
+								  kCallStatic = 25, kReturn = 26, kPropGet = 28, kArrayGet = 32, kArrayFind = 34, kArrayRFind = 35, kArrayFindStruct = 40, kArrayRFindStruct = 41;
 
 	// The script in a_bytes, or nothing (a_error says why): not a .pex, cut short, or a value or opcode the format
 	// doesn't have.
