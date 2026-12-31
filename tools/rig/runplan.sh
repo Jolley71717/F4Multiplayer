@@ -674,8 +674,9 @@ trap finish EXIT
 mkdir -p "$A_OUT/ctx"; NOTES="$A_OUT/notes.txt"; : > "$NOTES"
 echo "runplan: $PLAN_NAME, $BUILD_SAID, DLL sha256 $BUILD_SHA" | tee "$A_OUT/build.txt"
 
+# (without the random id the game writes itself on its first start: nobody's setting)
 ini_hashes() {  # each machine's Fallout4*.ini, "who name sha256"
-	local f; for f in "$(dirname "$HOST_F4SE")"/Fallout4*.ini; do [ -f "$f" ] && echo "host $(basename "$f") $(sha_host "$f")"; done
+	local f; for f in "$(dirname "$HOST_F4SE")"/Fallout4*.ini; do [ -f "$f" ] && echo "host $(basename "$f") $(grep -av '^uPersistentUuidData' "$f" | sha256sum | cut -d' ' -f1)"; done
 	vmssh "Get-ChildItem -LiteralPath '$(_vm_win "$(dirname "$VM_F4SE")")' -Filter 'Fallout4*.ini' | ForEach-Object { 'vm ' + \$_.Name + ' ' + (Get-FileHash -Algorithm SHA256 -LiteralPath \$_.FullName).Hash.ToLower() }"
 }
 

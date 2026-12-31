@@ -16,6 +16,7 @@
 #include "game/ResourceMirror.h"
 #include "game/ResyncRecord.h"
 #include "game/Rolls.h"
+#include "game/SaveHistory.h"
 #include "game/SaveTable.h"
 #include "game/SavedCopies.h"
 #include "game/StashWorld.h"
@@ -62,7 +63,7 @@ namespace SaveRecords
 				.revert = &RemotePlayers::RevertRecord },
 			// Which of the session's container changes this save contains (ResyncRecord.h). One that can't be read is not none: our
 			// copies of built containers may hold the session's loot.
-			Row{ .tag = 'CONT', .name = "the session's container changes", .oldest = ResyncRecord::VERSION_1, .newest = ResyncRecord::VERSION_2, .longest = 64u << 20,  // far above any real one: 20 bytes a waiting change
+			Row{ .tag = 'CONT', .name = "the session's container changes", .oldest = ResyncRecord::VERSION_1, .newest = ResyncRecord::VERSION_2, .longest = 64u << 20, .kept = true,  // far above any real one: 20 bytes a waiting change
 				.save = [] {
 					auto [bytes, version] = WorldSync::SaveResyncPoint();
 					return Saved{ .bytes = std::move(bytes), .version = version };
@@ -71,12 +72,12 @@ namespace SaveRecords
 				.revert = &WorldSync::RevertResyncPoint,
 				.unread = &WorldSync::ResyncPointUnread },
 			// What our world holds of the items given between players (Drops). Numbers of the session's, no form ids.
-			Row{ .tag = 'DROP', .name = "the items given between players", .oldest = 1, .newest = 1, .longest = 1u << 20,
+			Row{ .tag = 'DROP', .name = "the items given between players", .oldest = 1, .newest = 1, .longest = 1u << 20, .kept = true,
 				.save = &Of<&Drops::SaveRecord>,
 				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs&) { Drops::LoadRecord(a_bytes); },
 				.revert = &Drops::RevertRecord },
 			// Whose world that record speaks for (CharacterBinding::World): a key alone, so a build that knows no key reads 'DROP' as it always did.
-			Row{ .tag = 'CHAR', .name = "the world's key", .oldest = 1, .newest = 1, .shortest = 8, .longest = 8,
+			Row{ .tag = 'CHAR', .name = "the world's key", .oldest = 1, .newest = 1, .shortest = 8, .longest = 8, .kept = true,
 				.save = &Of<&Drops::SaveWorld>,
 				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs&) { Drops::LoadWorld(a_bytes); },
 				.revert = &Drops::RevertRecord },
@@ -86,7 +87,7 @@ namespace SaveRecords
 				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs& a_toOurs) { RadiantSync::LoadRecord(a_bytes, a_toOurs); },
 				.revert = &RadiantSync::RevertRecord },
 			// Our moves at a friend's shared storage still unanswered, and those numbered our world lacks (Storage): settled after a load.
-			Row{ .tag = 'STOR', .name = "the shared storage", .oldest = StorageRecord::VERSION_2, .newest = StorageRecord::VERSION_4, .longest = StorageRecord::MAX_LENGTH,
+			Row{ .tag = 'STOR', .name = "the shared storage", .oldest = StorageRecord::VERSION_2, .newest = StorageRecord::VERSION_4, .longest = StorageRecord::MAX_LENGTH, .kept = true,
 				.save = [] {
 					auto storage = Storage::SaveRecord();
 					return Saved{ .bytes = std::move(storage.bytes), .version = storage.version };
@@ -95,7 +96,7 @@ namespace SaveRecords
 				.revert = &Storage::RevertRecord },
 			// What our world knows for the shared pile whatever the session (StashWorld::Record): changes that wait for their
 			// container, containers only the session changed, and the characters it was played as.
-			Row{ .tag = 'STSH', .name = "the shared pile", .oldest = StashWorld::VERSION_1, .newest = StashWorld::VERSION, .longest = StashWorld::MAX_LENGTH,
+			Row{ .tag = 'STSH', .name = "the shared pile", .oldest = StashWorld::VERSION_1, .newest = StashWorld::VERSION, .longest = StashWorld::MAX_LENGTH, .kept = true,
 				.save = &Of<&Storage::SaveWorldRecord>,
 				.load = [](std::uint32_t a_version, const Bytes& a_bytes, const ToOurs& a_toOurs) { Storage::LoadWorldRecord(a_version, a_bytes, a_toOurs); },
 				.revert = &Storage::RevertRecord },
@@ -142,7 +143,7 @@ namespace SaveRecords
 				.revert = &Rolls::RevertVendorRecord },
 			// The friends' rewards our game judged, by the server run's id (RewardBook::Receiver::SaveRecord): one sent again after a
 			// leave the server wasn't sure of is had by a game that saved it. Hashes and counts, no form ids.
-			Row{ .tag = 'QRWD', .name = "the rewards judged", .oldest = 1, .newest = 1, .longest = RewardBook::Receiver::MAX_RECORD,
+			Row{ .tag = 'QRWD', .name = "the rewards judged", .oldest = 1, .newest = 1, .longest = RewardBook::Receiver::MAX_RECORD, .kept = true,
 				.save = &Of<&QuestRewards::SaveRecord>,
 				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs&) { QuestRewards::LoadRecord(a_bytes); },
 				.revert = &QuestRewards::RevertRecord },
@@ -186,9 +187,24 @@ namespace SaveRecords
 			}
 		}
 
-		void OnSave(const F4SE::SerializationInterface* a_file) { SaveTable::Save(ROWS, *a_file, Log); }
-		void OnLoad(const F4SE::SerializationInterface* a_file) { SaveTable::Load(ROWS, *a_file, Log); }
-		void OnRevert(const F4SE::SerializationInterface*) { SaveTable::Revert(ROWS, Log); }
+		void OnSave(const F4SE::SerializationInterface* a_file)
+		{
+			SaveHistory::Begin();
+			SaveTable::Save(ROWS, *a_file, Log, &SaveHistory::Holds);
+			SaveHistory::Saved();
+		}
+
+		void OnLoad(const F4SE::SerializationInterface* a_file)
+		{
+			SaveTable::Load(ROWS, *a_file, Log, &SaveHistory::Holds);
+			SaveHistory::Read([&](std::uint32_t a_id) { return a_file->ResolveFormID(a_id); });
+		}
+
+		void OnRevert(const F4SE::SerializationInterface*)
+		{
+			SaveHistory::Begin();
+			SaveTable::Revert(ROWS, Log);
+		}
 	}
 
 	void Install()
@@ -202,5 +218,10 @@ namespace SaveRecords
 		serialization->SetSaveCallback(OnSave);
 		serialization->SetLoadCallback(OnLoad);
 		serialization->SetRevertCallback(OnRevert);
+	}
+
+	void AfterLoad()
+	{
+		SaveHistory::AfterLoad([](const RecordHistory::Record& a_record, const ToOurs& a_toOurs) { SaveTable::PutBack(ROWS, a_record.type, a_record.version, a_record.bytes, a_toOurs, Log); });
 	}
 }

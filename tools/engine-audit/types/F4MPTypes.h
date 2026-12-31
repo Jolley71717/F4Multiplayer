@@ -593,4 +593,29 @@ namespace RE
 	static_assert(offsetof(NiFormArray_F4MP, used) == 0x18);
 	static_assert(offsetof(NiFormArray_F4MP, growBy) == 0x1C);
 	static_assert(sizeof(NiFormArray_F4MP) == 0x20);
+
+	// The player camera's bleed-out state (CommonLibF4 has only its RTTI and vtable names): a third-person state whose own
+	// fields hold one direction, picked as it begins. Read by src/game/Downed.cpp (BleedOutState), looking around while down.
+	class BleedoutCameraState : public ThirdPersonState
+	{
+	public:
+		std::byte     pad138[8];     // 138
+		NiMatrix3     view;          // 140: the camera's rotation by rows: +101F9B0 (ID 2248251) clears it, +101FB70 (ID 2248253) fills it
+		float         distance;      // 170: from what it looks at, 200: +1025480 (ID 2248326), +101FB70
+		float         pitch;         // 174: down, 30 degrees: +1025480, +101FB70
+		float         yawFromActor;  // 178: added to the actor's heading with fromActor on: +101FB70
+		float         yaw;           // 17C: picked at random by +101F9B0, a quarter turn added for each wall in the way: +101FB70
+		void*         target;        // 180: the 3D it looks at, counted, none for the actor's own: +101F9B0, +1020170 (ID 2248254)
+		std::byte     pad188[8];     // 188: a sound's handle, started by +101F9B0 and stopped by +101FAF0 (ID 2248252)
+		bool          fromActor;     // 190: +101FB70
+		std::byte     pad191[0xF];   // 191
+	};
+	static_assert(offsetof(BleedoutCameraState, view) == 0x140);
+	static_assert(offsetof(BleedoutCameraState, distance) == 0x170);
+	static_assert(offsetof(BleedoutCameraState, pitch) == 0x174);
+	static_assert(offsetof(BleedoutCameraState, yawFromActor) == 0x178);
+	static_assert(offsetof(BleedoutCameraState, yaw) == 0x17C);
+	static_assert(offsetof(BleedoutCameraState, target) == 0x180);
+	static_assert(offsetof(BleedoutCameraState, fromActor) == 0x190);
+	static_assert(sizeof(BleedoutCameraState) == 0x1A0);
 }

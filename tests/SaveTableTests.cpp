@@ -104,7 +104,7 @@ namespace
 	}
 
 	const std::array ROWS{
-		Row{ .tag = ONE, .name = "the first", .oldest = 2, .newest = 3, .longest = 4,
+		Row{ .tag = ONE, .name = "the first", .oldest = 2, .newest = 3, .longest = 4, .kept = true,
 			.save = [] {
 				if (oneThrows) {
 					throw std::runtime_error("no room");
@@ -127,6 +127,13 @@ namespace
 			.revert = &TwoRevert },
 	};
 
+	std::vector<Record> kept;  // told to be kept outside the save
+
+	void Keep(std::uint32_t a_tag, std::uint32_t a_version, const Bytes& a_bytes)
+	{
+		kept.push_back({ a_tag, a_version, a_bytes, static_cast<std::uint32_t>(a_bytes.size()) });
+	}
+
 	std::vector<std::string> said;
 
 	void Log(Say a_say, const std::string& a_line) { said.push_back((a_say == Say::kError ? "error " : "warn ") + a_line); }
@@ -144,6 +151,7 @@ namespace
 		oneReverts = twoReverts = oneUnread = 0;
 		oneThrows = false;
 		said.clear();
+		kept.clear();
 	}
 }
 
@@ -151,14 +159,14 @@ TEST("save table: what each part keeps is written, forgotten before the load, an
 {
 	Fresh({ 1, 2, 3 }, { 8, 9 });
 	File file;
-	SaveTable::Save(ROWS, file, Log);
+	SaveTable::Save(ROWS, file, Log, Keep);
 	REQUIRE(file.records.size() == 2);
 	CHECK(file.records[0].tag == ONE);
 	CHECK(file.records[0].version == 2);  // the version its part wrote
 	CHECK(file.records[1].version == 1);  // the row's newest
 	SaveTable::Revert(ROWS, Log);
 	CHECK(one.empty() && two.empty());
-	SaveTable::Load(ROWS, file, Log);
+	SaveTable::Load(ROWS, file, Log, Keep);
 	CHECK(one == (Bytes{ 1, 2, 3 }));
 	CHECK(two == (Bytes{ 8, 9 }));
 	CHECK(oneRead == 2);
@@ -171,7 +179,7 @@ TEST("save table: a part with nothing to keep writes no record")
 {
 	Fresh({}, { 8, 9 });
 	File file;
-	SaveTable::Save(ROWS, file, Log);
+	SaveTable::Save(ROWS, file, Log, Keep);
 	REQUIRE(file.records.size() == 1);
 	CHECK(file.records[0].tag == TWO);
 	CHECK(said.empty());
@@ -189,7 +197,7 @@ TEST("save table: a record that can't be read is said, told to its part, and cos
 		Fresh();
 		File file;
 		file.records = { record, { TWO, 1, { 8, 9 }, 2 } };
-		SaveTable::Load(ROWS, file, Log);
+		SaveTable::Load(ROWS, file, Log, Keep);
 		CHECK(one.empty());
 		CHECK(oneUnread == 1);
 		CHECK(two == (Bytes{ 8, 9 }));
@@ -200,7 +208,7 @@ TEST("save table: a record that can't be read is said, told to its part, and cos
 	Fresh();
 	File file;
 	file.records = { { TWO, 1, { 8 }, 1 }, { NEWER, 1, { 1 }, 1 }, { ONE, 3, { 7 }, 1 } };
-	SaveTable::Load(ROWS, file, Log);
+	SaveTable::Load(ROWS, file, Log, Keep);
 	CHECK(two.empty());
 	CHECK(one == (Bytes{ 7 }));
 	CHECK(Said("the second (TWO_)"));
@@ -212,7 +220,7 @@ TEST("save table: a part that throws is said, and the others are saved and loade
 	Fresh({ 1 }, { 8, 9 });
 	oneThrows = true;
 	File file;
-	SaveTable::Save(ROWS, file, Log);
+	SaveTable::Save(ROWS, file, Log, Keep);
 	REQUIRE(file.records.size() == 1);
 	CHECK(file.records[0].tag == TWO);
 	CHECK(Said("error saving the first (ONE_): no room"));
@@ -221,7 +229,7 @@ TEST("save table: a part that throws is said, and the others are saved and loade
 	oneThrows = true;
 	file.records = { { ONE, 2, { 1 }, 1 }, { TWO, 1, { 8, 9 }, 2 } };
 	file.at = 0;
-	SaveTable::Load(ROWS, file, Log);
+	SaveTable::Load(ROWS, file, Log, Keep);
 	CHECK(two == (Bytes{ 8, 9 }));
 	CHECK(Said("error loading the first (ONE_): bad bytes"));
 	CHECK(oneUnread == 1);
@@ -232,14 +240,58 @@ TEST("save table: a save that takes no record, and one no load would read, are e
 	Fresh({ 1 });
 	File file;
 	file.full = true;
-	SaveTable::Save(ROWS, file, Log);
+	SaveTable::Save(ROWS, file, Log, Keep);
 	CHECK(Said("error saving the first (ONE_): F4SE did not take it"));
 
 	Fresh({ 1, 2, 3, 4, 5 });
 	File open;
-	SaveTable::Save(ROWS, open, Log);
+	SaveTable::Save(ROWS, open, Log, Keep);
 	CHECK(open.records.size() == 1);
 	CHECK(Said("error saving the first (ONE_): version 2 with 5 bytes"));
+}
+
+TEST("save table: a kept row's records are told as they are written and read, and put back as if the save held them")
+{
+	Fresh({ 1, 2, 3 }, { 8, 9 });
+	File file;
+	SaveTable::Save(ROWS, file, Log, Keep);
+	REQUIRE(kept.size() == 1);  // the second row is not kept
+	CHECK(kept[0].tag == ONE && kept[0].version == 2 && kept[0].bytes == (Bytes{ 1, 2, 3 }));
+
+	Fresh();
+	SaveTable::Load(ROWS, file, Log, Keep);
+	REQUIRE(kept.size() == 1);
+	CHECK(kept[0].tag == ONE && kept[0].version == 2 && kept[0].bytes == (Bytes{ 1, 2, 3 }));
+
+	Fresh();
+	const auto up = [](std::uint32_t a_id) { return std::optional{ a_id + 0x02000000 }; };
+	SaveTable::PutBack(ROWS, ONE, 2, { 1, 2, 3 }, up, Log);
+	SaveTable::PutBack(ROWS, TWO, 1, { 8, 9 }, up, Log);
+	SaveTable::PutBack(ROWS, NEWER, 1, { 1 }, up, Log);
+	CHECK(one == (Bytes{ 1, 2, 3 }));
+	CHECK(idRead == 0x03000800);
+	CHECK(two.empty());
+	CHECK(said.empty());
+	CHECK(oneUnread == 0);
+	SaveTable::PutBack(ROWS, ONE, 4, { 1 }, up, Log);
+	CHECK(oneUnread == 1);
+}
+
+TEST("save table: a kept record the save has and that can't be read still says the save was made with the mod")
+{
+	Fresh();
+	File file;
+	file.records = { { ONE, 4, { 1 }, 1 } };
+	SaveTable::Load(ROWS, file, Log, Keep);
+	REQUIRE(kept.size() == 1);
+	CHECK(kept[0].tag == ONE);
+
+	Fresh();
+	file.records = { { ONE, 2, { 1 }, 3 } };  // cut short: nothing of it is taken for whole
+	file.at = 0;
+	SaveTable::Load(ROWS, file, Log, Keep);
+	REQUIRE(kept.size() == 1);
+	CHECK(kept[0].bytes.empty());
 }
 
 TEST("save table: two records of one part are forgotten with one call")
@@ -285,6 +337,16 @@ TEST("save table: every record players' saves may hold is still read, and nothin
 	for (const std::string tag : tags) {
 		CHECK(rows.contains("Row{ .tag = '" + tag + "'"));
 	}
+	// The items shared between players: a save made without the mod has these put back, or they are had twice.
+	std::size_t keptRows = 0;
+	for (const std::string tag : { "CONT", "DROP", "CHAR", "STOR", "STSH", "QRWD" }) {
+		const auto at = rows.find("Row{ .tag = '" + tag + "'");
+		CHECK(at != std::string::npos && rows.find(".kept = true", at) < rows.find('\n', at));
+	}
+	for (std::size_t at = rows.find(".kept = true"); at != std::string::npos; at = rows.find(".kept = true", at + 1)) {
+		++keptRows;
+	}
+	CHECK(keptRows == 6);
 	// A record whose ids stay the save's own names another form once the load order changes: these hold none that can.
 	std::size_t unresolved = 0;
 	for (std::size_t at = rows.find("const ToOurs&)"); at != std::string::npos; at = rows.find("const ToOurs&)", at + 1)) {

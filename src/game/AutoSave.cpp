@@ -332,6 +332,7 @@ namespace AutoSave
 		constexpr REL::ID USING_LOAD_DOOR{ 2233085 };        // (PlayerCharacter*) (+D6F140): usingTeleportDoorTimeStamp is still ahead
 		constexpr REL::ID UNDER_AI_CONTROL{ 2233042 };       // (PlayerCharacter*) (+D6A3D0)
 		constexpr REL::ID GET_POWER_ARMOR_STATE{ 2190605 };  // (ExtraDataList*) (+2909C0): 7 with no ExtraPowerArmor
+		constexpr REL::ID IN_PAIRED_ANIMATION{ 2214437 };    // (BGSSynchronizedAnimationManager*, const ObjectRefHandle*) (+8124C0)
 		constexpr REL::ID HAS_MESSAGE{ 2284930 };            // (UIMessageQueue*, const BSFixedString& menu, type) (+1A897D0)
 
 		std::uint32_t NoSaveReasons(const RE::BGSSaveLoadManager* a_manager)
@@ -372,7 +373,11 @@ namespace AutoSave
 			add((player->byCharGenFlag & 1) != 0, NoSave::kCharGen);
 			add(player->boolFlags.any(RE::Actor::BOOL_FLAGS::kIsGettingOnOffMount), NoSave::kMounting);
 			if (const auto paired = RE::BGSSynchronizedAnimationManager::GetSingleton()) {
-				add(paired->IsReferenceInSynchronizedScene(RE::PlayerCharacter::GetPlayerHandle()), NoSave::kPairedAnimation);
+				// Not the library's IsReferenceInSynchronizedScene: it hands over the handle itself where the game takes a pointer
+				// to one, which is read only while a paired animation runs. A kill move anywhere near then crashed the game (#1430).
+				static REL::Relocation<bool (*)(RE::BGSSynchronizedAnimationManager*, const RE::ObjectRefHandle*)> isIn{ IN_PAIRED_ANIMATION };
+				const RE::ObjectRefHandle                                                                          handle = RE::PlayerCharacter::GetPlayerHandle();
+				add(isIn(paired, &handle), NoSave::kPairedAnimation);
 			}
 			add(door(player), NoSave::kLoadDoor);
 			add(driven(player), NoSave::kAIDriven);

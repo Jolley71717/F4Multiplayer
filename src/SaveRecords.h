@@ -5,4 +5,8 @@
 namespace SaveRecords
 {
 	void Install();
+
+	// A load is done (main thread), before anything uses the records: a save made without the mod has those of the items
+	// shared between players put back (game/SaveHistory.h).
+	void AfterLoad();
 }

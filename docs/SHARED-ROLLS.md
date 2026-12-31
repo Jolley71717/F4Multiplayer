@@ -1,7 +1,7 @@
 # Shared rolls: one leveled NPC for the whole session
 
 Protocol 57, session file layout 41. Code: `src/game/SharedRoll.h` (pure, tested in `tests/SharedRollTests.cpp`),
-`src/game/RollHook.cpp` (the engine side), `common/SessionLevel.h`, `common/Server.cpp` (rolls and level kept),
+`src/game/RollHook.cpp` (the engine side), `common/SessionLevel.h`, `common/server/ServerNpcs.cpp` (rolls and level kept),
 `src/game/Spawns.cpp` (`PlaceCopy`). Probes for the rig: `tools/rollprobes.ps1`.
 
 **Not tested in a game yet.** Every address below was found by reading the 1.11.240 executable, not by running it.
