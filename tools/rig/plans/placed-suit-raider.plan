@@ -3,7 +3,7 @@
 # their getting in and out (Actor.SwitchToPowerArmor), the friend's trip away and back.
 
 title  A frame a raider walked off in stands in one place for both players
-pr     1464
+pr     1473
 cell   SanctuaryExt
 restore latest
 timeline both '(ParkedSuits|NpcSync: our frame): '

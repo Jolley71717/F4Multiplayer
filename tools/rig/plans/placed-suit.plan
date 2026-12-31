@@ -3,7 +3,7 @@
 # setpos), god mode, the core, the host's suit put back on its first spot, the friend's leaving. Saves and loads only in the VM.
 
 title  A placed suit of power armor stays the own suit of each player
-pr     1464
+pr     1473
 cell   SanctuaryExt
 restore latest
 timeline both '(ParkedSuits|FrameLoans|FriendFrame): '
