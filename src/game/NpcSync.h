@@ -169,6 +169,8 @@ namespace NpcSync
 	// that is a power armor frame our game made counts as our player's own from the next scan, and is shared as a spawn
 	// with its pieces (FrameKit.h), as one they got into is. A frame our player dresses without ever getting in is shown too.
 	void OnPlayerPutInMade(std::uint32_t a_container);
+	// The frames a plugin placed that our game runs and our player calls theirs: used this session, or ParkedSuits::Mine.
+	[[nodiscard]] std::vector<std::uint32_t> OwnParkedFrames();
 
 	// Whether an actor of ours (not our player) is in this power armor frame.
 	[[nodiscard]] bool InFrame(const RE::TESObjectREFR* a_frame);
@@ -195,6 +197,10 @@ namespace NpcSync
 	// Dev: one mirror's owner, snapshots and distance from its owner's copy (why it is or isn't puppeted); for a power
 	// armor frame, who runs it and where ours stands.
 	std::string DescribeMirror(std::uint32_t a_refId);
+
+	// Dev `combat <ref> <other>`: each of the two toward the other (hostile, how well it detects it: -1000 for never), its own fight,
+	// its AI process level (0: high), whether it is a puppet here, and the engine's flags.
+	std::string DescribePair(RE::Actor* a_actor, RE::Actor* a_other);
 
 	// Dev (`gear <refHex>`): an NPC's armor and weapons as our game has them, for comparing two games' copies of one NPC:
 	// the session's id for it, what it wears and what else it carries of armor and weapons (sorted), the mods on what it

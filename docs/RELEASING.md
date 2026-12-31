@@ -21,7 +21,8 @@ early can run it and say whether it holds. In this order:
    the label and `set_version`. On GitHub's machines it compiles the menu movies in `ui/` from source, if there
    are any, with the pinned Flex compiler under the pinned Amazon Corretto (the pins are in
    `.github/scripts/vet.py`; hashes and signature are checked first), then runs
-   `tools/package.ps1 -Label rcN` on that commit with no build cache. The run's artifact
+   `tools/package.ps1 -Label rcN` on that commit with no build cache, the zip and the unit tests on two machines
+   side by side (`-Part`); the zip is handed out only after the tests have passed. The run's artifact
    `F4Multiplayer-X.Y.Z-rcN-<commit>` holds what `dist/out/` would; put it there:
    `gh run download <run id> -n F4Multiplayer-X.Y.Z-rcN-<commit> -D dist/out`. The soak and `promote.ps1`
    then work on exactly those files. The artifact is kept 90 days; the `.pdb` in it is needed for crash logs

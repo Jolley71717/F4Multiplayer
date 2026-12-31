@@ -1735,6 +1735,41 @@ TEST("shared storage: a friend with the menu open on a chest as the host's game 
 	CHECK(s.host.In(BOX, WATER) + s.guest.Carried(WATER) == 6);  // pockets plus the true copy never exceed what the true copy had
 }
 
+TEST("shared storage: a move in flight as the host's game claims a chest the friend may not use is undone, a take and a put alike")
+{
+	for (const std::int64_t taken : { 1, -1 }) {
+		Session s;
+		Storage(s.host, BOX);
+		Storage(s.guest, BOX);
+		s.host.away.insert(BOX);
+		s.host.holders[BOX][WATER] = 3;
+		s.guest.holders[BOX][WATER] = 3;  // the friend's copy mirrors the host's, as ordinary loot leaves it
+		s.Settle();
+		s.guest.OpenMenu(s.f, BOX);  // nobody keeps it: no view
+		s.host.away.erase(BOX);
+		s.host.Wait(s.f, LootTest::APPLY_INTERVAL);  // claimed, and for its owner alone; the friend's game has heard of neither
+		s.f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::SetStorageAccess{ BOX, Protocol::AccessRule::kOwnerOnly, {} }));
+		Sync(s.f, HOST_PEER);
+		if (taken > 0) {
+			s.guest.Take(s.f, BOX, WATER, 1);         // reported as loot, arrives after both
+			s.guest.Take(s.f, BOX, WATER, 1, false);  // made, not yet reported, as word of them comes
+		} else {
+			s.guest.Put(s.f, BOX, WATER, 1);
+			s.guest.Put(s.f, BOX, WATER, 1, false);
+		}
+		CHECK(s.guest.Carried(WATER) == 3 + 2 * taken);
+		s.Settle();
+		REQUIRE(s.guest.Keeper(BOX) == Keeper::kFriend);
+		CHECK(s.guest.Carried(WATER) == 3);  // both undone, once
+		CHECK(s.guest.In(BOX, WATER) == 3);
+		CHECK(s.host.In(BOX, WATER) == 3);
+		CHECK(s.guest.storage.State().Stats().unmatched == 0);
+		CHECK(!s.guest.storage.State().Viewing());
+		s.Settle();  // and nothing more comes of it
+		CHECK(s.guest.Carried(WATER) == 3);
+	}
+}
+
 TEST("shared storage: a gap asked for again leaves the host's listings fresh: a friend's view stays open")
 {
 	Session s{ Reloads() };
@@ -2136,4 +2171,22 @@ TEST("shared storage: another's take and put of the last one, as ours is on its 
 	CHECK(s.guest.In(CHEST, STIMPAK) == 0);
 	CHECK(other.In(CHEST, STIMPAK) == 0);
 	CHECK(s.guest.storage.State().InFlight() == 0);
+}
+
+TEST("shared storage: a companion's take from a friend's copy of the host's chest is the copy's own; the host's companion's is everyone's")
+{
+	constexpr std::uint32_t COMPANION = 0x0001'F003;
+	Session                 s;
+	s.guest.companions[COMPANION] = s.guest.localId;
+	s.guest.NpcTakes(s.f, COMPANION, CHEST, WATER, 1);
+	s.Settle();
+	CHECK(s.guest.loot.Stats().sent == 0);
+	CHECK(s.guest.In(CHEST, WATER) == 1);
+	CHECK(s.host.In(CHEST, STIMPAK) == 5);
+	s.host.companions[COMPANION] = s.host.localId;
+	s.host.NpcTakes(s.f, COMPANION, CHEST, STIMPAK, 2);
+	s.Settle();
+	s.guest.OpenMenu(s.f, CHEST);
+	s.Settle();
+	CHECK(s.guest.In(CHEST, STIMPAK) == 3);
 }

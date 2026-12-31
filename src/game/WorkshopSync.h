@@ -140,6 +140,11 @@ namespace WorkshopSync
 	// warning is kept off those (InstallTaken, at plugin load). The main thread.
 	void InstallTaken();
 	void OnTakenPieces(const Protocol::TakenPieces& a_list);
+	// A friend's game: the host's settlers, loaded or not, and the job each does (kSettlerJobs; common/SettlerJobs.h). The
+	// workshop card names that job, and a condition that asks whether one of them is a settler hears yes (InstallJobs, at
+	// plugin load). The main thread.
+	void InstallJobs();
+	void OnSettlerJobs(const Protocol::SettlerJobs& a_list);
 	// Whether our player may build at the host's settlements, as the server says (kBuildRight). Taken away while workshop mode
 	// is open at one, workshop mode is left at the next frame. The main thread.
 	void OnBuildRight(bool a_mayBuild);
@@ -268,6 +273,10 @@ namespace WorkshopSync
 
 	// Dev: whether workshop mode lets the player scrap the reference (the game's own test).
 	[[nodiscard]] bool WorkshopModeScraps(RE::TESObjectREFR& a_ref);
+
+	// Dev: a reference just made of a container that comes with things of its own is emptied, as workshop mode's build empties it
+	// (+392A7A) before the placed event. Anything else is left alone. Main thread.
+	void EmptyAsBuilt(RE::TESObjectREFR& a_ref);
 
 	// Dev: reports an existing reference as if the player had just placed (or scrapped) it.
 	void Report(RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_workshop, std::uint8_t a_op);

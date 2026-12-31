@@ -540,6 +540,27 @@ namespace FriendBotPlan
 	// question came before (a quick save is queued, then made a frame or two later) or the Pip-Boy opening.
 	inline constexpr auto  LET_GO_HOLD = std::chrono::seconds(2);
 
+	// Why nothing can drive the player now ("" for nothing): the friend bot's and a trip's (TripPlan.h).
+	inline std::string PauseReason(const Facts& a_facts)
+	{
+		if (!a_facts.inGame) {
+			return "not in a game";
+		}
+		if (a_facts.loading) {
+			return "a loading screen";
+		}
+		if (a_facts.down) {
+			return "our player is down";
+		}
+		if (a_facts.dialogue) {
+			return "a conversation";
+		}
+		if (a_facts.menu) {
+			return "a menu is open";
+		}
+		return {};
+	}
+
 	class Bot
 	{
 	public:
@@ -748,26 +769,6 @@ namespace FriendBotPlan
 		}
 
 	private:
-		static std::string PauseReason(const Facts& a_facts)
-		{
-			if (!a_facts.inGame) {
-				return "not in a game";
-			}
-			if (a_facts.loading) {
-				return "a loading screen";
-			}
-			if (a_facts.down) {
-				return "our player is down";
-			}
-			if (a_facts.dialogue) {
-				return "a conversation";
-			}
-			if (a_facts.menu) {
-				return "a menu is open";
-			}
-			return {};
-		}
-
 		// Into a state, once: the same state again (a pause for the same reason) does and logs nothing.
 		Decision Enter(State a_state, Action a_action, std::string a_log)
 		{

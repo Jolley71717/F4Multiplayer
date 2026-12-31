@@ -80,7 +80,8 @@ file, which says what a launch there would (every 1.11 version in `GameVersions:
 Run it before a version is tried in a game.
 
 Without the last variable the same tests (`F4MPTests.exe "engine ids"`) check every version's file and say which IDs it
-lacks and which functions have another length there. Without the files they are skipped.
+lacks and which functions have another length there. Without the files they are skipped, so run them with the files after
+adding an ID: one that 1.10.980 and 1.10.984 have under another number needs a row in `EngineIds::FAMILY_IDS`.
 
 **Next-gen, 1.10.980 and 1.10.984, is only looked at.** The mod loads there, compares the code, writes the result to its
 log and stays off with a box. The functions are there under the same numbers and `EngineIds::FAMILY_IDS` has the other
@@ -122,8 +123,10 @@ All of these already checked the call and stepped aside. Now each chains to what
 | CellEffects.cpp:157 | BSTempEffectDebris's constructor +76C390 (ID 2212059) | debris spawn +42D500, shell casing +476060 | 2 | Common |
 | CellEffects.cpp:171 | QueueNodeAttach +C45970 (ID 2229188) | an effect's attach +771440 (ID 2212112) | 1 | |
 | CellEffects.cpp:133 | an explosion's strike +E287D0 (ID 2236666), its reach +E2A960 (ID 2236677) | Explosion's update +E265D0 (ID 2236648), its first step +E2B7A0 (ID 2236681) | 2 | no, one hook each |
-| CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323) | 1 | |
+| CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323), Actor::DoHitMe +CD2CA0 (ID 2231148) | 2 | no, one hook each |
 | ConsoleQueue.cpp:155 | +1036880 (ID 2248538) | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
+| HavokGuard.cpp (InstallClipSync) | a clip's time matched to another's +14B9D00 (ID 2261200) | its one caller +14B9B30 (ID 2261199) at +14B9C78 | 1 | |
+| RiderStrikes.cpp:57 | a queued knock-down +D46AB0 (ID 2232584) | task queue unpack +C4D320 (ID 2229323) | 1 | |
 | CreatureKills.cpp:36 | whether an actor may be killed +C5B410 (ID 2229623) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | CreatureKills.cpp:259 | InitializeHitData +E36AD0 (ID 2236845) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | Downed.cpp:992 | camera push +102BCC0 (ID 2248443) | ten camera states | 10 | Pick and Joins, each call whole |
@@ -133,6 +136,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | Equipment.cpp:3075 | player furniture use +D5D6B0 (ID 2232956) | TESFurniture::Activate +44CA40 (ID 2198054) | 1 | |
 | Equipment.cpp:3080 | HUD message +A37270 (ID 2222440) | player furniture enter +D69B80 (ID 2233039) | 1 | |
 | EventTap.cpp:243 | BSTEventSource Notify +546930 (ID 2202308) | the two hit event sends +52CF80, +52D0B0 | 2 | Common |
+| ExitAnimation.cpp (Install) | queue a send-out +C4CC60 (ID 2229314) | furniture that goes +55F7B0 (ID 2202575) | 1 | |
 | ExitInventory.cpp:77 | remove all agents +3486A0 (ID 2194033) | list destructor +34D730 (ID 2194154) | 1 | |
 | Face.cpp:161 | UsesPreprocessedHead +6DF3A0 (ID 2209308) | six head builds | 6 | Common |
 | FriendBlasts.cpp:415 | ProcessTargets +E27B70 (ID 2236664) | explosion update +E287D0 (ID 2236666) | 1 | |
@@ -144,9 +148,11 @@ All of these already checked the call and stepped aside. Now each chains to what
 | KillBlasts.cpp:85 | AI process test +CD5A30 (ID 2231157) | console kill +5C03D0, Actor.Kill +1108D30 | 2 | Pick and Joins |
 | KillMoveSync.cpp:287 | Actor::RewardExperience +CA71B0 (ID 2230428) | the kill +CA00C0 (ID 2230339) | 1 | |
 | PatrolSleep.cpp:51 | seconds since an NPC's last update +CEFF90 (ID 2231540) | the patrol package's update +7376E0 (ID 2211148) | 1 | |
+| Puppets.cpp:3903 | an actor's place +513DB0 (ID 2201138) | the actors' places after the physics +E1BE80 (ID 2236494) | 1 | |
 | Puppets.cpp:3647 | movement step +C66910 (ID 2229759) | the actor's movement and animation step +C66160 (ID 2229753) | 1 | |
 | RollHook.cpp:687 | IsResolved +5639E0 (ID 2202656) | leveled actor resolve +309B10 (ID 2192884) | 1 | |
 | Storage.cpp:517 | Workshop::AddOtherContainers +38A140 (ID 2195029) | workshop mode +392130, crafting +B28540 | 2 | Pick and Joins |
+| StorageGuard.cpp (Install) | the quick list's take +A0A5C0 (ID 2221653) | its button +A09F60 (ID 2221649), at +A09FC3 | 1 | |
 | SyncAnimProbe.cpp:216 (dev) | paired start +811860 (ID 2214431) | idle start +CE97A0, restart +CE9A70 | 2 | Common |
 | TextureWait.cpp:368 | PositionPlayerJob::Run | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
 | VatsTargets.cpp:228 | VATS IsValidTarget +B16220 (ID 2224729) | four target scans | 4 | Common |
@@ -186,7 +192,7 @@ INFO line when the slot already held another plugin's hook.
 | UiMainMenuEntry.cpp:328, 332 | MainMenu and PauseMenu AdvanceMovie and destructor | chained |
 | WeaponFire.cpp:486, 870 | the player's and NPCs' animation event sink ProcessEvent | chained |
 | Downed.cpp (InstallLook) | the bleed-out camera state's Update +101FB70 (ID 2248253), slot 0x0B | chained |
-| Downed.cpp (InstallLook) | the player's input +DDBE50 (ID 2234814), PlayerControls slot 0 | chained, to ActivateWatch's hook too (dev channel) |
+| Downed.cpp (InstallInput) | the player's input +DDBE50 (ID 2234814), PlayerControls slot 0 | chained, to ActivateWatch's hook too (dev channel) |
 | Downed.cpp (InstallNotices) | whether the HUD's notices are shown +9BC7D0 (ID 2220249), HUDMessages slot 7 | chained |
 | Downed.cpp | the IsEssential condition +5A3090 (ID 2203930), its entry in the script function table | chained |
 | CreatureKills.cpp | the ShouldAttackKill condition +5AA0B0 (ID 2204092), its entry in the script function table; KillActorHandler's call +DFDA90 (ID 2235293) and KillMoveEndHandler's +DFEB20 (ID 2235327), slot 1 of each | chained |
@@ -198,7 +204,7 @@ INFO line when the slot already held another plugin's hook.
 | File | Place | Why it can't chain |
 | --- | --- | --- |
 | InertShots.cpp:822 | Projectile::Launch entry +E421E0 (ID 2236958), `write_jmp<5>` with a relocated continuation | An entry detour replaces the function's first bytes. When another plugin's detour is there first the bytes don't match and ours logs a WARN and stays out. A plugin that hooks the entry after ours finds a plain jmp, which detour libraries carry over, so both run. |
-| HavokGuard.cpp:391 | a patch inside the constraint setup's angle loop in +156F5C0 (ID 2263389) | It replaces instructions, not a call, so there is nothing of another plugin's to call. A copy of the loop that isn't the game's is left alone with a WARN. |
+| HavokGuard.cpp:452 | a patch inside the constraint setup's angle loop in +156F5C0 (ID 2263389) | It replaces instructions, not a call, so there is nothing of another plugin's to call. A copy of the loop that isn't the game's is left alone with a WARN. |
 | FormTypeGuard.cpp:29 | one byte in the game's record signature to form type lookup +312530 (ID 2193107), its `jne` at +8 made a `jmp` | It replaces an instruction, not a call. A function that doesn't start as the game's is left alone with a WARN. |
 | EventTap.cpp StarveSink (dev) | a hit event sink that returns kStop | Only the dev channel's SetStarve puts it in, to test what a plugin that stops events does to ours. Never on in play. |
 | src/trace (dev) | the engine trace's probes | A developer tool, off in play. Its probes check the bytes they replace. |

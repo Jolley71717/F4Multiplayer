@@ -368,6 +368,7 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 		@(2194879, 0x3E, 2201146, 'Workshop::FindNearbyWorkshop (the workshop key) asks TESObjectREFR::IsActivationBlocked (WorkshopSync::InstallBenchUse)'),
 		@(2194880, 0x3C, 2195134, 'Workshop::StartNearbyWorkshop (the workshop key) calls Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)'),
 		@(2194903, 0xC, 2195134, '+37E390 ends with a jump to Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)', 0xE9),
+		@(2225003, 0x988, 2194878, 'the workshop card asks for a settler''s job (WorkshopSync::InstallJobs)'),
 		@(2225003, 0x1040, 2190215, 'the workshop card asks for a piece''s owner before it warns that it has none (WorkshopSync::InstallTaken)'))) {
 	$fn = Resolve $site[0]
 	$target = Resolve $site[2]
@@ -527,6 +528,16 @@ if ($null -ne $react -and $null -ne $enterCombat) {
 	}
 }
 
+# The queued knock-down, whose call RiderStrikes::Install hooks (src/game/RiderStrike.h): the task queue's unpack calls it at +0x819.
+$knock = Resolve 2232584
+$knockUnpack = Resolve 2229323
+Report ($knock -eq 0xD46AB0) ('the queued knock-down ID 2232584 is +{0:X}' -f $knock)
+if ($null -ne $knock -and $null -ne $knockUnpack) {
+	$at = $knockUnpack + 0x819
+	$call = BytesAt $at 5
+	Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $knock) ('2229323+0x819 (+{0:X}): the task queue''s unpack calls the knock-down' -f $at)
+}
+
 # The hit-effect refresh, whose queued call EffectTasks::Install hooks (src/game/EffectTask.h): the task queue's unpack calls
 # it for message 0x0F at +0x92C (the plugin checks this call itself at load); the message's queueing (2229195) keeps the
 # effect as a bare pointer (mov [rsp+28h],rbx with no lock inc); the refresh calls the controller at +0x10 (lea rcx,[r15+10h])
@@ -625,6 +636,16 @@ if ($null -ne $bleedUpdate -and $null -ne $bleedTable -and $null -ne $bleedStop)
 	Report ((HexMatches (BytesAt ($bleedUpdate + 0xB1) 7) '0F 10 83 40 01 00 00') -and (HexMatches (BytesAt ($bleedUpdate + 0x340) 8) 'F3 0F 10 A3 70 01 00 00') -and $call[0] -eq 0xE8 -and
 		($bleedUpdate + 0x3C7 + [BitConverter]::ToInt32([byte[]]$call, 1)) -eq $bleedStop) 'the bleed-out camera''s update reads its rotation (+0x140) and distance (+0x170) and stops at the world'
 }
+# The player's movement handler, as Downed.cpp's crawl reads its events: what it takes (slot 1), its stick (slot 4) and
+# its buttons (slot 8), and the player's input step dropping everything while the life state is not alive.
+$moveTable = Resolve 577025
+$inputStep = Resolve 2234814
+if ($null -ne $moveTable -and $null -ne $inputStep) {
+	$slots = foreach ($slot in 1, 4, 8) { [BitConverter]::ToUInt64([byte[]](BytesAt ($moveTable + 8 * $slot) 8), 0) - $imageBase }
+	Report ($slots[0] -eq (Resolve 2234920) -and $slots[1] -eq (Resolve 2234885) -and $slots[2] -eq (Resolve 2234884)) 'the movement handler''s vtable has its ShouldHandleEvent, stick and button in slots 1, 4 and 8'
+	Report (HexMatches (BytesAt ($inputStep + 0x111) 10) 'F7 81 30 01 00 00 00 00 1E 00') 'the player''s input step tests the life state before any handler has the input'
+}
+
 # The HUD's notices while down (Downed.cpp's ShownHook): HUDMessages asks whether it is shown in slot 7, which reads
 # whether there is something to show (+F1) and the player's IsDead (slot 0xC0); slot 8 is the mode's answer (+E4).
 $shown = Resolve 2220249

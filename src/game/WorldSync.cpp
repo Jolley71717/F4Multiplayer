@@ -17,6 +17,7 @@
 #include "game/AmbushShare.h"
 #include "game/BlockerShare.h"
 #include "game/CombatReactions.h"
+#include "game/CompanionRules.h"
 #include "game/DoorShare.h"
 #include "game/EffectWatch.h"
 #include "game/EnableParents.h"
@@ -68,15 +69,18 @@
 #include "game/RackDisplays.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
+#include "game/RiderStrikes.h"
 #include "game/SaveGuard.h"
 #include "game/ResyncRecord.h"
 #include "game/Papyrus.h"
+#include "game/ParkedSuits.h"
 #include "game/Party.h"
 #include "game/ScriptDoors.h"
 #include "game/SharedGates.h"
 #include "game/SpawnHealths.h"
 #include "game/Spawns.h"
 #include "game/Storage.h"
+#include "game/StorageGuard.h"
 #include "game/Story.h"
 #include "game/Traps.h"
 #include "game/WeaponFire.h"
@@ -180,6 +184,9 @@ namespace WorldSync
 		// session's is decided in Frame(), on the main thread, where the references can be read.
 		using Move = LootSync::Move;
 		std::vector<Move> lootInbox;
+		// Others' takes are in it too (Move::taker), while it holds fewer than this: our player's own are always kept.
+		constexpr std::size_t MAX_TAKEN_INBOX = 8192;
+		std::uint32_t         takenInboxFull = 0;
 		// What no player moved in or out of references our game made at runtime (under inboxLock): a machine's scripts at a
 		// container our player built, or anything else (a runtime NPC's gear), told apart on the main thread.
 		constexpr std::size_t MAX_SCRIPTED_INBOX = 8192;
@@ -196,6 +203,7 @@ namespace WorldSync
 		thread_local int applyingRemote = 0;
 		void OnBenchChanged(const RE::TESContainerChangedEvent& a_event);
 		void NoteScripted(const RE::TESContainerChangedEvent& a_event);
+		void NoteTaken(const RE::TESContainerChangedEvent& a_event);
 		bool CanApply();
 
 		// The crafting menus: each reads a settlement's workbench through its gather (Storage.h).
@@ -1853,7 +1861,9 @@ namespace WorldSync
 						// holds to its cap per hit. One that is no number fails the test and is not sent.
 						const float damage = (std::min)(a_event.hitData.healthDamage > 0.0f ? a_event.hitData.healthDamage : a_event.hitData.totalDamage,
 							std::numeric_limits<float>::max());
-						if (damage > 0.0f) {
+						// (Our own vehicle's strike at the friend who rides on it: RiderStrike.h.)
+						const auto weaponForm = a_event.hitData.weapon.object ? a_event.hitData.weapon.object->GetFormID() : 0;
+						if (damage > 0.0f && !RiderStrikes::Struck(victim->GetFormID(), byPlayer, weaponForm, a_event.projectileFormID, damage)) {
 							StandInHit hit{ victim->GetFormID(), damage, byPlayer, attacker, CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event) };
 							if (!byPlayer) {
 								DescribeHit(a_event.hitData, hit);
@@ -1902,6 +1912,7 @@ namespace WorldSync
 				if (Storage::Applying() || Gifts::Applying() || Trades::Applying() || Trades::IsBox(a_event.oldContainerFormID) || Trades::IsBox(a_event.newContainerFormID)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
+				StorageGuard::OnChanged(a_event.oldContainerFormID, a_event.newContainerFormID, a_event.baseObjectFormID, a_event.itemCount);
 				// Only moves the local player makes. Changes we apply for other players go between a
 				// container and nothing, so they never match and never echo back.
 				using Protocol::PLAYER_REF_ID;
@@ -1917,6 +1928,11 @@ namespace WorldSync
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				NoteScripted(a_event);
+				if (a_event.oldContainerFormID != 0 && a_event.newContainerFormID != 0 && a_event.newContainerFormID != PLAYER_REF_ID && count > 0) {
+					// A companion told to loot it (+C750B0, ID 2229922), or a script's move to somebody.
+					Gifts::OnMovedAway(a_event.oldContainerFormID, a_event.baseObjectFormID, count);
+				}
+				NoteTaken(a_event);
 				// A settlement's workbench kept as shared storage: the engine's own changes there (a build's components out, a scrap's
 				// in) are moves of ours, as the player's are, never a friend's change we apply (Storage.h).
 				OnBenchChanged(a_event);
@@ -1940,10 +1956,11 @@ namespace WorldSync
 				if (count <= 0 || count > Protocol::MAX_ITEM_COUNT) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				// Into a container our game made: maybe a piece on a power armor frame of ours, which then shows in friends'
-				// games with its pieces (NpcSync tells on the main thread).
-				if (a_event.oldContainerFormID == PLAYER_REF_ID && Protocol::IsSpawnRef(a_event.newContainerFormID)) {
+				// Into a container: maybe a piece on a power armor frame, which is our player's from then on and shows in friends'
+				// games with its pieces (both look at what it is on the main thread).
+				if (a_event.oldContainerFormID == PLAYER_REF_ID && a_event.newContainerFormID != 0) {
 					NpcSync::OnPlayerPutInMade(a_event.newContainerFormID);
+					ParkedSuits::OnPutIn(a_event.newContainerFormID);
 				}
 				// A plugin's reference, or one our game made at runtime that may be a container a player built (BuiltHolders:
 				// LootSync::Report keeps only those of the runtime ones, on the main thread).
@@ -2000,6 +2017,28 @@ namespace WorldSync
 			if (into) {
 				scriptedInbox.push_back({ newId, a_event.baseObjectFormID, count });
 			}
+		}
+
+		// Somebody else took something from a container or a body every game has: a companion told to loot it (+C750B0, ID
+		// 2229922, each stack through the holder's RemoveItem, +500BA0), or any other NPC or script. The event comes inside that
+		// call, with the holder's inventory locked: only noted here, in its place among our player's moves. Who the taker is
+		// is asked on the main thread (LootSync's Report: only our companion's takes are told).
+		void NoteTaken(const RE::TESContainerChangedEvent& a_event)
+		{
+			using Protocol::PLAYER_REF_ID;
+			const auto oldId = a_event.oldContainerFormID;
+			const auto newId = a_event.newContainerFormID;
+			const auto count = a_event.itemCount;
+			if (applyingRemote > 0 || ownContainerWork > 0 || oldId == PLAYER_REF_ID || newId == PLAYER_REF_ID || newId == 0 || count <= 0 || count > Protocol::MAX_ITEM_COUNT ||
+				!IsShareableRef(oldId) || Storage::WatchesBench(oldId)) {  // (a watched workbench's: OnBenchChanged)
+				return;
+			}
+			std::scoped_lock l{ inboxLock };
+			if (lootInbox.size() >= MAX_TAKEN_INBOX) {
+				++takenInboxFull;
+				return;
+			}
+			lootInbox.push_back(Move{ oldId, a_event.baseObjectFormID, -count, newId });
 		}
 
 		// A change at a workbench shared storage keeps that isn't a move between it and our player (those are reported as any
@@ -2525,6 +2564,13 @@ namespace WorldSync
 
 			bool PerPlayerLoot() override { return lootRule.PerPlayerLoot(); }
 
+			bool OurCompanion(std::uint32_t a_taker) override
+			{
+				const auto actor = SaveGuard::LookUp<RE::Actor>(a_taker);
+				const auto session = NpcSync::SessionId(a_taker);
+				return actor && CompanionRules::TakesForUs(NpcSync::IsOurCompanion(actor), session ? NpcSync::Owner(session) : 0, NpcSync::LocalPlayer());
+			}
+
 			bool Reporting(const Protocol::ContainerChange& a_change) override { return Storage::Reporting(a_change); }
 
 			void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { Storage::OwnStorage(a_change, a_lacking); }
@@ -2583,10 +2629,13 @@ namespace WorldSync
 			return ref && BaseScripts::Handles(*ref, "OnItemAdded");
 		}
 
-		// The player's own moves: those that are the session's are reported.
+		// The player's own moves, and what others took (Move::taker): those that are the session's are reported.
 		void ReportMoves(const std::vector<Move>& a_moves)
 		{
 			for (const auto& move : a_moves) {
+				if (move.taker != 0) {
+					continue;
+				}
 				Storage::PlayerMoved(move.holder);
 				// A weapon or armor put in a container: a friend's game would get a plain copy, so it isn't shared there.
 				// Our player is told once a session how to give it instead. (With the host's bContainerGifts, one put in a gift's place
@@ -4490,10 +4539,6 @@ namespace WorldSync
 			REX::WARN("WorldSync: the session's shared history is {}% full", percent);
 			Hud::Notify(Text::Format("world.history_full", { { "percent", (std::min)(percent, std::size_t{ 100 }) } }));
 		}
-
-		constexpr std::uint32_t RESYNC_RECORD = 'CONT';
-		// The most a session record is read from: far above any real one (each waiting change is 20 bytes).
-		constexpr std::uint32_t RESYNC_MAX_LENGTH = 64u << 20;
 	}
 
 	bool InWorld()
@@ -4541,6 +4586,7 @@ namespace WorldSync
 		if (const auto ui = RE::UI::GetSingleton()) {
 			ui->RegisterSink<RE::MenuOpenCloseEvent>(&menuWatcher);
 		}
+		Gifts::Install();    // a gift's copy leaves its container before the cell goes
 		Storage::Install();  // workshop mode and the scripts' item changes, for the host's workbench
 		FindVendorChests();
 		ResolveScriptDoors();
@@ -5847,41 +5893,38 @@ namespace WorldSync
 		outgoing.clear();
 	}
 
-	void SaveResyncPoint(const F4SE::SerializationInterface* a_intfc)
+	std::pair<std::vector<std::uint8_t>, std::uint32_t> SaveResyncPoint()
 	{
 		const auto point = loot.Point();
 		// With no session, still written while our copies of built containers hold the session's loot (BuiltHolders::Book):
 		// a save made after a session keeps them, and their share must be known when they go.
 		if (point.sessionId == 0 && loot.Built().Empty()) {
-			return;
+			return {};
 		}
 		// Version 1 while nothing in it needs 2 (ResyncRecord.h): a save from this build still loads in one from before.
 		const auto version = ResyncRecord::VersionFor(loot.Waiting(), loot.Built());
-		const auto bytes = ResyncRecord::Encode(point, loot.Waiting(), loot.Built(), version);
-		if (!a_intfc->OpenRecord(RESYNC_RECORD, version) || !a_intfc->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
-			REX::ERROR("WorldSync: failed to save the session record");
-		}
+		return { ResyncRecord::Encode(point, loot.Waiting(), loot.Built(), version), version };
 	}
 
-	void LoadResyncPoint(const F4SE::SerializationInterface* a_intfc, std::uint32_t a_version, std::uint32_t a_length)
+	void ResyncPointUnread()
 	{
 		RevertResyncPoint();
-		std::optional<ResyncRecord::Record> record;
-		if (a_length <= RESYNC_MAX_LENGTH) {
-			std::vector<std::uint8_t> bytes(a_length);
-			if (a_intfc->ReadRecordData(bytes.data(), a_length) == a_length) {
-				record = ResyncRecord::Decode(a_version, bytes);
-			}
-		}
+		loot.BuiltUnsure();  // our copies of built containers may hold the session's loot: none of it is our player's
+	}
+
+	void LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs)
+	{
+		RevertResyncPoint();
+		auto record = ResyncRecord::Decode(a_version, a_bytes);
 		if (!record) {
-			REX::WARN("WorldSync: ignoring an unreadable session record (version {}, {} bytes)", a_version, a_length);
-			loot.BuiltUnsure();  // our copies of built containers may hold the session's loot: none of it is our player's
+			REX::WARN("WorldSync: ignoring an unreadable session record (version {}, {} bytes)", a_version, a_bytes.size());
+			ResyncPointUnread();
 			return;
 		}
 		if (!record->bookRead) {
 			REX::WARN("WorldSync: the session record's book of built containers doesn't read; copies of them show what the session puts in from now on, and give nothing to our player as they go");
 		}
-		if (const auto gone = ResyncRecord::ToOurs(*record, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); }); gone != 0) {
+		if (const auto gone = ResyncRecord::ToOurs(*record, a_toOurs); gone != 0) {
 			REX::INFO("WorldSync: {} entries of the session record name a mod that is gone; left out", gone);
 		}
 		const auto waiting = record->waiting.size();
@@ -5924,8 +5967,8 @@ namespace WorldSync
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
 		       std::format(" lastWords={} oldRunnerWords={}/{}/{}/{}", lastWordsSent, handOverWords.TookOvers(), handOverWords.LateBlows(), handOverWords.Lowered(), wordsNotTakenLog.Count()) +
-		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
+		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{} companionTakes={}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
 			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort, stats.machineSent, scriptedMoves.Size(),
-			   stats.builtContents, stats.machineShort, scriptedInboxFull);
+			   stats.builtContents, stats.machineShort, scriptedInboxFull, stats.companionSent, takenInboxFull);
 	}
 }

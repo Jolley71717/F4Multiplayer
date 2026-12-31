@@ -103,3 +103,32 @@ TEST("friend's blow: every verdict has a name for the log")
 		CHECK(CombatReaction::Name(verdict) != "?");
 	}
 }
+
+TEST("combat reaction: among the players and their companions a hit angers nobody")
+{
+	using enum CombatReaction::Side;
+	// In the owner's game: the friend's stray shot, and the friend's companion's.
+	CHECK(CombatReaction::KeepsCalm(kOurCompanion, kFriend, false));
+	CHECK(CombatReaction::KeepsCalm(kOurCompanion, kFriendsCompanion, false));
+	// In the shooter's game: their own shot at our companion's copy, and their companion's.
+	CHECK(CombatReaction::KeepsCalm(kFriendsCompanion, kUs, false));
+	CHECK(CombatReaction::KeepsCalm(kFriendsCompanion, kOurCompanion, false));
+	CHECK(CombatReaction::KeepsCalm(kFriendsCompanion, kFriend, false));
+	// Ours hit by us: the game counts it, as in single play.
+	CHECK(!CombatReaction::KeepsCalm(kOurCompanion, kUs, false));
+	CHECK(!CombatReaction::KeepsCalm(kOurCompanion, kOurCompanion, false));
+}
+
+TEST("combat reaction: a companion still fights enemies, one that turned fights on, and others react as before")
+{
+	using enum CombatReaction::Side;
+	CHECK(!CombatReaction::KeepsCalm(kOurCompanion, kNobody, false));
+	CHECK(!CombatReaction::KeepsCalm(kFriendsCompanion, kNobody, false));
+	CHECK(!CombatReaction::KeepsCalm(kOurCompanion, kFriend, true));
+	CHECK(!CombatReaction::KeepsCalm(kFriendsCompanion, kUs, true));
+	for (const auto attacker : { kUs, kOurCompanion, kFriend, kFriendsCompanion }) {
+		CHECK(!CombatReaction::KeepsCalm(kNobody, attacker, false));  // a settler, a raider
+		CHECK(!CombatReaction::KeepsCalm(kFriend, attacker, false));  // a stand-in: StandInCalm
+		CHECK(!CombatReaction::KeepsCalm(kUs, attacker, false));
+	}
+}

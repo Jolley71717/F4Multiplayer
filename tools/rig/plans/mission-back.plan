@@ -1,0 +1,24 @@
+# mission-back.plan: a failed mission is undone by loading the save from before it, with the host hosting all the while.
+#
+# CLAIM    The load brings the question, a yes goes back with hosting started again by itself, and friends come back in.
+# SCENE    Sanctuary. Nuka-Cola Needs runs in both games; the host saves; it fails by its own stage.
+# ORDER    The host loads that save while hosting and answers with real keys.
+# CHECK    The mission hasn't failed in the host's game, right after and a minute after the friend is back.
+# BREAK    Before this change only a notice came, and the session failed the mission again in the loaded world.
+# NOT HERE The friend's own game, whose copy of the mission stays failed until they load a save of their own.
+
+title  Going back to before a failed mission while hosting
+cell   SanctuaryExt
+restore latest
+newsession
+hostini sQuests safe -- the setting players have: the mission is shared by it alone
+trace  TESQuest_SetStage
+
+step back
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/mission-back.sh
+expect exit 0 -- check: the mission is no longer failed for the host, and the friend is back in the session
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'

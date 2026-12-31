@@ -4,11 +4,14 @@
 
 #include "game/FoundDead.h"
 #include "game/LootScope.h"
+#include "game/SavedIds.h"
 
 #include <map>
 #include <optional>
 #include <set>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace LootSync
 {
@@ -221,9 +224,10 @@ namespace WorldSync
 	// which container changes the world contains is kept: that belongs to the world, not the connection.
 	void Reset();
 
-	// Save-game record (F4SE co-save): which session container changes this save contains.
-	void SaveResyncPoint(const F4SE::SerializationInterface* a_intfc);
-	void LoadResyncPoint(const F4SE::SerializationInterface* a_intfc, std::uint32_t a_version, std::uint32_t a_length);
+	// Save-game record (F4SE co-save, SaveRecords.cpp): which session container changes this save contains. No bytes: none.
+	[[nodiscard]] std::pair<std::vector<std::uint8_t>, std::uint32_t> SaveResyncPoint();  // and their version
+	void LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
+	void ResyncPointUnread();  // the save has one that can't be read
 	void RevertResyncPoint();
 
 	// True when remote changes can be applied (in the world, no loading screen).

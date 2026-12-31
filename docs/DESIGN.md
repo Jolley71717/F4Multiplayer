@@ -65,7 +65,7 @@
   itself with what is set then, so a host who let in a non-friend stays on the relays for later joiners until they host
   again. A direct connection still open from before is closed first. If Steam can't be set to it, a connection that needs it
   isn't made, and the joiner is told. `net status`: `relayOnly=`.
-- **Server:** `common/Server.cpp`, one thread. Joining is checked for the mod's version (the same major.minor, any patch: common/VersionCheck.h), the version of Fallout 4 (one a session, the first player's: common/GameCheck.h), max players
+- **Server:** `common/Server.cpp` (start, stop, what other threads ask of it) and `common/server` (its thread: `ServerRun.h` holds the session's state and says which file has which handlers; `handlePacket` in `ServerLoop.cpp` names the handler of each message), one thread. Joining is checked for the mod's version (the same major.minor, any patch: common/VersionCheck.h), the version of Fallout 4 (one a session, the first player's: common/GameCheck.h), max players
   (default 4), an optional password and, for a hello without a plugin list, a load-order hash that must match the
   session's (with lists, any load order gets in: see Form IDs across load orders).
   Until its welcome a connection is read for its hello only, and a game reads only the answers to its hello (the
@@ -818,6 +818,11 @@ what goes over the wire includes places in the engine's own lists.
   target's entry with the attack, which the target selector weighs. Only for a victim hostile to that attacker already,
   so a companion or a settler a friend grazes is not turned on their stand-in (`CombatReaction::JudgeBlow`,
   `friendsBlowsReacted=` and `friendsBlowsSkipped=` in `net status`).
+  A shot of ours at a friend's companion, and a stand-in's hit handled here on ours, still got the engine's own reaction:
+  it leaves two of the player's teammates in peace, and to it neither a stand-in nor a friend's companion is one. The companion
+  fought the friend until it was sent away. So the call in `Actor::DoHitMe` (+0x2298) is hooked as well, and among the players
+  and their companions a hit has no reaction, unless the victim is hostile to the attacker already
+  (`CombatReaction::KeepsCalm`, `companionsKeptCalm=` in `net status`). Our own companion hit by us stays the game's to judge.
 - An effect with hit-effect art refreshes it through the task queue's message 0x0F (2229195, +C46060, queued by 2226031),
   which keeps the effect as a bare pointer and takes no reference (the queue's other messages that keep an object take
   one). An actor's effects live in its AI process, which `TESObjectREFR::Disable` deletes at once: a refresh queued before
@@ -1771,6 +1776,20 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   only for show: our player is kept out of a friend's frame copy, its Transfer menu included (`FriendFrame`).
   `net status`: `kits: kitsSent= kitsHeard= kitsFilled= kitsAlreadyOn=` (spawns). A game from before 0.33.0 drops both
   message types unread, and never joins a 0.33.0 session.
+- Every suit of a player's, not only the last one used (`src/game/SuitBook.h`, game-free and tested; `ParkedSuits.cpp`;
+  0.46.0). The engine remembers one frame of the player's and marks no other: getting out gives a frame an owner only
+  where it has none and its cell has one (+98B580, ID 2219448). So a guest with several parked suits had one shared after a
+  join. Each game now writes down the frames its player got into or put a piece on (id and base, in the co-save's `SUIT`
+  record), in a session or not, and shares the ones its game made. One parked before that counts when it holds
+  pieces and stands in the build area of a settlement its player owns.
+- The pieces on a frame a plugin placed. That frame is each game's own, with its own pieces, so a friend's changes to it
+  never showed. The game that runs one its player calls theirs tells what it holds, in the same message under the frame's
+  own id. The server takes that from the one who runs it alone, and forgets it when they stop. Every other game draws those
+  pieces on its own frame and changes nothing in it (`Equipment::DrawFramePieces`: the two halves of the engine's
+  +98C470, on the 3D and on the frame's list of drawn mods). Its own pieces are drawn again before a save, when the session
+  ends, when the friend's game stops running the frame, and when anyone here gets into it. Getting into such a frame still
+  gives each player the pieces their own game has on it. After a rejoin a guest's changed frame of this kind shows
+  again once the guest uses it. `net status`: `suits: own= kitsSent= kitsHeard= shown= drawnNow= putBack=`.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and
   tested; the server's side in `Server.cpp`). Their press of E on its copy asks the owner's game for it (`kBorrowFrame`;
   the server keeps one loan per frame and per borrower and relays the ask as `kLoanAsked`), which says yes while its
@@ -3464,6 +3483,12 @@ tests play two and three games through it against a real server (tests/LootGame.
   below), power armor frames.
 - Shared: ammo, chems, food, junk and other loot in containers and on corpses.
 
+What our player's companion takes from such a container or corpse (told to loot it: +C750B0, ID 2229922) is reported as our
+player's takes are, in its place among them (`Move::taker`, `companionTakes=`); before, friends' copies kept it and it could be
+had twice. Only our own companion's, and only while no other game runs them (`CompanionRules::TakesForUs`: two players can have
+the same companion); any other NPC's or script's take stays in our game. When a friend took the item first the companion keeps
+theirs and our player's inventory is left alone: a rare double, never a loss.
+
 The host's `bPerPlayerLoot` (off by default; a session rule, `SessionRules::perPlayerLoot`, in the welcome: see Session
 rules) makes loot each player's own: at a holder that no game keeps for the session and no player built, no game in the
 session reports its player's moves, takes and puts alike, or applies anyone else's moves or emptyings
@@ -3923,6 +3948,10 @@ counts every item across the host's chest and the players' inventories in each s
     it. It would have carried on from the `.bak`, still the older layout, without the shares; so the first save with a pile writes the
     `.bak` in the new layout too and keeps the session *from before the stashes went in* as `.before-pile`, and the log says so. Going
     back to that file by hand loses what friends had put in, unless they load saves from before it too.
+    Layout 62, written once there is any of it, adds what the numbers of weapons and armor stand for (`kGearTable`, 291, as it is sent),
+    which gifts went into the pile and who may use a container; the session from before is kept as `.before-gear`. A file with numbers has them
+    used with the switch for gear off too. In one without them, a change of an item that looks like such a number (made at runtime in one
+    game) is blanked as it is read, and what the pile knew of it goes.
   - *Room.* The pile uses at most a third of the session's log (20000 of 60000 changes), ways back included; ordinary loot always has
     the rest. Past it a stash stays its player's own, and they and the host are told once.
   - *The game's part* (`Storage.cpp`, `StashWorld.h`). Used: the engine marks a reference whose inventory anything was put in or taken from
@@ -3940,7 +3969,26 @@ counts every item across the host's chest and the players' inventories in each s
     session file, and come the next time.
   - *The co-save's `STSH` record* holds what waits, the containers only the session changed, and the characters, whatever session the save
     was made in.
-  - *A container for some players only* is a pile of its own, to come: `PileEntry::access` is its room, refused unless 0.
+  - *Weapons and armor* (off: `Server::Options::storageGear`, which nothing turns on, and no game sends or reads any of it yet). The pile
+    counts items by one number, and two guns of one base can differ in their mods, name and condition. So each kind that differs in one of
+    these gets a number of its own from the server (`common/GearTable.h`), at most 8192 in a session and never given back, and the pile, the
+    listings and the moves have that number where another item has its base. The first item of a kind is kept whole, and every later one
+    is handed out as that one. A game names its weapons and armor by numbers of its own (`kNameGear`, 290), so it can use one at
+    once, and the server puts the session's in their place; what the server sends has the session's, told before they are used (`kGearTable`,
+    291). A gun or armor whose mods the host's game lacks stays out. A gift that lies in a container of the pile goes in as one of its
+    things. In a container a player built, a move of a weapon or armor is refused: the session has no count of them there.
+    A game tells which one moved from its stacks of the base before and after, summed by kind, since the engine's event has only a base
+    and a count; when the two don't fit together it says so and doesn't guess. It takes one out by its kind alone, condition and name
+    too, or none (`src/game/GearStacks.h`, game-free). Its moves are asked about first (`src/game/StorageGate.h`).
+  - *A container for some players only.* Its owner says who may use it (`kSetStorageAccess`, 292: everyone, those chosen, or its owner
+    alone); the owner is the host for a container without a rule. The server keeps the rule by identity (`common/StorageAccess.h`, in
+    layout 62), tells each player whether they may as they join and at each change (`kStorageAccess`, 293; the rule and who is chosen to
+    the owner alone), and decides at each view, move, stash and gift (`common/server/ServerAccess.cpp`), never as the container was
+    opened. Whoever may not is refused (`kNoAccess`), and their share is handed out as if they left: a friend's once they are here and
+    settled, the host's player's in one change that is out of the container and into their hands. They get the numbers of the others' changes there
+    blank, but their own whole. Gifts that lie in it are hidden from them, but for those they gave. With shared storage off the rules are
+    kept and do nothing. No game sends a rule yet, so every container is everyone's, and a game that is told of one only logs it
+    (tests/StorageAccessTests.cpp).
 - *The host's workbench (protocol 60).* One pile of building materials at the host's settlements: a workbench of a
   settlement the host owns is listed like any storage (LootScope's `sharedBench`: a workbench is per player unless
   shared storage keeps it), so whatever either player scraps or stores there is there for both, and a build or a
@@ -4485,6 +4533,18 @@ So players give each other items by dropping them, and the server decides who ha
   (layout 40, once it holds a gift or any drop whose characters are known: a loose drop's taker forgotten with a
   restart would have their new character lay it down again); a drop a 39 file brought has none (as before, any
   character).
+- A save made without the mod (0.46.0, `src/game/SaveHistory.cpp`, `RecordHistory.h`). F4SE writes a plugin's records only
+  while the plugin is there, so one save made with ours switched off, or a lost `.f4se` file, says nothing of the items shared. Read
+  as a world that never shared any, what the player gave left the session (lost), what they took lay there again (doubled), and with
+  no session point (`CONT`) every change to a container was made in it a second time, in the host's game too. So each game keeps
+  the records of its last 256 saves (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`; 4 MB at most), in a
+  file per character beside the sessions (`F4Multiplayer.<ID>.saves`), with the save's time, the player's name, the game's days
+  passed, the game's own counts of what the player did (`Counts`: the Pip-Boy's statistics, which only go up) and the load order. A save loaded with the mod goes in at the time it was written. A loaded save with none of the
+  records gets those of its past: of the saves before it whose player has the same name and that can have become this one (no more
+  days, and no count higher), the one furthest on. Not the last one written: an older save looked at in between is saved again by
+  an autosave, and its world knows nothing of what was given since. Two that could both be its past and say different things: a
+  line in the log. With none it is read as before. Not covered: characters with ID 0 and no name (coc from the main menu); a save file
+  renamed to another ID; an older save played on without the mod past a newer one in days and in every count; what the player moved in shared containers with the mod off, which the session can't know.
 - A weapon or armor put in a container tells the player once a session that friends won't see it there
   and to drop it near them instead (not for a put in a gift's place with the host's `bContainerGifts` on: see Giving
   through a container).
@@ -4612,7 +4672,14 @@ Our game's half: the rules are game-free (`src/game/TradeBook.h`), the engine's 
 place is that container (`DroppedItem::holder`, a session reference, count 1), and the server does for it what it does
 for any drop (offered to the giver alone, laid down on their kPlaced, the first claim granted, the record after each
 welcome and load making the session agree). Each game shows the gifts lying in a container while its player has that
-container's menu open, and only then.
+container's menu open or looks at it with its quick list up, and only then.
+
+**Home, and alone.** The session menu's "Take home what you gave" (`Client::TakeHome`) claims every gift of our player's own
+that still lies somewhere, wherever it lies, as a take from its container is claimed: each comes on the server's grant alone,
+so one a friend takes first is the friend's, and no more than `MAX_CLAIMS` wait at once. No game's save holds a gift, so a
+player alone finds those chests without them. What lies where is noted beside the settings (`F4Multiplayer.gifts`,
+src/game/GiftNotes.h, by the character's world and the session), and a chest opened or looked at outside a session says once
+that weapons and armor of the session lie in it. The file is only read to say so: no item is ever made or taken from it.
 
 - **Where, and what.** A gift's place is a container (`LootScope::Holder::kContainer`, a session reference, or a
   container a player built: below): not a settlement's workbench (each player's own), a merchant's chest or a
@@ -4630,6 +4697,19 @@ container's menu open, and only then.
   player's own item of its class are told apart by count. Shared storage never carries weapons or armor (LootScope's
   `kWeaponArmor`), and the container loot never shares them, so a gift never meets their copies: with
   `bSharedStorage` on, a gun put in the host's chest is given just the same as with it off.
+- **The quick list.** The list a container shows as the player looks at it draws the container's own inventory, and again
+  on each change event of it (+A09060), so a copy put in shows there and is taken as any item is (+A0A5C0). Which container
+  it shows is read each frame from the copy of its state the game keeps for the favorites' keys
+  (`FavoritesManager::quickContainerMode`, set and cleared with the list), with no hook. `GiftBook::Client::Glance` opens
+  the view only where a gift lies, so a look at any other container reads no inventory, and one that shows none is asked
+  about again every 500 ms. The copies go the frame the list does, and before its cell detaches (kPreDetach) or
+  we teleport our player: play goes on under the list. A copy whose container is out of memory all the same is kept in mind and
+  taken out when it is back (`strays=`). A container whose own script has what is put in it shows gifts in the menu only.
+  A copy a companion loots meanwhile (+C750B0; the container's change event names them) is claimed as taken, and stays theirs.
+  The menu opened on the same container keeps the view.
+  Play goes on under the list, so the container is read on a move of the player's or every 100 ms, not every frame. A list
+  of a companion, a power armor frame, a workbench or a locked container is left alone. `gifts` says `(quick list)` after
+  the container's ID while the view is the list's.
 - **Giving.** WorldSync's event watch posts the player's moves between their inventory and a container
   (`Gifts::OnMoved`, ahead of the barter filter, so a take in a trade's last second isn't lost): only those at the
   container the view watches are kept, summed by container and item (`GiftBook::Inbox`), so a Take All of any number
@@ -4772,9 +4852,13 @@ safely. Container changes can't (that would duplicate items), so:
 
 - each session has a random ID, and container changes are numbered in session order;
 - each player tracks which numbers its world contains (`containerNext`, plus the changes still waiting
-  for their container to load) and stores that in the save's F4SE co-save (record `CONT`, v1);
+  for their container to load) and stores that in the save's F4SE co-save (record `CONT`);
 - a co-save record's form IDs are read back through F4SE's `ResolveFormID` (`src/game/SavedIds.h`), so a mod added, removed
   or moved since the save never makes one name another item; what a removed mod had is left out;
+- each record is one row of `src/SaveRecords.cpp` (its tag, the versions and lengths read, and how it is saved, loaded and
+  forgotten), and `src/game/SaveTable.h` is the only code that walks them (`tests/SaveTableTests.cpp`). The build stops at a
+  row that lacks a part. A record that can't be read, or a part that throws, is one `Save:` line in the log and costs no
+  other record;
 - Hello and RequestWorldState say what the world has, and the server sends only the rest.
 
 The receiving end is `ContainerLedger` (src/game/ContainerLedger.h, game-free and tested). Changes are
@@ -4876,13 +4960,19 @@ a readable copy of this character, and going back would change something a playe
 can rolled, nor what only friends moved). It doesn't matter whether the copy is the newest one. A host who saved, played on without
 saving and loads that save is behind the session too, and so is one whose game crashed. A normal continue finds nothing changed.
 Then the game's own message box asks, with nothing hosted behind it. Hosting waits 120 s at most and then carries on, and a load
-drops the question. A load in the middle of hosting never asks, and neither does hosting again in that world until the next load.
+drops the question. Hosting again in that world never asks until the next load.
 Each time no question comes, the log says why in one line.
 
-**A load in the middle of hosting.** The host is told once for each hosted session that the shared world stays as it is, and that to
-take it back they stop hosting, load the save again and then host (`back.hosting`). The notice comes only when that would bring the
-question (`SessionBack::LoadNotice`). The server's thread compares the save's copy with the session (`Server::CheckBack`), so the load
-waits for nothing. It costs that thread about what a save's copy does.
+**A load in the middle of hosting** (0.46.0; before, only a notice said how to go back). The server's thread compares the save's copy
+with the session (`Server::CheckBack`), so the load waits for nothing. It costs that thread about what a save's copy does. When
+quests would go back with the save, the same question comes at each such load: a mission that failed since stays failed in a world
+that carries on, and that is why the host loaded. For anything else a player sees it comes once for each hosted session
+(`SessionBack::LoadAsk`), so reloading after a death doesn't nag. Hosting goes on behind the box. By the time of a yes the session's
+stages and dead are in the loaded world, so the game loads the same save once more (`SaveReload`: the load menu's own way, the
+save's entry named and the manager's load task set). As that load ends, before the session's changes are asked for, hosting stops,
+and it starts again once the player is in, going back without asking again (`SessionBack::LoadAgain`). Friends' games lose the link
+for that moment and join again by themselves. When the save can't be loaded again (an autosave took its slot), `back.hosting` says how to
+do it by hand.
 
 **What goes back.** `SessionBack::Merge` makes the new session of the two:
 
@@ -5003,7 +5093,7 @@ it answers (the next load) before believing it again.
 
 The host's save is the truth about the host's own kills (0.16.0, session file layout 44). The server keeps which
 deaths the host's own game reported with no friend near (its kill, or an NPC found dead in its world; `hostDeaths` in
-common/Server.cpp) and leaves them out of every world state it sends that game, after a hello or a load, as it leaves out a player's own
+common/server/ServerWorld.cpp) and leaves them out of every world state it sends that game, after a hello or a load, as it leaves out a player's own
 pickups; the corpse-position deaths sent ahead of the list skip them too. A save from after the kill has the corpse
 anyway (the host's found-dead check reports it again, which changes nothing). A save from before it, a quickload or a
 restart into an older save, has the NPC alive: nothing tells the host's game otherwise, it offers to run it, and the
@@ -5905,6 +5995,15 @@ threw them out of the Institute and not the friend who chose. So (found by readi
   and InstituteTeleportEffects (MissedJoining, `joinedStarted`). Not marked where the player was kicked out since (InstKickOut
   ran, or the Institute is their enemy). Marked and nothing started where one of the Institute's later quests has run, or an
   ending against it has begun or is over: a quest never starts behind the story.
+
+The four introductions between the two are counted by lines too. The line that ends the first talk with Allie Filmore, Clayton
+Holdren, Justin Ayo or Madison Li marks that head as greeted and adds one to a count of MQ207's script
+(DialogueInstituteQuestScript's `<name>Greeted`, MQ206QuestScript.UpdateIntroductions), then sets a stage of DialogueInstitute
+(05E63E: 20, 25, 50, 65). The stage is shared and the count was not. The first three offer that talk only while their stage isn't
+done, so two players who split the heads each had talks missing that no one would give them again, and the quest stood still for
+both (a player's report on 0.45.0; the cause found by reading). Now a head whose stage is done and who isn't marked here is marked
+and counted once, by the game's own function (StageRules::INTRODUCTIONS, `introduced` in `quests`): in a session or out of one, so
+a save stuck that way goes on. Never while our player is in a conversation, whose own line may be about to count it.
 
 A stage that turns one actor on the player with no faction's change is held the same way, for that actor (from 0.19.0;
 StageRules::HOSTILE_ACTORS, 177 rows of 103 stages, generated by tools/questscan.ps1 -HostileActors: a StartCombat on
@@ -7105,8 +7204,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   or one holding pieces (fitted out by a player, or their own suit an earlier session took over: deleting it would
   lose them), is left alone. The session file is not needed for it: NpcSync's frame walk (every 2 s in a session) finds
   any such copy standing loaded (`FrameShare::Ghost`: made at runtime, the keyword, empty, nobody in it, not the frame
-  our player wears or left last, with no owner (the engine gives a frame its wearer's ownership as they get in, so one
-  our player ever used has one), no quest's, no copy of this run's, loaded) and buries it as a frame copy of ours
+  our player wears or left last, with no owner, no quest's, no copy of this run's, loaded) and buries it as a frame copy of ours
   (`SaveGuard::Track`, `RemotePlayers::Discard`: disabled, deleted, kept out of saves, handed to a load that comes first;
   `ghostsCleared` in `net status`, `paframes` shows `marked=` and `holds=`). Left standing, the host's game shared it as
   a frame of its own (`FrameShare::SharesMade` took any created frame standing loaded), and every joiner placed a copy
@@ -7528,6 +7626,66 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   a copy of the object's model with its collision taken off (`ModelCopy`, shared with the badge over a friend's head), hung
   under the loaded cell's DynamicNode as the engine's own debris is, half see-through and fainter where it can't be put
   down. There is no reference and no form, so nothing of it can be saved; it comes off before a save or a load all the same.
+- A mod's vehicle that a player drives (`Protocol::Vehicle`, `VehiclePose`, `VehicleRules.h`, tested). **Not in a
+  release yet.** It is furniture the mod moves with the player in it, so it is told by
+  what it does (`StandInSeat::Travel`: 64 units across the ground), and one of a kind that travelled once from the moment
+  they get in. Not so for furniture every game has: a chair on a ship that sailed makes no vehicle of the same chair
+  ashore. Each player state sent while driving carries the vehicle's place from its driver and its angles, so the two are
+  drawn in step. Its own message says which one, and once they got out where it stands: on each change and every 2 s,
+  reliably. The server keeps the newest for whoever joins. Without a word for 5 s it goes; while its
+  driver's game loads, which says nothing, that doesn't count (60 s at most). One a player: the next replaces
+  it. It is solid only once our player isn't inside it; one inside for half a second is let out; a jump of 256 units is
+  made with its body off (1024 while it is driven, as the fastest go 256 in one frame below 20 a second). A ferry one walks
+  about in (180 units high or more, and not all of convex shapes) has no such test: it only never becomes solid while our
+  player is within its box. Who jumps on it has 2 s to land before they count as inside.
+  What friends see is `VehicleModels`: a copy of the furniture's model with its own collision, hung under the loaded cell's
+  DynamicNode as the piece a friend is placing is, its bodies added to the cell's physics world, keyframed and moved by the
+  engine as the node moves. No reference and no form, so the mod never finds it and no save holds it. It comes off before a
+  save or a load, with the session, at the game's exit, as its player leaves, at the main menu, and with its cell.
+  Their stand-in sits in it (`VehicleRules::Sitting`): the game's own file of a vertibird's pilot, played on it by name
+  (`IdleFile`), since the engine seats an actor only in furniture that is in the world. It stays where their states have
+  them, turned as the vehicle's nose points, and is moved so that its hips are where theirs are: each seat has a pose of its
+  own, so their game measures how far their hips rest from their place and tells it in the vehicle's message (`Hips`,
+  `Shift`; not in first person, and none is moved further than 64 units). Its height is ours alone
+  (`Puppets::Motion::ownHeight`): the engine's fall between two of our updates is dropped, as in a jump, and so is the place the engine reads off its
+  character controller at the end of each frame (+E1BE80, ID 2236494; `StandInMove::KeepsPlace`), as the bike it sits in pushes it about. It sits down once its weapon is away (6 s at most),
+  and is asked again, three times a drive, when its hips are higher than anybody's who sits. The seat their status names is
+  looked for as furniture only when it isn't the vehicle shown here (`StandInSeat::Facts::vehicle`). A hug or an emote ends first, and none begins while they
+  drive. Not in power armor, down, dead or in furniture, and only while the vehicle is shown here: a friend without the mod
+  sees the driver moving along, standing. While they drive, the vehicle's bodies are of their stand-in's collision group, so
+  the two don't push each other about; parked, they have their own again (`VehicleRules::Group`).
+  Drivers are faster than anybody runs, so between two states that both say they drive (`MotionPath::Driven`) the limits are
+  others: a jump is 1024 units rather than 256, and a late state is carried on at up to 8000 units a second rather than 1200,
+  whatever their own speed says, as they sit. The fastest vehicle known goes about 5100. Everybody else's are as they were.
+- Standing on a friend's vehicle (`VehicleRide.h`, tested). The engine carries our player on the copy's solid body, as on any
+  platform that moves. A friend's stand-in put where they say they are would trail the vehicle by the network's delay (200 units at
+  60 km/h), so their state also says whose vehicle is under their feet and where on it they are, in its own axes
+  (`Protocol::VehicleRide`, 16 bytes, only then): measured from the solid body, which trails the drawn copy at speed. A hop is still
+  riding for 2 s, near one's place. Every game puts their stand-in at that place on the vehicle as that game has it this frame, the
+  driver's game on the mod's own one. Off it the stand-in goes to where they say they are over 0.4 s. A place on it farther from
+  where they say they are than the delay explains (256 units and a second of its recent speed) isn't used, nor one in another
+  space. Without the mod nobody can stand on the vehicle, but a rider is still seen on their place beside the standing driver. The
+  server leaves out a ride on oneself or on somebody who isn't there. The rider's own walk on it is what their legs show, not the
+  vehicle's way. Our player's view doesn't turn with the vehicle.
+  In the driver's game the stand-in never touches the vehicle, as no stand-in does (next). Riding only puts it in its place, on the
+  vehicle whose group the stand-ins have. Not carried: whoever walks about in a car that stands on somebody's ferry.
+- Our own vehicle doesn't run over its rider (`RiderStrike.h`, tested). The mod knocks down and hits whoever is in the vehicle's way,
+  and at speed it took the stand-in on its roof for one ("struck ... at 7.2 m/s"). Knocked down, a stand-in is where its ragdoll is,
+  for 5 to 6 seconds, up to 2,000 units off. The mod asks by `AIProcess::KnockExplosion` (+D35990, ID 2232384), which queues a task,
+  and the task queue's unpack (+C4D320, ID 2229323) carries it out at +0x819 by +D46AB0 (ID 2232584), called from nowhere else. That
+  call is hooked, and left out for a stand-in that rides on our own vehicle: on the way onto it and off it and through a hop, too. Its
+  hit (our player's, with no weapon and no projectile) isn't passed on to the friend's game either. A shot at a rider is, with friendly
+  fire on, and a friend on foot is run over as before.
+- No friend's stand-in ever meets our own vehicle, the mod's real one that our player drives or left standing (`OwnVehicle.h`,
+  tested). A stand-in goes where its friend's states say, through whatever is there: one the car had hit, or had left behind, was
+  put back across it and threw it up at up to 4,064 units a second with our player in it. So as long as there is such a vehicle, every
+  stand-in, wherever it is, has the vehicle's collision group on its character controller, its process' second body and its limbs: bodies
+  of one group don't meet. It is read back each frame, as the engine makes new bodies with a group of their own. Their own come back once
+  the vehicle is gone; of another vehicle they get that one's. If the vehicle or a body has no group, or it isn't taken, the collision
+  is taken off instead (bit 14 of the filter), and then our player walks through them too. A friend who drives keeps their own group, as the vehicle they
+  drive here has it too, and their controller's collision is off: the two vehicles still meet. What our player sits in counts as soon as the
+  physics moves it. The vehicle itself is only read. The price: a friend can stand in our car, isn't held up by its roof here, and friends don't
+  bump into each other. Our own player still meets them, and shots do, as theirs is another group (8).
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
   fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
   to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has
@@ -7681,7 +7839,6 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   are helped up (`Hud::Withdraw`): taken out of our queue, or its clip hidden where the engine has it already.
 - Crawling while down (`bDownedCrawl`, the host's rule, off by default; `DownRules::Crawl`, tested;
   `Downed::CrawlFrame`): down and waiting for help, the player's own movement input
-  (`PlayerControls::data.moveInputVec`, which the game fills from keys or stick through its control map)
   moves their own character in their own game: forward 40 units/s along the heading, back at half, and
   sideways turns the body 90°/s (the bleed-out camera gives no direction to go by). A frame counts for
   at most 0.1 s. Nothing moves while the game has the player up and they are being put down again (the
@@ -7695,9 +7852,18 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   characters, loose clutter and triggers are passed through. A step is `SetPosition` and `SetHeading`, as teleport does. The position
   goes to friends in `PlayerState` as always, and their stand-in, lying, is placed at it every update,
   so it drags itself along in the downed pose. Nothing new is saved, and a load while down stands the
-  player up as before. A game from before the rule ignores the welcome's bit and does not crawl. Whether
-  the game still fills `moveInputVec` during bleed-out is logged once a down ("movement input while
-  down") and shown in `Describe`.
+  player up as before. A game from before the rule ignores the welcome's bit and does not crawl.
+  The input can't come from `PlayerControls::data.moveInputVec`: the game clears it at the start of each input
+  step (+DDBE50, ID 2234814, from +DDBE59) and then drops the step's events for a player whose life state is not
+  alive (+DDBF61), so it is zero for a whole down (GitHub #1425). The same hook the look has reads the step's
+  movement events itself, only while the player may crawl (`Downed::ReadCrawl`; `DownRules::CrawlInput`, tested):
+  those the game's movement handler takes as its own (+DE2930, ID 2234920), by the control map's user events
+  (`Forward`, `Back`, `StrafeLeft`, `StrafeRight`, and `Move` for the stick), so remapped keys count, in the values
+  it would have kept (+DE00B0, ID 2234884; +DE01B0, ID 2234885). `moveInputVec` stays zero. The down's input layer
+  turns off activate, jump and the view switch (0x424, +C83D3D), not movement. Nothing is read with a menu open or
+  our input blocked. Each step starts from none and each frame takes what the step left, so a key let go, a menu or
+  the game in the background ends the crawl by the next frame. The first input of a down is logged ("crawl input
+  while down").
 - A death loads the newest save (`src/game/AutoSaveRules.h`, tested; `AutoSave.cpp`). The teleport key's
   `coc`/`cow` is not travel to the engine, so it made none of the autosaves a load door or fast travel makes,
   and a bleed-out could take a player back ten minutes or more while the world, caught up from the session,
@@ -9895,6 +10061,28 @@ ID 2225003, at +0x1040), whose answer it compares with nothing at all.
 If the call isn't where 1.11.240 has it, nothing is patched and the card warns as before. With 0.42.0 on either side too.
 `takenHook=`, `takenBenches=`, `takenHere=`, `takenYes=` and `takenSent=` in `wsmode`. **Not seen in a game yet.**
 
+### The host's settlers and their jobs (common/SettlerJobs.h, WorkshopSync.cpp)
+
+Two things only the scripts of the host's game know, both reported by players. The workshop card called every one of the host's
+settlers "Unassigned" to a friend. And Sheffield, recruited by the host, went on asking the friend to be taken in: the measured
+run had him in `WorkshopNPCFaction` (000337F3) in the host's game and in no such faction in the friend's, though quest stage 100
+had arrived.
+
+- The host's game looks every 2 s, while it serves the rule, at its player's loaded settlements, and every 10 s at all of them.
+  It tells each one's living settlers with their jobs (`kReportSettlerJobs` 294) when they change: the actors linked to the
+  workbench that are in the settlers' faction. A job is the game's own answer (+37D4F0, ID 2194878), read only while the
+  settlement is loaded. Elsewhere the last one told stays, or it is unknown.
+- The server keeps and hands on the lists as it does the taken pieces' (`kSettlerJobs` 295).
+- A friend's card (+B309E0 at +0x988) is answered with the host's word for the host's settlers at the open settlement. The hook
+  runs on the card's thread and compares addresses under a lock.
+- A friend's `GetInFaction` condition (+59DF90, ID 2203813) about `WorkshopNPCFaction` is answered yes for a plugin's NPC among
+  them, wherever that NPC is. An NPC of the companions' kind is left out. The faction itself is given to nobody, so the friend's
+  save holds none of it, and alone the friend can still recruit Sheffield.
+
+`wsmode` says `jobHook jobBenches jobsHere jobsYes jobsSent recruitHook recruited recruitedYes`. **Not seen in a game yet.** Not known
+is whether a workbench that isn't loaded still lists its settlers in every save. Where it doesn't, a recruit is told once the
+host has been at that settlement.
+
 ### A settler's store: its vendor faction is the friend's game's too (src/game/NpcRoll.h, Rolls.cpp, NpcSync.cpp)
 
 **What went wrong.** A settler given a store's job (WorkshopParentScript's assignment from the store's WorkshopObjectScript,
@@ -10914,6 +11102,8 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kSneak` | any player for their own numbers; the game that runs the NPC for what it noticed | the event budget; numbers finite and in bounds, the newest kept when they come too often; at most 32 NPCs, each run by the sender and alive | how well other games' enemies notice the sender; the named friend's sneak attack and HIDDEN line on that NPC, for 5 s | no |
 | `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
 | `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |
+| `kPlayerState`'s ride on a vehicle | any player, for themselves | a player's number other than 0 and a place within 16384 units of the vehicle's, or the state is refused; left out when that player isn't there or is the sender | where the sender's stand-in is put, only near where their state has them | no |
+| `kVehicle` (289, both ways) | any player, of the vehicle they drive or left standing | a budget of 10 and 5 a second (not the event budget; the end of one always goes on, once); a number newer than their last; a plugin's object; driving: hips within 256 units, or none; parked: one space, a place in the world, angles within ten turns; goes on as the sender's; kept for joiners while it is said again within 5 s, and gone with its player | shown only if the base is furniture one sits in, with a model of at most 512 nodes, in our player's space; at most 32 kinds a session; a copy of the model, never a reference | no |
 | `kActorStates` (NPCs) | the player running the actor | owner only | an NPC a friend's game runs is moved to where their game has it (from a cell we have not loaded, or after it went far) only while our copy of the friend is within 1500 units of that spot: a companion walks with them. This goes for every NPC their game runs, so a settler their game moved far from them runs its own AI here until they come; in the own story, our story's characters are not switched on by a friend's game | no |
 | `kPlayerDamaged` | the game whose NPC (or player, with friendly fire) hit the victim's stand-in | a known victim, not the sender; no hit by a dead NPC, a spawn only from its owner; within 32768 units of the victim, in the same space, either of them as they are or were before they last changed place in the 30 s before (`HIT_REACH`, `nearPlayerLately`; refusals logged once a connection); at most 500 a hit and 1500 a second per reporter | taken when our copy of the NPC is here to see, or the reporter is within 20000 units; never from a reporter we can see is farther than 32768 units in our cell or worldspace, whatever the hit names (`PlayerHits::Judge`, `kFarOff`) | no |
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |
@@ -10936,6 +11126,10 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kReportStash` | a friend's game, of its own copy of a container the host keeps | the one pile on, the event budget, the sender's moves settled, the sender not leaving, the container listed and open; 1 to 1024 stacks, one per item; only while the pile's third of the log has room for each and its way back (else refused) | (the change it makes is one by nobody) | yes (`kStashRefused`, or the change) |
 | `kReportPileDone` | the hosting game | the server's local player only; no further than the log goes; at most 1024 takes that wait, ascending | - | no |
 | `kLeaving` | a friend's game | once; its share goes out within the time limit | - | yes (`kGoodbye`) |
+| `kNameGear` (290) | any game, of its own numbers for weapons and armor | the switch for gear on (`Server::gearOn`; no game sends it yet); outside the event budget, as one left out would shift every later number of the sender's; it must go on from the sender's last number; 1 to 64 entries, 8192 a game, each of forms every game could have (a blank one keeps its number); a friend adds at most 2048 new kinds in a run of the server, the host's game any | - | the kinds, as `kGearTable` |
+| `kGearTable` (291) | the server alone | sent to a player before the first message that has the number, each number once a connection | not read yet | yes (layout 62) |
+| `kSetStorageAccess` (292) | the container's owner: the host, for one without a rule (no game sends it yet) | the event budget; a reference every game shares, a known rule, at most 64 changes, each a player the session keeps an identity of (others are skipped); from anyone else it does nothing and is logged once; one that doesn't fit (too many containers with a rule, or too many chosen) changes nothing, and the owner is told how it stands | - | the rule, by identity (layout 62) |
+| `kStorageAccess` (293) | the server alone | as a player joins, for each container with a rule, and at each change of it for those it is about; the rule and who is chosen to its owner alone | only logged yet (`Storage::OnAccess`) | no (made from the rule) |
 | `kReportDrop` | any game, of an item its player dropped | the giver's welcome first; a known base and count 1..32767, mods and name within the wire's caps, the place in the world; within 16384 units of where the giver is, in the same space, or was before they last changed place (a door, a load, a fast travel) in the 30 s before (`nearLately`; a giver who never said where they are is near nothing; refused to the giver only, logged once a connection); 1024 lying in the session, 256 a player (past them refused to the giver only), one report per nonce | a copy only of an item whose base and every mod this game has, and only what a drop gives (`DropBook::Receivable`: an inventory item, not a key, a note, a book or a bobblehead, never an NPC, a projectile or an explosion; `ItemCopies::InventoryObject`), within 5000 units of our player, 2 a frame; it can't be picked up without the server's grant | yes |
 | `kClaimDrop` | anyone, of an item lying about | kTake: the first claim wins, the rest are told who has it; kGiveBack: only the taker | our player takes only a copy of ours, only after the grant, as their own Take; a copy scrapped in workshop mode is claimed the same way | yes |
 | `kDropRecord` | each game, of its own world | at most 4 a second (the last one is answered too); another session's counts as empty; a player's own drops and takes only | | no |

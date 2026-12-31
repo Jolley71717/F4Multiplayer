@@ -28,3 +28,29 @@ dev pad unplug
 stop bot:medic
 stop bot:medicb
 stop bot:pal
+
+# A character somebody else left essential (another co-op mod in the save, the console): with a friend here a lethal hit is a down of
+# ours all the same, and the mark is the character's again once the friends are gone.
+step marked
+wait until game 'Session: player 4 left' 40 -- the friends of the step before are gone (the server waits for a stopped one a while)
+wait 3 -- and our own mark with them
+dev console 'setessential 7 1' -- the mark (set-up), as the console leaves it on the character's own form
+bot pal2 --radius 60
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+need game
+wait until game 'Downed: our character was unkillable by something that is not ours' 10 -- the mark is seen, and ours stands in for it
+wait 3
+dev console 'player.damageav health 10000' -- the down (set-up)
+wait until game 'Downed: down; a friend' 15 -- a down of ours, with its word and its clock
+wait 5
+bot medic2 --radius 60 --revive 1
+bot medic2b --radius 60 --revive 2
+wait until game 'Downed: up again' 20 -- and a friend helps them up
+stop bot:medic2
+stop bot:medic2b
+stop bot:pal2
+wait until game 'Session: player 7 left' 40 -- the friends are gone
+wait 3
+dev rules
+expect reply 'essential=false marksTaken=[1-9][0-9]* marksHeld=false' -- the friends gone, the mark is the character's again
+dev console 'setessential 7 0' -- as the character was before the lane

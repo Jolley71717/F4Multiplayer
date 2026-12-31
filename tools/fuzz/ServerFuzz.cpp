@@ -28,8 +28,9 @@ namespace
 	Kind   KindOf(const Step& a_step) { return static_cast<Kind>(a_step.what % kKinds); }
 	PeerId PeerOf(const Step& a_step) { return 1 + (a_step.what / kKinds) % PEERS; }
 
-	// The input's first byte. Bit 0: nobody hosts (a dedicated server). Bit 1: the session has a password.
-	constexpr std::uint8_t NO_HOST = 1, WITH_PASSWORD = 2;
+	// The input's first byte. Bit 0: nobody hosts (a dedicated server). Bit 1: the session has a password. Bit 2: shared storage
+	// is one pile, with weapons and armor in it (only with a host, as in the mod).
+	constexpr std::uint8_t NO_HOST = 1, WITH_PASSWORD = 2, WITH_PILE = 4;
 	std::uint8_t Setup(std::span<const std::uint8_t> a_data) { return a_data.empty() ? std::uint8_t{ 0 } : a_data[0]; }
 
 	// The types no input can bring to their handler, and why.
@@ -189,7 +190,7 @@ extern "C" int LLVMFuzzerInitialize(int* a_argc, char*** a_argv)
 
 extern "C" std::size_t LLVMFuzzerCustomMutator(std::uint8_t* a_data, std::size_t a_size, std::size_t a_max, unsigned int a_seed)
 {
-	return Steps::Mutate(a_data, a_size, a_max, a_seed, Pool(), NO_HOST | WITH_PASSWORD);
+	return Steps::Mutate(a_data, a_size, a_max, a_seed, Pool(), NO_HOST | WITH_PASSWORD | WITH_PILE);
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a_size)
@@ -206,6 +207,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a
 	options.friendlyFire = true;
 	options.sharedStory = true;
 	options.rules.sharedStorage = true;
+	options.storagePile = options.storageGear = (setup & WITH_PILE) != 0 && options.hostIdentity != 0;
 	TestServer::Fixture f{ options };
 	f.HoldClock();  // time is the input's alone
 	f.fake->SetLocal(1);

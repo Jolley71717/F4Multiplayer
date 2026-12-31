@@ -53,6 +53,8 @@ BOT_OURS_RE='^--(server|name|password|content-hash|identity|seconds|rejoin-loop|
 BOT_FLAGS=" $(grep -oE 'key == "--[a-z-]+"' "$RIG_DIR/../../bot/main.cpp" 2>/dev/null | cut -d'"' -f2 | tr '\n' ' ')"
 . "$RIG_DIR/held.sh"
 . "$RIG_DIR/enginetrace.sh"
+. "$RIG_DIR/talk.sh"
+. "$RIG_DIR/quest.sh"
 
 die() { echo "runplan: $*" >&2; exit 2; }
 
@@ -155,8 +157,14 @@ check_words() {
 	log) [ $n = 4 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && { [[ ${TOK[2]} =~ $WHO_RE ]] || { [[ ${TOK[2]} == bot:* ]] && [[ ${TOK[2]#bot:} =~ $BOT_RE ]]; }; } || { echo "log wants <NAME> <host|vm|bot:<name>> <regex with a (group)>"; return; }
 		re_ok "${TOK[3]}" && [[ ${TOK[3]} == *"("* ]] || { echo "log's regex must compile and hold a (group): its value"; return; } ;;
 	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; }; walk_opts 3 ;;
+	travelto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "travelto wants <host|vm> <refHex|\$NAME> [radius] [timeout] [soft]"; return; }
+		[[ -z ${TOK[3]} || ${TOK[3]} =~ ^[1-9][0-9]*$ ]] || { echo "travelto's radius is a whole number (got '${TOK[3]}')"; return; }
+		[[ -z ${TOK[4]} || ${TOK[4]} =~ ^[1-9][0-9]*$ && ${TOK[4]} -le 3600 ]] || echo "travelto's timeout is a whole number of seconds up to 3600 (got '${TOK[4]}')" ;;
 	aim) [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] && { [ $n = 3 ] || [[ ${TOK[3]} =~ ^[1-9][0-9]*$ ]]; } || { echo "aim wants <host|vm> <refHex|\$NAME|name:text> [tries]"; return; } ;;
 	press) [ $n -ge 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] || { echo "press wants <host|vm> <refHex|\$NAME|name:text> <command...>"; return; } ;;
+	talk) [[ ${TOK[1]} =~ $WHO_RE ]] && case "${TOK[2]}" in pick) [ $n -ge 4 ] && [ $n -le 5 ] && re_ok "${TOK[3]}" && [[ -z ${TOK[4]} || ${TOK[4]} =~ ^[1-9][0-9]*$ ]] ;; over) [ $n -ge 3 ] && [ $n -le 4 ] && [[ -z ${TOK[3]} || ${TOK[3]} =~ ^[1-9][0-9]*$ ]] ;; *) false ;; esac || { echo "talk wants <host|vm> pick <regex on the answer> [seconds], or <host|vm> over [seconds]"; return; } ;;
+	agree) [ $n -ge 2 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] && [[ -z ${TOK[2]} || ${TOK[2]} =~ ^[1-9][0-9]*$ ]] && [[ -z ${TOK[3]} || ${TOK[3]} =~ ^except=[0-9]+(,[0-9]+)*$ ]] || { echo "agree wants <questHex|\$NAME> [seconds [except=<stage,stage>]]"; return; } ;;
+	fight) [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^[1-9][0-9]*$ ]] && [[ -z ${TOK[3]} || ${TOK[3]} =~ ^[1-9][0-9]*$ ]] || { echo "fight wants <host|vm> <radius> [seconds]"; return; } ;;
 	until) [ $n = 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[4]} =~ ^[1-9][0-9]*$ ]] && re_ok "${TOK[3]}" || { echo "until wants <host|vm> <command> <regex> <tries>"; return; } ;;
 	enduntil) [ $n = 1 ] || { echo "enduntil takes nothing"; return; } ;;
 	bot) [ $n -ge 3 ] && [[ ${TOK[2]} =~ $BOT_RE ]] || { echo "bot wants start|stop and a name (letters and digits, 2 to 16)"; return; }
@@ -421,6 +429,10 @@ expect differ REF COUNT -- they aren't the same
 aim vm $REF
 aim host 'name:Nick Valentine' 3 -- the friend's NPC
 press vm $REF pad button a -- the talk press
+talk host pick '^(yes|obviously)$' 40 -- the cores are handed over
+talk host over
+agree $REF 30 except=5,10 -- both games are at the same place
+fight host 2500 90
 load vm F4MPRigStuck -- the save made while held
 PLAN
 	plan_load "$d/vars.plan" > "$d/plan.err" && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: vars.plan does not read:"; cat "$d/plan.err"; }
@@ -446,6 +458,30 @@ PLAN
 	nobad "aim at an editor id" 'aim vm NickValentineREF' 'aim wants'
 	nobad "press with no command" 'press vm 00002F25' 'press wants'
 	nobad "aim with no tries" 'aim vm 00002F25 0' 'aim wants'
+	nobad "talk with no answer" 'talk vm pick' 'talk wants'
+	nobad "talk with another word" 'talk vm say yes' 'talk wants'
+	nobad "talk with a bad wait" 'talk vm over soon' 'talk wants'
+	nobad "agree on no quest" 'agree Min00' 'agree wants'
+	nobad "agree with a loose word" 'agree 0001CC2A 20 5,10' 'agree wants'
+	nobad "fight with no radius" 'fight host' 'fight wants'
+	local qs="stage=30 flags=A121 type=0 shared=full stages=9 done(3)=10,20,30 waiting=none" qo="stage=30 flags=A121; 10 state=3 'A'; 20 state=1 'Go; now'"
+	tt "quest agreed" "$(quest_differs "$qs" "$qs" "$qo" "$qo"; echo $?)" "0"
+	tt "quest behind" "$(quest_differs "$qs" "${qs/(3)=10,20,30 waiting=none/(1)=10 waiting=20}" "$qo" "${qo/20 state=1/20 state=0}"; echo $?)" "stages only the host has: 20,30; objectives (number state) in the host's game: 20 1; in the friend's: 20 0; the friend still waits for stages: 20"$'\n'1
+	tt "quest except" "$(quest_differs "$qs" "${qs/10,20,30/10}" "$qo" "$qo" 20,30; echo $?)" "0"
+	quest_differs "$qs" "" "$qo" "$qo" >/dev/null; tt "quest unread" $? 2
+	local en="FF001001 'Raider' base=0001 hostile=true combat=true target=00000014 targetPlayer=1 los=false dist=120 x=1; FF001002 'Raider' base=0001 hostile=true combat=true target=00000014 targetPlayer=1 los=true dist=900 x=1"
+	tt "fight one in sight" "$(fight_next "$en")" "FF001002 900 true"
+	tt "fight behind a wall" "$(fight_next "$en" "FF001002")" "FF001001 120 false"
+	tt "fight nobody" "$(fight_next none)" ""
+	tt "fight not a calm one behind a wall" "$(fight_next "${en//combat=true target=00000014 targetPlayer=1 los=true/combat=false target=00000000 targetPlayer=0 los=false}" "FF001001")" ""
+	tt "fight a calm one in sight" "$(fight_next "${en//combat=true/combat=false}")" "FF001002 900 true"
+	# the wheel as the plugin log gives it (Vault 81s intercom), a hidden place left out, the pad button of each place
+	local wl="" pl; g() { printf "[10:00:00.000] [1] [I] gfx: root.Menu_mc.FadeHolder_mc.%s x=0.0 visible=%s alpha=1.00%s\n" "$1" "$2" "$3"; }
+	wl=$(for pl in "Question|VAULT 81?" "Neutral|NOT TELLING" "Negative|OPEN UP" "Positive|VAULT 111"; do g "${pl%%|*}" true; g "${pl%%|*}.Holder.Button_mc.textField_tf" true " text='${pl#*|}' color=FFFFFF embed=true"; done; g Negative false; g SpeechChallengeAnim_mc false)
+	tt "talk wheel" "$(talk_wheel <<<"$wl" | talk_said)" "VAULT 81? | NOT TELLING | VAULT 111"
+	tt "talk choose" "$(talk_wheel <<<"$wl" | talk_choose '^not tel' | tr "\t" /)" "x/NOT TELLING"
+	talk_wheel <<<"$wl" | talk_choose "open up"; tt "talk not offered" $? 1
+	talk_wheel <<<"$wl" | talk_choose vault; tt "talk two match" $? 2
 	nobad "a bot told where to join" 'bot start Rig --server 192.0.2.1:7779' "is the runner's own"
 	nobad "a bot told a password" 'bot start Rig --password x' "is the runner's own"
 	nobad "a bot told a content hash" 'bot start Rig --quest 00022A02:310 --content-hash 1A2B3C4D' "is the runner's own"
@@ -458,6 +494,8 @@ PLAN
 	nobad "a bot looked at before it was started" "expect bot:Rig has x" "no 'bot start Rig'"
 	nobad "a value from a bot that was not started" "log S bot:Rig 'quest stage: ([0-9a-f]+) 510'" "no 'bot start Rig'"
 	nobad "a set from a bot" "$(printf 'bot start Rig\nset S bot:Rig stages (x)')" 'set wants'
+	nobad "travelto to a name" 'travelto vm crate' 'travelto wants'
+	nobad "a travelto for two hours" 'travelto vm 0001CA7D 200 7200' "travelto's timeout is"
 	nobad "walking a bot" "$(printf 'bot start Rig\nwalkto bot:Rig 0001CA7D')" 'walkto wants'
 	nobad "hostini on the dev channel" 'hostini bDevChannel false' 'hostini wants'
 	nobad "hostini after a step" 'hostini bSharedWorkshop false' 'belongs before the first step'
@@ -674,8 +712,9 @@ trap finish EXIT
 mkdir -p "$A_OUT/ctx"; NOTES="$A_OUT/notes.txt"; : > "$NOTES"
 echo "runplan: $PLAN_NAME, $BUILD_SAID, DLL sha256 $BUILD_SHA" | tee "$A_OUT/build.txt"
 
+# (without the random id the game writes itself on its first start: nobody's setting)
 ini_hashes() {  # each machine's Fallout4*.ini, "who name sha256"
-	local f; for f in "$(dirname "$HOST_F4SE")"/Fallout4*.ini; do [ -f "$f" ] && echo "host $(basename "$f") $(sha_host "$f")"; done
+	local f; for f in "$(dirname "$HOST_F4SE")"/Fallout4*.ini; do [ -f "$f" ] && echo "host $(basename "$f") $(grep -av '^uPersistentUuidData' "$f" | sha256sum | cut -d' ' -f1)"; done
 	vmssh "Get-ChildItem -LiteralPath '$(_vm_win "$(dirname "$VM_F4SE")")' -Filter 'Fallout4*.ini' | ForEach-Object { 'vm ' + \$_.Name + ' ' + (Get-FileHash -Algorithm SHA256 -LiteralPath \$_.FullName).Hash.ToLower() }"
 }
 
@@ -738,6 +777,77 @@ step_open() {  # step_open <name> [final]
 }
 
 LOAD_BEGINS=12   # seconds a console load gets to begin, before it is sent again
+# talk_step <who> pick <regex> <seconds> <label>: waits till the conversation takes an answer, presses the pad's button of the one
+# answer that matches, and checks the talk went on. <who> over <seconds>: waits till it has ended.
+# A conversation that never takes an answer, or a press it does not take, is a FAIL. An answer that isn't offered is the plan's (RIG)
+# The game shows the answers only while the speaker's face is in view (no answer is taken before): a speaker who walks on, or the idle
+# camera, hides them. Then the player ends the idle camera with the look stick and turns to the speaker, as somebody with a mouse would
+_talk_read() { local f n; f=$(win "$1"); n=$(wc -l < "$f"); dc "$1" "gfx DialogueMenu root.Menu_mc.FadeHolder_mc 5" >/dev/null; sleep 1; f=$(win "$1"); tail -n +$((n + 1)) "$f" | talk_wheel; }
+_talk_face() {  # _talk_face <who> <the dialogue reply>: nobody talks and still no answer is asked for
+	local sp; sp=$(sed -nE 's/.* speaker=([0-9A-F]{8}).*/\1/p' <<<"$2")
+	dc "$1" controls | grep -q 'camera=1$' && { dc "$1" 'pad stick r 0.6 0 150' >/dev/null; sleep 0.5; }
+	[ -n "$sp" ] && [ "$sp" != 00000000 ] && { dc "$1" "turnto $sp 250 3" >/dev/null; echo "  $1 turns to $sp: the answers were not shown"; sleep 0.5; }
+}
+talk_step() {
+	local who=$1 what=$2 re=$3 s=$4 lab=$5 t got wheel one rc b hid=0
+	if [ "$what" = over ]; then
+		s=${3:-60}; t=$((SECONDS + s)); echo "  wait up to $s s for $who's conversation to end"
+		while got=$(dc "$who" dialogue); do
+			[[ $got == *dialogueMenu=false* && $got == *playerScene=00000000* ]] && { pass "$who: $(_label "the talk is over" "$lab")"; return; }
+			[ $SECONDS -lt $t ] || break; sleep 1
+		done
+		fail_mod "$who: $(_label "the talk is over" "$lab")" "still in it after $s s: ${got:0:200}"; stop_step "a conversation did not end"; return
+	fi
+	s=${s:-60}; t=$((SECONDS + s)); echo "  $who picks /$re/"
+	until got=$(dc "$who" dialogue); [[ $got == *allowInput=true* ]]; do
+		[ $SECONDS -lt $t ] || { fail_mod "$who: $(_label "talk pick $re" "$lab")" "no answer was asked for in $s s: ${got:0:600}"; stop_step "a conversation never took an answer"; return; }
+		[[ $got == *dialogueMenu=true* && ( $got == *" shown=false"* || $got == *" talking=false"* ) ]] && hid=$((hid + 1)) || hid=0
+		[ $hid -gt 0 ] && [ $((hid % 3)) = 0 ] && _talk_face "$who" "$got"
+		sleep 1
+	done
+	wheel=$(_talk_read "$who"); [ -n "$wheel" ] || { sleep 1; wheel=$(_talk_read "$who"); }
+	one=$(talk_choose "$re" <<<"$wheel"); rc=$?
+	[ $rc = 0 ] || { setup_fault "$who: $(_label "talk pick $re" "$lab")" "$([ $rc = 2 ] && echo "more than one answer matches" || echo "not offered"): $(talk_said <<<"$wheel")"; stop_step "the answer was not to be picked"; return; }
+	b=${one%%$'\t'*}
+	dc "$who" "pad button $b 120" >/dev/null
+	for t in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; got=$(dc "$who" dialogue); [[ $got == *allowInput=true* ]] || break; done
+	# still asking: the next answers may be up already
+	if [[ $got != *allowInput=true* ]] || [ "$(_talk_read "$who")" != "$wheel" ]; then pass "$who: $(_label "talk pick $re" "$lab")" "'${one#*$'\t'}' with the pad's $b, of: $(talk_said <<<"$wheel")"
+	else fail_mod "$who: $(_label "talk pick $re" "$lab")" "the pad's $b on '${one#*$'\t'}' was not taken: ${got:0:200}"; stop_step "a press was not taken"; fi
+}
+# agree_step <quest> <seconds> <except> <label>: both games have the same stages done and the same objectives, within that long
+agree_step() {
+	local q=$1 s=$2 ex=$3 lab=$4 t d rc; t=$((SECONDS + s)); echo "  up to $s s for both games to agree on $q"
+	while :; do
+		d=$(quest_differs "$(dc host "stages $q")" "$(dc vm "stages $q")" "$(dc host "objectives $q")" "$(dc vm "objectives $q")" "$ex"); rc=$?
+		[ $rc = 0 ] && { pass "$(_label "both games agree on $q" "$lab")" "$(dc host "stages $q" | grep -oE 'done\([0-9]+\)=[^ ]*')"; return; }
+		[ $SECONDS -lt $t ] || break; sleep 1
+	done
+	if [ $rc = 2 ]; then setup_fault "$(_label "both games agree on $q" "$lab")" "$d"; stop_step "a quest could not be read"
+	else fail_mod "$(_label "both games agree on $q" "$lab")" "after $s s: $d"; fi
+}
+# fight_step <who> <radius> <seconds> <label>: the player shoots the enemies within the radius with the pad's trigger, the nearest in
+# sight first, and walks up to one behind a wall, until none has been there for 4 s. One enemy gets 60 s, then it is passed over and
+# named. Somebody left standing is RIG: a fight the script lost says nothing about the mod
+fight_step() {
+	local who=$1 r=$2 s=$3 lab=$4 t clear=0 skip="" ref dist los got old="" since=0 shots=0; t=$((SECONDS + s)); echo "  $who fights what is within $r for up to $s s"
+	while [ $SECONDS -lt $t ]; do
+		got=$(dc "$who" "enemies $r"); [[ $got == error* || -z $got ]] && { sleep 1; continue; }
+		read -r ref dist los <<<"$(fight_next "$got" "$skip")"
+		if [ -z "$ref" ]; then
+			clear=$((clear + 1)); [ $clear -ge 4 ] || { sleep 1; continue; }
+			[ -n "$old" ] || { setup_fault "$who: $(_label "somebody within $r to fight" "$lab")" "nobody was ever in sight or fighting: ${got:0:200}"; stop_step "there was no fight"; return; }
+			[ -z "$skip" ] && { pass "$who: $(_label "nobody within $r is left to fight" "$lab")" "$shots shots$([[ $got == none* ]] || echo "; calm and out of sight, left alone: ${got:0:120}")"; return; }
+			break
+		fi
+		clear=0; [ "$ref" = "$old" ] || { old=$ref; since=$SECONDS; echo "    $ref at $dist, in sight: $los"; }
+		[ $((SECONDS - since)) -lt 60 ] || { skip+="${skip:+ }$ref"; echo "    $ref still stands after 60 s: passed over"; continue; }
+		if [ "$los" = true ] && [ "$dist" -le 1800 ]; then
+			dc "$who" "turnto $ref 150 aim" >/dev/null; sleep 0.25; dc "$who" "pad trigger r 1 150" >/dev/null; shots=$((shots + 1)); sleep 0.35
+		else bash "$RIG_DIR/walkto.sh" "$who" "$ref" 1 250 6 >/dev/null 2>&1; fi
+	done
+	setup_fault "$who: $(_label "nobody within $r is left to fight" "$lab")" "after $shots shots${skip:+, passed over: $skip}: $(dc "$who" "enemies $r" | cut -c1-200)"; stop_step "a fight did not end"
+}
 do_line() {  # one plan line, the words in TOK, its label in $1, where it is in $2
 	local lab=$1 at=$2 d=${TOK[0]} who=${TOK[1]} w f i t got from n box
 	case "$d" in
@@ -789,6 +899,10 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 			VARS[$name]=${BASH_REMATCH[1]}; echo "  $name = ${VARS[$name]} ($on)"; echo "$STEP: $name = ${VARS[$name]} ($on)" >> "$NOTES"
 		elif [ "$d" = set ]; then setup_fault "$on: $(_label "set $name" "$lab")" "'${TOK[3]}' said '${got:0:160}', not /$re/"; stop_step "a value could not be read"
 		else EV_CTX=$(tail -3 "$f"); fail_mod "$on: $(_label "log $name" "$lab")" "no line /$re/ in the step's window$(_ctx_keep "$on")"; stop_step "a value could not be read"; fi ;;
+	travelto)
+		local soft=0; _soft && soft=1; who=${TOK[1]}
+		if bash "$RIG_DIR/travelto.sh" "$who" "${TOK[2]}" "${TOK[3]:-200}" "${TOK[4]:-600}" > "$A_OUT/walk.txt" 2>&1; then :
+		else walk_failed "$who" "$(_label "travelto ${TOK[2]}" "$lab")" "$soft"; fi ;;
 	walkto)
 		local soft=0; _soft && soft=1
 		echo "  $who walks to ${TOK[2]}"
@@ -818,6 +932,9 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		got=$(dc "$who" "crosshair ${TOK[2]}")
 		if [[ $got == ok* ]]; then LAST_REPLY=$(dc "$who" "${TOK[*]:3}"); echo "  $who> ${TOK[*]:3} (on ${TOK[2]}): ${LAST_REPLY:0:160}"
 		else LAST_REPLY=$got; setup_fault "$who: $(_label "press ${TOK[2]}" "$lab")" "refused: ${got:0:200}"; stop_step "a press was not on its reference"; fi ;;
+	talk) talk_step "$who" "${TOK[2]}" "${TOK[3]}" "${TOK[4]}" "$lab" ;;
+	agree) agree_step "${TOK[1]}" "${TOK[2]:-20}" "${TOK[3]#except=}" "$lab" ;;
+	fight) fight_step "$who" "${TOK[2]}" "${TOK[3]:-120}" "$lab" ;;
 	wait) echo "  wait ${TOK[1]} s"; sleep "${TOK[1]}" ;;
 	waitfor)
 		t=$((SECONDS + ${TOK[3]%.*})); echo "  wait up to ${TOK[3]} s for $who /${TOK[2]}/"

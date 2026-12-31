@@ -17,6 +17,9 @@ namespace CombatReactions
 	// Whether the hook is in.
 	bool Install();
 
+	// Each frame: which NPCs here are friends' companions, whom a hit of ours leaves calm (CombatReaction::KeepsCalm). Main thread.
+	void Frame(bool a_inSession);
+
 	// A friend's blow was taken off a_victim, an NPC our game runs, and a_attacker is what our game has of whoever struck
 	// it (their stand-in, or our copy of their NPC; null for none here): the engine's reaction to a hit runs for it, as
 	// Actor::DoHitMe runs it after every hit here (CombatReaction::JudgeBlow says when, and why). Main thread.

@@ -447,6 +447,17 @@ TEST("form translate: a station whose song or line the other side lacks still sa
 	CHECK((DecodeRadioState(*here) == RadioState{ .playerId = 3, .flags = RadioState::kOn, .source = SHARED }));
 }
 
+TEST("form translate: the pieces on a frame a plugin placed go under the session's id of it, and not at all where it is missing")
+{
+	const auto there = After(Encode(FrameKit{ 0, SHARED, { LentItem{ .slot = 0, .base = SHARED } } }, MT::kReportFrameKit), MISSING, Way::kToSession);
+	REQUIRE(there);
+	const auto sent = DecodeFrameKit(*there);
+	REQUIRE(sent);
+	CHECK(sent->spawnId == SESSION_SHARED);
+	CHECK(!After(Encode(FrameKit{ 0, MINE, {} }, MT::kReportFrameKit), MISSING, Way::kToSession));
+	CHECK(!After(Encode(FrameKit{ 3, THEIRS, {} }, MT::kFrameKit), MISSING, Way::kToLocal));
+}
+
 TEST("form translate: a piece on a shared frame whose base or mod the other side lacks is left out, the rest go")
 {
 	FrameKit kit{ 0, RUNTIME_REF, {} };
@@ -634,6 +645,28 @@ TEST("form translate: the host's settlers of a settlement leave out an NPC the o
 	const auto list = DecodeBenchSettlers(*in);
 	REQUIRE(list);
 	CHECK((list->settlers == std::vector<std::uint32_t>{ SHARED, RUNTIME_REF }));
+}
+
+TEST("form translate: the host's settlers and their jobs leave out one the other side lacks, in the other side's order")
+{
+	using Protocol::SettlerJobs;
+	const auto packet = After(Encode(SettlerJobs{ SHARED, { { 0x0001'2345, 1 }, { MINE, 2 }, { RUNTIME_REF, 3 } } }, MT::kReportSettlerJobs), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	CHECK((DecodeSettlerJobs(*packet) == SettlerJobs{ SESSION_SHARED, { { 0x0001'2345, 1 }, { RUNTIME_REF, 3 } } }));
+	CHECK((!After(Encode(SettlerJobs{ MINE, { { SHARED, 1 } } }, MT::kReportSettlerJobs), MISSING, Way::kToSession)));
+	const auto forget = After(Encode(SettlerJobs{}, MT::kSettlerJobs), MISSING, Way::kToLocal);
+	REQUIRE(forget);
+	CHECK((DecodeSettlerJobs(*forget) == SettlerJobs{}));
+	// P1's settler comes after P2's in the other order: each keeps its own job.
+	const FormIds::Mapper moved(Every(false), Every(true));
+	const auto            turned = After(Encode(SettlerJobs{ 0x0001'2345, { { MINE, 4 }, { SHARED, 5 } } }, MT::kReportSettlerJobs), moved, Way::kToSession);
+	REQUIRE(turned);
+	const auto list = DecodeSettlerJobs(*turned);
+	REQUIRE(list);
+	REQUIRE(list->settlers.size() == 2);
+	CHECK(list->settlers[0].settler == SESSION_SHARED);
+	CHECK(list->settlers[0].job == 5);
+	CHECK(list->settlers[1].job == 4);
 }
 
 TEST("form translate: the host's pieces with a settler leave out one the other side lacks, in the other side's order")
@@ -957,4 +990,84 @@ TEST("form translate: what a player stands on is mapped, and is nothing where th
 	REQUIRE(own);
 	CHECK(own->platform == 0u);
 	CHECK(own->x == state.x);
+}
+
+TEST("form translate: gear named by its place stays there, blank, where the session lacks its base or a mod, and the next keeps its number")
+{
+	const GearEntry known{ .base = SHARED, .mods = { { SHARED, 1, 2 }, { 0x0004F46B, 0, 0 } }, .templateIndex = 3, .name = "Old Reliable", .percent = 75 };
+	auto            noBase = known;
+	noBase.base = MINE;
+	auto noMod = known;
+	noMod.mods[1].mod = MINE;  // its last: the base and the first mod are translated by then
+	Result     out;
+	const auto there = After(Encode(GearNames{ 7, { known, noBase, noMod, known } }), MISSING, Way::kToSession, &out);
+	REQUIRE(there);
+	const auto sent = DecodeGearNames(*there);
+	REQUIRE(sent);
+	auto theirs = known;
+	theirs.base = SESSION_SHARED;
+	theirs.mods[0].mod = SESSION_SHARED;
+	CHECK((*sent == GearNames{ 7, { theirs, GearEntry{}, GearEntry{}, theirs } }));
+	CHECK(out.entries == 2u);
+	CHECK(out.unmapped == std::vector<std::uint32_t>{ MINE });
+
+	// Nothing but blanks still goes: the numbers are used up.
+	const auto blanks = After(Encode(GearNames{ 1, { noBase } }), MISSING, Way::kToSession);
+	REQUIRE(blanks);
+	CHECK((DecodeGearNames(*blanks) == GearNames{ 1, { GearEntry{} } }));
+}
+
+TEST("form translate: the session's gear with a base or a mod we lack is left out whole, and the rest keep their numbers")
+{
+	const GearEntry known{ .base = SESSION_SHARED, .mods = { { SESSION_SHARED, 1, 2 }, { 0x0004F46B, 0, 0 } }, .templateIndex = 3, .name = "Old Reliable", .percent = 75 };
+	auto            noBase = known;
+	noBase.base = THEIRS;
+	auto noMod = known;
+	noMod.mods[1].mod = THEIRS;
+	const GearNumbers told{ { { FIRST_GEAR_NUMBER, noBase }, { FIRST_GEAR_NUMBER + 1, known }, { FIRST_GEAR_NUMBER + 2, noMod }, { FIRST_GEAR_NUMBER + 9, known } } };
+	Result            out;
+	const auto        here = After(Encode(told), MISSING, Way::kToLocal, &out);
+	REQUIRE(here);
+	const auto heard = DecodeGearNumbers(*here);
+	REQUIRE(heard);
+	auto ours = known;
+	ours.base = SHARED;
+	ours.mods[0].mod = SHARED;
+	CHECK((*heard == GearNumbers{ { { FIRST_GEAR_NUMBER + 1, ours }, { FIRST_GEAR_NUMBER + 9, ours } } }));
+	CHECK(out.entries == 2u);
+
+	// Nothing left of it: nothing to read.
+	CHECK(!After(Encode(GearNumbers{ { { FIRST_GEAR_NUMBER, noMod } } }), MISSING, Way::kToLocal));
+}
+
+TEST("form translate: a weapon's or armor's number stays as it is in a stash, its refusal, a settle and the pile's counts, whatever else is mapped or left out")
+{
+	const auto gun = FIRST_GEAR_NUMBER + 4;
+	const auto toSession = Way::kToSession;
+	const auto stash = After(Encode(StashReport{ SHARED, { { gun, 1 }, { MINE, 2 }, { SHARED, 3 } } }), MISSING, toSession);
+	REQUIRE(stash);
+	CHECK((DecodeStashReport(*stash) == StashReport{ SESSION_SHARED, { { gun, 1 }, { SESSION_SHARED, 3 } } }));
+	CHECK(After(Encode(StashReport{ SHARED, { { gun, 1 } } }), MISSING, toSession).has_value());
+
+	const auto refused = After(Encode(StashRefusal{ SESSION_SHARED, StashReason::kCantHold, { { gun, 1 }, { THEIRS, 2 }, { SESSION_SHARED, 3 } } }), MISSING, Way::kToLocal);
+	REQUIRE(refused);
+	CHECK((DecodeStashRefusal(*refused) == StashRefusal{ SHARED, StashReason::kCantHold, { { gun, 1 }, { SHARED, 3 } } }));
+
+	const auto settle = After(Encode(StorageSettle{ 1, 2, 0, {}, { { SHARED, gun, -1 } }, { { SHARED, gun, 1 }, { SHARED, MINE, 2 }, { SHARED, SHARED, 3 } } }), MISSING, toSession);
+	REQUIRE(settle);
+	CHECK((DecodeStorageSettle(*settle) == StorageSettle{ 1, 2, 0, {}, { { SESSION_SHARED, gun, -1 } }, { { SESSION_SHARED, gun, 1 }, { SESSION_SHARED, SESSION_SHARED, 3 } } }));
+
+	const auto totals = After(Encode(PileTotals{ true, 9, { { SESSION_SHARED, gun, 1 }, { SESSION_SHARED, THEIRS, 2 }, { SESSION_SHARED, SESSION_SHARED, 3 } } }), MISSING, Way::kToLocal);
+	REQUIRE(totals);
+	CHECK((DecodePileTotals(*totals) == PileTotals{ true, 9, { { SHARED, gun, 1 }, { SHARED, SHARED, 3 } } }));
+}
+
+TEST("form translate: with the same plugins on both sides gear goes as it is, blanks too")
+{
+	const FormIds::Mapper same(Every(false), Every(false));
+	const GearEntry       gun{ .base = REF_B, .mods = { { REF_A, 1, 2 } }, .name = "Old Reliable", .percent = 75 };
+	for (const auto way : { Way::kToSession, Way::kToLocal }) {
+		CHECK(Translate(Encode(GearNames{ 7, { gun, GearEntry{}, gun } }), same, way).kind == Result::Kind::kSame);
+		CHECK(Translate(Encode(GearNumbers{ { { FIRST_GEAR_NUMBER, gun } } }), same, way).kind == Result::Kind::kSame);
+	}
 }

@@ -65,6 +65,7 @@ namespace Storage
 	void OnTotals(const Protocol::PileTotals& a_totals);  // after the world state it follows
 	void Corrected(const LootSync::Corrected& a_told);     // what became of a correction OnTotals asked for: the log's
 	void OnStashRefused(const Protocol::StashRefusal& a_refusal);
+	void OnAccess(const Protocol::StorageAccessRight& a_right);  // whether our player may use a container (StorageGuard.h)
 	void OnGoodbye(const Protocol::Goodbye& a_goodbye);
 	void OnWorldOrigin(const Protocol::WorldOrigin& a_origin);  // what the host's world was made from
 	// Our player wants to leave: their share of the host's containers is handed back first. True when they may go at once; else

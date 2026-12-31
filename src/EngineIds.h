@@ -47,6 +47,7 @@ namespace EngineIds
 		kSyncAnimMark,
 		kEngineTrace,
 		kPatrolSleep,
+		kExitAnimation,
 		kCount,
 	};
 
@@ -70,7 +71,8 @@ namespace EngineIds
 		Part{ Feature::kItemRolls, "ItemRollHook", "every game rolls its own leveled items", { "game/ItemRollHook.cpp", "game/ItemRoll.h" } },
 		Part{ Feature::kExitMusic, "ExitMusic", "the game can crash as it quits, as it does without the mod", { "game/ExitMusic.cpp" } },
 		Part{ Feature::kExitTexture, "ExitTexture", "the game can crash as it quits, as it does without the mod", { "game/ExitTexture.cpp" } },
-		Part{ Feature::kHavokGuard, "HavokGuard", "the game's own endless loop in its physics can still happen", { "game/HavokGuard.cpp", "game/HavokNan.h" } },
+		Part{ Feature::kExitAnimation, "ExitAnimation", "the game can crash as it closes, as it does without the mod", { "game/ExitAnimation.cpp" } },
+		Part{ Feature::kHavokGuard, "HavokGuard", "the game's own endless loops in its physics and its animations can still happen", { "game/HavokGuard.cpp", "game/HavokNan.h", "game/ClipSync.h" } },
 		Part{ Feature::kFormTypeGuard, "FormTypeGuard", "the game's rare crash while an area loads can still happen", { "game/FormTypeGuard.cpp", "game/FormTypeLookup.h" } },
 		Part{ Feature::kInertShots, "InertShots", "friends' missiles and shells are not shown in flight", { "game/InertShots.cpp", "game/InertShot.h", "game/InertImpact.h" } },
 		Part{ Feature::kPatrolSleep, "PatrolSleep", "sleeping with a slowed clock can crash as it does without the mod", { "game/PatrolSleep.cpp", "game/PatrolSleep.h" } },
@@ -188,6 +190,8 @@ namespace EngineIds
 		FamilyId{ 4471693, 2189084 },
 		FamilyId{ 4477212, 2194967 },
 		FamilyId{ 4484191, 2228908 },
+		// SetCurrentScene (+C5C390): between 2229645 and 2229647 in every file, and 48 bytes longer in next-gen.
+		FamilyId{ 4484329, 2229646 },
 		FamilyId{ 4491359, 2268339 },
 		FamilyId{ 4494126, 2285936 },
 		FamilyId{ 4494254, 2287430 },
@@ -261,6 +265,8 @@ namespace EngineIds
 		FamilyId{ 4804507, 2697132 },
 		FamilyId{ 4807767, 2694300 },
 		FamilyId{ 4818455, 2725673 },
+		// BGSPlayerMusicChanger's vtable (+24A37C0): it and its second one (24 and 16 bytes) follow 458491 in every file.
+		FamilyId{ 4824099, 2731040 },
 		FamilyId{ 4826539, 267421 },
 		FamilyId{ 4826540, 925390 },
 		FamilyId{ 4826541, 752 },

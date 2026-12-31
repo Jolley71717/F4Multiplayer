@@ -16,6 +16,7 @@
 #include "game/FrameClock.h"
 #include "game/Gait.h"
 #include "game/GraphChannels.h"
+#include "game/HavokGuard.h"
 #include "game/HookChain.h"
 #include "game/IdleRelease.h"
 #include "game/JumpTell.h"
@@ -268,6 +269,7 @@ namespace Puppets
 			std::optional<Put>                    put;               // dev (trace): where its update last put it, and when
 			bool                                  putLast = false;   // its last update was ours and put it at put (not held, not its own AI)
 			EngineMoves                           engineMoves;       // net status: found elsewhere than it was put (CheckEngineMoved)
+			Pushes                                pushes;            // dev: the physics' places left out (ControllerPlaceHook)
 			// Gliding (Drive::kGlide, MotionDrive.h): its drive, its legs' Direction and the cell it was driven in; how often it
 			// was put on its path instead (its first frame, a stall, far off), and how far off its path it last was (dev).
 			MotionDrive::State                    drive;
@@ -1926,8 +1928,9 @@ namespace Puppets
 					// its own AI's turn, furniture, no target yet) leaves the engine's own speed and direction in its process,
 					// and the movement call (ApplyMovementDeltaHook) writes none of ours over them.
 					it->second.fed.reset();
-					// Its friend in the air by the state it is drawn from, or just landed (StandInMove::Air: engine air).
-					it->second.air.Saw((it->second.target.flags & Protocol::kInAir) != 0, std::chrono::steady_clock::now());
+					// Its friend in the air by the state it is drawn from, or just landed (StandInMove::Air: engine air), or put at a height
+					// of its own (a driver on their seat).
+					it->second.air.Saw(StandInMove::OwnsHeight((it->second.target.flags & Protocol::kInAir) != 0, it->second.target.ownHeight), std::chrono::steady_clock::now());
 					// What the engine's movement step did with it this frame (MoveStepHook), for this update only.
 					it->second.engineStepped = false;
 					it->second.engineSnap = false;
@@ -2265,6 +2268,7 @@ namespace Puppets
 		// Puppets::UpdateHook's UpdateNoAI never stepped the graph: slot 0xD0 is Actor::UpdateActor3DPosition, the float unused.
 		void UpdateAnimationHook(RE::Actor* a_this, float a_delta)
 		{
+			const HavokGuard::Animating whose{ a_this };
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
 				originalUpdateAnimation(a_this, a_delta);
 				return;
@@ -2703,6 +2707,35 @@ namespace Puppets
 			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
 			REX::INFO("Puppets: hooked our player's magic target (vtable {:X}, AddTarget +{:X}): a friend's stand-in puts nothing on them with friendly fire off", vtable,
 				reinterpret_cast<std::uintptr_t>(originalPlayerAddTarget) - base);
+		}
+
+		// The engine's last word on an actor's place each frame (+E1BE80, ID 2236494, for each actor in a list of its own, on a
+		// worker thread, after the actor's update and so after ours): where the character controller is, blended or not, goes into
+		// the reference by the call at +E1C3F4 (Actor's place setter, +513DB0). An NPC's controller is a rigid body (+C5F600, ID
+		// 2229704), pushed about by what it stands in whether or not the actor's own collision is off: a driver's stand-in on a
+		// motorcycle, inside the bike's solid body and with nothing under its feet, was put 2 to 10 units lower after each of our
+		// updates (traced 2026-12-30: this call was the last write of all 320 frames). Only the call is left out for one of those:
+		// what follows it there turns the controller, not the actor.
+		constexpr REL::ID     CONTROLLER_PLACE{ 2236494 };
+		constexpr std::size_t CONTROLLER_PLACE_CALL = 0x574;
+		constexpr REL::ID     SET_LOCATION{ 2201138 };
+		using SetLocationFn = void (*)(RE::TESObjectREFR*, const float*);
+		SetLocationFn originalSetLocation = nullptr;
+
+		void ControllerPlaceHook(RE::TESObjectREFR* a_this, const float* a_place)
+		{
+			if (puppetCount.load(std::memory_order_relaxed) != 0) {
+				// The function is the actors' own: its caller hands it nothing else.
+				const auto       actor = static_cast<RE::Actor*>(a_this);
+				std::scoped_lock l{ lock };
+				const auto       entry = Find(actor);
+				if (entry && entry->put && StandInMove::KeepsPlace(entry->target.ownHeight, entry->putLast, std::chrono::steady_clock::now() < entry->aiUntil, entry->held)) {
+					++entry->pushes.kept;
+					entry->pushes.up = a_place[2] - entry->put->position.z;
+					return;
+				}
+			}
+			originalSetLocation(a_this, a_place);
 		}
 
 		void InstallMagicHook(RE::Actor* a_actor)
@@ -3523,6 +3556,13 @@ namespace Puppets
 		return entry ? entry->engineMoves : EngineMoves{};
 	}
 
+	Pushes PushesOf(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ lock };
+		const auto       entry = Find(a_actor);
+		return entry ? entry->pushes : Pushes{};
+	}
+
 	const RE::BSFixedString& VariableName(const char* a_name)
 	{
 		// Every name a gait sends: made once, the first time any is asked for (the language guards a function-local
@@ -3852,6 +3892,27 @@ namespace Puppets
 		moveStepHooked.store(true, std::memory_order_relaxed);
 		REX::INFO("Puppets: hooked the actor's movement step (+{:X}+{:X} -> +{:X}); puppetdrive move is {}", MOVE_STEP_CALLER.offset(), MOVE_STEP_CALL, MOVE_STEP.offset(),
 			engineDriven.load(std::memory_order_relaxed) ? "on" : "off");
+	}
+
+	void InstallControllerPlace()
+	{
+		if (originalSetLocation) {
+			return;
+		}
+		auto& trampoline = REL::GetTrampoline();
+		if (trampoline.free_size() < MOVE_STEP_STUB) {
+			REX::WARN("Puppets: no room for the hook of an actor's place after the physics ({} bytes free); a friend's stand-in bobs on the seat it drives from", trampoline.free_size());
+			return;
+		}
+		const auto site = HookChain::Site(CONTROLLER_PLACE.id(), CONTROLLER_PLACE_CALL, SET_LOCATION.address());
+		const auto found = HookChain::AtCall(site, SET_LOCATION.address());
+		if (!HookChain::Note(found, "Puppets: an actor's place after the physics")) {
+			REX::WARN("Puppets: the engine doesn't put an actor where its character controller is where 1.11.240 does (another plugin's patch?); left as it is, a friend's stand-in bobs on the seat it drives from");
+			return;
+		}
+		originalSetLocation = reinterpret_cast<SetLocationFn>(found.target);  // first: a worker thread may run the call as it is written
+		trampoline.write_call<5>(site, &ControllerPlaceHook);
+		REX::INFO("Puppets: hooked an actor's place after the physics (+{:X}+{:X}): a driver's stand-in stays on the seat", CONTROLLER_PLACE.offset(), CONTROLLER_PLACE_CALL);
 	}
 
 	bool SetEngineDriven(bool a_on)

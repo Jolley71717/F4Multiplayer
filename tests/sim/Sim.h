@@ -1821,6 +1821,9 @@ namespace Sim
 		case MT::kPlacing:
 			unless(Protocol::DecodePlacing(a_data).has_value());
 			break;
+		case MT::kVehicle:
+			unless(Protocol::DecodeVehicle(a_data).has_value());
+			break;
 		case MT::kPartyXp:
 			unless(Protocol::DecodeXpGain(a_data).has_value());
 			break;
@@ -1956,6 +1959,12 @@ namespace Sim
 			break;
 		case MT::kGoodbye:  // the server lets us go
 			unless(Protocol::DecodeGoodbye(a_data).has_value());
+			break;
+		case MT::kStorageAccess:  // whether a player may use a container: nobody sets a rule here
+			unless(Protocol::DecodeStorageAccessRight(a_data).has_value());
+			break;
+		case MT::kGearTable:  // what the session's numbers for weapons and armor stand for
+			unless(Protocol::DecodeGearNumbers(a_data).has_value());
 			break;
 		case MT::kPileTotals:  // in each world state: nothing of the one pile here, its setting is off
 			if (const auto msg = Protocol::DecodePileTotals(a_data)) {

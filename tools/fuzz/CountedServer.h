@@ -1,17 +1,18 @@
 #pragma once
 
-// common/Server.cpp built once more, with the messages its handlers take counted by type: that a message was sent does not say
+// The server (common/Server.cpp and common/server) built once more, with the messages its handlers take counted by type: that a message was sent does not say
 // its handler ever read it. A handler decodes a message only once the join and its checks before that are passed (the welcome,
 // the budgets, the host alone), so a decoder that lets one through is counted here. For one source file of a program
 // (ServerFuzz.cpp), where Server and Fixture mean the counted ones from here on.
 
 #define Server CountedServer
 #define Fixture CountedFixture
+#define ServerParts CountedServerParts  // its own, or the two servers' parts would be one to the linker
 #include "ServerFixture.h"
 
 #include "SourceTree.h"
 
-// What common/Server.cpp includes, before the names below change.
+// What the server's files include, before the names below change.
 #include "Server.h"
 #include "AddressAllowList.h"
 #include "BanList.h"
@@ -51,6 +52,19 @@
 #include "TokenBucket.h"
 #include "VersionCheck.h"
 #include "WorkshopStore.h"
+#include "ChatRules.h"
+#include "GameCheck.h"
+#include "GearTable.h"
+#include "GroupBook.h"
+#include "NpcNames.h"
+#include "NpcSeats.h"
+#include "SettlerJobs.h"
+#include "StorageAccess.h"
+#include "StoragePile.h"
+#include "TakenPieces.h"
+#include "TogetherBook.h"
+#include "WaitingBuilds.h"
+#include "game/PartGuard.h"
 #include "XpBook.h"
 #include "game/QuestAliasDeaths.h"
 #include "game/SettlerSpawns.h"
@@ -105,6 +119,17 @@ namespace CountedProtocol
 	COUNTED(DecodeBenchLinks)
 	COUNTED(DecodeBenchNumbers)
 	COUNTED(DecodeBenchSettlers)
+	COUNTED(DecodeBossShield)
+	COUNTED(DecodeGearNames)
+	COUNTED(DecodeGoodbye)
+	COUNTED(DecodeLeaving)
+	COUNTED(DecodeNpcSeat)
+	COUNTED(DecodePileDone)
+	COUNTED(DecodePlayerFactions)
+	COUNTED(DecodeRide)
+	COUNTED(DecodeSetStorageAccess)
+	COUNTED(DecodeSettlerJobs)
+	COUNTED(DecodeStashReport)
 	COUNTED(DecodeTakenPieces)
 	COUNTED(DecodeBuiltAnims)
 	COUNTED(DecodeBuiltStates)
@@ -187,11 +212,13 @@ namespace CountedProtocol
 	COUNTED(DecodeTimeScale)
 	COUNTED(DecodeTrade)
 	COUNTED(DecodeTrapState)
+	COUNTED(DecodeVehicle)
 	COUNTED(DecodeVoice)
 	COUNTED(DecodeWorkshopAnswer)
 	COUNTED(DecodeWorkshopItem)
 	COUNTED(DecodeWorkshopItems)
 	COUNTED(DecodeWorkshopRequest)
+	COUNTED(DecodeWorldOrigin)
 	COUNTED(DecodeWorldRequest)
 	COUNTED(DecodeWorldTime)
 	COUNTED(DecodeXpGain)
@@ -212,19 +239,33 @@ namespace CountedJoinProof
 #define Protocol CountedProtocol
 #define JoinProof CountedJoinProof
 #include "../../common/Server.cpp"
+#include "../../common/server/ServerAccess.cpp"
+#include "../../common/server/ServerDeaths.cpp"
+#include "../../common/server/ServerHost.cpp"
+#include "../../common/server/ServerItems.cpp"
+#include "../../common/server/ServerJoin.cpp"
+#include "../../common/server/ServerLoop.cpp"
+#include "../../common/server/ServerNpcs.cpp"
+#include "../../common/server/ServerPlayers.cpp"
+#include "../../common/server/ServerQuests.cpp"
+#include "../../common/server/ServerSending.cpp"
+#include "../../common/server/ServerSession.cpp"
+#include "../../common/server/ServerStorage.cpp"
+#include "../../common/server/ServerWorkshop.cpp"
+#include "../../common/server/ServerWorld.cpp"
 #undef JoinProof
 #undef Protocol
 
 namespace
 {
-	// The types the server has a handler for, by name, read where it is written (common/Server.cpp, handlePacket).
+	// The types the server has a handler for, by name, read where it is written (common/server/ServerLoop.cpp, handlePacket).
 	std::map<std::string, std::uint16_t> Handlers()
 	{
 		const auto root = SourceTree::Root();
 		REQUIRE(root);
 		const auto protocol = SourceTree::CodeOnly(SourceTree::Read(*root / "common" / "Protocol.h"));
-		const auto server = SourceTree::CodeOnly(SourceTree::Read(*root / "common" / "Server.cpp"));
-		const auto from = server.find("const auto handlePacket");
+		const auto server = SourceTree::CodeOnly(SourceTree::Read(*root / "common" / "server" / "ServerLoop.cpp"));
+		const auto from = server.find("void ServerRun::handlePacket");
 		const auto to = server.find("\n\t\tdefault:", from);
 		const auto types = protocol.find("enum class MessageType");
 		REQUIRE((from != std::string::npos && to != std::string::npos && types != std::string::npos));

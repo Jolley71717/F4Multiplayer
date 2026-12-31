@@ -136,8 +136,8 @@ namespace RE
 	};
 	static_assert(offsetof(ActorVtbl_F4MP, updateAlpha) == 0x7D8);
 	static_assert(offsetof(ActorVtbl_F4MP, setAlpha) == 0x7E0);
-	// The size: Actor's vtable has 307 slots (vtables.tsv, +25683B0).
-	static_assert(sizeof(ActorVtbl_F4MP) == 307 * 8);
+	// The size: Actor's vtable has 307 slots of 8 bytes (vtables.tsv, +25683B0). One number, not a sum: types.ps1 reads only that.
+	static_assert(sizeof(ActorVtbl_F4MP) == 0x998);
 
 	// One entry of the attached-scripts table: an object handle and its scripts (+20E4D50, ID 2314384; +20E37B0, ID 2314369).
 	struct AttachedScriptsEntry_F4MP
@@ -483,33 +483,25 @@ namespace RE
 	// The size: +568CB0 allocates 0xB0 bytes for it.
 	static_assert(sizeof(REFRSyncController_F4MP) == 0xB0);
 
-	// The event of a quest stage's entry run, script or not (its source +532C20, ID 2201862, fired by the item's Run
-	// +683860, ID 2208070; no RTTI name). Read by src/game/StoryNatives.cpp.
-	struct TESQuestStageItemRunEvent_F4MP
-	{
-		void*         callback;  // 00: the StageItemFinishedCallback (made by +682A80, ID 2208043) the entry's script takes along, saved with its stack
-		std::uint32_t quest;     // 08
-		std::uint16_t stage;     // 0C
-		std::uint8_t  item;      // 0E
-		std::byte     pad0F;     // 0F
-	};
-	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, quest) == 0x08);
-	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, stage) == 0x0C);
-	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, item) == 0x0E);
-	static_assert(sizeof(TESQuestStageItemRunEvent_F4MP) == 0x10);
+	// CommonLibF4 has both of these events, with the layouts src/game/StoryNatives.cpp reads them by, so there is no struct
+	// of ours: only what the game's code shows of them, and the offsets, asserted on CommonLibF4's own classes.
+	//
+	// TESQuestStageEvent (its source +532C20, ID 2201862): a quest stage's entry run, script or not, fired by the item's Run
+	// (+683860, ID 2208070). Its callback is the StageItemFinishedCallback (made by +682A80, ID 2208043) the entry's script
+	// takes along, saved with its stack.
+	static_assert(offsetof(TESQuestStageEvent, callback) == 0x00);
+	static_assert(offsetof(TESQuestStageEvent, questFormID) == 0x08);
+	static_assert(offsetof(TESQuestStageEvent, stageID) == 0x0C);
+	static_assert(offsetof(TESQuestStageEvent, itemID) == 0x0E);
+	static_assert(sizeof(TESQuestStageEvent) == 0x10);
 
 	// TESQuestStageItemDoneEvent (its source +532CF0, ID 2201863): the entry's script ended or was stopped, or it has none
-	// (then before the event above). CommonLibF4 doesn't have it. Read by src/game/StoryNatives.cpp.
-	struct TESQuestStageItemDoneEvent
-	{
-		std::uint32_t quest;  // 00
-		std::uint16_t stage;  // 04
-		std::uint8_t  item;   // 06
-		std::byte     pad07;  // 07
-	};
-	static_assert(offsetof(TESQuestStageItemDoneEvent, stage) == 0x04);
-	static_assert(offsetof(TESQuestStageItemDoneEvent, item) == 0x06);
+	// (then before the event above).
+	static_assert(offsetof(TESQuestStageItemDoneEvent, questFormID) == 0x00);
+	static_assert(offsetof(TESQuestStageItemDoneEvent, stageID) == 0x04);
+	static_assert(offsetof(TESQuestStageItemDoneEvent, itemID) == 0x06);
 	static_assert(sizeof(TESQuestStageItemDoneEvent) == 0x08);
+
 	// One reference of a location by its kind (BGSLocation::specialRefs, +80, whose element CommonLibF4 only names, and the list
 	// a reference alias's fill collects). Read by +67AD80 (ID 2207884). Plugin: src/game/PlacePickRules.h (PlaceRef).
 	struct SpecialRefData_F4MP
@@ -618,4 +610,81 @@ namespace RE
 	static_assert(offsetof(BleedoutCameraState, target) == 0x180);
 	static_assert(offsetof(BleedoutCameraState, fromActor) == 0x190);
 	static_assert(sizeof(BleedoutCameraState) == 0x1A0);
+
+	// The player's movement keys and stick (CommonLibF4 only declares it): the input handler base with nothing added. The
+	// player controls' constructor makes it with 0x20 bytes (+DDCD1F) and keeps it at their +1E0 (+DDCD4F). Read by
+	// src/game/Downed.cpp (ReadCrawl), crawling while down.
+	class MovementHandler : public PlayerInputHandler
+	{
+	};
+	static_assert(sizeof(MovementHandler) == 0x20);
+
+	// The animation graphs whose ragdolls the next physics step works on: the static at +2F3D390 (ID 2665471), whose RTTI name
+	// is GraphPhysicsStepListener in an unnamed namespace (vtable +262E9F0). Read by src/game/ExitAnimation.cpp, as the game closes.
+	struct GraphPhysicsStepListener_F4MP
+	{
+		std::uintptr_t vtable;        // 000
+		std::byte      pad008[8];     // 008
+		std::uint32_t  count;         // 010 how many of `first` are in use: +132F680 (ID 2257028) counts it up, +131ABB0 (ID 2256823) clears it
+		std::byte      pad014[4];     // 014
+		void*          first[30];     // 018 counted graphs: +132F680
+		void**         more;          // 108 the graphs past thirty, a BSTArray: +132F680
+		std::uint32_t  moreRoom;      // 110
+		std::byte      pad114[4];     // 114
+		std::uint32_t  moreCount;     // 118 +131ABB0
+		std::byte      pad11C[4];     // 11C
+		std::uint32_t  lockThread;    // 120 a BSSpinLock, held as a graph is added: +132F680
+		std::uint32_t  lockCount;     // 124
+		void*          results;       // 128 0x30 bytes for each graph, a BSTArray: +131A7D0 (ID 2256822)
+		std::uint32_t  resultsRoom;   // 130
+		std::byte      pad134[4];     // 134
+		std::uint32_t  resultsCount;  // 138 +131A7D0, +131ABB0
+		std::byte      pad13C[4];     // 13C
+	};
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, count) == 0x10);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, first) == 0x18);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, more) == 0x108);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, moreCount) == 0x118);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, lockThread) == 0x120);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, results) == 0x128);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, resultsCount) == 0x138);
+	// The size: its deleting destructor (+131AD90, ID 2256824) frees 0x140 bytes.
+	static_assert(sizeof(GraphPhysicsStepListener_F4MP) == 0x140);
+
+	// What a generator of an animation graph (a clip, a blender) says of its time, for others to be matched to it: hangs at +0x78
+	// of the generator, 0xA8 bytes (+14AFB80, ID 2261066, makes it). Read by src/game/ClipSync.h.
+	struct GeneratorSyncInfo_F4MP
+	{
+		struct Point
+		{
+			std::int32_t event;  // 0
+			float        time;   // 4
+		};
+
+		Point        points[16];  // 000 +14AFB80
+		float        length;      // 080 0: it isn't matched. +14AFB80, +14B9D00 (ID 2261200)
+		float        time;        // 084 +14AFB80, +14B9D00
+		float        speed;       // 088 +14AFB80
+		std::int8_t  pointCount;  // 08C +14AFB80
+		bool         loops;       // 08D +14AFB80
+		std::byte    pad08E[2];   // 08E
+		std::int32_t startPoint;  // 090 the point before its time, -2: none. +14B9B30 (ID 2261199)
+		float        start;       // 094 +14B9B30
+		std::int32_t endPoint;    // 098 the point after its time, -2: none. +14B9B30
+		float        end;         // 09C +14B9B30
+		float        part;        // 0A0 how far its time is between the two: +14BA060 (ID 2261201)
+		float        rate;        // 0A4 the speed it plays at: +14AFB80
+	};
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, length) == 0x80);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, time) == 0x84);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, speed) == 0x88);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, pointCount) == 0x8C);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, loops) == 0x8D);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, startPoint) == 0x90);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, start) == 0x94);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, endPoint) == 0x98);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, end) == 0x9C);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, part) == 0xA0);
+	static_assert(offsetof(GeneratorSyncInfo_F4MP, rate) == 0xA4);
+	static_assert(sizeof(GeneratorSyncInfo_F4MP) == 0xA8);
 }

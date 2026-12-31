@@ -1,12 +1,15 @@
 ﻿#pragma once
 
 #include <chrono>
+#include <functional>
+#include <vector>
 
 #include "game/Equipment.h"
 #include "game/NetSim.h"
 #include "game/RemoteEdits.h"
 #include "game/SavedIds.h"
 #include "game/ShotAim.h"
+#include "game/VehicleRules.h"
 
 #include "Protocol.h"
 
@@ -64,6 +67,23 @@ namespace RemotePlayers
 	// The furniture they sit, lie or work in (a chair, a bed, a workbench, a terminal; not a power armor frame), or none:
 	// their stand-in is put in our copy of it, and stood up as they get up (StandInSeat.h).
 	void SetSeat(std::uint32_t a_id, const std::optional<Protocol::Seat>& a_seat);
+	// How they are drawn this frame while their state says they drive a mod's vehicle (VehicleModels), in our sight or not.
+	struct Driver
+	{
+		std::optional<VehicleRules::Drawn> drawn;
+		RE::NiPointer<RE::Actor>           figure;             // their stand-in, if any
+		bool                               able = false;       // it could sit in it now
+		bool                               loading = false;    // their game loads (SetLoading)
+		bool                               placeless = false;  // somewhere our game lacks (NoteUnplaced)
+	};
+	[[nodiscard]] Driver DriverOf(std::uint32_t a_id);
+	// Dev (vehicles): the friends who ride on a vehicle, how far their stand-in is from their place on it, and how far that is from where
+	// they say they are.
+	[[nodiscard]] std::string DescribeRiders();
+	// The stand-ins that ride on our own player's vehicle, by form: on the way onto it and off it, and through a hop, too.
+	[[nodiscard]] std::vector<std::uint32_t> RidersOnOurs();
+	// Every friend's stand-in there is, with its player: those in use, and those that still stand while they wait to be taken away.
+	void EachStandIn(const std::function<void(std::uint32_t a_id, RE::Actor& a_actor)>& a_each);
 	// The form ID of a player's stand-in, or 0 when they have none right now.
 	std::uint32_t ActorIdOf(std::uint32_t a_id);
 
