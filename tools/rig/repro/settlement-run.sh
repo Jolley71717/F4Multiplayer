@@ -60,7 +60,8 @@ own() { rows "$1" | grep -E "${2:-.}" | cut -c1-8 | sort; }
 number() { own "$1" "$2" | grep -c .; }
 row() { rows vm | grep "^$1 "; }
 # standing <who> <name>: the actors of that name that are switched on there, one a line (a copy on its way out is off)
-standing() { dc "$1" 'actors 12000' | tr ';' '\n' | sed 's/^ //' | grep -E "^[0-9A-F]{8} '[^']*$2" | grep 'dead=false off=false' | cut -c1-8 | sort; }
+# (actors looks in the player's own cell alone: that game's own are taken from the workbench's list too)
+standing() { { dc "$1" 'actors 12000' | tr ';' '\n' | sed 's/^ //' | grep -E "^[0-9A-F]{8} '[^']*$2" | grep 'dead=false off=false' | cut -c1-8; own "$1" "disabled=false .*3d=true '[^']*$2"; } | sort -u; }
 runtime() { dc "$1" 'actors 12000' | tr ';' '\n' | grep -oE '^ ?FF[0-9A-F]{6}' | tr -d ' ' | sort; }
 newest() { comm -13 <(echo "$1") <(echo "$2") | head -1; }   # newest <before> <after>: the first id only the second list has
 counter() { local n; n=$(field "$(dc vm wsputaway)" "$1"); echo "${n:-?}"; }
@@ -105,7 +106,7 @@ session() {   # the friend in the session, all of their own put away
 	wait_ingame vm 30; dc vm 'god on' >/dev/null
 	[ "$(field "$(dc vm wsputaway)" switch)" = true ] || verdict VOID "bPutAwayOwnSettlements is off in the friend's game"
 	wait_for "$SETTLED" all_away || bad "in the session $(number vm 'disabled=false') of the friend's own still stand: $(rows vm | grep 'disabled=false' | paste -sd, - | cut -c1-300)"
-	say "put away: $(dc vm wsputaway | grep -oE '(settlersPutAway|robotsPutAway|turretsPutAway|animalsPutAway|settlersCounted|settlersRecounted)=[0-9]+' | paste -sd' ' -)"
+	say "put away: $(dc vm wsputaway | grep -oE '(settlersPutAway|robotsPutAway|turretsPutAway|animalsPutAway|settlersCounted|settlersRecounted|settlersHeld|settlersRefused|settlersGuarded)=[0-9]+' | paste -sd' ' -)"
 }
 
 # ---- the set-up ------------------------------------------------------------------------------------------------------------------
@@ -127,9 +128,21 @@ person() {
 	dc "$1" "console cqf WorkshopParent \"WorkshopParentScript.CreateActor\" $BENCH${2:+ $2}" >/dev/null
 	wait_for 15 _more_than "$1" "$(grep -c . <<<"$was")"; NEW=$(newest "$was" "$(own "$1")")
 }
+# open_once <who>: that game's own workshop opened and left again (dev workshop enter, exit; a box in the way answered by a real
+# Enter): a workbench has its workshop data, which a wire goes into, only once its workshop was opened in that game.
+open_once() {
+	local i; dc "$1" "workshop enter $BENCH" >/dev/null; sleep 5
+	[ "$(field "$(dc "$1" workshop)" menu)" = true ] || verdict VOID "$1's workshop did not open ($(dc "$1" workshop | cut -c1-160))"
+	for i in 1 2 3 4 5 6; do
+		dc "$1" "workshop exit" >/dev/null; sleep 3
+		[ "$(field "$(dc "$1" workshop)" menu)" = true ] || return 0
+		menu_open "$1" MessageBoxMenu && { dc "$1" focus >/dev/null; sleep 0.3; dc "$1" "key 0x0D 80" >/dev/null; sleep 1.5; }
+	done
+	verdict VOID "$1's workshop did not close"
+}
 _powered() { dc vm "wsinfo $1" | grep -q 'powered=yes'; }
 set_up() {
-	local p x y z g was
+	local p x y z g was kept_off
 	[ "$(get made)" = yes ] && return
 	need_session
 	for g in host vm; do dc "$g" 'god on' >/dev/null; done
@@ -139,6 +152,11 @@ set_up() {
 	p=$(dc vm pos); x=$(field "$p" x); y=$(field "$p" y); z=$(field "$p" z); x=${x%.*}; y=${y%.*}; z=${z%.*}
 	is_int "$x" && is_int "$y" && is_int "$z" || verdict VOID "the friend's place is not known ($p)"
 	say "set-up, the friend alone: a generator, a beacon, a turret, a robot, two recruits and a brahmin round $x $y $z"
+	open_once vm
+	# a settlement's first beacon brings one to three settlers a little later, once (WorkshopRadioBeaconRecruitScript): marked as done
+	dc vm "console $BENCH.setpv RadioBeaconFirstRecruit 1" >/dev/null; sleep 1
+	_first_done() { [ "$(field "$(dc vm "scriptvars $BENCH WorkshopScript RadioBeaconFirstRecruit")" RadioBeaconFirstRecruit)" = true ]; }
+	kept_off=yes; _first_done || kept_off=no
 	build vm $GENERATOR $((x + 300)) $((y + 300)) "$z"; g=$MADE
 	build vm $BEACON "$x" $((y + 350)) "$z"; put beacon "$MADE"
 	dc vm "wswire $g $MADE" | grep -q '^wire' || verdict VOID "the beacon was not wired"
@@ -152,6 +170,7 @@ set_up() {
 	was=$(runtime vm); dc vm "console player.cf \"ObjectReference.PlaceAtMe\" $ROBOT 1 1 0 0" >/dev/null; sleep 5
 	NEW=$(newest "$was" "$(runtime vm)")
 	if [ -n "$NEW" ]; then
+		dc vm "console $NEW.moveto player 0 -1500 0" >/dev/null; sleep 3   # out of greeting distance: one spoken to waits, rightly
 		dc vm "console cqf WorkshopParent \"WorkshopParentScript.AddActorToWorkshopPUBLIC\" $NEW $BENCH" >/dev/null
 		wait_for 15 row "$NEW" >/dev/null && put robot "$NEW"
 	fi
@@ -161,18 +180,28 @@ set_up() {
 	# shellcheck disable=SC2046
 	build host $TURRET $(get spot); put host_turret "$MADE"
 	say "set-up: the host's turret $MADE at the friend's turret's spot"
+	menu_open vm DialogueMenu && verdict VOID "the friend is spoken to before the join"
+	if [ "$kept_off" = no ]; then   # not kept away by that: waited for, half a game hour at the most (90 s), before any figure
+		was=$(number vm); sleep 100; say "the first beacon's own settlers: the friend's own were $was and are $(number vm)"
+	fi
 	put made yes
 }
 
 # ---- the parts -------------------------------------------------------------------------------------------------------------------
 population() {
-	local before count
+	local before count turrets
 	alone; figures "alone before the join"; before=$FIGS; put safety "$SAFETY"
 	is "the population alone holds the two recruits at least" "$([ "$POP" -ge 2 ] && echo yes || echo "no ($POP)")" yes
-	count=$(counter settlersCounted); session; sleep 3; figures "in the session"
+	count=$(counter settlersCounted); turrets=$(counter turretsPutAway); session; sleep 3; figures "in the session"; sleep 20
+	is "the friend's turret was put away once, and stayed so" "$(($(counter turretsPutAway) - turrets))" 1
+	is "none refused, none let go by the guard" "$(counter settlersRefused) $(counter settlersGuarded)" "0 0"
+	say "held while put away: $(counter settlersHeld)"
+	is "the friend's own turret, 20 s later: disabled" "$(field "$(row "$(get turret)")" disabled)" true
+	is "the turrets that stand in the friend's game: the host's copy alone" "$(standing vm Turret | grep -vc "$(get turret)")" 1
 	same_figures "in the session the friend's own figures are those from before it" "$before"
 	more settlersCounted "$count" "$(counter settlersCounted)"
-	alone; figures "alone after leaving"; same_figures "alone after leaving they are the same again" "$before"
+	alone; is "none held after leaving" "$(counter settlersHeld)" 0; is "the friend's turret stands again" "$(field "$(row "$(get turret)")" disabled)" false
+	figures "alone after leaving"; same_figures "alone after leaving they are the same again" "$before"
 	end "the same figures three times (population $POP, defense $SAFETY)"
 }
 
@@ -183,6 +212,9 @@ RAN=0
 # rolls for a raid from the seventh on, which would change the defense and the settlers: the days are set to 0 before each
 update() {
 	dc vm "console $BENCH.setav WorkshopRatingLastAttackDaysSince 0" >/dev/null
+	# (WorkshopScript.DailyUpdate sends nobody either while five have no job: that figure, which it reads first and its recount
+	# writes again, is set to 0, so that the cap alone decides)
+	dc vm "console $BENCH.setav WorkshopRatingPopulationUnassigned 0" >/dev/null
 	dc vm "console $BENCH.cf \"WorkshopScript.DailyUpdate\" 1" >/dev/null
 	wait_for 6 _updating true && RAN=$((RAN + 1)); wait_for 60 _updating false; sleep 3
 }
@@ -217,7 +249,7 @@ daily() {
 }
 
 _job() { dc vm "wsinfo $1" | grep -oE ' owner=[0-9A-F]+' | cut -d= -f2; }
-_has_job() { [ -n "$(_job "$1")" ]; }
+_has_job() { [ "$(_job "$1")" = "$2" ]; }   # (a piece just built is the player's faction's)
 _at_foe() { [ "$(field "$(dc vm "combat $1")" target)" = "$2" ]; }
 saved() {
 	local ids figs i foe robot turret p x y z
@@ -240,7 +272,7 @@ saved() {
 	if [ -n "$robot" ]; then
 		build vm $GUN $((${x%.*} - 500)) $((${y%.*} - 500)) "${z%.*}"
 		dc vm "console cqf WorkshopParent \"WorkshopParentScript.AssignActorToObjectPUBLIC\" $robot $MADE" >/dev/null
-		wait_for 20 _has_job "$MADE"; is "the robot takes a job (a gun's owner)" "$(_job "$MADE")" "$robot"
+		wait_for 20 _has_job "$MADE" "$robot"; is "the robot takes a job (a gun's owner)" "$(_job "$MADE")" "$robot"
 	else bad "there was no robot"; fi
 	for i in 1 2 3; do   # one raider can fall to the settlers before the turret turns to it
 		foe=$(dc vm "spawnenemies $RAIDER 1 600" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); [ -n "$foe" ] || break
@@ -299,6 +331,7 @@ stimpaks() {
 		build host $CRATE $spot; crate=$MADE
 		wait_for 30 _copy "$crate" || verdict VOID "the friend has no copy of the host's container $crate"
 		dc vm "console player.removeitem $STIM 9999" >/dev/null; sleep 1; dc vm "console player.additem $STIM 4" >/dev/null; sleep 2   # 4: no quantity box comes up
+		[ "$try" = 1 ] && { dc vm "console player.moveto $COPY 0 -300 10" >/dev/null; sleep 4; say "set-up: the friend put 300 units from the container by console; the way to it and the E are real"; }
 		ropen vm "$COPY" || verdict VOID "try $try: the friend did not open the container: $OPEN_WHY"
 		was=$(sum); is_int "$was" && [ "$(carried)" = 4 ] || verdict VOID "try $try: the friend carries $(carried) Stimpaks, not 4"
 		dc vm 'pad trigger l 1 150' >/dev/null; sleep 1.2

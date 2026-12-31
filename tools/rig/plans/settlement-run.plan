@@ -30,11 +30,13 @@ expect vm has 'WorkshopSync: our settler [0-9A-F]{8} .* at workbench 000250FE is
 expect trace vm REFR_DisableRun >= 3 -- the engine's own disable ran for them
 
 step daily
+need vm 'net status' 'status=joined' rejoin
 run repro/settlement-run.sh daily
 expect exit 0 -- the friend's daily updates bring no settler at the cap, where one came below it
 report vm 'WorkshopSync: our settler .* is put away for the session'
 
 step saved
+need vm 'net status' 'status=joined' rejoin
 run repro/settlement-run.sh saved
 expect exit 0 -- the save made in the session, loaded alone: all of the friend's own stand, with the same figures and no copy
 expect vm has 'Save: .* written \('
@@ -42,15 +44,18 @@ expect vm order 'Save: .* written \(' 'Save: loading '
 expect host none 'Save: .* written \(' -- the host saved nothing
 
 step robot-turret
+need vm 'net status' 'status=joined' rejoin
 run repro/settlement-run.sh robot
 expect exit 0 -- the robot and the turret put away, one turret, the host's copy, and the same defense
 
 step stimpaks
+need vm 'net status' 'status=joined' rejoin
 run repro/settlement-run.sh stimpaks
 expect exit 0 -- the Stimpaks add up at each try, and the friend's menu closes by itself
 report host 'WorldSync: a friend.s move of .* came after their container was scrapped here'
 
 step animals
+need vm 'net status' 'status=joined' rejoin
 run repro/settlement-run.sh animals
 expect exit 0 -- one brahmin in the session, the host's, and the friend's own again after it
 report host 'our animal of workbench 000250FE'
