@@ -456,19 +456,20 @@ namespace ServerParts
 		if (!check) {
 			return;
 		}
-		bool        differs = false;
-		std::string why;
+		SessionBack::Behind behind{ check->key };
+		std::string         why;
 		try {
 			if (!options.saveSession || sessionContentHash == 0) {
 				why = "the session is not kept";
-			} else {
-				differs = SessionBack::Compare(check->folder, check->dev, check->character, check->key, snapshotNow(), options.hostIdentity, [] { return std::uint64_t{ 1 }; }, why).has_value();
+			} else if (const auto change = SessionBack::Compare(check->folder, check->dev, check->character, check->key, snapshotNow(), options.hostIdentity, [] { return std::uint64_t{ 1 }; }, why)) {
+				behind.differs = true;
+				behind.quests = !change->merged.undone.empty();
 			}
 		} catch (const std::exception&) {
 			why = "the copy could not be read";  // (what() may have the path)
 		}
-		log(differs ? std::string{ "server: the save loaded while hosting is behind the session" } : std::format("server: the save loaded while hosting needs no notice: {}", why));
-		server.AnswerBack(check->key, differs);
+		log(behind.differs ? std::format("server: the save loaded while hosting is behind the session{}", behind.quests ? ", quests included" : "") : std::format("server: the save loaded while hosting needs no question: {}", why));
+		server.AnswerBack(behind);
 	}
 
 	void ServerRun::resetWorld()
