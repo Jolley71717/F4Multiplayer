@@ -336,6 +336,7 @@ workshop.shared.bench_unopened = Хост ещё не открывал маст�
 workshop.shared.host_built = {player} строит здесь в ваше отсутствие. Объектов: {n}
 workshop.shared.host_open_bench = Друг пытался строить в вашем поселении: откройте его мастерскую один раз, чтобы он смог
 workshop.shared.figures = Поселение хоста: люди {people}, еда {food}, вода {water}, энергия {power} (используется {used}), защита {safety}, кровати {beds}, счастье {happiness}
+workshop.shared.figures_friend = Поселение игрока {name}: люди {people}, еда {food}, вода {water}, энергия {power} (используется {used}), защита {safety}, кровати {beds}, счастье {happiness}
 workshop.shared.edit_off = Хост не разрешает друзьям разбирать или убирать здесь его объекты
 workshop.shared.no_right = Хост не разрешил вам строить здесь
 workshop.shared.no_right_kept = Хост не разрешил вам строить здесь: постройка остаётся вашей

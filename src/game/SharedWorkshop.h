@@ -1004,6 +1004,10 @@ namespace SharedWorkshop
 		kPlaced,
 	};
 
+	// Whose a piece the plugins placed is at a settlement another player's game runs: that friend's (SettlementRunners.h), or with
+	// none named the host's. A wire to it, or its id among their pieces, is never taken for the host's at a friend's.
+	[[nodiscard]] constexpr std::uint32_t OwnerOfPlaced(std::uint32_t a_runner, std::uint32_t a_host) { return a_runner != 0 ? a_runner : a_host; }
+
 	// a_sameBuilder: both ends one builder's (the host's: a placed piece at the host's settlement counts as the host's).
 	[[nodiscard]] constexpr WireKind KindOfWire(WireEnd a_from, WireEnd a_to, bool a_sameBuilder)
 	{

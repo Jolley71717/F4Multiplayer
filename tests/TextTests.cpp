@@ -608,6 +608,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "workshop.shared.bench_unopened", {}, "The host hasn't opened this settlement's workshop yet: the piece is your own" },
 		{ "workshop.shared.host_open_bench", {}, "A friend tried to build at your settlement: open its workshop once so they can" },
 		{ "workshop.shared.figures", { { "people", 3 }, { "food", 2 }, { "water", 6 }, { "power", 5 }, { "used", 3 }, { "safety", 8 }, { "beds", 2 }, { "happiness", 55 } }, "The host's settlement: people 3, food 2, water 6, power 5 (in use 3), defense 8, beds 2, happiness 55" },
+		{ "workshop.shared.figures_friend", { { "name", "Ann" }, { "people", 3 }, { "food", 2 }, { "water", 6 }, { "power", 5 }, { "used", 3 }, { "safety", 8 }, { "beds", 2 }, { "happiness", 55 } }, "Ann's settlement: people 3, food 2, water 6, power 5 (in use 3), defense 8, beds 2, happiness 55" },
 		{ "workshop.shared.edit_off", {}, "The host doesn't let friends scrap or store their pieces here" },
 		{ "workshop.shared.no_right", {}, "The host hasn't let you build here" },
 		{ "workshop.shared.no_right_kept", {}, "The host hasn't let you build here: the piece is your own" },

@@ -315,6 +315,7 @@ workshop.shared.bench_unopened = O anfitrião ainda não abriu a oficina deste a
 workshop.shared.host_built = {player} construiu aqui enquanto você estava fora. Peças: {n}
 workshop.shared.host_open_bench = Um amigo tentou construir no seu assentamento: abra a oficina dele uma vez para que ele possa
 workshop.shared.figures = Assentamento do anfitrião: pessoas {people}, comida {food}, água {water}, energia {power} (em uso {used}), defesa {safety}, camas {beds}, felicidade {happiness}
+workshop.shared.figures_friend = Assentamento de {name}: pessoas {people}, comida {food}, água {water}, energia {power} (em uso {used}), defesa {safety}, camas {beds}, felicidade {happiness}
 workshop.shared.edit_off = O anfitrião não deixa os amigos desmontarem nem guardarem as peças dele aqui
 workshop.shared.no_right = O anfitrião não deixa você construir aqui
 workshop.shared.no_right_kept = O anfitrião não deixa você construir aqui: a peça é sua

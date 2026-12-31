@@ -236,6 +236,8 @@ namespace WorkshopSync
 		bool RunByAnother(std::uint32_t a_bench);       // ...and it isn't our player
 		bool SharesBuiltAt(std::uint32_t a_bench);      // whether our game tells what our player built there before the session
 		bool HostsBench(RE::TESObjectREFR* a_bench);    // the host's game: a settlement our player owns, and that our game runs
+		bool TellsOf(RE::TESObjectREFR* a_bench);       // ...or a friend's game: whether the others are told what our game says of it (figures, jobs, taken pieces)
+		bool Tells();                                   // ...and whether there may be any such settlement
 		void PutAwayShowAll(const char* a_why);
 		void SettlersShowAll(const char* a_why);  // ...and our own runtime settlers there (PutAway::Settlers)
 		void SettlersForgetWorld();
@@ -2991,7 +2993,7 @@ namespace WorkshopSync
 		bool ClearableKind(RE::TESObjectREFR& a_ref)
 		{
 			const auto base = a_ref.GetObjectReference();  // (as WhyNotScrapped asks it of one that is gone)
-			return base && (base->GetFormID() >> 24) != 0xFF && !base->Is(RE::ENUM_FORM_ID::kMISC) && Buildable(base) && CanScrap(a_ref);
+			return base && (base->GetFormID() >> 24) != 0xFF && !base->Is(RE::ENUM_FORM_ID::kMISC) && Buildable(base);
 		}
 
 		bool InBenchArea(const RE::TESObjectREFR& a_bench, const RE::TESObjectREFR& a_ref)
@@ -3006,7 +3008,8 @@ namespace WorkshopSync
 			return { .us = ourId,
 				.runnerOf = &RunnerOf,
 				.isWorkbench = [](RE::TESObjectREFR& a_ref) { return IsWorkbenchAnchor(&a_ref); },
-				.scrappable = &ClearableKind,
+				.kind = &ClearableKind,
+				.scrappable = &CanScrap,
 				.scripted = [](RE::TESObjectREFR& a_ref) { return HasScripts(&a_ref); },
 				.holdsItems = [](RE::TESObjectREFR& a_ref) { return HoldsItems(&a_ref); },
 				.inArea = &InBenchArea };
@@ -6782,7 +6785,7 @@ namespace WorkshopSync
 			if (Protocol::IsShareableRef(a_id)) {
 				std::scoped_lock n{ numbersLock };
 				if (numbersHeard.Hosts(a_bench)) {
-					return SharedWorkshop::WireEnd::kPlaced;
+					return SharedWorkshop::WireEnd::kPlaced;  // (whose: EndKeyOf)
 				}
 			}
 			return waitingOwn.Find(a_id) ? SharedWorkshop::WireEnd::kWaits : SharedWorkshop::WireEnd::kOurs;
@@ -6793,7 +6796,7 @@ namespace WorkshopSync
 		std::optional<Key> EndKeyOf(std::uint32_t a_id, std::uint32_t a_bench)
 		{
 			if (WireEndOf(a_id, a_bench) == SharedWorkshop::WireEnd::kPlaced) {
-				return Key{ hostId.load(), a_id };
+				return Key{ SharedWorkshop::OwnerOfPlaced(RunnerOf(a_bench), hostId.load()), a_id };
 			}
 			return KeyOfCopy(a_id);
 		}
@@ -9952,7 +9955,7 @@ namespace WorkshopSync
 		std::uint32_t              numbersSaid = 0;         // lines said
 		std::uint32_t              numbersUnsent = 0;       // messages that found the queue full (told again)
 
-		// The host's game: the figures of every settlement our player owns, as our workshop bar would show them there.
+		// The figures of every settlement our game runs, the host's or a friend's, as our workshop bar would show them there.
 		std::vector<WorkshopNumbers::Figures> OwnedFigures()
 		{
 			std::vector<WorkshopNumbers::Figures>                          out;
@@ -9967,50 +9970,54 @@ namespace WorkshopSync
 			for (const auto& handle : *list) {
 				const auto bench = handle.get();
 				// A workbench of a plugin only we load, or made in play, names nothing on a friend's game.
-				if (bench && !bench->IsDeleted() && Protocol::IsShareableRef(bench->GetFormID()) && HostsBench(bench.get())) {
+				if (bench && !bench->IsDeleted() && Protocol::IsShareableRef(bench->GetFormID()) && TellsOf(bench.get()) && (hosting || WorkshopDataOf(bench.get()))) {
 					auto figures = WorkshopNumbers::Of(bench->GetFormID(), WorkshopResources::ReadFigures(*bench));
-					SettlementGoals::JobsAt(figures.bench).PutOn(figures);
+					if (hosting) {
+						SettlementGoals::JobsAt(figures.bench).PutOn(figures);  // the percents of the quests' jobs stay the host's word
+					}
 					out.push_back(figures);
 				}
 			}
 			return out;
 		}
 
-		void NumbersFrame(Clock::time_point a_now, bool a_host)
+		void TellNumbers(Clock::time_point a_now)
 		{
-			if (a_host) {
-				if (!Serves()) {
-					// The rule went off in the session: the friends' games go back to their own figures.
-					if (std::exchange(numbersServed, false)) {
-						if (HostRules::InSession()) {
-							PushShared(Protocol::Encode(Protocol::BenchNumbers{}));
-						}
-						numbersReporter.Forget();
+			if (!Tells()) {
+				// The rule went off in the session, or our game runs no settlement any more: the others go back to their own figures.
+				if (std::exchange(numbersServed, false)) {
+					if (HostRules::InSession()) {
+						PushShared(Protocol::Encode(Protocol::BenchNumbers{}));
 					}
-					return;
-				}
-				if (!numbersReporter.Due(a_now)) {
-					return;
-				}
-				numbersServed = true;
-				const auto owned = OwnedFigures();
-				bool       full = false;
-				for (const auto& word : numbersReporter.Update(owned)) {
-					if (!full) {
-						std::scoped_lock l{ outLock };
-						full = !outgoing.Push({ Protocol::Encode(word), 0 });
-					}
-					if (full) {
-						numbersReporter.Unsent(word);  // and those after it: never out of order
-						++numbersUnsent;
-					}
-				}
-				if (const auto told = numbersReporter.Benches(); told != numbersLogged) {
-					numbersLogged = told;
-					REX::INFO("WorkshopSync: the session is told the figures of {} settlements of ours ({} messages so far)", told, numbersReporter.Reports());
+					numbersReporter.Forget();
 				}
 				return;
 			}
+			if (!numbersReporter.Due(a_now)) {
+				return;
+			}
+			numbersServed = true;
+			const auto owned = OwnedFigures();
+			bool       full = false;
+			for (const auto& word : numbersReporter.Update(owned)) {
+				if (!full) {
+					std::scoped_lock l{ outLock };
+					full = !outgoing.Push({ Protocol::Encode(word), 0 });
+				}
+				if (full) {
+					numbersReporter.Unsent(word);  // and those after it: never out of order
+					++numbersUnsent;
+				}
+			}
+			if (const auto told = numbersReporter.Benches(); told != numbersLogged) {
+				numbersLogged = told;
+				REX::INFO("WorkshopSync: the session is told the figures of {} settlements of ours ({} messages so far)", told, numbersReporter.Reports());
+			}
+		}
+
+		void NumbersFrame(Clock::time_point a_now)
+		{
+			TellNumbers(a_now);
 			std::optional<WorkshopNumbers::Figures> say;
 			const auto                              open = OpenMenus::Open(OpenMenus::Menu::kWorkshop) ? OpenBench() : 0;
 			{
@@ -10019,9 +10026,15 @@ namespace WorkshopSync
 			}
 			if (say) {
 				++numbersSaid;
-				Hud::Notify(Text::Format("workshop.shared.figures", { { "people", say->population }, { "food", say->food }, { "water", say->water }, { "power", say->power },
-																		 { "used", say->powerUsed }, { "safety", say->defense }, { "beds", say->beds }, { "happiness", say->happiness } }));
-				REX::INFO("WorkshopSync: workshop mode at the host's settlement {:08X}: its figures said (people {}, food {}, water {}, power {} of which {} in use, defense {}, beds {}, happiness {}); the bar shows {}",
+				const auto runner = RunnerOf(say->bench);
+				auto       whose = runner != 0 ? RemotePlayers::NameOf(runner) : std::string{};
+				if (whose.empty()) {
+					whose = Text::Get("party.a_friend");
+				}
+				Hud::Notify(Text::Format(runner != 0 ? "workshop.shared.figures_friend" : "workshop.shared.figures",
+					{ { "name", whose }, { "people", say->population }, { "food", say->food }, { "water", say->water }, { "power", say->power },
+						{ "used", say->powerUsed }, { "safety", say->defense }, { "beds", say->beds }, { "happiness", say->happiness } }));
+				REX::INFO("WorkshopSync: workshop mode at another player's settlement {:08X}: its figures said (people {}, food {}, water {}, power {} of which {} in use, defense {}, beds {}, happiness {}); the bar shows {}",
 					say->bench, say->population, say->food, say->water, say->power, say->powerUsed, say->defense, say->beds, say->happiness,
 					barInstalled && barShown.load() ? "them" : "our own world's");
 			}
@@ -10069,24 +10082,32 @@ namespace WorkshopSync
 
 	void OnBenchNumbers(const Protocol::BenchNumbers& a_numbers)
 	{
-		if (hosting) {
-			return;  // our own game's figures are the session's
+		// Of a settlement our own game runs, our own game's figures are the session's. (Whose figures go as the runner changes are
+		// taken back before the new one is named, so that word is never left out here.)
+		auto told = a_numbers;
+		std::erase_if(told.benches, [](const auto& a_entry) { return SettlementRunners::Speaks(RunnerOf(a_entry.bench), ourId, hosting); });
+		if (told.benches.empty() && !a_numbers.benches.empty()) {
+			return;
 		}
 		std::size_t held = 0;
 		bool        changed = false;
 		{
 			std::scoped_lock n{ numbersLock };
-			changed = numbersHeard.Take(a_numbers);
+			changed = numbersHeard.Take(told);
 			held = numbersHeard.Benches();
 		}
 		if (changed) {
 			++numbersTaken;
-			REX::INFO("WorkshopSync: the host's settlement figures: {} told, {} settlements held", a_numbers.benches.size(), held);
+			REX::INFO("WorkshopSync: the figures of settlements others' games run: {} told, {} settlements held", told.benches.size(), held);
 		}
 	}
 
+	// The host's alone: the quests' goals (SettlementGoals) count what the host's settlements have, not what a friend's have.
 	std::optional<Protocol::BenchFigures> HostFigures(std::uint32_t a_bench)
 	{
+		if (RunnerOf(a_bench) != 0) {
+			return std::nullopt;
+		}
 		std::scoped_lock n{ numbersLock };
 		return numbersHeard.Of(a_bench);
 	}
@@ -10129,18 +10150,20 @@ namespace WorkshopSync
 		const auto                              id = bench->GetFormID();
 		const auto                              own = WorkshopNumbers::Of(id, WorkshopResources::ReadFigures(*bench));
 		const bool                              owned = OwnBench(bench);
+		const bool                              tells = Tells() && TellsOf(bench);
 		std::optional<WorkshopNumbers::Figures> shown;
-		if (!hosting) {
-			shown = HostFigures(id);
-		} else if (owned && Serves()) {
+		if (tells) {
 			shown = own;
+		} else {
+			std::scoped_lock n{ numbersLock };
+			shown = numbersHeard.Of(id);
 		}
-		out += std::format(" bench={:08X} owned={} hosts={} mirrorOn={}", id, owned ? 1 : 0, shown ? 1 : 0, onBenches.On().contains(id) ? 1 : 0);
+		out += std::format(" bench={:08X} owned={} hosts={} runner={} mirrorOn={}", id, owned ? 1 : 0, shown ? 1 : 0, RunnerOf(id), onBenches.On().contains(id) ? 1 : 0);
 		if (shown) {
 			out += std::format(" power={} powerUsed={} food={} water={} defense={} beds={} population={} happiness={} target={} flags={:02X}", shown->power, shown->powerUsed,
 				shown->food, shown->water, shown->defense, shown->beds, shown->population, shown->happiness, shown->happinessTarget, shown->flags);
 		}
-		if (hosting) {
+		if (hosting || tells) {
 			out += std::format(" told={}", shown && numbersReporter.Told(id) == shown ? 1 : 0);
 		}
 		out += std::format(" ownPower={} ownPowerUsed={} ownFood={} ownWater={} ownDefense={} ownBeds={} ownPopulation={} ownHappiness={}", own.power, own.powerUsed, own.food,
@@ -10873,13 +10896,13 @@ namespace WorkshopSync
 			takenHere = std::move(a_here);
 		}
 
-		// The host's game: the pieces with a living settler, of each settlement of our player's that is loaded.
+		// The pieces with a living settler, of each settlement our game runs that is loaded.
 		std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> OurTakenPieces()
 		{
 			static REL::Relocation<ActorOwnerFn>                          ownerOf{ ACTOR_OWNER };
 			std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> out;
 			for (const auto& bench : AllBenches()) {
-				if (!bench || !bench->Get3D() || !HostsBench(bench.get()) || !Protocol::IsShareableRef(bench->GetFormID())) {
+				if (!bench || !bench->Get3D() || !TellsOf(bench.get()) || !Protocol::IsShareableRef(bench->GetFormID())) {
 					continue;
 				}
 				auto&      pieces = out[bench->GetFormID()];
@@ -10902,18 +10925,24 @@ namespace WorkshopSync
 			return out;
 		}
 
-		// A friend's game, in workshop mode at a settlement the host's game runs: our copies of the taken pieces it built, and
-		// the settlement's own that are taken.
+		// Whether another player's game runs the settlement, the host's or a friend's: what it says of it is shown here.
+		bool OthersRun(std::uint32_t a_bench)
+		{
+			return RunnerOf(a_bench) != 0 ? RuleOn() && HostRules::InSession() && RunByAnother(a_bench) : HostRunsSettlement(a_bench);
+		}
+
+		// In workshop mode at a settlement another player's game runs: our copies of the taken pieces they built, and the
+		// settlement's own that are taken.
 		void LookTaken()
 		{
 			const auto                            open = OpenBench();
 			std::vector<const RE::ExtraDataList*> here;
-			if (open != 0 && HostRunsSettlement(open)) {
-				const auto host = hostId.load();
+			if (open != 0 && OthersRun(open)) {
+				const auto builder = SharedWorkshop::OwnerOfPlaced(RunnerOf(open), hostId.load());
 				for (const auto piece : hostsTaken.Of(open)) {
 					RE::NiPointer<RE::TESObjectREFR> ref;
 					if (Protocol::IsRuntimeRef(piece)) {
-						const auto it = copies.find(WorkshopPower::Key{ host, piece });
+						const auto it = copies.find(WorkshopPower::Key{ builder, piece });
 						ref = it != copies.end() ? Live(it->second) : nullptr;
 					} else {
 						ref.reset(SaveGuard::LookUp<RE::TESObjectREFR>(piece));
@@ -10928,7 +10957,7 @@ namespace WorkshopSync
 
 		void TakenFrame(Clock::time_point a_now)
 		{
-			if (Serves()) {
+			if (Tells()) {
 				if (a_now >= nextTakenRound) {
 					nextTakenRound = a_now + ROSTER_EVERY;
 					for (const auto& list : takenSent.Round(OurTakenPieces())) {
@@ -10951,7 +10980,7 @@ namespace WorkshopSync
 			if (a_leaving) {
 				hostsTaken.Clear();
 			}
-			if (takenSent.Forget() && !a_leaving && Serves()) {
+			if (takenSent.Forget() && !a_leaving && Tells()) {
 				PushShared(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kReportTakenPieces));  // the old world's
 			}
 			nextTakenRound = {};
@@ -11044,7 +11073,7 @@ namespace WorkshopSync
 			recruitFaction.store(faction, std::memory_order_release);
 		}
 
-		// The host's game: the living settlers of each settlement of our player's, the ones that aren't loaded when a_all.
+		// The living settlers of each settlement our game runs, the ones that aren't loaded when a_all.
 		std::unordered_map<std::uint32_t, SettlerJobs::List> OurJobs(bool a_all)
 		{
 			static REL::Relocation<SettlerJobFn>                 jobOf{ SETTLER_JOB };
@@ -11059,7 +11088,7 @@ namespace WorkshopSync
 					continue;
 				}
 				auto& list = out[bench->GetFormID()];
-				if (!HostsBench(bench.get())) {
+				if (!TellsOf(bench.get())) {
 					continue;  // none of ours: one told before, and lost since, is told empty
 				}
 				const auto children = bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
@@ -11080,12 +11109,12 @@ namespace WorkshopSync
 			return out;
 		}
 
-		// A friend's game, in workshop mode at a settlement the host's game runs: the host's settlers there, as our actors.
+		// In workshop mode at a settlement another player's game runs: its settlers there, as our actors.
 		void LookJobs()
 		{
 			const auto                                             open = OpenBench();
 			std::vector<std::pair<const RE::Actor*, std::uint8_t>> here;
-			if (open != 0 && HostRunsSettlement(open)) {
+			if (open != 0 && OthersRun(open)) {
 				for (const auto& entry : hostsJobs.Of(open)) {
 					const auto local = NpcSync::LocalRef(entry.settler);
 					if (const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr) {
@@ -11100,7 +11129,7 @@ namespace WorkshopSync
 
 		void JobsFrame(Clock::time_point a_now)
 		{
-			if (Serves()) {
+			if (Tells()) {
 				if (a_now >= nextJobsRound) {
 					nextJobsRound = a_now + ROSTER_EVERY;
 					if (std::exchange(jobsStale, false)) {
@@ -11137,7 +11166,7 @@ namespace WorkshopSync
 				hostsJobs.Clear();
 			}
 			ShowRecruited();
-			if (jobsSent.Forget() && !a_leaving && Serves()) {
+			if (jobsSent.Forget() && !a_leaving && Tells()) {
 				PushShared(Protocol::Encode(Protocol::SettlerJobs{}, Protocol::MessageType::kReportSettlerJobs));  // the old world's
 			}
 			nextJobsRound = {};
@@ -11273,6 +11302,17 @@ namespace WorkshopSync
 		bool HostsBench(RE::TESObjectREFR* a_bench)
 		{
 			return OwnBench(a_bench) && RunnerOf(a_bench->GetFormID()) == 0;
+		}
+
+		// As the server judges our word on it (SettlementRunners::Speaks).
+		bool TellsOf(RE::TESObjectREFR* a_bench)
+		{
+			return OwnBench(a_bench) && SettlementRunners::Speaks(RunnerOf(a_bench->GetFormID()), ourId, hosting);
+		}
+
+		bool Tells()
+		{
+			return Serves() || (RuleOn() && HostRules::InSession() && RunsAny());
 		}
 
 		void OwnSettlementsRound(Clock::time_point a_now)
@@ -13443,7 +13483,7 @@ namespace WorkshopSync
 		if (hostsJobs.Take(a_list)) {
 			nextJobsLook = {};
 			ShowRecruited();
-			REX::INFO("WorkshopSync: the host's settlers and their jobs at workbench {:08X}: {}", a_list.bench, a_list.settlers.size());
+			REX::INFO("WorkshopSync: another player's settlers and their jobs at workbench {:08X}: {}", a_list.bench, a_list.settlers.size());
 		}
 	}
 
@@ -13452,7 +13492,7 @@ namespace WorkshopSync
 		MainThread::Assert("WorkshopSync::OnTakenPieces");
 		if (hostsTaken.Take(a_list)) {
 			nextTakenLook = {};
-			REX::INFO("WorkshopSync: the host's pieces with a settler at workbench {:08X}: {}", a_list.bench, a_list.pieces.size());
+			REX::INFO("WorkshopSync: another player's pieces with a settler at workbench {:08X}: {}", a_list.bench, a_list.pieces.size());
 		}
 	}
 
@@ -13504,6 +13544,8 @@ namespace WorkshopSync
 		}
 		for (const auto bench : changed) {
 			WorkshopCleared::OnRunner(bench);
+			takenSent.ForgetAt(bench);  // the server dropped the former runner's word on it
+			jobsSent.ForgetAt(bench);
 			const auto runner = RunnerOf(bench);
 			REX::INFO("WorkshopSync: the settlement of workbench {:08X} is run by {}", bench, runner == 0 ? "nobody but the host" : runner == ourId ? "our game" : "a friend's game");
 			const auto walked = builtWalk.ForgetAt(bench);
@@ -13655,6 +13697,11 @@ namespace WorkshopSync
 		hostsTaken.Clear();        // ...and which pieces have a settler
 		takenSent.Forget();
 		nextTakenRound = {};
+		hostsJobs.Clear();  // ...and the settlers' jobs
+		ShowRecruited();
+		jobsSent.Forget();
+		nextJobsRound = {};
+		jobsRounds = 0;
 		nextRosterRound = {};
 		hostSettlements.Clear();     // ...and the host's settlements
 		PublishHostSettlements();
@@ -14589,7 +14636,7 @@ namespace WorkshopSync
 		ResourceFrame(now);
 		AuditFrame(now);
 		WaitingFrame(now);
-		NumbersFrame(now, a_host);
+		NumbersFrame(now);
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing(bool a_sending)
@@ -15538,11 +15585,15 @@ namespace WorkshopSync
 			return RE::BSContainer::ForEachResult::kContinue;
 		});
 		std::map<std::string_view, std::size_t> byWhat;
+		std::map<std::uint32_t, std::size_t>    scripted;  // by base: what could go but for a script on it
 		std::string                             ids;
 		std::size_t                             listed = 0;
 		for (const auto& ref : around) {
 			const std::string_view what = WorkshopCleared::WhatOf(ClearedWorkshop(), *a_bench, *ref);
 			++byWhat[what];
+			if (what == "scripted") {
+				++scripted[ref->GetObjectReference()->GetFormID()];
+			}
 			if (what == "hidden" && listed < 40) {
 				++listed;
 				ids += std::format(" {:08X}", ref->GetFormID());
@@ -15551,6 +15602,17 @@ namespace WorkshopSync
 		std::string out = std::format("clearable: {} looked at", around.size());
 		for (const auto& [what, count] : byWhat) {
 			out += std::format(" {}={}", what, count);
+		}
+		if (!scripted.empty()) {
+			out += " scriptedBases:";
+			std::size_t named = 0;
+			for (const auto& [base, count] : scripted) {
+				if (++named > 40) {
+					out += std::format(" and {} more", scripted.size() - 40);
+					break;
+				}
+				out += std::format(" {:08X}x{}", base, count);
+			}
 		}
 		return out + " |" + ids;
 	}

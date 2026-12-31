@@ -72,6 +72,7 @@ namespace
 		ClearedAway::Facts facts;
 		facts.ownPiece = true;
 		facts.standing = true;
+		facts.kind = true;
 		facts.scrappable = true;
 		facts.inArea = true;
 		return facts;
@@ -232,6 +233,7 @@ TEST("cleared away: a game hides only what it would let its own player scrap the
 	CHECK(With([](auto& a_f) { a_f.actor = true; }) == Verdict::kNotOurs);
 	CHECK(With([](auto& a_f) { a_f.standing = false; }) == Verdict::kGone);
 	CHECK(With([](auto& a_f) { a_f.inArea = false; }) == Verdict::kElsewhere);
+	CHECK(With([](auto& a_f) { a_f.kind = false; }) == Verdict::kNotJunk);
 	CHECK(With([](auto& a_f) { a_f.scrappable = false; }) == Verdict::kNotJunk);
 	CHECK(With([](auto& a_f) { a_f.quest = true; }) == Verdict::kNotJunk);
 	CHECK(With([](auto& a_f) { a_f.switched = true; }) == Verdict::kNotJunk);
@@ -459,4 +461,22 @@ TEST("server cleared pieces: nothing is taken with the shared workshop off")
 	Clear(f, { 1 });
 	Tells(f, 2, true, { TREE });
 	CHECK(Heard(Received(f, 1)).empty());
+}
+
+TEST("cleared away: what isn't junk says which of the reasons it is, the script last")
+{
+	auto facts = Junk();
+	facts.quest = facts.switched = facts.scripted = true;
+	facts.scrappable = facts.kind = false;
+	const auto why = [&] { return std::string_view{ ClearedAway::WhyNotJunk(facts) }; };
+	CHECK(why() == "otherKind");
+	facts.kind = true;
+	CHECK(why() == "notScrappable");
+	facts.scrappable = true;
+	CHECK(why() == "quest");
+	facts.quest = false;
+	CHECK(why() == "switched");
+	facts.switched = false;
+	CHECK(why() == "scripted");
+	CHECK(ClearedAway::Judge(facts) == Verdict::kNotJunk);
 }

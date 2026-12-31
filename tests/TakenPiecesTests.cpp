@@ -168,3 +168,13 @@ TEST("taken pieces: a friend's game says nothing of the host's pieces, and with 
 		CHECK(Lists(f, 2).empty());
 	}
 }
+
+TEST("taken pieces: a settlement whose runner changed is told anew, the others not")
+{
+	constexpr std::uint32_t OTHER = SANCTUARY + 1;
+	TakenPieces::Reporter   ours;
+	CHECK(ours.Round({ { SANCTUARY, { 0x800 } }, { OTHER, { 0x801 } } }).size() == 2);
+	CHECK(ours.Round({ { SANCTUARY, { 0x800 } }, { OTHER, { 0x801 } } }).empty());
+	ours.ForgetAt(SANCTUARY);
+	CHECK((ours.Round({ { SANCTUARY, { 0x800 } }, { OTHER, { 0x801 } } }) == std::vector<List>{ { SANCTUARY, { 0x800 } } }));
+}

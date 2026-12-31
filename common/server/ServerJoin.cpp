@@ -102,30 +102,21 @@ namespace ServerParts
 				// ... and what it was asked: what waited waits on, what didn't is asked again by the friend's own game.
 				waitingBuilds.HostGone();
 				askedLive.clear();
-				// ... and its settlements' figures: the others' workshop bars show their own again.
-				if (benchNumbers.Clear()) {
-					broadcast(Protocol::Encode(Protocol::BenchNumbers{}, Protocol::MessageType::kBenchNumbers), true, a_player.key);
-				}
 				// ... and its settlements' settlers: the others offer Command on their own save's settlers alone again.
 				if (settlerRoster.Clear()) {
 					broadcast(Protocol::Encode(Protocol::BenchSettlers{}, Protocol::MessageType::kSettlers), true, a_player.key);
-				}
-				// ... and who its settlers are, with their jobs.
-				if (settlerJobs.Clear()) {
-					broadcast(Protocol::Encode(Protocol::SettlerJobs{}, Protocol::MessageType::kSettlerJobs), true, a_player.key);
-				}
-				// ... and which of its pieces have a settler.
-				if (takenPieces.Clear()) {
-					broadcast(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kTakenPieces), true, a_player.key);
-				}
-				// ... and what its quests' aliases hold.
-				if (aliasPieces.Clear()) {
-					broadcast(Protocol::Encode(Protocol::AliasPiece{}), true, a_player.key);
 				}
 				// ... and its settlements: the others' caravan menus list their own again.
 				if (hostSettlements.Clear()) {
 					broadcast(Protocol::Encode(Protocol::HostSettlements{}, Protocol::MessageType::kHostSettlements), true, a_player.key);
 				}
+			}
+		});
+		// What they told of the settlements their game runs, the host's or a friend's: the figures, the settlers' jobs, which pieces
+		// have one. The others' workshop bars show their own world's again.
+		step("the figures of the settlements of a player who left", [&] {
+			if (a_player.welcomed) {
+				forgetTold(toldBy(a_player), a_player.key);
 			}
 		});
 		// (The settlements they run stay named theirs, and their pieces stand, until somebody else is to run them.)

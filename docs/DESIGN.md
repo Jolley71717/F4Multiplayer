@@ -9979,10 +9979,22 @@ changes. The others' games hide those pieces for the session as they put their o
 disabled or scrapped, so no save holds a trace of it. Each game judges by its own world what may be hidden: only what its own player
 could scrap there, and nothing scripted, held by a quest, with something in it, or that moves (without collision it would fall, and
 where it lands is saved: a body moves when it is neither fixed nor keyframed). A thing the cell's precombined mesh holds
-(`ExtraCombinedRefs`) stays standing too: that mesh is what is seen of it. How many are left standing, and why, is in the log and in
-`wsputaway`; `wsputaway near <workbench>` says it of what stands around. A loose thing that rested on a hidden piece falls, as with `bPutAwayWalkThrough`.
+(`ExtraCombinedRefs`) stays standing too: that mesh is what is seen of it. With combining on
+(`bUseCombinedObjects`, the game's default) such a thing has no 3D of its own, so it is still seen, and `wsputaway near` counts it as
+`waits` (a known limit). How many are left standing, and why, is in the log and in `wsputaway`; `wsputaway near <workbench>` says it of what stands around. A loose thing that rested on a hidden piece falls, as with `bPutAwayWalkThrough`.
 
-Not covered: others can't build, wire, scrap or give jobs there; the settlement's figures aren't shown; scripted things (beds,
+**What the runner's game says of it.** Its figures ("The host's settlement figures"), its settlers with their jobs, and which of its
+pieces have a settler are told by the runner's game with the messages the host's uses (192, 294, 274), and shown in every other game,
+the host's too. The server takes each settlement's from whoever runs it alone, judged as the report is read, so one still on its way
+from a former runner is dropped. "Forget them all" (a load) and a player's leaving take back only the settlements that player runs. As
+the runner changes, the former one's go before the new one is named: each game leaves out what it hears of a settlement it runs itself.
+Stays the host's alone: the settlers offered for Command, the caravan list and Local Leader rank, the percents of quests' jobs (a
+friend's settlement doesn't count for the host's quests either), and the power of the settlement's own pieces. A piece the plugins placed there
+is the runner's, not the host's (`SharedWorkshop::OwnerOfPlaced`), so no wire to it is asked of the host. The host can't open workshop mode
+there, so the bar and the card show it only to another player who owns the place too; an NPC the runner recruited doesn't ask the
+host to be taken in.
+
+Not covered: others can't build, wire, scrap or give jobs there; scripted things (beds,
 crops) the friend had scrapped aren't told, as at the host's; NPCs still walk around a hidden tree; attacks there are the friend's own; the workbench of a settlement the host comes to
 own is listed as shared storage while a friend still runs it, and an attack there is shared as one on the host's
 (`SettlementAttacks` goes by the owner alone). Of two friends who own a place, the other becomes the runner if they come back first after a restart. A piece a
@@ -11086,7 +11098,8 @@ every one again; a settlement that is no longer its player's is told once as suc
 so a message lost to a busy second is made up for (the server passes on only what differs, so friends hear nothing of
 it). With the rule off it tells "forget them all" once and reads nothing.
 
-**The server** (`BenchNumbersBook`) takes them from the host's game alone and only with the host's `bSharedWorkshop`
+**The server** (`BenchNumbersBook`) takes them from the host's game alone (at a friend's
+settlement from its runner's: "A friend's settlement") and only with the host's `bSharedWorkshop`
 on, keeps the last figures of each workbench (not in the session file), passes on what changed to the others, sends a
 joiner all of them after the settlement owners, and tells everyone to forget them when the host's game leaves. A
 dedicated server has no host's game: nobody's figures are anyone else's.

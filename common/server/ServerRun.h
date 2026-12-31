@@ -235,7 +235,7 @@ namespace ServerParts
 		ObjectMovers::Book                                    objectMovers;  // who moves each loose object right now (not saved: a move is over in seconds)
 		CompanionBook::Book                                   companionBook;  // whose companion each NPC is (protocol 65; not saved: a game's aliases say again after a load)
 		AttackBook::Book                                      attackBook;     // the host's settlements as their game said, and its live attacks (not saved: its game says again)
-		BenchNumbersBook::Book                                benchNumbers;   // what the host's settlements' workshop bars show, as its game said (protocol 74; not saved: its game says again)
+		BenchNumbersBook::Book                                benchNumbers;   // what each settlement's workshop bar shows, as the game that runs it said (protocol 74; not saved: that game says again)
 		SettlerRoster::Book                                   settlerRoster;  // the settlers of the host's settlements, as its game said (protocol 76; not saved: its game says again)
 		TakenPieces::Book                                     takenPieces;    // the pieces there that have a settler (0.43.0; the same)
 		SettlerJobs::Book                                     settlerJobs;    // the settlers there, loaded or not, and their jobs (the same)
@@ -848,6 +848,15 @@ namespace ServerParts
 		void handleSettlers(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleSettlerJobs(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleTakenPieces(Player& a_player, std::span<const std::uint8_t> a_data);
+		// What the game that runs a settlement says of it, the host's or a friend's: its figures, its settlers' jobs, which pieces
+		// have one. Which: the settlements meant.
+		using Which = std::function<bool(std::uint32_t a_bench)>;
+		bool  speaksFor(const Player& a_player, std::uint32_t a_bench) const;
+		Which toldBy(const Player& a_player) const;
+		void  forgetNumbers(const Which& a_which, ConnectionKey a_except);
+		void  forgetJobs(const Which& a_which, ConnectionKey a_except);
+		void  forgetTaken(const Which& a_which, ConnectionKey a_except);
+		void  forgetTold(const Which& a_which, ConnectionKey a_except);  // all three
 		void handleHostSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleOwnSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleClearedPieces(Player& a_player, std::span<const std::uint8_t> a_data);

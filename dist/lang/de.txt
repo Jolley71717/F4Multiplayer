@@ -315,6 +315,7 @@ workshop.shared.bench_unopened = Der Host hat die Werkstatt dieser Siedlung noch
 workshop.shared.host_built = {player} hat hier gebaut, während du weg warst. Stücke: {n}
 workshop.shared.host_open_bench = Ein Freund wollte in deiner Siedlung bauen: öffne ihre Werkstatt einmal, damit er es kann
 workshop.shared.figures = Siedlung des Hosts: Personen {people}, Nahrung {food}, Wasser {water}, Energie {power} (genutzt {used}), Verteidigung {safety}, Betten {beds}, Zufriedenheit {happiness}
+workshop.shared.figures_friend = Siedlung von {name}: Personen {people}, Nahrung {food}, Wasser {water}, Energie {power} (genutzt {used}), Verteidigung {safety}, Betten {beds}, Zufriedenheit {happiness}
 workshop.shared.edit_off = Der Host lässt Freunde seine Stücke hier nicht verschrotten oder lagern
 workshop.shared.no_right = Der Host lässt dich hier nicht bauen
 workshop.shared.no_right_kept = Der Host lässt dich hier nicht bauen: Das Stück bleibt deins
