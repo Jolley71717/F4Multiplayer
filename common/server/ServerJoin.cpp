@@ -128,6 +128,8 @@ namespace ServerParts
 				}
 			}
 		});
+		// (The settlements they run stay named theirs, and their pieces stand, until somebody else is to run them.)
+		step("the settlements of a player who left", [&] { settlementRunners.Left(a_player.id); });
 		// Their loans end: a frame lent to them, and one of theirs lent out (its spawn went with releaseAll).
 		step("the frames of a player who left", [&] {
 			endLoans([&](const Protocol::FrameLending& a_loan) { return a_loan.borrowerId == a_player.id || a_loan.ownerId == a_player.id; });
@@ -544,6 +546,10 @@ namespace ServerParts
 				Protocol::Encode(Protocol::SessionWorld{ rules.npcLevel == Protocol::NpcLevelRule::kOwn ? std::uint16_t{ 0 } : sessionLevel,
 					rules.legendary == Protocol::LegendaryRule::kOwn ? std::uint16_t{ 0 } : sessionLegendary }),
 				true);
+		}
+		// Whose game runs the friends' settlements, ahead of what is built there: their own pieces there make room for it.
+		if (options.rules.sharedWorkshop) {
+			send(a_player.key, Protocol::Encode(settlementRunners.Message()), true);
 		}
 		// Whose game keeps each storage container, ahead of the world state: their game judges its changes there by it.
 		if (options.rules.KeepsStorage()) {

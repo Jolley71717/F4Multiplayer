@@ -55,7 +55,7 @@ namespace Protocol
 		std::uint8_t               warn = 10;   // seconds, before a move
 		std::uint16_t              waits = 0;   // tenths of a second its script may run on
 		std::vector<std::uint32_t> factions;    // kHostile
-		// Its script damages a workbench's own pieces (After 0.46.0): the host's game alone runs it. The others mark it done, with
+		// Its script damages a workbench's own pieces (after 0.47.0): the host's game alone runs it. The others mark it done, with
 		// what it does to its quest's objectives, in order.
 		bool                        hostsBench = false;
 		std::vector<StoryObjective> objectives{};  // hostsBench

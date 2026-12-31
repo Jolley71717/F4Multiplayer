@@ -1395,6 +1395,11 @@ namespace Session
 					WorkshopSync::OnHostSettlements(*msg);  // the host's settlements: a supply line's or a move's list there
 				}
 				break;
+			case MessageType::kSettlementRunners:
+				if (const auto msg = Protocol::DecodeSettlementRunners(a_data)) {
+					WorkshopSync::OnSettlementRunners(*msg);  // the settlements a friend's game runs: whose pieces stand there
+				}
+				break;
 			case MessageType::kTimeScales:
 				if (const auto msg = Protocol::DecodeTimeScales(a_data)) {
 					RealTime::OnTimeScales(*msg, localId);

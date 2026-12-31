@@ -272,6 +272,9 @@ namespace Protocol
 	// (kNameGear 290, kGearTable 291). New message ids only, no welcome bytes; session layout 62, only once there is
 	// such a number, a gift in the pile or a container for some only. Nothing sends them yet.
 	//
+	// After 0.46.0 (the release that takes it is a new minor version): the settlements each player owns and those a friend's game runs
+	// (kReportOwnSettlements 298, kSettlementRunners 299). New message ids only, no welcome bytes; session layout 64, only once a friend's game runs one.
+	//
 	// The same: who may use a container of shared storage (kSetStorageAccess 292, kStorageAccess 293), and the answer to a move or a
 	// stash of one who may not (StorageReason::kNoAccess, StashReason::kNoAccess).
 	// After 0.46.0 (the release that takes it is a new minor version): who last used each power armor frame a plugin placed
@@ -281,7 +284,7 @@ namespace Protocol
 	// The same: what an NPC took out of shared storage (kReportOthersTook 297, OthersTook). A new message id only, no welcome bytes,
 	// no session layout change.
 	//
-	// The same: a stage of the plan that only the host's game runs, with the objectives the others see (StoryStage::hostsBench). Two
+	// After 0.47.0 (the release that takes it is a new minor version): a stage of the plan that only the host's game runs, with the objectives the others see (StoryStage::hostsBench). Two
 	// bytes more for each stage of a plan's quest (kStoryPlan 222 and its report), and three for each objective; the session file keeps no stages of one.
 	//
 	// The same: which built piece an alias of a shared quest holds in the host's game (kAliasPiece 304, AliasPiece). A new message id only,
@@ -496,6 +499,7 @@ namespace Protocol
 	//   294, 295  the host's settlers and their jobs (kReportSettlerJobs, kSettlerJobs)
 	//   296       the placed power armor frames a player used (kFrameUsed)
 	//   297       what an NPC in the host's game took out of shared storage (kReportOthersTook)
+	//   298, 299  the settlements each player owns, and those a friend's game runs (kReportOwnSettlements, kSettlementRunners)
 	//   304       the built piece an alias of a quest mod's story holds in the host's game (kAliasPiece, the same number both ways)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
@@ -721,6 +725,8 @@ namespace Protocol
 		kReportSettlerJobs = 294,  // the host's game: the settlers of one of its settlements, loaded or not, with their jobs, when they change (SettlerJobs; workbench 0: forget them all)
 		kSettlerJobs = 295,       // the same, as the host's game said (SettlerJobs; a joiner gets them all)
 		kReportOthersTook = 297,  // the host's game: an NPC took something out of a container it keeps (OthersTook)
+		kReportOwnSettlements = 298,  // (client -> server) every settlement the sender's player owns, when that changes (OwnSettlements)
+		kSettlementRunners = 299,     // the settlements a friend's game runs, and whose: all of them, when that changes (SettlementRunners; a joiner gets them)
 		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
 		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
 		kReportNpcSeat = 276,     // the furniture an NPC the sender runs sits or lies in now, or that it is in none any more (NpcSeat)
@@ -9700,6 +9706,134 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.benches.push_back(bench);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Whose settlement it is (common/SettlementRunners.h). Every game names the settlements its player owns, with the place of
+	// each one's workbench, so the server can tell whether anybody stands there; the server answers everyone with those a friend's
+	// game runs. The host's own are not in that list: they are the host's, as a settlement in no list is.
+	struct OwnSettlement
+	{
+		std::uint32_t bench = 0;       // the workbench (a plugin's reference)
+		std::uint32_t cell = 0;        // its interior cell, or 0 outside
+		std::uint32_t worldspace = 0;  // ...and then its worldspace
+		float         x = 0.0f;
+		float         y = 0.0f;
+		float         z = 0.0f;
+
+		[[nodiscard]] bool Valid() const
+		{
+			return IsShareableRef(bench) && (cell != 0) != (worldspace != 0) && InWorld(x) && InWorld(y) && InWorld(z);
+		}
+
+		bool operator==(const OwnSettlement&) const = default;
+	};
+
+	struct OwnSettlements
+	{
+		std::vector<OwnSettlement> owned;  // at most MAX_HOST_SETTLEMENTS, each once, ascending; none: the player owns none
+
+		bool operator==(const OwnSettlements&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const OwnSettlements& a_msg, MessageType a_type = MessageType::kReportOwnSettlements)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.owned.size(), MAX_HOST_SETTLEMENTS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& one = a_msg.owned[i];
+			w.U32(one.bench);
+			w.U32(one.cell);
+			w.U32(one.worldspace);
+			w.F32(one.x);
+			w.F32(one.y);
+			w.F32(one.z);
+		}
+		return w.Data();
+	}
+
+	// None if one is no settlement's (OwnSettlement::Valid), or they are not each once in ascending order.
+	inline std::optional<OwnSettlements> DecodeOwnSettlements(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		OwnSettlements msg;
+		const auto     count = r.U16();
+		if (!r.Ok() || count > MAX_HOST_SETTLEMENTS) {
+			return std::nullopt;
+		}
+		msg.owned.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			OwnSettlement one;
+			one.bench = r.U32();
+			one.cell = r.U32();
+			one.worldspace = r.U32();
+			one.x = r.F32();
+			one.y = r.F32();
+			one.z = r.F32();
+			if (!r.Ok() || !one.Valid() || (!msg.owned.empty() && one.bench <= msg.owned.back().bench)) {
+				return std::nullopt;
+			}
+			msg.owned.push_back(one);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	struct SettlementRunner
+	{
+		std::uint32_t bench = 0;
+		std::uint32_t player = 0;  // whose game runs it (they may have left: their pieces stand)
+
+		bool operator==(const SettlementRunner&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_SETTLEMENT_RUNNERS = 1024;
+
+	struct SettlementRunners
+	{
+		std::vector<SettlementRunner> runners;  // at most MAX_SETTLEMENT_RUNNERS, each workbench once, ascending
+
+		bool operator==(const SettlementRunners&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const SettlementRunners& a_msg, MessageType a_type = MessageType::kSettlementRunners)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.runners.size(), MAX_SETTLEMENT_RUNNERS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.runners[i].bench);
+			w.U32(a_msg.runners[i].player);
+		}
+		return w.Data();
+	}
+
+	// None if a workbench is no plugin's reference, one has no player, or they are not each once in ascending order.
+	inline std::optional<SettlementRunners> DecodeSettlementRunners(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		SettlementRunners msg;
+		const auto        count = r.U16();
+		if (!r.Ok() || count > MAX_SETTLEMENT_RUNNERS) {
+			return std::nullopt;
+		}
+		msg.runners.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			const auto bench = r.U32();
+			const auto player = r.U32();
+			if (!r.Ok() || !IsShareableRef(bench) || player == 0 || (!msg.runners.empty() && bench <= msg.runners.back().bench)) {
+				return std::nullopt;
+			}
+			msg.runners.push_back({ bench, player });
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;

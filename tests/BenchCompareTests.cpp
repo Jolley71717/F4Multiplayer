@@ -904,3 +904,19 @@ TEST("bench compare: a piece that lost its link is still known by the workbench 
 	world.Run(60s);
 	CHECK(world.compare.BenchTold(0xFF001000, handle, WALL) == 0);
 }
+
+TEST("bench compare: what was told at a workbench is forgotten with its settlement, and a piece that moves there is not told again")
+{
+	BenchCompare::Compare compare;
+	const auto            told = [&](std::uint32_t a_ref, std::uint32_t a_bench) {
+        compare.Reported({ .refId = a_ref, .op = Protocol::WorkshopOp::kPlaced, .base = WALL, .workshop = a_bench }, a_ref);
+	};
+	told(0xFF000801, BENCH);
+	told(0xFF000802, BENCH);
+	told(0xFF000803, BENCH + 1);
+	compare.ForgetAt(BENCH);
+	CHECK(!compare.Knows(0xFF000801));
+	CHECK(!compare.Knows(0xFF000802));
+	CHECK(compare.Knows(0xFF000803));
+	CHECK(compare.KnownPieces() == 1);
+}

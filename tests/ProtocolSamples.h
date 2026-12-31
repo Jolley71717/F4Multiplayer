@@ -554,6 +554,10 @@ namespace ProtocolSamples
 			s.push_back({ "BenchSettlers(none)", Encode(BenchSettlers{ REF_A, {} }, type), D(DecodeBenchSettlers) });
 			s.push_back({ "BenchSettlers(forget)", Encode(BenchSettlers{}, type), D(DecodeBenchSettlers) });
 		}
+		s.push_back({ "OwnSettlements", Encode(OwnSettlements{ { { REF_A, 0, 0x3C, 1.0f, -2.0f, 3.0f }, { REF_B, 0x1F0, 0, 0.0f, 0.0f, 0.0f } } }), D(DecodeOwnSettlements) });
+		s.push_back({ "OwnSettlements(none)", Encode(OwnSettlements{}), D(DecodeOwnSettlements) });
+		s.push_back({ "SettlementRunners", Encode(SettlementRunners{ { { REF_A, 2 }, { REF_B, 3 } } }), D(DecodeSettlementRunners) });
+		s.push_back({ "SettlementRunners(none)", Encode(SettlementRunners{}), D(DecodeSettlementRunners) });
 		for (const auto type : { MT::kReportHostSettlements, MT::kHostSettlements }) {
 			s.push_back({ "HostSettlements", Encode(HostSettlements{ 1, { REF_A, REF_B } }, type), D(DecodeHostSettlements) });
 			s.push_back({ "HostSettlements(forget)", Encode(HostSettlements{}, type), D(DecodeHostSettlements) });
@@ -891,6 +895,8 @@ namespace ProtocolSamples
 		case MT::kSettlerJobs:
 		case MT::kReportTakenPieces:
 		case MT::kTakenPieces:
+		case MT::kReportOwnSettlements:
+		case MT::kSettlementRunners:
 		case MT::kReportHostSettlements:
 		case MT::kHostSettlements:
 		case MT::kReportRackWeapons:
