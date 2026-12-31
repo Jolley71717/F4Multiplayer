@@ -719,8 +719,8 @@ TEST("gear in play: a friend shuts the host's player out: their own gun comes in
 
 	s.host.stuck = 1;
 	s.f.fake->Deliver(FRIEND_PEER, Protocol::Encode(Protocol::SetStorageAccess{ CHEST, Protocol::AccessRule::kChosen, { { s.host.localId, false } } }));
-	s.guest.Receive(s.f);
-	s.host.Receive(s.f);
+	s.Settle();
+	s.Settle();
 	CHECK(s.host.stuck == 0);
 	(void)s.host.loot.Retry(CHEST, s.host);
 	s.Settle();
@@ -728,5 +728,143 @@ TEST("gear in play: a friend shuts the host's player out: their own gun comes in
 	CHECK(Both::In(s.host, Legendary()) == 1);
 	CHECK(s.host.storage.State().Stats().shorts == 0u);
 	s.Close();
+	CHECK(s.All(Legendary()) == 2);
+}
+
+// ---- refused moves ----------------------------------------------------------------------------------------------------
+
+namespace
+{
+	// Host and friend both take the only one there; the host's take is first.
+	void BothTake(Both& a_s, const GearEntry& a_gun)
+	{
+		a_s.f.Advance(std::chrono::seconds{ 2 });
+		a_s.host.Take(a_s.f, CHEST, a_s.host.Number(a_gun), 1);
+		a_s.guest.Take(a_s.f, CHEST, a_s.guest.Number(a_gun), 1);
+	}
+
+	// The host has the container for themselves, before the friend's game hears of it.
+	void OwnerOnly(Both& a_s)
+	{
+		a_s.f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::SetStorageAccess{ CHEST, Protocol::AccessRule::kOwnerOnly, {} }));
+	}
+}
+
+TEST("gear in play: a refused take is that very gun out of the friend's hands, and none of their own")
+{
+	for (const bool away : { false, true }) {
+		Both s;
+		s.host.holders[CHEST] = { { s.host.Number(Legendary()), 1 } };
+		s.guest.carried = { { s.guest.Number(Gun(GUN)), 1 } };
+		s.Start();
+		s.Open();
+		BothTake(s, Legendary());
+		s.guest.playerHere = !away;
+		s.Settle();
+		CHECK(s.guest.Carried(s.guest.Number(Legendary())) == (away ? 1 : 0));  // (a double until then, never a loss)
+		CHECK(s.guest.storage.Hands().size() == (away ? 1u : 0u));
+		s.guest.playerHere = true;
+		(void)s.guest.Wait(s.f, std::chrono::seconds{ 2 });
+		CHECK(s.guest.storage.Hands().empty());
+		CHECK(s.guest.storage.Stats().usedUp == 0);
+		CHECK(s.host.Carried(s.host.Number(Legendary())) == 1);
+		s.Close();
+		CHECK(s.All(Legendary()) == 1);
+		CHECK(s.All(Gun(GUN)) == 1);
+	}
+}
+
+TEST("gear in play: a refused take of a gun the friend no longer has leaves both with one, and one they put back is one")
+{
+	for (const bool putBack : { false, true }) {
+		Both s;
+		s.host.holders[CHEST] = { { s.host.Number(Legendary()), 1 } };
+		s.guest.carried = { { s.guest.Number(Gun(GUN)), 1 } };
+		s.Start();
+		s.Open();
+		BothTake(s, Legendary());
+		if (putBack) {
+			s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+		} else {
+			s.guest.carried[s.guest.Number(Legendary())] = 0;  // (sold)
+		}
+		s.Settle();
+		s.Settle();
+		CHECK(s.guest.storage.Stats().usedUp == (putBack ? 0 : 1));
+		CHECK(s.guest.storage.Stats().outAgain == (putBack ? 1 : 0));
+		s.Close();
+		CHECK(s.All(Legendary()) == 1);
+		CHECK(s.All(Gun(GUN)) == 1);
+	}
+}
+
+TEST("gear in play: a refused put comes back to the friend as it was, also when their hands can't take it at once")
+{
+	for (const int kind : { 0, 1, 2 }) {
+		Both s;
+		s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+		s.guest.carried = { { s.guest.Number(Legendary()), 1 } };
+		s.Start();
+		s.Open();
+		OwnerOnly(s);
+		s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+		s.guest.playerHere = kind != 1;
+		s.guest.refuseHands = kind == 2 ? 1 : 0;
+		s.Settle();
+		CHECK(s.guest.storage.Stats().givenBack == 1u);
+		CHECK(Both::In(s.host, Legendary()) == 0);
+		CHECK(s.guest.Carried(s.guest.Number(Legendary())) == (kind == 0 ? 1 : 0));
+		CHECK(s.guest.storage.Hands().size() == (kind == 0 ? 0u : 1u));
+		s.guest.playerHere = true;
+		s.guest.LeaveSession(s.f);  // out of the session too: it is theirs
+		(void)s.guest.Wait(s.f, std::chrono::seconds{ 3 });
+		CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 1);
+		CHECK(s.guest.storage.Hands().empty());
+		CHECK(s.All(Legendary()) == 1);
+		CHECK(s.All(Gun(GUN)) == 1);
+	}
+}
+
+TEST("gear in play: a refused move that waits is tried until it is done, and a gun gone by then is counted")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Legendary()), 1 } };
+	s.guest.carried = { { s.guest.Number(Gun(GUN)), 1 } };
+	s.Start();
+	s.Open();
+	BothTake(s, Legendary());
+	s.guest.playerHere = false;
+	OwnerOnly(s);
+	s.guest.Put(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+	s.Settle();
+	CHECK(s.guest.storage.Hands().size() == 2u);
+	s.guest.carried[s.guest.Number(Legendary())] = 0;
+	s.guest.playerHere = true;
+	s.guest.refuseHands = 4;  // two rounds of both
+	(void)s.guest.Wait(s.f, std::chrono::seconds{ 8 });
+	CHECK(s.guest.storage.Hands().empty());
+	CHECK(s.guest.Carried(s.guest.Number(Gun(GUN))) == 1);
+	CHECK(s.guest.storage.Stats().usedUp == 1);
+	CHECK(s.All(Gun(GUN)) == 1);
+	CHECK(s.All(Legendary()) == 1);
+}
+
+TEST("gear in play: a refused put and a refused take of a kind that both wait come to nothing")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Legendary()), 1 } };
+	s.guest.carried = { { s.guest.Number(Legendary()), 1 } };
+	s.Start();
+	s.Open();
+	BothTake(s, Legendary());
+	s.guest.playerHere = false;
+	s.Settle();
+	REQUIRE(s.guest.storage.Hands().size() == 1u);
+	CHECK(s.guest.storage.Hands().begin()->second == -1);
+	OwnerOnly(s);
+	s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+	s.Settle();
+	CHECK(s.guest.storage.Hands().empty());
+	CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 1);
 	CHECK(s.All(Legendary()) == 2);
 }

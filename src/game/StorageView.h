@@ -1011,6 +1011,8 @@ namespace StorageView
 		virtual std::int64_t ChangeCopy(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) = 0;
 		// The same for our player's inventory.
 		virtual std::int64_t ChangePlayer(const PlayerChange& a_change) = 0;
+		// Whether it can be changed now.
+		virtual bool PlayerHere() { return true; }
 		// The player's moves since the last frame are reported now (WorldSync::FlushLoot): they come back through
 		// Client::Reporting.
 		virtual void FlushLoot() = 0;
@@ -1055,6 +1057,7 @@ namespace StorageView
 			std::uint32_t shown = 0;      // contents shown in our copy
 			std::uint32_t adjusts = 0;    // stacks our copy was changed by to show them
 			std::uint32_t takenBack = 0;  // refused and short takes: out of our player
+			std::uint32_t handsWait = 0;  // refused moves of weapons and armor that wait for our player's inventory
 			std::int64_t  usedUp = 0;     // of those, items our player no longer had
 			std::int64_t  outAgain = 0;   // items they no longer had as they had put them back: taken out of the container again
 			std::uint32_t copyShorts = 0; // contents asked for again as another's take found our copy short of it
@@ -1161,6 +1164,7 @@ namespace StorageView
 		{
 			asides.clear();  // the save's copy holds it
 			showing.clear();
+			hands.clear();
 			ForgetBuilds();
 			stash.Load(a_pile);
 			toldDone.reset();
@@ -1171,6 +1175,28 @@ namespace StorageView
 			UnpooledStash();
 		}
 
+		// The weapons and armor a refused move owes our player (> 0) or takes from them (< 0), once their inventory can be changed.
+		// In and out of a session: they are theirs.
+		void HandsFrame()
+		{
+			const auto now = engine.Now();
+			if (hands.empty() || now < handsNext || !engine.PlayerHere()) {
+				return;
+			}
+			handsNext = now + HANDS_EVERY;
+			for (const auto& [item, count] : std::exchange(hands, {})) {
+				const auto done = engine.ChangePlayer(PlayerChange{ item, count });
+				if (count > 0 && done < count) {
+					hands[item] = count - done;
+				} else if (count < 0) {
+					counts.usedUp += done - count;
+				}
+			}
+		}
+
+		// What waits so, by inner number.
+		[[nodiscard]] const std::map<std::uint32_t, std::int64_t>& Hands() const { return hands; }
+
 		// Every frame: moves unanswered too long are counted (they stay on their way: see Side::Expired), and the builds
 		// followed are judged (BuildPlaced).
 		void Frame()
@@ -1178,6 +1204,7 @@ namespace StorageView
 			const auto now = engine.Now();
 			side.Expired(now);
 			side.RelistDue(now);
+			HandsFrame();
 			BuildsFrame(now);
 			if (leaving == Leaving::kWaiting && now >= leaveBy) {
 				leaving = Leaving::kCut;
@@ -1279,6 +1306,7 @@ namespace StorageView
 
 		// The server's own limit, and a little for the way.
 		static constexpr Clock::duration LEAVE_WITHIN = std::chrono::seconds{ 12 };
+		static constexpr Clock::duration HANDS_EVERY = std::chrono::seconds{ 1 };
 		static constexpr Clock::duration TELL_DONE_EVERY = std::chrono::milliseconds{ 250 };
 
 		// Our player wants to leave. True when they may at once; else once Left says so. (With the switch off too: their
@@ -1841,7 +1869,7 @@ namespace StorageView
 		// come back as the copy had them before it.
 		void UndoUnflown(const Undo& a_undo)
 		{
-			const auto done = engine.ChangePlayer(PlayerChange{ a_undo.item, a_undo.player });
+			const auto done = ToPlayer(a_undo.item, a_undo.player);
 			if (a_undo.player < 0) {
 				++counts.takenBack;
 				counts.usedUp += done - a_undo.player;
@@ -1855,6 +1883,8 @@ namespace StorageView
 				if (held == 0) {
 					aside.erase(a_undo.item);
 				}
+			} else if (Protocol::IsGearNumber(a_undo.item)) {
+				engine.ChangeStash(a_undo.container, a_undo.item, a_undo.copy);  // (it waits if the container can't take it now)
 			} else {
 				engine.ChangeCopy(a_undo.container, a_undo.item, a_undo.copy);
 			}
@@ -2165,6 +2195,37 @@ namespace StorageView
 			ownScrapAt.reset();
 		}
 
+		// One of our moves put right on our player: ChangePlayer, but a weapon or armor that can't be given back now, or taken now,
+		// waits (HandsFrame): it may be the only one there is. A take is of that very kind; what they no longer have of it both have.
+		// What was changed, with what waits.
+		std::int64_t ToPlayer(std::uint32_t a_item, std::int64_t a_count)
+		{
+			if (!Protocol::IsGearNumber(a_item)) {
+				return engine.ChangePlayer(PlayerChange{ a_item, a_count });
+			}
+			auto want = a_count;
+			if (const auto waits = hands.find(a_item); waits != hands.end()) {
+				want += waits->second;
+				hands.erase(waits);
+			}
+			if (want == 0) {
+				return a_count;
+			}
+			if (!engine.PlayerHere()) {
+				hands[a_item] = want;
+				++counts.handsWait;
+				handsNext = engine.Now() + HANDS_EVERY;
+				return a_count;
+			}
+			const auto done = engine.ChangePlayer(PlayerChange{ a_item, want });
+			if (want > done && want > 0) {
+				hands[a_item] = want - done;
+				++counts.handsWait;
+				handsNext = engine.Now() + HANDS_EVERY;
+			}
+			return want < 0 ? (std::min)(a_count + (done - want), std::int64_t{ 0 }) : a_count;
+		}
+
 		Paid Apply(const Undo& a_undo, std::optional<Notice> a_notice)
 		{
 			Paid paid;
@@ -2173,7 +2234,7 @@ namespace StorageView
 			}
 			if (a_undo.player != 0) {
 				auto player = a_undo.player;
-				if (player < 0 && side.Shows(a_undo.container) && engine.PaysFromStash(a_undo.container)) {
+				if (player < 0 && !Protocol::IsGearNumber(a_undo.item) && side.Shows(a_undo.container) && engine.PaysFromStash(a_undo.container)) {
 					// A build's components the true copy refused: our own stash at the workbench pays first, as our game's
 					// build would have taken them from it. It comes back to the copy as the view ends, less this.
 					auto& aside = asides[a_undo.container];
@@ -2193,7 +2254,7 @@ namespace StorageView
 					// log. Only a refusal or a shortfall takes back, never what a load or a lost connection left wrong (the
 					// true copy is put right for those: Side::Own).
 					if (player < 0) {
-						const auto done = engine.ChangePlayer(PlayerChange{ a_undo.item, player });
+						const auto done = ToPlayer(a_undo.item, player);
 						paid.pockets = -done;
 						paid.lacked = done - player;
 						if (paid.lacked > 0 && a_undo.made) {
@@ -2202,7 +2263,7 @@ namespace StorageView
 						counts.usedUp += paid.lacked;
 					}
 				} else {
-					paid.pockets = engine.ChangePlayer(PlayerChange{ a_undo.item, player });
+					paid.pockets = ToPlayer(a_undo.item, player);
 					++counts.givenBack;
 				}
 			}
@@ -2395,6 +2456,8 @@ namespace StorageView
 		Engine&                                                          engine;
 		Side                                                             side;
 		inline static const std::map<std::uint32_t, std::int64_t>        NOTHING;
+		std::map<std::uint32_t, std::int64_t>                            hands;   // weapons and armor refused moves still owe our player, or take (HandsFrame)
+		Clock::time_point                                                handsNext{};
 		std::map<std::uint32_t, std::map<std::uint32_t, std::int64_t>>   asides;  // container -> our copy's own shared things, while it shows the true copy
 		std::map<std::uint32_t, std::map<std::uint32_t, std::int64_t>>   showing;  // container -> the session's weapons and armor in our copy of it, which we view
 		std::array<std::optional<Clock::time_point>, static_cast<std::size_t>(Notice::kCount)> noticed{};

@@ -489,6 +489,7 @@ namespace Storage
 			}
 
 			std::int64_t ChangePlayer(const StorageView::PlayerChange& a_change) override { return Storage::ChangePlayer(a_change); }
+			bool PlayerHere() override { return Storage::PlayerHere(); }
 
 			void FlushLoot() override
 			{
@@ -1328,7 +1329,7 @@ namespace Storage
 	bool PlayerHere()
 	{
 		const auto player = Player();
-		return player && Equipment::MayChange(player, OwnGear::Change::kStorageUndo);  // (what ChangePlayer asks)
+		return player && WorldSync::InWorld() && Equipment::MayChange(player, OwnGear::Change::kStorageUndo);  // (what ChangePlayer asks)
 	}
 
 	void Rewound(std::uint32_t a_next)
@@ -1471,6 +1472,7 @@ namespace Storage
 	void IdleFrame()
 	{
 		SettleStash();
+		client.HandsFrame();
 	}
 
 	void Frame()
@@ -1954,7 +1956,7 @@ namespace Storage
 						   "unanswered={} unsent={} overflow={} lacking={} lacksDropped={} settles={} late={} settlingClosed={} corrected={} takenBack={} usedUp={} outAgain={} copyShorts={} "
 						   "givenBack={} closedByHost={} unmatched={} listed={} shorts={} listPutOff={} ownRefused={} bench={}:{:08X} benches={} localKept={} localUnpaid={} stashPaid={} "
 						   "supply={} linkedHeard={} linkedSent={} linkReports={} supplyGathers={} released={} buildsFollowed={} buildsTakenBack={} buildsKept={} "
-						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} mirrored={} related={} gearKinds={} gearNamed={} gearTold={} gearUnnamed={} gearUnknown={} gearUnsent={} gearOdd={} gearTooFull={}",
+						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} mirrored={} related={} gearKinds={} gearNamed={} gearTold={} gearUnnamed={} gearUnknown={} gearUnsent={} gearOdd={} gearTooFull={} handsWait={}/{}",
 			side.Rule() ? "on" : "off", hosting ? "(host)" : "", side.OwnerCount(), side.Viewing() ? std::format("{:08X}", *side.Viewing()) : "-", side.InFlight(),
 			side.Settling() ? 1 : 0, side.Lacks(), c.setAside, s.views, c.shown, s.refusedTakes, s.refusedPuts, s.shortTakes, s.unanswered, s.unsent, s.overflow, s.lacking,
 			s.lacksDropped, s.settles, s.late, s.settlingClosed, s.corrected, c.takenBack, c.usedUp, c.outAgain, c.copyShorts, c.givenBack, s.closedByHost, s.unmatched, s.listed, s.shorts, counts.listFailed,
@@ -1966,7 +1968,7 @@ namespace Storage
 			c.localKept, c.localUnpaid, c.stashPaid, bench.supply.size(), heard.Benches(), reporter.Benches(), reporter.Reports(), gathered.load(), counts.released,
 			c.buildsFollowed, c.buildsTakenBack, c.buildsKept, c.buildsUnsettled, c.stashIn, c.stashBack, c.stashAgain, c.sharesBack, c.owed, stashLater.Waiting().size(), untouched.All().size(), mirrored.All().size(),
 			hosting ? "-" : engine.Related() ? "yes" : "no", Gear().Size(), Gear().Stats().named, Gear().Stats().told, Gear().Stats().unnamed, Gear().Stats().unknown,
-			counts.gearUnsaid, counts.gearOdd, counts.gearTooFull);
+			counts.gearUnsaid, counts.gearOdd, counts.gearTooFull, client.Hands().size(), c.handsWait);
 	}
 
 	std::string Command(std::string_view a_args)

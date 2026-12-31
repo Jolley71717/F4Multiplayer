@@ -4007,6 +4007,9 @@ counts every item across the host's chest and the players' inventories in each s
     counted for that kind alone, and "can't be told now" waits: read as none, the friend would give back a gun that lies in the chest. One
     the host's game can't make waits too, listed with the rest, and holds nothing else up; a take of that kind has it. The host's own share
     goes from the container to their hands as the piece it is, and what doesn't get there stays in the container and waits.
+    A move the server refuses is undone on the player's side by kind too: a gun put in is made again for them with its mods, name and
+    condition, one taken out goes again, what is worn last and never another of its base. Where they no longer have it both have one. While
+    their inventory can't be changed it waits (`StorageView::Client::HandsFrame`), in and out of a session.
     A friend's view counts the weapons and armor it put into their copy, and takes out no others as it ends or its contents come again:
     one nobody could tell stays where it is. Their own are set aside meanwhile, unless their game couldn't make them again. One their game
     can't make, or makes as another kind, isn't shown (`StorageView::Client::ChangeView`, `Storage`'s `MoveGear`).

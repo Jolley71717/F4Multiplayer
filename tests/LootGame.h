@@ -512,6 +512,9 @@ namespace LootTest
 			loot.Retry(*this, APPLY_INTERVAL);
 			TellMachines(loot.Overtold(*this, [](std::uint32_t) {}));  // WorldSync::ShareScripted
 			loot.ShowCopies(*this);  // our copies of built containers, made again or back, shown the book (every COPIES_SHOWN)
+			if (!connected) {
+				storage.HandsFrame();  // Storage's IdleFrame
+			}
 			if (connected) {
 				storage.Frame();
 				storage.RetryCaughtUp(loot.Asked(), loot.Numbers().Numbers().Next(), loot.Numbers().Numbers().Waiting() != 0);
@@ -849,6 +852,9 @@ namespace LootTest
 		{
 			if (refuseHands > 0) {
 				--refuseHands;
+				return 0;
+			}
+			if (!playerHere) {
 				return 0;
 			}
 			const auto done = Change(carried[a_change.Item()], a_change.Count());
