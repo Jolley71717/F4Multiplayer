@@ -601,8 +601,7 @@ TEST("session file: the settlements friends run take layout 64, a session with n
 	s.identities = { { HOST, 1 }, { 0x22, 2 } };
 	CHECK(s.Empty());
 	s.deadActors = { 0x0001'D41F };
-	CHECK(layoutOf(SessionFile::Encode(s)) < SessionFile::OTHERS_63);
-	CHECK(!SessionFile::Readable(SessionFile::OTHERS_63));
+	CHECK(layoutOf(SessionFile::Encode(s)) < SessionFile::FRAME_USES);
 
 	auto run = s;
 	run.settlementRunners = { { SANCTUARY, 2 }, { RED_ROCKET, 3 } };
@@ -614,6 +613,32 @@ TEST("session file: the settlements friends run take layout 64, a session with n
 	CHECK(out->settlementRunners == run.settlementRunners);
 	CHECK(out->access == run.access);
 	CHECK(out->deadActors == s.deadActors);  // what follows is read as before
+
+	// Beside what 63 holds, which stands ahead of it: one file has both, and each alone is read right too.
+	auto both = run;
+	both.frameUses = { { 0x0001'A2B3, 0x0004'B001, 0x22, 1'700'000'000 } };
+	both.framesLeft = { { 0x0001'A2B5, 0x0004'B001, { 0, WORLD, -55701.0f, 68383.0f, 6828.0f, 1.5f } } };
+	const auto together = SessionFile::Encode(both);
+	CHECK(layoutOf(together) == SessionFile::SETTLEMENT_RUNNERS);
+	const auto again = SessionFile::Decode(together);
+	REQUIRE(again);
+	CHECK(again->settlementRunners == both.settlementRunners);
+	CHECK(again->frameUses == both.frameUses);
+	CHECK(again->framesLeft == both.framesLeft);
+	CHECK(again->access == both.access);
+	CHECK(again->deadActors == both.deadActors);
+	CHECK(SessionFile::Encode(*again) == together);
+	CHECK(out->frameUses.empty());
+	CHECK(out->framesLeft.empty());
+	auto suits = both;
+	suits.settlementRunners.clear();
+	const auto before = SessionFile::Encode(suits);
+	CHECK(layoutOf(before) == SessionFile::FRAME_USES);
+	const auto older = SessionFile::Decode(before);
+	REQUIRE(older);
+	CHECK(older->settlementRunners.empty());
+	CHECK(older->frameUses == both.frameUses);
+
 	SessionFile::Snapshot alone;
 	alone.settlementRunners = run.settlementRunners;
 	CHECK(!alone.Empty());

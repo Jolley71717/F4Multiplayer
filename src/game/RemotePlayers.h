@@ -193,6 +193,8 @@ namespace RemotePlayers
 	RE::ObjectRefHandle TakeParkedCopy(std::uint32_t a_owner, std::uint32_t a_base, const RemoteEdits::Spot& a_spot);
 	// Whether a_owner's stand-in is still climbing out of its frame there, one of a_base: Spawns waits to place its copy of
 	// the frame, and takes over the one left (TakeParkedCopy) once the stand-in is out.
+	// Whether that friend's status has them in the frame of that id.
+	[[nodiscard]] bool WearsFrame(std::uint32_t a_player, std::uint32_t a_frame);
 	[[nodiscard]] bool ClimbsOutAt(std::uint32_t a_owner, std::uint32_t a_base, const RemoteEdits::Spot& a_spot);
 	// Our player asks to get into this frame or opens its inventory (Equipment's frame gate), or someone else here (a_by: a
 	// companion ordered into it) is found in it: whether they are kept out of it, a copy the session placed of a friend's

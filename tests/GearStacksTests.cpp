@@ -23,6 +23,7 @@ namespace
 	using GearStacks::Pick;
 	using GearStacks::Shareable;
 	using GearStacks::Stack;
+	using GearStacks::TakenByNpcs;
 	using Protocol::GearNumbers;
 
 	constexpr std::uint32_t RIFLE = 0x0000'463F;
@@ -208,6 +209,47 @@ TEST("gear stacks: what can't be shared")
 	CHECK(Shareable(Rifle(1, mods)));
 	mods.push_back({ SCOPE, 0, 1 });
 	CHECK(!Shareable(Rifle(1, mods)));
+}
+
+// ---- what NPCs took ----------------------------------------------------------------------------------------
+
+TEST("gear stacks: an NPC's take is told as the gun that is gone, and two different ones as both")
+{
+	const auto one = TakenByNpcs({ Scoped(2), Stocked(1) }, { Scoped(2) }, RIFLE, 1, true);
+	CHECK(one.known);
+	CHECK((one.taken == std::vector<Change>{ Of(Stocked(1), 1) }));
+	const auto both = TakenByNpcs({ Scoped(2), Stocked(1) }, { Scoped(1) }, RIFLE, 2, true);
+	CHECK(both.known);
+	CHECK(both.taken.size() == 2u);
+	for (const auto& change : both.taken) {
+		CHECK(change.count == 1);
+	}
+}
+
+TEST("gear stacks: an NPC's take isn't told when several guns could be meant, and is when there is only one kind")
+{
+	// The lists don't show it, or somebody else moved some of them too.
+	for (const auto& take : { TakenByNpcs({ Scoped(2), Stocked(1) }, { Scoped(2), Stocked(1) }, RIFLE, 1, true), TakenByNpcs({ Scoped(1), Stocked(1) }, { Scoped(1) }, RIFLE, 1, false),
+			 TakenByNpcs({ Scoped(1) }, { Stocked(1) }, RIFLE, 1, false), TakenByNpcs({ Scoped(1) }, { Quests(Scoped(1)) }, RIFLE, 1, false), TakenByNpcs({}, {}, RIFLE, 1, true),
+			 TakenByNpcs({ Scoped(1) }, { Scoped(2) }, RIFLE, -1, true) }) {
+		CHECK(!take.known);
+		CHECK(take.taken.empty());
+	}
+	// All alike, whatever else moved; another base's guns don't matter.
+	auto pistol = Rifle(3);
+	pistol.base = PISTOL;
+	const auto only = TakenByNpcs({ Scoped(3), pistol }, { Scoped(3) }, RIFLE, 2, false);
+	CHECK(only.known);
+	CHECK((only.taken == std::vector<Change>{ Of(Scoped(1), 2) }));
+}
+
+TEST("gear stacks: an NPC's take of a gun that can't be shared is known, and not told")
+{
+	for (const bool alone : { true, false }) {
+		const auto take = TakenByNpcs({ Quests(Scoped(1)) }, {}, RIFLE, 1, alone);
+		CHECK(take.known);
+		CHECK(take.taken.empty());
+	}
 }
 
 // ---- which stack to take from ------------------------------------------------------------------------------

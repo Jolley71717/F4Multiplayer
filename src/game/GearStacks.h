@@ -102,6 +102,55 @@ namespace GearStacks
 		return out;
 	}
 
+	// Which weapons or armor NPCs took out of a container our game keeps.
+	struct NpcTake
+	{
+		std::vector<Change> taken;          // how many of each class (> 0), all of them something the session may have
+		bool                known = false;  // false: several could be meant, so nothing is told, and it is logged
+	};
+
+	// Events said that NPCs took a_count of a_base between the two lists of all the container's stacks. a_alone: they moved it there and
+	// nobody else. Then the lists say which, if they agree. Otherwise it is known only when all the base's stacks in both lists are one
+	// class: told as another one, a gun nobody took would be put back, and the one that is gone wouldn't. Whose it was the server
+	// knows (StoragePile::Book::OthersTook). One that can't be shared is known, and nothing to tell.
+	[[nodiscard]] inline NpcTake TakenByNpcs(const std::vector<Stack>& a_before, const std::vector<Stack>& a_after, std::uint32_t a_base, std::int64_t a_count, bool a_alone)
+	{
+		NpcTake out;
+		if (a_count <= 0) {
+			return out;
+		}
+		if (auto moved = Compare(a_before, a_after, a_base, -a_count); a_alone && moved.agrees) {
+			out.known = true;
+			for (auto& change : moved.changes) {
+				if (change.shareable) {
+					change.count = -change.count;
+					out.taken.push_back(std::move(change));
+				}
+			}
+			return out;
+		}
+		std::optional<Change> only;
+		for (const auto* stacks : { &a_before, &a_after }) {
+			for (const auto& stack : *stacks) {
+				if (stack.base != a_base || stack.count <= 0) {
+					continue;
+				}
+				Change one{ EntryOf(stack), Shareable(stack), a_count };
+				if (only && (only->shareable != one.shareable || GearTable::KeyOf(only->entry) != GearTable::KeyOf(one.entry))) {
+					return out;
+				}
+				if (!only) {
+					only = std::move(one);
+				}
+			}
+		}
+		out.known = only.has_value();
+		if (only && only->shareable) {
+			out.taken.push_back(std::move(*only));
+		}
+		return out;
+	}
+
 	// ---- which stack to take from --------------------------------------------------------------------------
 
 	struct Part

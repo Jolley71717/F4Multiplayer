@@ -93,6 +93,9 @@ namespace ServerParts
 		case MessageType::kReportStorageShort:
 			handleStorageShort(a_player, a_data);
 			break;
+		case MessageType::kReportOthersTook:
+			handleOthersTook(a_player, a_data);
+			break;
 		case MessageType::kStorageSettle:
 			handleStorageSettle(a_player, a_data);
 			break;
@@ -341,6 +344,9 @@ namespace ServerParts
 			break;
 		case MessageType::kReportFrameKit:
 			handleFrameKit(a_player, a_data);
+			break;
+		case MessageType::kFrameUsed:
+			handleFrameUses(a_player, a_data);
 			break;
 		case MessageType::kReturnFrame:
 			handleReturn(a_player, a_data);
