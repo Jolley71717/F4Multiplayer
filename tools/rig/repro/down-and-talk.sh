@@ -30,7 +30,7 @@ whole() { echo "${1%.*}"; }
 need_session
 
 ramp() {
-	local p x y z z2 side i stand hud_vm="" hud_host="" h
+	local p x y z z2 side i stand hud_vm="" hud_host="" h t0 hostread
 	down() { [ "$(field "$(dc vm rules)" down)" = "$1" ]; }
 	[ "$(field "$(dc vm rules)" revive)" = true ] || void "downed mode is off in the session's rules"
 	dc vm 'god off' | grep -q 'god=true' && dc vm 'god off' >/dev/null
@@ -51,14 +51,19 @@ ramp() {
 	done
 	[ $((z2 - z)) -gt 30 ] || void "the friend is not on the stairs"
 	rmark vm down; rmark host down
+	say "the host before it: $(dc host 'net status' | grep -oE 'hud: .*hold=[a-z ]+' | cut -c1-160), messages: $(rhud host)"
+	# the host is read for 14 s from before the down on, beside the friend: our queue's state and the HUD's own list each time
+	{ t0=$SECONDS; while [ $((SECONDS - t0)) -lt 14 ]; do echo "$(date +%T.%N | cut -c1-12) $(dc host 'net status' | grep -oE 'hud: .*hold=[a-z ]+' | cut -c1-160) | messages: $(rhud host)"; done > "$REPRO_OUT/host-notices.txt"; } &
+	hostread=$!
 	dc vm 'console player.damageav health 10000' >/dev/null
 	wait_for 8 down true || void "the friend did not go down"
 	for i in 1 2 3 4 5 6; do
-		h=$(rhud host); [[ $h == *"is down!"* ]] && hud_host=yes
 		h=$(rhud vm); [[ $h == *"You're down"* ]] && hud_vm=$h; [ $i = 1 ] && say "the friend's messages: $h"
 		dc vm focus >/dev/null; dc vm "mouse 250 $((i % 2 ? 40 : -40))" >/dev/null; sleep 0.5
 	done
 	for i in 1 2 3; do dc vm "mouse 300 0" >/dev/null; sleep 0.4; [ -z "$RIG_SHOT" ] || $RIG_SHOT "$(cygpath -w "$REPRO_OUT/down-$i.png")" >/dev/null 2>&1; done   # RIG_SHOT: a command that takes a picture of the friend's screen
+	wait $hostread; grep -q 'is down!' "$REPRO_OUT/host-notices.txt" && hud_host=yes
+	while read -r h; do say "the host: $h"; done < "$REPRO_OUT/host-notices.txt"
 	ok "\"You're down!\" showed to the friend" "$([ -n "$hud_vm" ] && echo yes || echo no)"
 	ok "the host was told that the friend is down" "$([ -n "$hud_host" ] && echo yes || echo no)"
 	ok "the friend can look round while down" "$(saw vm down 'Downed: looking around while down' && echo yes || echo no)"
