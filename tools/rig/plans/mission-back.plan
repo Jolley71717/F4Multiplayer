@@ -11,6 +11,7 @@ title  Going back to before a failed mission while hosting
 cell   SanctuaryExt
 restore latest
 newsession
+hostini sQuests safe -- the setting players have: the mission is shared by it alone
 trace  TESQuest_SetStage
 
 step back
