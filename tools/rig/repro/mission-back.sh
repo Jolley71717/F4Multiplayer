@@ -36,7 +36,9 @@ rmark host back; rmark vm back; dc host focus >/dev/null; dc host "console load 
 ASKED=""
 for _ in $(seq 1 60); do
 	sleep 2; asking && { ASKED=1; break; }
-	menu_open host MessageBoxMenu && { asking || rkey host $VK_ENTER; }   # the engine's own box before a load
+	menu_open host MessageBoxMenu || continue
+	BOX=$(rmsgbox host)   # the engine's own before a load: Enter only at the one known, as another may lead to the sign-in screen
+	if grep -qiE "currently loaded|not present" <<<"$BOX"; then asking || rkey host $VK_ENTER; else say "note: a box is up, not answered: $(cut -c1-160 <<<"$BOX")"; fi
 done
 [ -n "$ASKED" ] || verdict YES "no question came after the load: $(dc host 'net back')"
 hosts || verdict YES "hosting stopped behind the question"
