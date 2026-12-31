@@ -412,8 +412,8 @@ namespace GearTest
 				return std::ranges::all_of(Protocol::DecodeWorldState(a_packet)->containerChanges, own);
 			case MT::kPileMarks:
 			{
-				const auto marks = Protocol::DecodePileMarks(a_packet);
-				for (const auto& mark : marks->entries) {
+				const auto decoded = Protocol::DecodePileMarks(a_packet);
+				for (const auto& mark : decoded->entries) {
 					if (mark.playerId != id) {
 						return false;
 					}
