@@ -63,6 +63,7 @@ namespace
 		OffList{ "QuestTallies", LEFT | SAVED | LOADED, "QuestSync resets it, for another session (OnServerChanged) and at a load (Rebaseline); its counts belong in the save" },
 		OffList{ "QuestWatch", LEFT | SAVED, DEVELOPER },
 		OffList{ "RadioTogether", SAVED | LOADED, "sounds only, in no save; Radio::BeforeLoad ends them for a load" },
+		OffList{ "RaidSettlements", LEFT | SAVED, "it reads the raids of our player's own game, session or not, and changes nothing" },
 		OffList{ "RealTime", SAVED | LOADED, OF_SESSION },
 		OffList{ "Rides", SAVED | LOADED, "reads what our player rides each frame, and says it when it changed; a friend's is the session's" },
 		OffList{ "RollHook", SAVED | LOADED, OF_SESSION },

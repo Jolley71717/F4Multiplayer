@@ -126,7 +126,7 @@ namespace ServerParts
 	// the run: its next report starts the wait again (its cell reset once more, days later).
 	void ServerRun::remindDead(Player& a_player, std::uint32_t a_refId, Clock::time_point a_now)
 	{
-		if (a_player.local || !a_player.welcomed) {
+		if (a_player.local || !a_player.welcomed || raidBook.Has(a_refId)) {  // (a raid's dead kill nobody's copy: RaidBook.h)
 			return;
 		}
 		auto& reminded = a_player.deadReminded;
@@ -283,6 +283,12 @@ namespace ServerParts
 		}
 	}
 
+	// Dead for the session, in everybody's world or in a raider's alone: nothing is passed on about it.
+	bool ServerRun::isDead(std::uint32_t a_refId) const
+	{
+		return deadActors.contains(a_refId) || raidBook.Has(a_refId);
+	}
+
 	void ServerRun::handleDeath(Player& a_player, std::span<const std::uint8_t> a_data)
 	{
 		if (!allowEvent(a_player)) {
@@ -319,7 +325,23 @@ namespace ServerParts
 			}
 			return;
 		}
-		if (deadActors.size() >= maxWorldEntries) {
+		// "It died in a raid of mine" is believed only of a settler on a raid that player's game told (RaidBook.h); any other's is an
+		// ordinary death.
+		const bool ofRaid = death->ofRaid && raidBook.Listed(a_player.id, death->refId);
+		if (death->ofRaid && !ofRaid) {
+			refusedOnce(a_player, "word on a raid's dead", std::format("{:08X} is on no raid of theirs", death->refId));
+		}
+		death->ofRaid = false;
+		death->raiders.clear();
+		// Dead in a raid already: another raider's world may have it dead too now. Nobody else's does, whoever reports it.
+		if (raidBook.Has(death->refId)) {
+			if (const auto news = ofRaid ? raidBook.Die(death->refId, a_player.id) : std::nullopt) {
+				touched();
+				broadcast(Protocol::Encode(Protocol::ActorDeath{ .refId = death->refId, .playerId = a_player.id, .raiders = news->raiders }, Protocol::MessageType::kActorDied), true, a_player.key);
+			}
+			return;
+		}
+		if (deadActors.size() + raidBook.DeadCount() >= maxWorldEntries) {
 			return;
 		}
 		// An NPC another player's game runs dies in that game; a report from anyone else is a mistake
@@ -380,7 +402,7 @@ namespace ServerParts
 				return;
 			}
 		}
-		if (deadActors.contains(death->refId) || !withinShare(a_player, kDeaths)) {
+		if (!withinShare(a_player, kDeaths)) {
 			return;
 		}
 		// Within the reporter's budget (what was refused or known already above costs nothing). One over it
@@ -397,12 +419,19 @@ namespace ServerParts
 				return;
 			}
 		}
-		deadActors.insert(death->refId);
-		if (a_player.local && !friendNear(a_player, *death)) {
+		// A settler killed in raids is dead in the raiders' worlds alone: on a list of its own, and never where a copy is killed by it.
+		if (const auto raided = raidBook.Die(death->refId, ofRaid ? a_player.id : 0)) {
+			death->raiders = raided->raiders;
+			log(std::format("server: {:08X} died in a raid of player {}'s, told by player {}: it lives on in everybody else's world", death->refId, raided->raiders.front(), a_player.id));
+		} else {
+			deadActors.insert(death->refId);
+		}
+		const bool everybodys = death->raiders.empty();
+		if (everybodys && a_player.local && !friendNear(a_player, *death)) {
 			hostDeaths.insert(death->refId);  // the host's world's own, seen by no friend: never sent back to it (sendWorldState)
 		}
 		++budgetOf(a_player).added[kDeaths];
-		noteFill(kDeaths, deadActors.size());
+		noteFill(kDeaths, deadActors.size() + raidBook.DeadCount());
 		touched();
 		// A death older than aliveAgainGrace is the same as one with no entry (see handleClaims): those make room.
 		const auto diedNow = Clock::now();
@@ -412,10 +441,10 @@ namespace ServerParts
 		if (diedAt.size() < Protocol::MAX_WORLD_STATE_ACTORS) {
 			diedAt[death->refId] = diedNow;
 		}
-		if ((death->x != 0.0f || death->y != 0.0f || death->z != 0.0f) && deathPositions.size() < Protocol::MAX_WORLD_STATE_ACTORS) {
+		if (everybodys && (death->x != 0.0f || death->y != 0.0f || death->z != 0.0f) && deathPositions.size() < Protocol::MAX_WORLD_STATE_ACTORS) {
 			deathPositions[death->refId] = { death->x, death->y, death->z };
 		}
-		if (!death->foundDead) {
+		if (everybodys && !death->foundDead) {
 			if (restFrom.size() >= Protocol::MAX_WORLD_STATE_ACTORS) {
 				std::erase_if(restFrom, [&](const auto& a_entry) { return diedNow - a_entry.second.at >= Protocol::CORPSE_REST_WINDOW; });
 			}
@@ -438,7 +467,8 @@ namespace ServerParts
 		broadcast(Protocol::Encode(*death, Protocol::MessageType::kActorDied), true, a_player.key);
 		creditKill(*death);
 		// Its next life (a cell reset) is another roll, the same in every game: each is told the count, the reporter too.
-		if (const auto life = rollLives.find(death->refId); life != rollLives.end() || rollLives.size() < Protocol::MAX_SESSION_ROLLS) {
+		// (Not a raid's dead: in every other world it lives its first one on.)
+		if (const auto life = rollLives.find(death->refId); everybodys && (life != rollLives.end() || rollLives.size() < Protocol::MAX_SESSION_ROLLS)) {
 			auto& lives = rollLives[death->refId];
 			if (lives < 0xFFFF) {
 				++lives;
@@ -495,7 +525,7 @@ namespace ServerParts
 		}
 		// Dead for the session: nothing to pass on, and the sender's game, which has it alive, is told so (remindDead).
 		// A spawn's death ends it (handleSpawnDeath), so this is a plugin's NPC.
-		if (deadActors.contains(health->refId)) {
+		if (isDead(health->refId)) {
 			++deadHealthDropped;
 			const auto now = Clock::now();
 			if (now - deadHealthLogged >= DROPPED_DEATH_LOG_INTERVAL) {
@@ -607,7 +637,7 @@ namespace ServerParts
 		// stands as it is.
 		const bool runs = owner != actorOwners.end() && owner->second.playerId == a_player.id;
 		if (answer->why != Protocol::DamageAnswer::Why::kApplied && (answer->why == Protocol::DamageAnswer::Why::kNotTheRunner || !runs)) {
-			if (deadActors.contains(answer->refId)) {
+			if (isDead(answer->refId)) {
 				// Dead for the session since it was sent on: nobody takes it, and the hitter's game is told the death again
 				// as for any report about the dead (remindDead).
 				out.why = Protocol::DamageAnswer::Why::kDeadInSession;

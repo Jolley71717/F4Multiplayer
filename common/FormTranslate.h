@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <vector>
 
 // Each game's edge between its own form IDs and the session's (FormIds.h): every packet a game sends goes through
@@ -440,7 +441,19 @@ namespace FormTranslate
 			a_ctx.Ids(a_msg.pickedUp);
 			a_ctx.Entries(a_msg.refStates, [&](Protocol::RefState& a_state) { return a_ctx.Key(a_state.refId); });
 			a_ctx.Entries(a_msg.questStages, [&](Protocol::QuestStage& a_stage) { return MapQuestStage(a_ctx, a_stage); });
+			a_ctx.Entries(a_msg.raidDead, [&](Protocol::RaidDead& a_dead) { return a_ctx.Key(a_dead.settler); });
 			return true;
+		}
+
+		// Raids on settlements, less those whose workbench the other side can't name and the settlers it can't, in order again.
+		inline void MapRaids(Context& a_ctx, std::vector<Protocol::SettlementRaid>& a_raids)
+		{
+			a_ctx.Entries(a_raids, [&](Protocol::SettlementRaid& a_raid) {
+				a_ctx.Ids(a_raid.settlers);
+				std::ranges::sort(a_raid.settlers);
+				return a_ctx.Key(a_raid.bench);
+			});
+			std::ranges::sort(a_raids, {}, [](const Protocol::SettlementRaid& a_raid) { return std::tuple{ a_raid.bench, a_raid.raider, a_raid.over }; });
 		}
 	}
 
@@ -679,6 +692,7 @@ namespace FormTranslate
 			Apply<OwnSettlements>(a_packet, ctx, DecodeOwnSettlements, [&](OwnSettlements& m) {
 				ctx.Entries(m.owned, [&](OwnSettlement& a_entry) { return ctx.Key(a_entry.bench) && ctx.Place(a_entry.cell, a_entry.worldspace); });
 				std::ranges::sort(m.owned, {}, &OwnSettlement::bench);
+				detail::MapRaids(ctx, m.raids);
 				return true;
 			}, typed);
 			break;
@@ -687,6 +701,7 @@ namespace FormTranslate
 			Apply<SettlementRunners>(a_packet, ctx, DecodeSettlementRunners, [&](SettlementRunners& m) {
 				ctx.Entries(m.runners, [&](SettlementRunner& a_entry) { return ctx.Key(a_entry.bench); });
 				std::ranges::sort(m.runners, {}, &SettlementRunner::bench);
+				detail::MapRaids(ctx, m.raids);
 				return true;
 			}, typed);
 			break;

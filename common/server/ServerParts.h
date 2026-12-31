@@ -43,6 +43,7 @@
 #include "NpcNames.h"
 #include "NpcSeats.h"
 #include "SessionLevel.h"
+#include "RaidBook.h"
 #include "SettlementRunners.h"
 #include "SettlerJobs.h"
 #include "SettlerRoster.h"

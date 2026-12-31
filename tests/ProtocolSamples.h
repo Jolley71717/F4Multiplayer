@@ -137,6 +137,7 @@ namespace ProtocolSamples
 		w.pickedUp = { 0x00055555, REF_B };
 		w.refStates = { { REF_A, RefState::kYes, RefState::kNo }, { REF_B, RefState::kUnknown, RefState::kYes, 0, RefState::kWentBack } };
 		w.questStages = { { 0x0001ED86, 10 }, { 0x0002A1B2, 65535 }, { 0x01000805, 8, 0, { { 0x0100D370, 2.0f } } } };
+		w.raidDead = { { REF_A, { 1 } }, { REF_B, { 2, 3 } } };
 		return w;
 	}
 
@@ -223,6 +224,7 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportDeath, MT::kActorDied }) {
 			s.push_back({ "ActorDeath", Encode(ActorDeath{ REF_A, 3, true }, type), D(DecodeActorDeath) });
 			s.push_back({ "ActorDeath found dead", Encode(ActorDeath{ .refId = REF_A, .playerId = 3, .foundDead = true }, type), D(DecodeActorDeath) });
+			s.push_back({ "ActorDeath in raids", Encode(ActorDeath{ .refId = REF_A, .playerId = 3, .ofRaid = true, .raiders = { 1, 3 } }, type), D(DecodeActorDeath) });
 			s.push_back({ "ActorDeath a friend's kill", Encode(ActorDeath{ .refId = REF_A, .playerId = 3, .x = 10.0f, .killerId = 4 }, type), D(DecodeActorDeath) });
 		}
 		for (const auto type : { MT::kReportHealth, MT::kActorHealth }) {
@@ -553,7 +555,9 @@ namespace ProtocolSamples
 		}
 		s.push_back({ "OwnSettlements", Encode(OwnSettlements{ { { REF_A, 0, 0x3C, 1.0f, -2.0f, 3.0f }, { REF_B, 0x1F0, 0, 0.0f, 0.0f, 0.0f } } }), D(DecodeOwnSettlements) });
 		s.push_back({ "OwnSettlements(none)", Encode(OwnSettlements{}), D(DecodeOwnSettlements) });
+		s.push_back({ "OwnSettlements(raids)", Encode(OwnSettlements{ .raids = { { .bench = REF_A, .settlers = { REF_A, REF_B } }, { .bench = REF_A, .settlers = { REF_A }, .over = true } }, .tellsOwned = false, .tellsRaids = true }), D(DecodeOwnSettlements) });
 		s.push_back({ "SettlementRunners", Encode(SettlementRunners{ { { REF_A, 2 }, { REF_B, 3 } } }), D(DecodeSettlementRunners) });
+		s.push_back({ "SettlementRunners(raids)", Encode(SettlementRunners{ { { REF_A, 2 } }, { { .bench = REF_A, .raider = 1, .settlers = { REF_B } }, { .bench = REF_A, .raider = 3 } } }), D(DecodeSettlementRunners) });
 		s.push_back({ "SettlementRunners(none)", Encode(SettlementRunners{}), D(DecodeSettlementRunners) });
 		for (const auto type : { MT::kReportHostSettlements, MT::kHostSettlements }) {
 			s.push_back({ "HostSettlements", Encode(HostSettlements{ 1, { REF_A, REF_B } }, type), D(DecodeHostSettlements) });

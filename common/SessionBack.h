@@ -2,6 +2,7 @@
 
 #include "BuiltStock.h"
 #include "Protocol.h"
+#include "RaidBook.h"
 #include "SessionFile.h"
 #include "WorkshopStore.h"
 
@@ -404,6 +405,7 @@ namespace SessionBack
 		out.deadActors = a_copy.deadActors;
 		out.healable = a_copy.healable;
 		out.hostDeaths = a_copy.hostDeaths;
+		out.raidDead = RaidBook::WentBack(a_copy.raidDead, a_current.raidDead, host);
 		out.refStates = a_copy.refStates;
 		// A lock the copy doesn't know was first touched since. Where the session knows it was locked then (or went back to it
 		// before), friends' games are told to lock it again; the host's own never is, its save has it as it was (Server's
@@ -816,6 +818,7 @@ namespace SessionBack
 		return a_merged.reversed != 0 || a_merged.returned != 0 || a_merged.piecesGone != 0 || !a_merged.undone.empty() ||
 		       !same(a_current.questStages, back.questStages, [](const Protocol::QuestStage& a_stage) { return std::pair{ a_stage.quest, a_stage.stage }; }) ||
 		       !same(a_current.deadActors, back.deadActors, [](std::uint32_t a_id) { return a_id; }) ||
+		       !same(a_current.raidDead, back.raidDead, [](const Protocol::RaidDead& a_dead) { return std::pair{ a_dead.settler, a_dead.raiders }; }) ||
 		       !same(a_current.pickedUp, back.pickedUp, [](std::uint32_t a_id) { return a_id; }) ||
 		       !same(a_current.refStates, back.refStates, [](const Protocol::RefState& a_state) { return std::tuple{ a_state.refId, a_state.open, a_state.locked }; }) ||
 		       !same(a_current.markers, back.markers, [](const auto& a_marker) { return std::pair<std::uint32_t, std::uint8_t>{ a_marker }; }) ||

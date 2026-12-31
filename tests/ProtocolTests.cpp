@@ -1627,6 +1627,7 @@ TEST("protocol: a world state carries each stage's globals after its stages, onc
 		p.U16(8);
 		a_tail(p);
 		p.U32(0);  // locks' marks
+		p.U32(0);  // who died in raids
 		return p.Data();
 	};
 	const auto one = [](Writer& a_p, std::uint32_t a_index) {
@@ -1656,7 +1657,7 @@ TEST("protocol: a world state carries each stage's globals after its stages, onc
 	WorldState bare;
 	bare.questStages = { { 0x0001ED86, 10 } };
 	const auto bareBytes = Encode(bare);
-	CHECK(bareBytes.size() == 1 + 4 * 5 + 4 + 6 + 4 + 4);  // (the last: no locks' marks)
+	CHECK(bareBytes.size() == 1 + 4 * 5 + 4 + 6 + 4 + 4 + 4);  // (the last two: no locks' marks, nobody dead in a raid)
 	REQUIRE(DecodeWorldState(bareBytes));
 	CHECK(DecodeWorldState(bareBytes)->questStages[0].globals.empty());
 }

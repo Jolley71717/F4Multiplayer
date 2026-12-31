@@ -304,6 +304,21 @@ namespace ServerParts
 			// does it in the host's place (hostPlayer): there is no other game whose world could be the session's. Nor
 			// can the host's game while its last request for the world is unanswered (owed while its budget refills, or
 			// dropped): what it has alive may be from the save it loaded.
+			// One who died in a raid is dead in the raiders' worlds alone (RaidBook.h). Everybody else's game has it alive all along, and
+			// nobody runs it. A raider's that has it alive loaded a save from before: that raid's no longer, and, if no other's, alive.
+			if (raidBook.Has(claim.refId)) {
+				const auto died = diedAt.find(claim.refId);
+				if (a_player.worldStale || claim.reason != Reason::kUnowned || now - a_player.worldAskedAt < options.aliveAgainGrace ||
+					(died != diedAt.end() && now - died->second < options.aliveAgainGrace) || !RaidBook::RealFor(raidBook.DeadFor(claim.refId), a_player.id)) {
+					continue;
+				}
+				touched();
+				if (!raidBook.Alive(claim.refId, a_player.id)) {
+					continue;
+				}
+				diedAt.erase(claim.refId);
+				log(std::format("server: {:08X}, dead in a raid of player {}'s, is alive in their world again (a save from before); no longer dead in the session", claim.refId, a_player.id));
+			}
 			// An NPC the claiming game keeps essential never died there (its game holds the death: WorldSync::TryKill), so it
 			// can't have come back. Its claim undoes only a death an older build saved by mistake (healable: those builds
 			// took Dogmeat going down for dead, and he then went unrun and dead in everyone else's game), and only from the

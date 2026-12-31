@@ -173,10 +173,10 @@ TEST("went back: a world state's marks are each a listed state's, once and in or
 	const auto out = Protocol::DecodeWorldState(wire);
 	REQUIRE(out);
 	CHECK(out->refStates == world.refStates);
-	// The tail: the count, then an index and a mark each (five bytes).
+	// The tail: the count, then an index and a mark each (five bytes); after it, the count of who died in raids (none).
 	const auto broken = [&](std::size_t a_fromEnd, std::uint8_t a_value) {
 		auto bad = wire;
-		bad[bad.size() - a_fromEnd] = a_value;
+		bad[bad.size() - sizeof(std::uint32_t) - a_fromEnd] = a_value;
 		return !Protocol::DecodeWorldState(bad);
 	};
 	CHECK(broken(1, 3));   // no such mark

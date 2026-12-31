@@ -637,14 +637,14 @@ TEST("property: a world state of any size reads back whole on the wire and in th
 		CHECK(inFile42->pickers.empty());
 		CHECK(inFile42->questStages == stagesBare);
 		CHECK(kept42.size() <= kept44.size() && kept44.size() <= kept.size());
-		// A kept state is a wire state with a tail (the pickers' count, 0 or one for each picked-up item, then their IDs). The
-		// wire decoder refuses the tail. The file decoder refuses every cut of the record but one: cut exactly before the tail
-		// it is a wire packet, which reads as a state naming no pickers (a session file from before pickers were kept has that
+		// A kept state is a wire state without its last list (who died in raids: the file has its own) and with a tail (the
+		// pickers' count, 0 or one for each picked-up item, then their IDs). The wire decoder refuses a tail that names any. The file decoder refuses every cut of the record but one: cut exactly before the tail
+		// it is a wire packet of an older day, which reads as a state naming no pickers (a session file from before pickers were kept has that
 		// shape), never as a different state.
-		CHECK(!DecodeWorldState(kept));
+		CHECK((in.pickers.empty() || !DecodeWorldState(kept)));
 		for (std::size_t n = 0; n < kept.size(); ++n) {
 			const auto cut = DecodeKeptWorldState(std::span<const std::uint8_t>{ kept.data(), n }, true, true, true);
-			if (n == wire.size()) {
+			if (n == wire.size() - sizeof(std::uint32_t)) {
 				if (!cut || !cut->pickers.empty() || cut->pickedUp != in.pickedUp || cut->questStages != stagesSaid) {
 					Test::Fail(__FILE__, __LINE__, std::format("round {}: the record without its tail didn't read as the wire's state", round));
 				}
