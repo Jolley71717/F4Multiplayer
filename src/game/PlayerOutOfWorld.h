@@ -17,13 +17,13 @@
 // when there is no cell at its position it loses its 3D and its cell. Nothing there checks the position first, and a
 // player with no cell isn't in an attached one, so no later frame looks at them again: they stay nowhere while the game
 // goes on (seen once in a long walk; what made it happen is not known). So the last good spot is remembered, and a player
-// who stays out with nothing moving them is taken back to it by the game's own travel.
+// who stays out with nothing moving them is taken back to it, by the game's own travel when they are in no loaded cell.
 namespace PlayerOutOfWorld
 {
 	using Clock = std::chrono::steady_clock;
 	using namespace std::chrono_literals;
 
-	inline constexpr auto        OUT_FOR = 2s;      // out for this long, with nothing moving them: taken back
+	inline constexpr auto        OUT_FOR = 2s;      // out for this long, with nothing moving them: taken back (at once from a position that is no number)
 	inline constexpr auto        TRY_AGAIN = 10s;   // still or again out this long after a try has ended: the next one
 	inline constexpr auto        SETTLED = 30s;     // back for this long: the next time out is a new one
 	inline constexpr std::uint32_t MOST_TRIES = 2;  // then no more, so a spot that throws them out again is no loop
@@ -60,8 +60,9 @@ namespace PlayerOutOfWorld
 		return std::isfinite(a_at.x) && std::isfinite(a_at.y) && std::isfinite(a_at.z);
 	}
 
-	// The last of kOut is a position that is no number too: the game takes it for the grid's 0, 0, and moves the player to
-	// that cell when it happens to be made.
+	// A position that is no number is out whatever the cell: the game takes it for the grid's 0, 0 and moves the player to that
+	// cell (the Commonwealth has one). Tried in a game: a frame of 11 s, then the game hung. One that is a number but
+	// far outside is walked back by the game itself, through cells it makes there.
 	inline Place PlaceOf(const Seen& a_seen)
 	{
 		if (!a_seen.hasCell || !Finite(a_seen.at)) {
@@ -76,6 +77,18 @@ namespace PlayerOutOfWorld
 			return inIt ? Place::kGood : Place::kBetween;
 		}
 		return inIt ? Place::kBetween : Place::kOut;
+	}
+
+	// Whether they still have a loaded cell beside the spot or its own, so that a move alone puts them back. A travel would
+	// then be over before it began (its space and place match at once), and the game's own would come after our move and
+	// leave them where the cell is entered: seen in a game, 1,450 units off.
+	inline bool StillThere(const Seen& a_seen, const Spot& a_spot)
+	{
+		if (!a_seen.hasCell || !a_seen.attached || a_seen.at.cell != a_spot.cell || a_seen.at.worldspace != a_spot.worldspace) {
+			return false;
+		}
+		const auto middle = [](int a_cell) { return (static_cast<float>(a_cell) + 0.5f) * TeleportRules::CELL_SIZE; };
+		return a_spot.cell != 0 || !TeleportRules::NeedsLoad(middle(a_seen.cellX), middle(a_seen.cellY), a_spot.x, a_spot.y);
 	}
 
 	enum class Step : std::uint8_t
@@ -119,7 +132,8 @@ namespace PlayerOutOfWorld
 			if (!outSince) {
 				outSince = a_now;
 			}
-			if (stopped || a_now - *outSince < (tries == 0 ? OUT_FOR : TRY_AGAIN)) {
+			const Clock::duration wait = tries != 0 ? TRY_AGAIN : Finite(a_seen.at) ? OUT_FOR : 0s;
+			if (stopped || a_now - *outSince < wait) {
 				return Step::kNone;
 			}
 			if (!spot || tries == MOST_TRIES) {
@@ -169,7 +183,7 @@ namespace PlayerOutOfWorld
 	void Forget();
 	// For net status.
 	[[nodiscard]] std::string Describe();
-	// The dev command breakpos: our player's position made no number ("nan") or far beyond any cell ("far"), once, as the
-	// fault this is for would leave it.
+	// The dev command breakpos: our player's position made no number ("nan"), or our player let go by the game as at a
+	// position with no cell ("gone"), once, as the fault this is for would leave them.
 	std::string BreakPosition(std::string_view a_how);
 }

@@ -19,7 +19,7 @@ namespace
 	// Where the long walk's player was last seen.
 	constexpr Seen WALKING{ .hasCell = true, .attached = true, .cellX = -12, .cellY = 4, .at = { 0, 0x3C, -45499.0f, 19091.0f, 3093.0f } };
 	constexpr Seen INSIDE{ .hasCell = true, .attached = true, .at = { 0x1234, 0, 100.0f, 200.0f, 300.0f } };
-	constexpr Seen NOWHERE{ .at = { 0, 0, NO_NUMBER, NO_NUMBER, NO_NUMBER } };
+	constexpr Seen NOWHERE{ .at = { 0, 0, 1e6f, 1e6f, 3093.0f } };
 
 	Step Run(Watch& a_watch, Clock::duration a_at, const Seen& a_seen, bool a_travels = false, bool a_held = false)
 	{
@@ -53,7 +53,7 @@ TEST("out of the world: no cell, or a position that is no number, is out; a bord
 	seen.cellY = 0;
 	CHECK(PlaceOf(seen) == Place::kOut);
 	seen = WALKING;
-	seen.at.y = 1e30f;
+	seen.at.y = 1e6f;
 	CHECK(PlaceOf(seen) == Place::kBetween);  // the game acts on it first
 }
 
@@ -72,6 +72,41 @@ TEST("out of the world: a player out for 2 s is taken back to the last good spot
 	CHECK(watch.Kept().has_value());
 	CHECK(Run(watch, 6s, WALKING) == Step::kBack);
 	CHECK(Run(watch, 7s, WALKING) == Step::kNone);
+}
+
+TEST("out of the world: who still has a loaded cell at the spot is only moved, anyone else travels")
+{
+	auto broken = WALKING;
+	broken.at.x = broken.at.y = NO_NUMBER;
+	CHECK(StillThere(broken, WALKING.at));
+	auto next = broken;
+	next.cellX += 1;
+	CHECK(StillThere(next, WALKING.at));
+	auto far = broken;  // the grid's 0, 0, where the game puts a position that is no number
+	far.cellX = far.cellY = 0;
+	CHECK(!StillThere(far, WALKING.at));
+	auto loading = broken;
+	loading.attached = false;
+	CHECK(!StillThere(loading, WALKING.at));
+	CHECK(!StillThere(NOWHERE, WALKING.at));
+	CHECK(StillThere(INSIDE, INSIDE.at));
+	CHECK(!StillThere(INSIDE, WALKING.at));
+	auto other = INSIDE.at;
+	other.cell = 0x5678;
+	CHECK(!StillThere(INSIDE, other));
+}
+
+TEST("out of the world: from a position that is no number a player is taken back at once, but not in a load")
+{
+	auto broken = WALKING;
+	broken.at.x = NO_NUMBER;
+	Watch watch;
+	Run(watch, 0s, WALKING);
+	CHECK(Run(watch, 1s, broken, false, true) == Step::kNone);
+	CHECK(Run(watch, 2s, broken) == Step::kTakeBack);
+	CHECK(watch.Kept()->x == WALKING.at.x);
+	CHECK(Run(watch, 3s, broken) == Step::kNone);  // the second try waits as any
+	CHECK(Run(watch, 13s, broken) == Step::kTakeBack);
 }
 
 TEST("out of the world: a short gap is left alone, and the 2 s start again")

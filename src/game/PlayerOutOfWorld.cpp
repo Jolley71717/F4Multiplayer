@@ -81,11 +81,14 @@ namespace PlayerOutOfWorld
 			const auto         spot = *watch.Kept();
 			const RE::NiPoint3 to{ spot.x, spot.y, spot.z + 10.0f };
 			REX::WARN("Out of the world: our player has dropped out of it, with no load or travel on: {}; taking them back to {} (try {} of {})", Describe(a_player), Name(spot), watch.Tries(), MOST_TRIES);
-			// A position that is a number first, the body's too (+C60B50, ID 2229706, sets both): the loaded area follows it each
-			// frame (+C35210, ID 2228930). It gives them no cell. The travel does (+D7A960, ID 2233249, through +D79F90).
-			a_player.SetPosition(to, true);
+			// The position first, the body's too (+C60B50, ID 2229706, sets both): the loaded area follows it each frame (+C35210,
+			// ID 2228930). It gives them no cell. The travel does (+D7A960, ID 2233249, through +D79F90).
+			const bool there = StillThere(Look(a_player), spot);
+			if (there || !a_player.GetParentCell() || !Finite(Look(a_player).at)) {
+				a_player.SetPosition(to, true);
+			}
 			++takenBack;
-			if (!Party::BringBack(spot.cell, spot.worldspace, to)) {
+			if (!there && !Party::BringBack(spot.cell, spot.worldspace, to)) {
 				REX::WARN("Out of the world: that place has no name to load it by");
 			}
 		}
@@ -133,13 +136,19 @@ namespace PlayerOutOfWorld
 		if (!player || !player->GetParentCell()) {
 			return "error: no player in the world";
 		}
-		if (a_how != "nan" && a_how != "far") {
-			return "error: usage: breakpos nan|far";
+		const auto cell = player->GetParentCell();
+		if (a_how != "nan" && (a_how != "gone" || cell->IsInterior() || !cell->worldSpace)) {
+			return "error: usage: breakpos nan|gone (gone: outside only)";
 		}
-		const float bad = a_how == "nan" ? std::numeric_limits<float>::quiet_NaN() : 1e30f;
-		const auto  before = Describe(*player);
-		player->data.location.x = bad;
-		player->data.location.y = bad;
-		return "broken, was: " + before;
+		const auto before = Describe(*player);
+		if (a_how == "gone") {
+			// What the border step makes of a position with no cell (+514F80, ID 2201149), asked for in the same frame: by the
+			// next one the game may have made cells there.
+			player->data.location.x = player->data.location.y = 1e6f;
+			player->MoveRefToNewSpace(nullptr, cell->worldSpace);
+		} else {
+			player->data.location.x = player->data.location.y = std::numeric_limits<float>::quiet_NaN();
+		}
+		return "broken, was: " + before + "; now: " + Describe(*player);
 	}
 }
