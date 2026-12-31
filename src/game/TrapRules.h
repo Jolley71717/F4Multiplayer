@@ -2,11 +2,14 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -382,20 +385,65 @@ namespace TrapRules
 	{
 		bool ours = false;    // our player, or an NPC that acts in our game
 		bool theirs = false;  // a friend's stand-in, or our copy of an NPC their game runs
+		bool on = false;      // seen on it, not only the nearest beside it
 	};
+
+	// The plate every one of the 73 uses is 54 units by 40 (TrapTrigPlate01's bounds: 27 and 20 from its middle).
+	inline constexpr float PLATE_HALF_X = 27.0f, PLATE_HALF_Y = 20.0f;
+	// Who is no further than this past its edge may be the one on it: a body is about this wide, and at a run they are past the edge
+	// by the time the script says that the plate went down.
+	inline constexpr float PLATE_BESIDE = 48.0f;
+	// Their feet are at most this far below or above it: not those on the floor under it, or over it.
+	inline constexpr float PLATE_UNDER = 32.0f, PLATE_OVER = 64.0f;
+	// From its middle, all of that. What is looked through; the rest is OnPlate's.
+	inline constexpr float PLATE_REACH = 128.0f;
+
+	// An actor near a plate, from the plate's middle.
+	struct NearPlate
+	{
+		float dx = 0.0f, dy = 0.0f, dz = 0.0f;
+		bool  dead = false;
+		bool  theirs = false;
+	};
+
+	// Whose step holds the plate down: everybody's on it, or, with nobody on it, the nearest's beside it. So a friend's stand-in on
+	// a plate that our player stands beside is the friend's, whose own game tells it. The dead press nothing anew. a_heading: the
+	// plate's angle about z; a_scale: its size.
+	inline Steppers OnPlate(std::span<const NearPlate> a_near, float a_heading, float a_scale)
+	{
+		Steppers    found;
+		const float cos = std::cos(a_heading), sin = std::sin(a_heading);
+		float       nearest = PLATE_BESIDE;
+		for (const auto& actor : a_near) {
+			if (actor.dead || !(actor.dz >= -PLATE_UNDER && actor.dz <= PLATE_OVER)) {
+				continue;
+			}
+			const float x = (std::max)(std::abs(actor.dx * cos - actor.dy * sin) - PLATE_HALF_X * a_scale, 0.0f);
+			const float y = (std::max)(std::abs(actor.dx * sin + actor.dy * cos) - PLATE_HALF_Y * a_scale, 0.0f);
+			const float away = std::sqrt(x * x + y * y);
+			if (!(away <= nearest)) {
+				continue;
+			}
+			if (away < nearest) {
+				found = {};
+				nearest = away;
+			}
+			found.on = away == 0.0f;
+			(actor.theirs ? found.theirs : found.ours) = true;
+		}
+		return found;
+	}
 
 	struct PlateWatch
 	{
 		bool                             down = false;
-		Steppers                         on;       // who was beside it since it went down
+		Steppers                         on;       // who was on it since it went down, or beside it while nobody was seen on it
 		std::optional<Clock::time_point> wentOff;  // the last time it went off here, by itself or for a friend's
 		std::optional<Clock::time_point> told;     // a friend's went off and ours hasn't answered it yet
 		std::optional<Clock::time_point> raiseAt;  // set off for a friend's: down now, up and off then
 	};
 
-	// How far from a plate those on it are looked for (it is 54 units by 40), and how long a friend's report waits for our own
-	// plate to go off by the same step: their stand-in walks a moment behind them.
-	inline constexpr float PLATE_REACH = 160.0f;
+	// How long a friend's report waits for our own plate to go off by the same step: their stand-in walks a moment behind them.
 	inline constexpr auto  PLATE_GRACE = std::chrono::milliseconds(500);
 	// Two goings-off this close are one step, seen by two games.
 	inline constexpr auto PLATE_SAME_STEP = std::chrono::seconds(1);
@@ -411,8 +459,13 @@ namespace TrapRules
 			if (!std::exchange(a_plate.down, true)) {
 				a_plate.on = {};
 			}
-			a_plate.on.ours = a_plate.on.ours || a_near.ours;
-			a_plate.on.theirs = a_plate.on.theirs || a_near.theirs;
+			// Who is seen on it counts, and whoever was only beside it before that doesn't.
+			if (a_near.on && !a_plate.on.on) {
+				a_plate.on = a_near;
+			} else if (a_near.on == a_plate.on.on) {
+				a_plate.on.ours = a_plate.on.ours || a_near.ours;
+				a_plate.on.theirs = a_plate.on.theirs || a_near.theirs;
+			}
 			return false;
 		}
 		if (!std::exchange(a_plate.down, false) || !a_settled) {

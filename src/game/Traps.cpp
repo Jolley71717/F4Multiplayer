@@ -538,21 +538,24 @@ namespace Traps
 			}
 		}
 
-		// Who is beside a plate that is down (TrapRules::Steppers).
-		TrapRules::Steppers SteppersOf(const RE::NiPoint3& a_at, const RE::PlayerCharacter* a_player)
+		// Whose step holds down a plate that is down (TrapRules::OnPlate).
+		TrapRules::Steppers SteppersOf(const RE::TESObjectREFR* a_plate, const RE::PlayerCharacter* a_player)
 		{
-			TrapRules::Steppers found;
-			RE::TES::GetSingleton()->ForEachReferenceInRange(a_at, TrapRules::PLATE_REACH, [&](RE::TESObjectREFR* a_ref) {
+			std::vector<TrapRules::NearPlate> found;
+			const auto                        at = a_plate->data.location;
+			const float                       scale = a_plate->refScale / 100.0f;
+			RE::TES::GetSingleton()->ForEachReferenceInRange(at, TrapRules::PLATE_REACH * (std::max)(scale, 1.0f), [&](RE::TESObjectREFR* a_ref) {
 				const auto actor = a_ref && a_ref->Is(RE::ENUM_FORM_ID::kACHR) ? static_cast<RE::Actor*>(a_ref) : nullptr;
 				if (!actor || actor->IsDisabled()) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const auto session = actor == a_player || Puppets::IsPuppet(actor) ? 0 : NpcSync::SessionId(actor->GetFormID());
 				const bool theirs = Puppets::IsPuppet(actor) || (session != 0 && !NpcSync::ActsHere(session));
-				(theirs ? found.theirs : found.ours) = true;
+				const auto& feet = actor->data.location;
+				found.push_back({ feet.x - at.x, feet.y - at.y, feet.z - at.z, actor->IsDead(false), theirs });
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
-			return found;
+			return TrapRules::OnPlate(found, a_plate->data.angle.z, scale);
 		}
 
 		// Whether a plate is down, from its script; nullopt when that can't be read (yet). The variable holds nothing until
@@ -606,7 +609,7 @@ namespace Traps
 					continue;
 				}
 				const bool settled = TrapRules::Settled(watch.seenSince, *inWorldSince, a_now);
-				const auto near = *down && (a_poll || !watch.plate.down) ? SteppersOf(watch.at, a_player) : TrapRules::Steppers{};
+				const auto near = *down && (a_poll || !watch.plate.down) ? SteppersOf(ref, a_player) : TrapRules::Steppers{};
 				if (TrapRules::SeePlate(watch.plate, *down, near, settled, a_now)) {
 					outgoing.push_back(Protocol::Encode(ReportOf(id, watch, Protocol::TrapState::kSprung)));
 					++plates;

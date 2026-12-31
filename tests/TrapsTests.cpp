@@ -595,6 +595,50 @@ TEST("traps: a pressure plate goes off as the last one steps off it, each time, 
 	CHECK(!SeePlate(plate, false, nobody, false, t0 + 71s));
 }
 
+TEST("traps: a step on a pressure plate is put down to who is on it, not to who is beside it")
+{
+	using TrapRules::NearPlate;
+	const auto who = [](std::vector<NearPlate> a_near, float a_heading = 0.0f, float a_scale = 1.0f) { return TrapRules::OnPlate(a_near, a_heading, a_scale); };
+	const auto is = [](const TrapRules::Steppers& a_who, bool a_ours, bool a_theirs, bool a_on) { return a_who.ours == a_ours && a_who.theirs == a_theirs && a_who.on == a_on; };
+	const auto ours = [](float a_x, float a_y, float a_z = 0.0f) { return NearPlate{ a_x, a_y, a_z, false, false }; };
+	const auto theirs = [](float a_x, float a_y, float a_z = 0.0f) { return NearPlate{ a_x, a_y, a_z, false, true }; };
+
+	CHECK(is(who({}), false, false, false));
+	CHECK(is(who({ ours(10, 5) }), true, false, true));
+	// The stand-in on it, our player beside it, however near and in whatever order.
+	CHECK(is(who({ theirs(10, 5), ours(35, 0) }), false, true, true));
+	CHECK(is(who({ ours(35, 0), theirs(10, 5) }), false, true, true));
+	CHECK(is(who({ ours(35, 0), theirs(60, 0) }), true, false, false));  // nobody on it: the nearest
+	CHECK(is(who({ ours(-20, 5), theirs(20, -5) }), true, true, true));  // both on it
+	// Too far for a body on it: 160 units used to do.
+	CHECK(is(who({ ours(100, 0) }), false, false, false));
+	CHECK(is(who({ ours(0, 0, 200), theirs(0, 0, -100) }), false, false, false));  // the floors over and under it
+	// A body lying on it steps on nothing.
+	CHECK(is(who({ NearPlate{ 0, 0, 0, true, false }, theirs(40, 0) }), false, true, false));
+	CHECK(is(who({ NearPlate{ 0, 0, 0, true, true } }), false, false, false));
+	// It is longer than wide, and lies as it is turned.
+	constexpr float QUARTER = 1.5707963f;
+	CHECK(is(who({ ours(25, 0) }), true, false, true));
+	CHECK(is(who({ ours(0, 25) }), true, false, false));
+	CHECK(is(who({ ours(25, 0) }, QUARTER), true, false, false));
+	CHECK(is(who({ ours(0, 25) }, QUARTER), true, false, true));
+	CHECK(is(who({ ours(18, -18) }, QUARTER / 2), true, false, true));  // turned 45 degrees to the right, its long side points right and back
+	CHECK(is(who({ ours(18, 18) }, QUARTER / 2), true, false, false));
+	CHECK(is(who({ ours(50, 0) }, 0.0f, 2.0f), true, false, true));
+
+	// Down since a stand-in stepped on it, our player only beside it as it was first looked at: the friend's step, not told.
+	const auto            t0 = Clock::now();
+	TrapRules::PlateWatch plate;
+	CHECK(!TrapRules::SeePlate(plate, true, who({ ours(35, 0), theirs(60, 0) }), true, t0));
+	CHECK(!TrapRules::SeePlate(plate, true, who({ ours(35, 0), theirs(5, 0) }), true, t0 + 100ms));
+	CHECK(!TrapRules::SeePlate(plate, true, who({ ours(35, 0), theirs(60, 0) }), true, t0 + 200ms));
+	CHECK(!TrapRules::SeePlate(plate, false, {}, true, t0 + 300ms));
+	// Ours on it as well for a moment: told.
+	CHECK(!TrapRules::SeePlate(plate, true, who({ theirs(5, 0) }), true, t0 + 5s));
+	CHECK(!TrapRules::SeePlate(plate, true, who({ ours(5, 0), theirs(5, 0) }), true, t0 + 6s));
+	CHECK(TrapRules::SeePlate(plate, false, {}, true, t0 + 7s));
+}
+
 TEST("traps: one step on a pressure plate sets each game's off once, whichever game sees it first")
 {
 	using TrapRules::PlateAction;

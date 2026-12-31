@@ -4337,7 +4337,9 @@ never under somebody still on it.** A friend's stand-in is a body on our plate a
 itself; what was missing is the step a game doesn't see, and the disarm.
 
 - Going off is news, not a state: `TrapState::kSprung` on kReportTrap, passed on live in kTraps and kept by no one. The game
-  whose player or NPC was on the plate reports it; one that saw only a stand-in or copies of friends' NPCs on it doesn't. Plates are looked at each frame, as a
+  whose player or NPC was on the plate reports it; one that saw only a stand-in or copies of friends' NPCs on it doesn't. Who
+  is on it goes by the plate's own size (54 by 40 units, as it is turned) and the living alone; with nobody on it, the nearest within
+  48 units of its edge (`TrapRules::OnPlate`). Plates are looked at each frame, as a
   run across one is shorter than the traps' four looks a second.
 - One step is one going-off: a report within 1 s after our own plate went off adds nothing, and one that comes first waits
   0.5 s for the stand-in to take the step here. Only then ours is set off: shown down for 0.3 s, then up, and what it is linked to
