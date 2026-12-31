@@ -8,6 +8,7 @@
 #include <optional>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -250,8 +251,22 @@ namespace PutAway
 	// neither puts that settler away nor puts it away again until the flag has come on (the game's) or the note has aged out.
 	//
 	// Which one counts is the same test the host's game shares one by (SettlerSpawns::BenchToName), read on our own: linked as
-	// a workshop's own to the workbench, alive, commandable, no robot, not our player's companion. A plugin's settler is the
+	// a workshop's own to the workbench, alive, commandable, not our player's companion. A plugin's settler is the
 	// same in every game (NpcSync runs it); our copies of a friend's spawns and pieces are theirs.
+	//
+	// **A robot of our own there** (Automatron's workbench) goes the same way, with two of its kind left standing: one that is
+	// or ever was our player's companion (theirs to fetch whenever they like, MadeCompanions.h shares it), and one made in this
+	// session (RobotsBefore), as a piece built in it stands. An armor rack is an actor too, and never one of these.
+	//
+	// **A turret of our own there** is a piece, so it goes as the pieces do: only one from before the session, where the host's
+	// copy of the same turret stands at its spot (Covered). It is disabled as a settler is, since one only hidden would still
+	// shoot and be shot. One wired or on a power grid stays: what a disable leaves of its wires is not known. A turret at the
+	// host's spot keeps the host's copy from being made there, unless it is one to go (Yields).
+	//
+	// **What a disable would take with it.** The engine's Disable (+515FC0, ID 2201151; read in 1.11.240, not run) deletes
+	// every item on the reference's dropped-item list (extra 0x39), so a settler who dropped their weapon would lose it from
+	// our own world for good, and it switches the reference's enable-state children (extra 0x37) with it. One with either is
+	// never put away (Harmless).
 	// Whether a name the engine's string pool gave back is a_want, in any case (the pool keeps the first spelling it saw).
 	[[nodiscard]] inline bool SameNameAnyCase(std::string_view a_name, std::string_view a_want)
 	{
@@ -286,33 +301,122 @@ namespace PutAway
 		bool          alive = false;
 		bool          companion = false;    // our player's companion: the companion handling's, never put away
 		bool          commandable = false;  // our workshop mode would offer Command on it (no turret, brahmin or other creature)
-		bool          built = false;        // a robot: a piece workshop mode builds (the pieces' rule, BuiltWalk)
+		bool          rack = false;         // an armor rack: a piece that is an actor, never one of these
+		bool          robot = false;        // a robot (its live race's keyword)...
+		bool          wasCompanion = false; // ...that has been our player's companion
+		bool          turret = false;       // a turret...
+		bool          covered = false;      // ...at whose spot the host's copy of the same one stands
+		bool          powered = false;      // ...that has to do with power: wires, a grid, or a need of it
+		bool          madeNow = false;      // a robot (RobotsBefore) or a turret made in this session
 		bool          persistent = false;   // the reference's persistent flag: kept in memory wherever it is
 		bool          attached = false;     // its cell is attached now
+		bool          dropped = false;      // it has a dropped-item list: a disable would delete those items
+		bool          switches = false;     // other references are switched on and off with it
 	};
 
-	// Whether the actor is one of our own settlers at one of the host's settlements, whatever its reference's kind.
-	[[nodiscard]] constexpr bool SettlerOfHost(const SettlerFacts& a_facts)
+	// Whether it is of a kind that goes: a turret by the pieces' rule, a robot from before the session that never was our
+	// companion, a settler.
+	[[nodiscard]] constexpr bool KindGoes(const SettlerFacts& a_facts)
 	{
-		return a_facts.runtime && !a_facts.theirs && a_facts.bench != 0 && a_facts.hostOwns && a_facts.alive && !a_facts.companion && a_facts.commandable &&
-		       !a_facts.built;
+		if (a_facts.rack) {
+			return false;
+		}
+		if (a_facts.turret) {
+			return a_facts.covered && !a_facts.powered && !a_facts.madeNow;
+		}
+		return a_facts.commandable && !(a_facts.robot && (a_facts.wasCompanion || a_facts.madeNow));
 	}
 
-	// Whether it may be put away now: one of them (SettlerOfHost), and a reference that can't be unloaded while we hold it.
+	// Whether the actor is one of our own settlers, robots or turrets at one of the host's settlements, whatever its
+	// reference's kind.
+	[[nodiscard]] constexpr bool SettlerOfHost(const SettlerFacts& a_facts)
+	{
+		return a_facts.runtime && !a_facts.theirs && a_facts.bench != 0 && a_facts.hostOwns && a_facts.alive && !a_facts.companion && KindGoes(a_facts);
+	}
+
+	// Whether disabling it changes nothing else in our world.
+	[[nodiscard]] constexpr bool Harmless(const SettlerFacts& a_facts)
+	{
+		return !a_facts.dropped && !a_facts.switches;
+	}
+
+	// Whether it may be put away now: one of them (SettlerOfHost), a reference that can't be unloaded while we hold it, and
+	// one whose disable takes nothing else with it.
 	[[nodiscard]] constexpr bool SettlerEligible(const SettlerFacts& a_facts)
 	{
-		return SettlerOfHost(a_facts) && a_facts.persistent && a_facts.attached;
+		return SettlerOfHost(a_facts) && a_facts.persistent && a_facts.attached && Harmless(a_facts);
 	}
 
 	// Whether it is only waiting to be put away: from when it is one of them until it is disabled, whatever it does meanwhile.
 	// The session never hears of it (Spawns::Share). Shared while it fought, the host's game had a second garrison beside its
 	// own (the Castle's siege, 2026-12-21), and its copy's death in another game could have killed it in our world, where its
 	// record's protection lets only our player do that. One shared before it was linked to the workbench is let go. A temporary
-	// reference is never put away, so it is shared as any NPC our game made.
+	// reference is never put away, nor is one that switches others, so either is shared as any NPC our game made. One that
+	// dropped something is still kept from the session: it drops its weapon in the very fight that would share it.
 	[[nodiscard]] constexpr bool SettlerAwaits(const SettlerFacts& a_facts)
 	{
-		return SettlerOfHost(a_facts) && a_facts.persistent;
+		return SettlerOfHost(a_facts) && a_facts.persistent && !a_facts.switches;
 	}
+
+	// Whether a turret of ours gives its spot to the host's copy: it would go once the copy stands there. Any other keeps the
+	// copy from being made, and stands for it.
+	[[nodiscard]] constexpr bool Yields(SettlerFacts a_facts)
+	{
+		a_facts.covered = true;
+		return a_facts.turret && SettlerOfHost(a_facts) && a_facts.persistent && Harmless(a_facts);
+	}
+
+	// Which of our robots at the host's settlements were there before the session. The robot workbench sends no event of a
+	// robot it makes, and workshop mode's hand-over leaves robots alone, so what tells is the workbench's own list: a robot
+	// listed at our first look at it in the session was there before; one listed later was made in it (or sent there), and
+	// stands. The list names a persistent reference wherever it is, and no other kind is put away. By id and handle: an id
+	// the game gave to another robot since is not the first one's. Any doubt leaves the robot standing.
+	class RobotsBefore
+	{
+	public:
+		struct Seen
+		{
+			std::uint32_t ref = 0;
+			std::uint32_t handle = 0;
+		};
+
+		// A look at a_bench: every robot of ours linked to it.
+		void Look(std::uint32_t a_bench, const std::vector<Seen>& a_robots)
+		{
+			const auto [it, first] = before.try_emplace(a_bench);
+			for (const auto& robot : a_robots) {
+				if (first) {
+					it->second.insert_or_assign(robot.ref, robot.handle);
+				} else if (const auto was = it->second.find(robot.ref); was == it->second.end() || was->second != robot.handle) {
+					made.insert(robot.ref);
+				}
+			}
+		}
+
+		[[nodiscard]] bool Has(std::uint32_t a_bench, std::uint32_t a_ref, std::uint32_t a_handle) const
+		{
+			const auto it = before.find(a_bench);
+			if (it == before.end() || made.contains(a_ref)) {
+				return false;
+			}
+			const auto was = it->second.find(a_ref);
+			return was != it->second.end() && was->second == a_handle;
+		}
+
+		// A load in the session: every handle is another. What was made in the session is still that in the save loaded.
+		void Loaded() { before.clear(); }
+
+		// The session was left for good.
+		void Left()
+		{
+			before.clear();
+			made.clear();
+		}
+
+	private:
+		std::unordered_map<std::uint32_t, std::unordered_map<std::uint32_t, std::uint32_t>> before;  // by workbench: id, handle
+		std::unordered_set<std::uint32_t>                                                   made;
+	};
 
 	// The settlers seen waiting, for the log: each is said once, and once more when one said as calm gets into a fight. The rig
 	// tells by it whether a run had a fight in it at all (repro/castle-siege.sh garrison).

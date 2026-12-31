@@ -276,9 +276,125 @@ TEST("put away settlers: our own runtime settler at the host's settlement goes; 
 	auto brahmin = Recruit();
 	brahmin.commandable = false;  // a brahmin, a turret: no settler (the host's game shares none of them either)
 	CHECK(!PutAway::SettlerEligible(brahmin));
+	auto rack = Recruit();
+	rack.rack = true;  // an armor rack: an actor workshop mode builds
+	CHECK(!PutAway::SettlerEligible(rack));
+}
+
+TEST("put away robots: our own robot from before the session goes; one that was our companion or was made in it stands")
+{
 	auto robot = Recruit();
-	robot.built = true;  // a robot: a piece, the pieces' rule
-	CHECK(!PutAway::SettlerEligible(robot));
+	robot.robot = true;
+	CHECK(PutAway::SettlerEligible(robot));
+	CHECK(PutAway::SettlerAwaits(robot));
+	auto follows = robot;
+	follows.companion = true;
+	CHECK(!PutAway::SettlerEligible(follows));
+	CHECK(!PutAway::SettlerAwaits(follows));
+	auto dismissed = robot;
+	dismissed.wasCompanion = true;  // our player may want it back at any time
+	CHECK(!PutAway::SettlerEligible(dismissed));
+	CHECK(!PutAway::SettlerAwaits(dismissed));  // shared as any companion made at run time
+	auto made = robot;
+	made.madeNow = true;
+	CHECK(!PutAway::SettlerEligible(made));
+	CHECK(!PutAway::SettlerAwaits(made));
+}
+
+TEST("put away: one that dropped something, or switches others with it, is never disabled: a settler and a robot")
+{
+	for (const bool robot : { false, true }) {
+		auto one = Recruit();
+		one.robot = robot;
+		CHECK(PutAway::SettlerEligible(one));
+		auto dropped = one;
+		dropped.dropped = true;  // the disable would delete the weapon it dropped from our world
+		CHECK(!PutAway::SettlerEligible(dropped));
+		CHECK(PutAway::SettlerAwaits(dropped));  // still nothing of the session's: it dropped it in a fight
+		auto switches = one;
+		switches.switches = true;
+		CHECK(!PutAway::SettlerEligible(switches));
+		CHECK(!PutAway::SettlerAwaits(switches));  // never put away: shared as any NPC
+	}
+}
+
+TEST("put away turrets: our own goes only where the host's copy of it stands, and never one with power or made now")
+{
+	auto turret = Recruit();
+	turret.turret = true;
+	turret.commandable = false;
+	turret.covered = true;
+	CHECK(PutAway::SettlerEligible(turret));
+	CHECK(PutAway::SettlerAwaits(turret));
+	auto alone = turret;
+	alone.covered = false;  // as a wall the host's settlement has nothing for
+	CHECK(!PutAway::SettlerEligible(alone));
+	CHECK(!PutAway::SettlerAwaits(alone));
+	auto wired = turret;
+	wired.powered = true;
+	CHECK(!PutAway::SettlerEligible(wired));
+	auto made = turret;
+	made.madeNow = true;  // waits for the host, or was kept as ours while the host was away
+	CHECK(!PutAway::SettlerEligible(made));
+	auto temporary = turret;
+	temporary.persistent = false;
+	CHECK(!PutAway::SettlerEligible(temporary));
+}
+
+TEST("put away turrets: one to go gives its spot to the host's copy; one that stays stands for it")
+{
+	auto turret = Recruit();
+	turret.turret = true;
+	turret.commandable = false;  // no copy there yet
+	CHECK(PutAway::Yields(turret));
+	const auto stays = [&](auto a_change) {
+		auto one = turret;
+		a_change(one);
+		return !PutAway::Yields(one);
+	};
+	CHECK(stays([](SettlerFacts& a_one) { a_one.powered = true; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.madeNow = true; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.persistent = false; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.dropped = true; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.switches = true; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.hostOwns = false; }));
+	CHECK(!PutAway::Yields(Recruit()));  // no settler stands for a piece
+}
+
+TEST("put away robots: those at a workbench at the first look were there before the session, later ones were made in it")
+{
+	PutAway::RobotsBefore robots;
+	CHECK(!robots.Has(SANCTUARY, 0xFF000001, 11));  // not looked at yet: not judged
+	robots.Look(SANCTUARY, { { 0xFF000001, 11 } });
+	CHECK(robots.Has(SANCTUARY, 0xFF000001, 11));
+	CHECK(!robots.Has(RED_ROCKET, 0xFF000001, 11));
+	robots.Look(SANCTUARY, { { 0xFF000001, 11 }, { 0xFF000002, 12 } });  // the friend made one
+	CHECK(robots.Has(SANCTUARY, 0xFF000001, 11));
+	CHECK(!robots.Has(SANCTUARY, 0xFF000002, 12));
+	// The first look at another workbench (the host claimed it since) takes what stands there then.
+	robots.Look(RED_ROCKET, { { 0xFF000003, 13 } });
+	CHECK(robots.Has(RED_ROCKET, 0xFF000003, 13));
+	// The first one's id on another robot.
+	CHECK(!robots.Has(SANCTUARY, 0xFF000001, 14));
+	// A workbench with none at the first look was looked at all the same.
+	robots.Look(CASTLE, {});
+	robots.Look(CASTLE, { { 0xFF000004, 15 } });
+	CHECK(!robots.Has(CASTLE, 0xFF000004, 15));
+}
+
+TEST("put away robots: a load in the session keeps what was made in it standing; leaving forgets it")
+{
+	PutAway::RobotsBefore robots;
+	robots.Look(SANCTUARY, { { 0xFF000001, 11 } });
+	robots.Look(SANCTUARY, { { 0xFF000001, 11 }, { 0xFF000002, 12 } });
+	robots.Loaded();
+	CHECK(!robots.Has(SANCTUARY, 0xFF000001, 11));
+	robots.Look(SANCTUARY, { { 0xFF000001, 21 }, { 0xFF000002, 22 } });
+	CHECK(robots.Has(SANCTUARY, 0xFF000001, 21));
+	CHECK(!robots.Has(SANCTUARY, 0xFF000002, 22));
+	robots.Left();
+	robots.Look(SANCTUARY, { { 0xFF000001, 21 }, { 0xFF000002, 22 } });  // the next session: from before it
+	CHECK(robots.Has(SANCTUARY, 0xFF000002, 22));
 }
 
 TEST("put away settlers: only a reference that can't be unloaded while held: persistent, in an attached cell")

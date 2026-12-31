@@ -73,6 +73,7 @@
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
+#include "game/StageRules.h"
 #include "game/Storage.h"
 #include "game/Story.h"
 #include "game/HookChain.h"
@@ -243,6 +244,7 @@ namespace WorkshopSync
 		void PutAwayShowAll(const char* a_why);
 		void SettlersShowAll(const char* a_why);  // ...and our own runtime settlers there (PutAway::Settlers)
 		void SettlersForgetWorld();
+		bool OursPutAway(RE::Actor& a_actor);  // ...whether that actor is one of them, or waits to be
 		const char* PendingNoticeOf(std::uint32_t a_id);  // the notice for a key on a copy something is asked of already (a scrap or a store)
 		// A move (SharedMove, defined with the shared workshop): a report of the host's piece whose copy our player holds in
 		// workshop mode is kept until the copy is let go (true: kept, not applied now).
@@ -1484,6 +1486,10 @@ namespace WorkshopSync
 		std::uint64_t settlersPutAway = 0, settlersAgain = 0, settlersShownAgain = 0, settlersWaits = 0, settlersSaved = 0;
 		std::uint64_t settlersGameDisabled = 0, settlersLeftGames = 0, settlersDetached = 0, settlersGuarded = 0;
 		std::unordered_set<std::uint32_t> settlersTemporarySeen;  // ours there but temporary references: left standing (logged once each)
+		std::unordered_set<std::uint32_t> settlersDroppedSeen;    // ...with dropped items a disable would delete (the same)
+		std::unordered_set<std::uint32_t> settlersSwitchesSeen;   // ...with others switched on and off with them (the same)
+		PutAway::RobotsBefore             robotsBefore;           // our robots there from before the session. Main thread
+		std::uint64_t                     robotsPutAway = 0, turretsPutAway = 0;  // of settlersPutAway
 		std::unordered_map<std::uint32_t, Clock::time_point> settlersGameDisabling;  // the game's Disable calls lately (the lock)
 
 		// Gives a copy the keyword that keeps workshop mode from picking it. Saved with the copy, so one left in a save
@@ -2102,13 +2108,14 @@ namespace WorkshopSync
 		}
 
 		bool PutAwayEligibleHere(RE::TESObjectREFR& a_ref);
+		bool TurretYields(RE::TESObjectREFR& a_ref);  // ...and for a turret (PutAway::Yields)
 
 		// A piece of ours, the same object, at the friend's piece's spot: their save and ours share a past.
 		bool OursAt(const Protocol::WorkshopItem& a_item)
 		{
 			// (a piece put away for the session, or one that would be once the host's copy stands over it, is not ours standing for
 			// the host's: the copy is made over it, and covers it)
-			return AtSpot(a_item, [](RE::TESObjectREFR* a_ref) { return BenchOf(*a_ref) != nullptr && !putAway.Has(a_ref->GetFormID()) && !PutAwayEligibleHere(*a_ref); }) != nullptr;
+			return AtSpot(a_item, [](RE::TESObjectREFR* a_ref) { return BenchOf(*a_ref) != nullptr && !putAway.Has(a_ref->GetFormID()) && !PutAwayEligibleHere(*a_ref) && !TurretYields(*a_ref); }) != nullptr;
 		}
 
 		// One of our copies of a friend's piece, the same object, near the spot: WorkshopApply::TwinOf's quick look, before it
@@ -3430,6 +3437,9 @@ namespace WorkshopSync
 			void New(std::uint32_t a_id)
 			{
 				if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) }) {
+					if (const auto actor = ref->As<RE::Actor>(); actor && OursPutAway(*actor)) {
+						return;  // a robot of ours put away, or about to be: out of the session (OfferBuilt)
+					}
 					builtWalk.OfferLate(PieceOf(*ref));
 				}
 			}
@@ -10215,6 +10225,7 @@ namespace WorkshopSync
 			}
 			requests.Clear();
 			keptOwnPieces.clear();
+			robotsBefore.Left();
 			ForgetWaiting();  // (they stay in our world, as ours: the server names them again should we come back)
 			resendDue = false;
 			served.Clear();
@@ -11793,7 +11804,7 @@ namespace WorkshopSync
 		bool PutAwayPieceOf(RE::TESObjectREFR& a_ref, std::uint32_t a_bench)
 		{
 			if (a_ref.As<RE::Actor>()) {
-				return false;  // no actor is a piece put away here: turrets and robots stand; our runtime settlers are SettlersAwayFrame's
+				return false;  // no actor is culled here: our runtime settlers, robots and turrets are SettlersAwayFrame's
 			}
 			const auto piece = PieceOf(a_ref);
 			return piece.bench == a_bench && PutAway::Eligible({ .ref = piece.ref, .bench = piece.bench, .buildable = piece.buildable, .copy = piece.copy, .off = piece.off,
@@ -12056,6 +12067,9 @@ namespace WorkshopSync
 			settlersAway.Forget();
 			settlersAwayHandles.clear();
 			settlersTemporarySeen.clear();
+			settlersDroppedSeen.clear();
+			settlersSwitchesSeen.clear();
+			robotsBefore.Loaded();
 			settlersGameDisabling.clear();
 		}
 
@@ -12130,6 +12144,33 @@ namespace WorkshopSync
 		};
 		SettlersCellSink settlersCellSink;
 
+		// A robot by its live race (a templated record's own race need not say so).
+		bool IsRobot(const RE::Actor& a_actor)
+		{
+			const auto race = a_actor.race;
+			return race && static_cast<const RE::BGSKeywordForm*>(race)->HasKeywordString("ActorTypeRobot");
+		}
+
+		// Whether it has followed our player. Yes when the faction can't be read: it is then left alone.
+		bool WasCompanion(RE::Actor& a_actor)
+		{
+			const auto been = RE::TESForm::GetFormByID<RE::TESFaction>(StageRules::HAS_BEEN_COMPANION_FACTION);
+			return !been || a_actor.IsInFaction(been);
+		}
+
+		bool OursPutAway(RE::Actor& a_actor)
+		{
+			{
+				std::scoped_lock l{ settlersAwayLock };
+				if (settlersAway.Has(a_actor.GetFormID())) {
+					return true;
+				}
+			}
+			return AwaitsPutAway(a_actor);
+		}
+
+		const char* KindName(const PutAway::SettlerFacts& a_facts) { return a_facts.turret ? "turret" : a_facts.robot ? "robot" : "settler"; }
+
 		// The facts of one of our actors for PutAway::SettlerEligible, linked to a_bench.
 		PutAway::SettlerFacts SettlerAwayFacts(RE::Actor& a_actor, std::uint32_t a_bench)
 		{
@@ -12139,15 +12180,33 @@ namespace WorkshopSync
 			if (!facts.runtime) {
 				return facts;
 			}
-			facts.theirs = Spawns::CopyIdOf(id) != 0 || Puppets::IsPuppet(&a_actor) || Puppets::IsRegistered(&a_actor) || PieceActor(a_actor) != BuiltWalk::ActorPiece::kNo;
+			facts.theirs = Spawns::CopyIdOf(id) != 0 || Puppets::IsPuppet(&a_actor) || Puppets::IsRegistered(&a_actor) || PieceActor(a_actor) == BuiltWalk::ActorPiece::kCopy;
 			facts.bench = a_bench;
 			facts.hostOwns = hostSettlements.Owns(a_bench);
 			facts.alive = !a_actor.IsDead(false) && !a_actor.IsDeleted();
 			facts.companion = NpcSync::IsOurCompanion(&a_actor);
 			const auto keyword = CommandKeyword();
 			facts.commandable = keyword && static_cast<const RE::IKeywordFormBase&>(a_actor).HasKeyword(keyword);
-			const auto race = a_actor.race;
-			facts.built = (race && static_cast<const RE::BGSKeywordForm*>(race)->HasKeywordString("ActorTypeRobot")) || IsRackBase(a_actor.GetObjectReference());
+			facts.rack = IsRackBase(a_actor.GetObjectReference());
+			facts.robot = IsRobot(a_actor);
+			if (facts.robot) {
+				facts.wasCompanion = WasCompanion(a_actor);
+				facts.madeNow = !robotsBefore.Has(a_bench, id, a_actor.GetHandle().get_handle());
+			}
+			facts.turret = !facts.robot && IsTurretBase(BaseIdOf(a_actor));
+			if (facts.turret && facts.hostOwns) {
+				facts.madeNow = IsPendingPiece(id) || keptOwnPieces.contains(id);
+				facts.covered = PutAwayCovered(a_actor, a_bench);
+				facts.powered = IsPowerPieceRef(a_actor) || TiedToPower(a_actor);
+			}
+			if (facts.robot || facts.turret) {
+				std::scoped_lock l{ actorPiecesLock };
+				facts.madeNow = facts.madeNow || actorPieces.contains(id);  // reported placed in this session
+			}
+			if (const auto extra = a_actor.extraList.get()) {
+				facts.dropped = extra->HasType(RE::EXTRA_DATA_TYPE::kDroppedItemList);
+				facts.switches = extra->HasType(RE::EXTRA_DATA_TYPE::kEnableStateChildren);
+			}
 			facts.persistent = (a_actor.formFlags & PERSISTENT_FLAG) != 0;
 			facts.attached = a_actor.parentCell && a_actor.parentCell->IsAttached();
 			return facts;
@@ -12201,6 +12260,16 @@ namespace WorkshopSync
 		}
 
 		bool WatchScriptDisables();  // below: a script's and the console's Disable, watched before their already-disabled check
+
+		bool TurretYields(RE::TESObjectREFR& a_ref)
+		{
+			const auto actor = a_ref.As<RE::Actor>();
+			if (!actor || !PutAwayActive() || !settlersAwayReady || !WatchScriptDisables()) {
+				return false;
+			}
+			const auto bench = BenchOf(a_ref);
+			return bench && PutAway::Yields(SettlerAwayFacts(*actor, bench->GetFormID()));
+		}
 
 		void SettlersAwayFrame(Clock::time_point a_now)
 		{
@@ -12257,6 +12326,15 @@ namespace WorkshopSync
 					}
 				}
 			}
+			for (const auto& [bench, refs] : found) {
+				std::vector<PutAway::RobotsBefore::Seen> robots;
+				for (const auto& ref : refs) {
+					if (const auto actor = ref ? ref->As<RE::Actor>() : nullptr; actor && IsRobot(*actor)) {
+						robots.push_back({ actor->GetFormID(), actor->GetHandle().get_handle() });
+					}
+				}
+				robotsBefore.Look(bench, robots);
+			}
 			const auto    player = RE::PlayerCharacter::GetSingleton();
 			std::uint32_t commanded = 0;
 			if (player) {
@@ -12283,6 +12361,12 @@ namespace WorkshopSync
 							settlersTemporarySeen.size() <= 16) {
 							REX::INFO("WorkshopSync: our settler {:08X} at workbench {:08X} is a temporary reference: left standing (one its cell could unload while it is put away would be saved so)",
 								id, bench);
+						} else if (PutAway::SettlerOfHost(facts) && facts.persistent && !PutAway::Harmless(facts)) {
+							auto& seen = facts.dropped ? settlersDroppedSeen : settlersSwitchesSeen;
+							if (seen.size() < 4096 && seen.insert(id).second && seen.size() <= 16) {
+								REX::INFO("WorkshopSync: our {} {:08X} at workbench {:08X} is left standing: {}", KindName(facts), id, bench,
+									facts.dropped ? "it dropped something, which a disable would delete from our world" : "other references are switched on and off with it");
+							}
 						}
 						continue;
 					}
@@ -12312,9 +12396,11 @@ namespace WorkshopSync
 						break;
 					case PutAway::SettlerDo::kPutAway:
 						DisableOurSettler(*actor);
+						robotsPutAway += facts.robot ? 1 : 0;
+						turretsPutAway += facts.turret ? 1 : 0;
 						if (++settlersPutAway <= 16) {
-							REX::INFO("WorkshopSync: our settler {:08X} '{}' (base {:08X}) at workbench {:08X} is put away for the session: the host's settlement stands here, with the host's settlers",
-								id, NpcNaming::LogName(actor), BaseIdOf(*actor), bench);
+							REX::INFO("WorkshopSync: our {} {:08X} '{}' (base {:08X}) at workbench {:08X} is put away for the session: the host's settlement stands here, with the host's settlers",
+								KindName(facts), id, NpcNaming::LogName(actor), BaseIdOf(*actor), bench);
 						}
 						break;
 					case PutAway::SettlerDo::kAgain:
@@ -12576,10 +12662,11 @@ namespace WorkshopSync
 		// The dev command (wsputaway): what is put away, and a piece hidden or shown by hand for the experiment.
 		std::string DescribePutAwayState()
 		{
-			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={} settlersScriptWatched={}",
+			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={} settlersScriptWatched={} settlersDropped={} settlersSwitches={} robotsPutAway={} turretsPutAway={}",
 				PutAwayActive(), Config::Get().putAwayOwnSettlements, Config::Get().putAwayWalkThrough, putAway.Size(), putAwayShown, putAwayDone, keptOwnPieces.size(),
 				hostSettlements.Owned().size(), settlersAway.Size(), settlersPutAway, settlersAgain, settlersShownAgain, settlersWaits, settlersSaved,
-				settlersGameDisabled, settlersLeftGames, settlersDetached, settlersGuarded, settlersTemporarySeen.size(), settlersAwayReady, scriptDisablesWatched);
+				settlersGameDisabled, settlersLeftGames, settlersDetached, settlersGuarded, settlersTemporarySeen.size(), settlersAwayReady, scriptDisablesWatched,
+				settlersDroppedSeen.size(), settlersSwitchesSeen.size(), robotsPutAway, turretsPutAway);
 		}
 
 		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Theirs): a
