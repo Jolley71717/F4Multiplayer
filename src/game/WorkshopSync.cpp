@@ -17343,19 +17343,19 @@ namespace WorkshopSync
 			}
 			return RE::BSContainer::ForEachResult::kContinue;
 		});
-		std::map<std::string_view, std::size_t> counts;
+		std::map<std::string_view, std::size_t> byWhat;
 		std::string                             ids;
 		std::size_t                             listed = 0;
 		for (const auto& ref : around) {
 			const std::string_view what = WorkshopCleared::WhatOf(ClearedWorkshop(), *a_bench, *ref);
-			++counts[what];
+			++byWhat[what];
 			if (what == "hidden" && listed < 40) {
 				++listed;
 				ids += std::format(" {:08X}", ref->GetFormID());
 			}
 		}
 		std::string out = std::format("clearable: {} looked at", around.size());
-		for (const auto& [what, count] : counts) {
+		for (const auto& [what, count] : byWhat) {
 			out += std::format(" {}={}", what, count);
 		}
 		return out + " |" + ids;
