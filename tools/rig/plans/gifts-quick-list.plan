@@ -10,6 +10,7 @@ title  A gun given through a container is seen and taken in the quick list
 cell   SanctuaryExt
 restore latest
 newsession
+hostini bContainerGifts true
 timeline both '(server: .*gift|Gifts?: )'
 
 step setup

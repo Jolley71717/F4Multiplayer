@@ -10,6 +10,8 @@
 # symbols/, the .pdb. Download it into dist/out (`gh run download <run id> -n <artifact> -D dist/out`); the soak and
 # tools/promote.ps1 then work on exactly those files. trial=true packages with any label and uncommitted notes
 # (-AllowDirty): such a build calls itself <commit>-dirty and promote.ps1 refuses it.
+# The zip and the unit tests are built on two machines side by side (package.ps1 -Part), which saves waiting for one after
+# the other; the zip gets its name, and can be downloaded as a release candidate, only after the tests of the same commit passed.
 # Nothing here comes from a pull request or from another run's artifacts, and no cache is restored or saved.
 name: Package
 run-name: Package ${{ inputs.ref }} as ${{ inputs.label }}${{ inputs.trial && ' (trial)' || '' }}
@@ -145,7 +147,7 @@ jobs:
           if-no-files-found: error
 
   package:
-    name: Build, test and package
+    name: Build the zip
     needs: [resolve, movies]
     if: >-
       always() && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
@@ -175,7 +177,7 @@ jobs:
           name: movies
           path: ${{ runner.temp }}/movies
 
-      - name: tools/package.ps1
+      - name: tools/package.ps1 -Part Zip
         shell: powershell
         env:
           LABEL: ${{ needs.resolve.outputs.label }}
@@ -184,11 +186,105 @@ jobs:
           MOVIES: ${{ runner.temp }}\movies
           OUT: ${{ runner.temp }}\out
         run: |
-          $package = @{ Label = $env:LABEL; OutDir = $env:OUT }
+          $package = @{ Label = $env:LABEL; OutDir = $env:OUT; Part = 'Zip' }
           if ($env:HAS_UI -eq 'true') { $package.Movies = $env:MOVIES }
           if ($env:TRIAL -eq 'true') { $package.AllowDirty = $true }
           & .\tools\package.ps1 @package
           Get-ChildItem -LiteralPath $env:OUT -Recurse -File | ForEach-Object { $_.FullName.Substring($env:OUT.Length + 1) }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: untested-zip  # no release's name: the check job hands it out under that, once the tests have passed
+          path: ${{ runner.temp }}/out/
+          retention-days: 1
+          if-no-files-found: error
+
+  tests:
+    name: Run the unit tests
+    needs: resolve
+    if: >-
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      # No cache: every package is built from a clean slate.
+      - uses: xmake-io/github-action-setup-xmake@3a1a5dddfc7fa625d9a698738334bf55655a861a  # v1.2.5
+        with:
+          xmake-version: '3.1.1'
+
+      - name: tools/package.ps1 -Part Tests
+        shell: powershell
+        env:
+          LABEL: ${{ needs.resolve.outputs.label }}
+          TRIAL: ${{ needs.resolve.outputs.trial }}
+          OUT: ${{ runner.temp }}\out
+        run: |
+          $package = @{ Label = $env:LABEL; OutDir = $env:OUT; Part = 'Tests' }
+          if ($env:TRIAL -eq 'true') { $package.AllowDirty = $true }
+          & .\tools\package.ps1 @package
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: unit-tests
+          path: ${{ runner.temp }}/out/F4MPTests.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  check:
+    name: Hand out the tested zip
+    needs: [resolve, package, tests]
+    if: >-
+      always() && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/main' && needs.resolve.result == 'success' &&
+      needs.package.result == 'success' && needs.tests.result == 'success'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: untested-zip
+          path: ${{ runner.temp }}/out
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: unit-tests
+          path: ${{ runner.temp }}/tests
+
+      - name: Check the zip against its manifest, and its DLL's engine ids
+        shell: powershell
+        env:
+          COMMIT: ${{ needs.resolve.outputs.commit }}
+          OUT: ${{ runner.temp }}\out
+          TESTS: ${{ runner.temp }}\tests\F4MPTests.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . .\tools\release-lib.ps1
+          $manifests = @(Get-ChildItem -LiteralPath $env:OUT -Filter '*.manifest.txt')
+          if ($manifests.Count -ne 1) { throw "There are $($manifests.Count) manifests, not one" }
+          $manifest = Read-KeyValues $manifests[0].FullName
+          $zip = Join-Path $env:OUT $manifest['zip']
+          if ($manifest['commit'] -ne $env:COMMIT) { throw "The zip is of $($manifest['commit']), the tests ran on $env:COMMIT" }
+          if ((Get-Sha256 $zip) -ne $manifest['zip_sha256']) { throw 'The zip is not the one its manifest describes' }
+          Assert-EngineIdsOf $zip $env:TESTS (Get-Location).ProviderPath
 
       - name: Summary
         shell: bash

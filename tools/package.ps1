@@ -11,10 +11,15 @@ param(
 	[switch]$Nexus,  # the Nexus upload: without F4MPServer.exe (only dedicated servers need it, and it is one more compiled file for their scanner); the GitHub release carries the full zip
 	[string]$OutDir = '',  # where the zip goes (dist\out); a scratch folder for trying the script out
 	[string]$Movies = '',  # the compiled menu movies (ui\<Name>\<Name>.as), as package.yml builds them; without it, from dist\movies
+	[ValidateSet('All', 'Zip', 'Tests')]
+	[string]$Part = 'All',  # package.yml builds the zip and runs the unit tests on two machines side by side; on a PC always All
 	[switch]$AllowDirty  # local experiments only: packages uncommitted changes, the build calls itself "-dirty" and promote.ps1 refuses it
 )
 
 $ErrorActionPreference = 'Stop'
+
+# A zip made by itself has had no unit tests: only package.yml may, which hands it out after the tests of the same commit.
+if ($Part -ne 'All' -and $env:GITHUB_ACTIONS -ne 'true') { throw "-Part $Part is for package.yml: here the zip and its unit tests are made together" }
 
 # A dirty build packaged under an rc's name in dist\out would replace that rc's zip and manifest, the
 # ones its soak verdict was given for.
@@ -73,7 +78,7 @@ foreach ($doc in 'dist\INSTALL.md', 'dist\NEXUS.md') {
 }
 
 # Looked for before the build, which takes minutes. None while there is no ui\.
-$menuMovies = @(Get-MenuMovies $root $Movies)
+$menuMovies = @(if ($Part -ne 'Tests') { Get-MenuMovies $root $Movies })
 
 # The plugin's first log lines name the build: "F4Multiplayer build rc3 1a2b3c4".
 $commit = (git rev-parse HEAD).Trim()
@@ -109,11 +114,24 @@ if ($configFailed) {
 	}
 	throw "xmake config failed (exit code $configFailed)"
 }
-xmake build -P . -y  # every default target, the unit tests included
-Assert-Native 'xmake build'
+# All: every default target, the unit tests included. The bot is built with the tests, so that every target is still built.
+$targets = switch ($Part) {
+	'All' { , '' }
+	'Zip' { 'F4Multiplayer', 'F4MPServer' }
+	'Tests' { 'F4MPBot', 'F4MPTests' }
+}
+foreach ($target in $targets) {
+	if ($target) { xmake build -P . -y $target } else { xmake build -P . -y }
+	Assert-Native "xmake build $target"
+}
 
 $build = Join-Path $root "build\windows\x64\$Mode"
-Invoke-UnitTests (Join-Path $build 'F4MPTests.exe') $root 25
+if ($Part -ne 'Zip') { Invoke-UnitTests (Join-Path $build 'F4MPTests.exe') $root 25 }
+if ($Part -eq 'Tests') {
+	Copy-Item (Join-Path $build 'F4MPTests.exe') $OutDir  # for the one test that reads the zip's own DLL (Assert-EngineIdsOf)
+	"The unit tests of $env:F4MP_LABEL passed"
+	return
+}
 
 $suffix = ''
 if ($Label) { $suffix += "-$Label" }

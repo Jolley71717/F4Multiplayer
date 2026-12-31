@@ -52,6 +52,10 @@ namespace ServerParts
 			}
 		}
 		a_player.state = *state;
+		// (Theirs of nobody here, or of themselves, is left out; where they are holds all the same.)
+		if (const auto& ride = a_player.state.ride; ride && (ride->driver == a_player.id || std::ranges::none_of(players, [&](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.id == ride->driver; }))) {
+			a_player.state.ride.reset();
+		}
 		a_player.hasState = true;
 		if (a_player.loadAfter && state->sequence > *a_player.loadAfter) {
 			a_player.loadAfter.reset();

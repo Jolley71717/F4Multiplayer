@@ -52,7 +52,13 @@ add_requires("libsodium 1.0.22", { build = true, system = false })
 -- keep the build machine's paths (and so the user name) out of the binaries: __FILE__ loses the
 -- project directory, and the .pdb is referred to by name only
 if is_plat("windows") then
-    add_cxxflags("/d1trimfile:" .. os.projectdir():gsub("/", "\\") .. "\\", { force = true })
+    -- Give each target its own argument group so xmake keeps the path intact, including spaces.
+    rule("f4mp.trimfile")
+        on_load(function (target)
+            target:add("cxxflags", { "/d1trimfile:" .. os.projectdir():gsub("/", "\\") .. "\\" }, { force = true, expand = false })
+        end)
+    rule_end()
+    add_rules("f4mp.trimfile")
     add_ldflags("/PDBALTPATH:%_PDB%", { force = true })
     add_shflags("/PDBALTPATH:%_PDB%", { force = true })
 end
@@ -83,7 +89,8 @@ local function werror()
     if has_config("werror") and is_plat("windows") and get_config("toolchain") ~= "xwin" then
         -- lib/ headers (CommonLibF4, the SDK, enet) are external: their warnings are not ours, so a submodule bump or a new MSVC can
         -- not fail every branch (<...> includes and everything under lib/)
-        add_cxxflags("/WX", "/external:anglebrackets", "/external:W0", "/external:I", path.join(os.projectdir(), "lib"), { force = true })
+        add_cxxflags("/WX", "/external:anglebrackets", "/external:W0", { force = true })
+        add_cxxflags({ "/external:I", path.join(os.projectdir(), "lib") }, { force = true, expand = false })
     end
 end
 
@@ -153,7 +160,7 @@ if tracy and is_plat("windows") then
             "TRACY_NO_SYSTEM_TRACING", "TRACY_NO_CONTEXT_SWITCH", "TRACY_NO_CALLSTACK", "TRACY_NO_CRASH_HANDLER",
             "TRACY_NO_CODE_TRANSFER", "TRACY_NO_FRAME_IMAGE", "TRACY_NO_VSYNC_CAPTURE", "TRACY_DELAYED_INIT",
             "TRACY_MANUAL_LIFETIME", { public = true })
-        add_cxxflags("/d1trimfile:" .. path.absolute(tracy):gsub("/", "\\") .. "\\", { force = true })
+        add_cxxflags({ "/d1trimfile:" .. path.absolute(tracy):gsub("/", "\\") .. "\\" }, { force = true, expand = false })
         add_syslinks("ws2_32", "dbghelp", "advapi32", "user32", { public = true })
     target_end()
 end
