@@ -4907,13 +4907,19 @@ a readable copy of this character, and going back would change something a playe
 can rolled, nor what only friends moved). It doesn't matter whether the copy is the newest one. A host who saved, played on without
 saving and loads that save is behind the session too, and so is one whose game crashed. A normal continue finds nothing changed.
 Then the game's own message box asks, with nothing hosted behind it. Hosting waits 120 s at most and then carries on, and a load
-drops the question. A load in the middle of hosting never asks, and neither does hosting again in that world until the next load.
+drops the question. Hosting again in that world never asks until the next load.
 Each time no question comes, the log says why in one line.
 
-**A load in the middle of hosting.** The host is told once for each hosted session that the shared world stays as it is, and that to
-take it back they stop hosting, load the save again and then host (`back.hosting`). The notice comes only when that would bring the
-question (`SessionBack::LoadNotice`). The server's thread compares the save's copy with the session (`Server::CheckBack`), so the load
-waits for nothing. It costs that thread about what a save's copy does.
+**A load in the middle of hosting** (0.46.0; before, only a notice said how to go back). The server's thread compares the save's copy
+with the session (`Server::CheckBack`), so the load waits for nothing. It costs that thread about what a save's copy does. When
+quests would go back with the save, the same question comes at each such load: a mission that failed since stays failed in a world
+that carries on, and that is why the host loaded. For anything else a player sees it comes once for each hosted session
+(`SessionBack::LoadAsk`), so reloading after a death doesn't nag. Hosting goes on behind the box. By the time of a yes the session's
+stages and dead are in the loaded world, so the game loads the same save once more (`SaveReload`: the load menu's own way, the
+save's entry named and the manager's load task set). As that load ends, before the session's changes are asked for, hosting stops,
+and it starts again once the player is in, going back without asking again (`SessionBack::LoadAgain`). Friends' games lose the link
+for that moment and join again by themselves. When the save can't be loaded again (an autosave took its slot), `back.hosting` says how to
+do it by hand.
 
 **What goes back.** `SessionBack::Merge` makes the new session of the two:
 

@@ -744,7 +744,7 @@ namespace
 			// of the load; each step is caught on its own, so one that fails does not stop the others.
 			try {
 				RunBeforeSaveOrLoad(
-					[] {
+					[name = std::string{ MessageText(a_msg) }] {
 						const auto step = [](std::string_view a_what, auto&& a_work) {
 							try {
 								a_work();
@@ -758,7 +758,7 @@ namespace
 						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // the player let go of: no load runs with it AI-driven
 						step("the shields", [] { WeaponFire::BeforeLoad(); });  // first: the shields Session ends below would send setghost 0 into the load
 						step("the waived prices", [] { QuestSync::BeforeLoad(); });  // a waived price is put back before the load can run frames that would set it to 0
-						step("the binding", [] { Session::OnBeforeLoad(); });
+						step("the binding", [&name] { Session::OnBeforeLoad(name); });
 						step("the session", [] { Session::OnBeforeSaveOrLoad(true); });
 						step("the lent frames", [] { FrameLoans::BeforeLoad(); });  // the extra data of the pieces we lent is let go while the old world is still there
 						step("Havok", [] { HavokGuard::BeforeSaveOrLoad(); });  // a reset under way is ended (enabled) before the load
