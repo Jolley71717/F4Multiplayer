@@ -1712,7 +1712,7 @@ namespace Protocol
 	struct OthersTook
 	{
 		std::uint32_t container = 0;
-		std::uint32_t item = 0;
+		std::uint32_t item = 0;   // a weapon or armor: the host's game's own number for it (OwnGearItem), named before
 		std::int32_t  count = 0;  // 1 to MAX_ITEM_COUNT
 
 		bool operator==(const OthersTook&) const = default;
@@ -7084,7 +7084,7 @@ namespace Protocol
 		msg.container = r.U32();
 		msg.item = r.U32();
 		msg.count = static_cast<std::int32_t>(r.U32());
-		const bool valid = IsShareableRef(msg.container) && msg.item != 0 && msg.item != CONTAINER_EMPTIED && (msg.item >> 24) != 0xFF && msg.count > 0 && msg.count <= MAX_ITEM_COUNT;
+		const bool valid = IsShareableRef(msg.container) && msg.item != 0 && msg.item != CONTAINER_EMPTIED && ((msg.item >> 24) != 0xFF || IsGearNumber(msg.item)) && msg.count > 0 && msg.count <= MAX_ITEM_COUNT;
 		return r.AtEnd() && valid ? std::optional{ msg } : std::nullopt;
 	}
 

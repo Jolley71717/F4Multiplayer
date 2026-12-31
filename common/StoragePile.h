@@ -271,6 +271,7 @@ namespace StoragePile
 				return;
 			}
 			entry->unpaid = (std::max)(entry->unpaid - a_change.count, std::int64_t{ 0 });
+			++changes;  // (a share that waited for this may go out)
 			if (entry->unpaid == 0) {
 				wanting.erase({ a_change.container, a_change.item });
 			}

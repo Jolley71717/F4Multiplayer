@@ -510,22 +510,31 @@ namespace ServerParts
 
 	// An NPC in the host's game took something out of a container its game keeps (Protocol::OthersTook). Friends' shares stay whole:
 	// what is over nobody's and the host's is put back (StoragePile::Book::OthersTook). Taken from the host's own game alone, for
-	// a container it keeps. One its loaded world hasn't listed yet has its shares all the same.
+	// a container it keeps. One its loaded world hasn't listed yet has its shares all the same. A weapon or armor comes with its game's
+	// own number, and goes back in as the very one it was: each kind (base, mods, name, condition) has its own shares.
 	void ServerRun::handleOthersTook(Player& a_player, std::span<const std::uint8_t> a_data)
 	{
 		if (!options.rules.KeepsStorage() || !allowEvent(a_player)) {
 			return;
 		}
-		const auto  took = Protocol::DecodeOthersTook(a_data);
-		const char* why = !took                                                 ? "that can't be" :
-		                  !a_player.local                                       ? "from a game that isn't the host's" :
-		                  storage.KeeperOf(took->container) != a_player.id ? "at a container it doesn't keep" :
-		                                                                          nullptr;
+		auto        took = Protocol::DecodeOthersTook(a_data);
+		const bool  isGear = took && Protocol::IsGearNumber(took->item);
+		const char* why = !took                                                                                                 ? "that can't be" :
+		                  !a_player.local                                                                                       ? "from a game that isn't the host's" :
+		                  storage.KeeperOf(took->container) != a_player.id                                                      ? "at a container it doesn't keep" :
+		                  isGear && (!gearOn() || Protocol::OwnGearNumber(took->item) > a_player.gearNames.Size()) ? "of a weapon or armor it never named" :
+		                                                                                                                          nullptr;
 		if (why) {
 			if (!std::exchange(a_player.othersTookRefused, true)) {
 				log(std::format("server: player {} told of an NPC's take {}: left out", a_player.id, why));
 			}
 			return;
+		}
+		if (isGear) {
+			took->item = sessionGear(a_player, took->item);
+			if (took->item == 0) {
+				return;  // named, but it got no number: in no listing, and nobody's share
+			}
 		}
 		storage.OthersTook(took->container, took->item, took->count);
 		const auto over = pileKept() ? pile.OthersTook(took->container, took->item, took->count) : 0;

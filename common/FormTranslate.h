@@ -1163,7 +1163,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportOthersTook:
 			// (An item the session can't name is in no listing, and nobody's share.)
-			Apply<OthersTook>(a_packet, ctx, DecodeOthersTook, [&](OthersTook& m) { return ctx.Key(m.container) && ctx.Key(m.item); }, plain);
+			Apply<OthersTook>(a_packet, ctx, DecodeOthersTook, [&](OthersTook& m) { return ctx.Key(m.container) && (IsGearNumber(m.item) || ctx.Key(m.item)); }, plain);
 			break;
 		case MessageType::kReportStorageShort:
 			break;  // a change's number and a count
