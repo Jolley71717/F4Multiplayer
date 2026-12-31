@@ -69,6 +69,7 @@
 #include "game/RackDisplays.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
+#include "game/RiderStrikes.h"
 #include "game/SaveGuard.h"
 #include "game/ResyncRecord.h"
 #include "game/Papyrus.h"
@@ -1859,7 +1860,9 @@ namespace WorldSync
 						// holds to its cap per hit. One that is no number fails the test and is not sent.
 						const float damage = (std::min)(a_event.hitData.healthDamage > 0.0f ? a_event.hitData.healthDamage : a_event.hitData.totalDamage,
 							std::numeric_limits<float>::max());
-						if (damage > 0.0f) {
+						// (Our own vehicle's strike at the friend who rides on it: RiderStrike.h.)
+						const auto weaponForm = a_event.hitData.weapon.object ? a_event.hitData.weapon.object->GetFormID() : 0;
+						if (damage > 0.0f && !RiderStrikes::Struck(victim->GetFormID(), byPlayer, weaponForm, a_event.projectileFormID, damage)) {
 							StandInHit hit{ victim->GetFormID(), damage, byPlayer, attacker, CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event) };
 							if (!byPlayer) {
 								DescribeHit(a_event.hitData, hit);
