@@ -58,7 +58,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Who enemies go after | Synced | Any player. |
 | Kills | Synced | Dead for everyone. The kill message names who did it. |
 | Leveled enemies and legendaries | Synced | Built the same in every game, at the level the host picks (`sNpcLevel`, the group's average by default). |
-| Random encounters and ambushes | Partly | Shared, fights and calm meetings alike (traders, travellers). Only the player whose game runs it can talk in it; the others see and hear it. Up to 32 such NPCs per player, 128 per session, are shared at once. |
+| Random encounters and ambushes | Partly | Shared, fights and calm meetings alike (traders, travellers). Only the player whose game runs it can talk in it; the others see and hear it. Up to 96 such NPCs per player, 192 per session, are shared at once, the nearest first. |
 | Enemy idle and work animations | Partly | An NPC run by a friend's game walks, fights, sits on chairs and lies in beds, but doesn't play its idle or work animations (hands up, cowering, hammering) in your game, or greet you. Talking to it works. |
 | An enemy whose player opens a menu | Partly | Its copies stand still for a few seconds, then a friend's game nearby takes it over. |
 | Creatures' kill moves on players | Synced | When a creature's blow would put a player down anyway, its kill move can play on them, and everyone sees it. They go down as it ends, and friends can help them up. The host can turn it off (`bCreatureKillMoves`). |

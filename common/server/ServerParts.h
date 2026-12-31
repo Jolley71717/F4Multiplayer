@@ -276,12 +276,12 @@ namespace ServerParts
 	// A flooder's budget refills and runs out again twice a second: the log says so at most this often.
 	inline constexpr auto BUDGET_LOG_INTERVAL = std::chrono::seconds(10);
 	// NPCs games made at runtime and share (Protocol::IsSpawnRef): each game's share at once is
-	// Protocol::MAX_SPAWNS_PER_PLAYER, the session's this. A game may share a fight's worth at once, then two a second
-	// (each one is a copy placed in every other game). The host's game's settlers and power armor frames made during play
+	// Protocol::MAX_SPAWNS_PER_PLAYER, the session's SpawnPlaces::LIMITS. A game may share a fight's worth at once, then eight a
+	// second (each one is a copy placed in every other game). The host's game's settlers and power armor frames made during play
 	// are counted apart, against places of their own (src/game/SpawnPlaces.h), and take tokens of their own: recruits
 	// loading as a fight starts never spend the fight's.
 	using SpawnPlaces::Group;
-	inline TokenBucket SpawnBudget(Group a_group) { return { static_cast<double>(SpawnPlaces::LimitOf(a_group).game), SpawnPlaces::PER_SECOND }; }
+	inline TokenBucket SpawnBudget(Group a_group) { return { static_cast<double>(SpawnPlaces::LimitOf(a_group).game), SpawnPlaces::LimitOf(a_group).perSecond }; }
 	// Shared storage (StorageBook.h). A friend's moves at storage another game keeps have their own budget, ahead of
 	// anything the book is asked or answers: a burst of a Take All and a Store All of the fullest container (each move
 	// dropped would be refused, and undone in their game), then the event budget's rate. Its refusals have one of the same

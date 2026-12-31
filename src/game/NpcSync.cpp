@@ -79,6 +79,7 @@
 #include "game/TalkReplay.h"
 #include "Text.h"
 #include "game/Story.h"
+#include "game/WaveOrder.h"
 #include "game/WeaponFire.h"
 #include "game/WeaponOut.h"
 #include "game/WorkshopSync.h"
@@ -88,6 +89,7 @@
 #include <format>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <unordered_set>
 
 namespace NpcSync
@@ -1140,6 +1142,52 @@ namespace NpcSync
 			return answer.hold;
 		}
 
+		// How far the nearest of our player (a_player, none to leave it out) and the friends is, in the same space.
+		float NearestPlayer(RE::Actor* a_actor, const RE::PlayerCharacter* a_player, const std::vector<RemotePlayers::Info>& a_friends)
+		{
+			const auto& pos = a_actor->data.location;
+			float       nearest = a_player ? WaveOrder::Sane(pos.GetDistance(a_player->data.location)) : WaveOrder::NOBODY;
+			const auto  space = SpaceOf(a_actor);
+			for (const auto& info : a_friends) {
+				if (info.state && std::pair{ info.state->cell, info.state->worldspace } == space) {
+					nearest = (std::min)(nearest, WaveOrder::Sane(pos.GetDistance(RE::NiPoint3{ info.state->x, info.state->y, info.state->z })));
+				}
+			}
+			return nearest;
+		}
+
+		// The loaded actors with the runtime NPCs our game does not share yet nearest first (to our player or a friend), while
+		// there are more of those than free places (WaveOrder::Sorts): the enemy beside a friend is never one of the unseen
+		// because the engine listed it late. Empty otherwise: the engine's own order will do.
+		std::vector<RE::ActorHandle> WaveNearestFirst(const RE::ProcessLists& a_lists)
+		{
+			std::size_t unshared = 0;
+			for (const auto& handle : a_lists.highActorHandles) {
+				const auto ptr = handle.get();
+				unshared += ptr && Spawns::Unshared(ptr->GetFormID()) && !ptr->IsDead(false);
+			}
+			if (!WaveOrder::Sorts(unshared, Spawns::FreePlaces())) {
+				return {};
+			}
+			const auto                                              player = RE::PlayerCharacter::GetSingleton();
+			const auto                                              friends = RemotePlayers::List();
+			std::vector<RE::ActorHandle>                            out;
+			std::vector<std::pair<WaveOrder::Item, RE::ActorHandle>> wave;
+			for (const auto& handle : a_lists.highActorHandles) {
+				const auto ptr = handle.get();
+				if (ptr && Spawns::Unshared(ptr->GetFormID())) {
+					wave.push_back({ { NearestPlayer(ptr.get(), player, friends), ptr->GetFormID() }, handle });
+				} else {
+					out.push_back(handle);
+				}
+			}
+			std::ranges::sort(wave, WaveOrder::Nearer, &std::pair<WaveOrder::Item, RE::ActorHandle>::first);
+			for (const auto& [item, handle] : wave) {
+				out.push_back(handle);
+			}
+			return out;
+		}
+
 		void Scan(Clock::time_point a_now)
 		{
 			using HandedTo = std::pair<std::uint32_t, std::uint32_t>;  // the NPC, and the player it is let go for
@@ -1205,7 +1253,9 @@ namespace NpcSync
 			std::vector<std::uint32_t> placedOff;  // ours, moved to their marker by our own script (QuestPutBack::LetsGo)
 			questHold.Keep([&](std::uint32_t a_id) { return waited.contains(a_id); });
 			if (lists) {
-				for (const auto& handle : lists->highActorHandles) {
+				const auto                         nearestFirst = WaveNearestFirst(*lists);
+				const std::span<const RE::ActorHandle> scanned = nearestFirst.empty() ? std::span<const RE::ActorHandle>{ lists->highActorHandles.data(), lists->highActorHandles.size() } : std::span<const RE::ActorHandle>{ nearestFirst };
+				for (const auto& handle : scanned) {
 					const auto ptr = handle.get();
 					const auto actor = ptr.get();
 					// One our game made at runtime is shared under a spawn id (Spawns) and run by our game for good: never
@@ -1532,6 +1582,18 @@ namespace NpcSync
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto friends = RemotePlayers::List();
 			std::uint32_t fast = 0;
+			// In a big wave of enemies our game made, only those nearest a friend go at every tick (WaveOrder::FULL_RATE).
+			std::unordered_set<std::uint32_t> slowed;
+			if (!slowTick) {
+				std::vector<WaveOrder::Item> fighting;
+				for (const auto& [id, track] : owned) {
+					const auto actor = Protocol::IsSpawnRef(id) ? LoadedActor(id) : nullptr;
+					if (actor && actor->IsInCombat()) {
+						fighting.push_back({ NearestPlayer(actor, nullptr, friends), id });
+					}
+				}
+				slowed = WaveOrder::Beyond(fighting);
+			}
 			std::vector<Protocol::ActorState> states;
 			for (auto& [id, track] : owned) {
 				const auto actor = LoadedActor(id);
@@ -1563,6 +1625,11 @@ namespace NpcSync
 						continue;
 					}
 				} else {
+					// Going down or getting up is said at once all the same.
+					const auto life = CopyDown::SaysDown(isDead, lifeState) ? Protocol::ActorLife::kDown : Protocol::ActorLife::kUp;
+					if (slowed.contains(id) && track.lastState && track.lastState->life == life) {
+						continue;
+					}
 					++fast;
 				}
 				float       speed = 0.0f;

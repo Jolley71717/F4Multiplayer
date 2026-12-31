@@ -25,6 +25,11 @@ namespace Spawns
 	// friends' spawns are not ours: 0.
 	std::uint32_t Share(RE::Actor* a_actor);
 
+	// A runtime NPC our game does not share (yet), no copy of a friend's; and how many more of a fight's our game may share
+	// now (SpawnPlaces::Group::kFight). For the scan's order (WaveOrder.h).
+	[[nodiscard]] bool        Unshared(std::uint32_t a_local);
+	[[nodiscard]] std::size_t FreePlaces();
+
 	// NpcSync's walk found a power armor frame our game made (a_share: FrameShare::SharesMade says it is ours to share
 	// now): the spawn id it goes by once the server granted it, which keeps it ours (0: not shared, or not granted yet).
 	// One not shared yet is reported (TakeOutgoing), while a frame's place is free (SpawnPlaces.h). One
