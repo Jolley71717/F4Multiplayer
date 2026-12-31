@@ -45,6 +45,8 @@ run repro/turret-fight.sh fight 4-friendTurret-friendEnemy vm 60 mgv
 expect exit 0
 run repro/turret-fight.sh fight 4r-friendTurret-friendRaider vm 45 mgv
 expect exit 0
+run repro/turret-fight.sh fight 6-hostLeaves host 60 away mgv
+expect exit 0
 run repro/turret-fight.sh gone mgv
 
 step laser
