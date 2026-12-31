@@ -14,7 +14,7 @@
 #          and the raider hit are looks ("look:" lines), not checks.
 # It needs Automatron in both games, and about an hour (an estimate, not timed).
 title  One settlement run: the friend's own settlement put away, counted, saved and whole again
-pr     1484
+pr     1485
 cell   SanctuaryExt
 restore latest
 newsession
