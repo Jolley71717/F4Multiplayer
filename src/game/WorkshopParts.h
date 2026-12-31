@@ -1,16 +1,21 @@
 #pragma once
 
 // What the parts of WorkshopSync share. The namespace is written in several files, one for each job: WorkshopSync.cpp (all
-// that isn't split off yet) and WorkshopBuiltUse.cpp (using what someone built). For those files alone: the rest of the mod
-// uses WorkshopSync.h.
+// that isn't split off yet), WorkshopBuiltUse.cpp (using what someone built) and WorkshopRacks.cpp (armor racks). For those
+// files alone: the rest of the mod uses WorkshopSync.h.
 
 #include "Protocol.h"
 #include "game/BuiltUse.h"
+#include "game/BuriedPieces.h"
 #include "game/CopyParts.h"
+#include "game/CraftingWorkshop.h"
 #include "game/MachineShare.h"
+#include "game/RackGearShare.h"
 #include "game/SendPacer.h"
 #include "game/WorkshopApply.h"
 #include "game/WorkshopDamage.h"
+#include "game/WorkshopGraveyard.h"
+#include "game/WorkshopInbox.h"
 #include "game/WorkshopPower.h"
 #include "game/WorkshopResend.h"
 
@@ -51,6 +56,22 @@ namespace WorkshopSync
 		std::optional<Key>               KeyOfCopy(std::uint32_t a_id);
 		void                             Bury(RE::TESObjectREFR& a_ref);
 
+		std::optional<WorkshopApply::Standing> StandingOf(const Copy& a_copy, bool a_now = false);
+		void                                   ForgetCopy(const Copy& a_copy);
+		void                                   Delete(RE::TESObjectREFR* a_ref, const char* a_why, std::uint32_t a_heir = 0);
+		std::uint32_t                          EmptyNow(RE::TESObjectREFR& a_ref);  // what is in it is gone
+
+		struct CopyId
+		{
+			std::uint32_t operator()(const Copy& a_copy) const { return a_copy.id; }
+		};
+
+		extern WorkshopInbox::Inbox<Key, Protocol::WorkshopItem> inbox;      // other players' reports to place, and those waiting for their cell
+		extern WorkshopGraveyard::List<Copy, CopyId>             graveyard;  // copies waiting to be deleted
+		extern BuriedPieces::Book                                buriedBook;
+		extern std::mutex                                        copyIdsLock;
+		extern CraftingWorkshop::Benches                         copyBenches;  // under copyIdsLock
+
 		extern CopyParts::Pressable pressable;
 		extern CopyParts::Book      copyParts;
 		extern std::uint32_t        copyPartsGiven;
@@ -73,6 +94,12 @@ namespace WorkshopSync
 
 		RE::TESObjectREFR*              BenchOf(const RE::TESObjectREFR& a_ref);
 		std::vector<RE::TESObjectREFR*> PowerBenches();
+		std::vector<RE::TESObjectREFR*> NotedBenches();
+		RE::Workshop::ExtraData*        WorkshopDataOf(const RE::TESObjectREFR* a_bench);
+		extern std::set<std::uint32_t>  powerBenches;  // workbenches seen in loaded cells, and ones a copy was linked to
+		bool                            IsWorkshopObject(const RE::TESObjectREFR* a_ref);
+		bool                            IsRackBase(const RE::TESForm* a_base);  // an armor rack's (ArmorRacks.h)
+		bool                            IsRackCopy(const RE::TESObjectREFR& a_ref);
 		bool                            OwnPiece(RE::TESObjectREFR& a_ref, bool a_turrets = false, bool a_racks = false);
 		bool                            ActivationBlocked(RE::TESObjectREFR* a_ref);
 		std::uintptr_t                  LoadedGraph(const RE::TESObjectREFR& a_ref);
@@ -131,6 +158,20 @@ namespace WorkshopSync
 		// game (BuiltWant::kPart).
 		bool TakesPartPress(RE::TESObjectREFR& a_part);
 		RE::BSTEventSink<RE::TESActivateEvent>* PressWatcher();  // hears our player's presses
+
+		// ---- Armor racks (WorkshopRacks.cpp) ----
+
+		extern RackGearShare::Reporter    rackReporter;     // ours, for our friends
+		extern RackGearShare::Heard       racksHeard;       // theirs, as they said
+		extern RackGearShare::Dressed     racksDressed;     // our copies of theirs with armor on
+		extern std::atomic<std::uint32_t> rackPressesKept;  // presses kept from a copy's script
+
+		void        WatchRack(const Copy& a_copy);  // a copy just made, or found
+		void        ForgetRackMoves();
+		void        ForgetRackGear(const Key& a_key);
+		void        UndressRacks();
+		void        RackFrame(Clock::time_point a_now);
+		std::string DescribeRacks();
 	}
 	using namespace Parts;
 }
