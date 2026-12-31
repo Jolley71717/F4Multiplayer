@@ -81,11 +81,18 @@ namespace RaidBook
 		return a_raiders.empty() || std::ranges::find(a_raiders, a_player) != a_raiders.end();
 	}
 
-	// Whether a death the server tells kills our copy: a real one for us, and, told as an ordinary one, not of a settler another's raid
-	// has. So neither order of the two words, the raid's and the death's, kills one it mustn't.
+	// Whether a_us raids there now, with the settler among those there.
+	[[nodiscard]] inline bool RaidsNow(const std::vector<Raid>& a_raids, std::uint32_t a_settler, std::uint32_t a_us)
+	{
+		return std::ranges::any_of(a_raids, [&](const Raid& a_raid) { return a_raid.raider == a_us && std::ranges::binary_search(a_raid.settlers, a_settler); });
+	}
+
+	// Whether a death the server tells kills our copy: one in a raid, only while we raid there ourselves (after it our world knows its
+	// own dead, and one loaded from before our raid is right to have it alive); one told as ordinary, unless another's raid has the
+	// settler. So neither order of the two words, the raid's and the death's, kills one it mustn't.
 	[[nodiscard]] inline bool Kills(const std::vector<std::uint32_t>& a_raiders, const std::vector<Raid>& a_raids, std::uint32_t a_settler, std::uint32_t a_us)
 	{
-		return a_raiders.empty() ? !Spares(a_raids, a_settler, a_us) : RealFor(a_raiders, a_us);
+		return a_raiders.empty() ? !Spares(a_raids, a_settler, a_us) : RealFor(a_raiders, a_us) && RaidsNow(a_raids, a_settler, a_us);
 	}
 
 	// The raids' dead of a session that goes back with an older save of the host's: those of the host's raids are the older copy's, and

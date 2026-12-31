@@ -1,5 +1,13 @@
 #pragma once
 
+#include "Protocol.h"
+
+#include "game/SavedIds.h"
+
+#include <cstdint>
+#include <span>
+#include <vector>
+
 // Whether a settlement is our player's, a raid of theirs on it included (RaidHold.h has the rule).
 namespace RaidSettlements
 {
@@ -17,4 +25,17 @@ namespace RaidSettlements
 
 	// Another world is loaded, or about to be: what was read of the one before is forgotten.
 	void OnGameLoaded();
+
+	// Our player's raids as the server is told them, those over with dead among them (RaidDeaths::Record::Told). Main thread.
+	[[nodiscard]] std::vector<Protocol::SettlementRaid> Told();
+
+	// An actor of our world falls or died: judged as the raids are next read, at once if DiedInOurs asks. Any thread.
+	void NoteDeath(std::uint32_t a_refId);
+	// Whether it died in a raid of our player's, however long ago (RaidDeaths.h). Main thread.
+	[[nodiscard]] bool DiedInOurs(std::uint32_t a_refId);
+
+	// Who died in our raids goes with our save ('RAID').
+	[[nodiscard]] std::vector<std::uint8_t> SaveRecord();
+	void                                    LoadRecord(std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
+	void                                    RevertRecord();
 }

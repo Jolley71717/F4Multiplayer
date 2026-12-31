@@ -317,6 +317,33 @@ TEST("server raids: nobody's word but the raider's makes a death a raid's")
 	CHECK(host.killed.contains(CLEO));
 }
 
+TEST("server raids: with the raid over, nobody's later word makes its dead an ordinary one, and no reminder tells it again")
+{
+	Fixture f{ Server::Options{ .aliveAgainGrace = 300s } };  // dedicated: with the raider gone, Bob's game waits for nobody's
+	Joins(f, 1, "Ann", 0x21);
+	auto bob = Joins(f, 2, "Bob", 0x22);
+	Says(f, 1, Told({ RAID }));
+	Says(f, 1, Dies(ANNA, true));
+	Says(f, 1, Told({ OVER }));
+	bob.Hear(Received(f, 2));
+	Says(f, 1, Dies(ANNA, false));      // again, without the mark
+	Says(f, 1, FoundDead(ANNA, false));
+	Says(f, 2, Dies(ANNA, false));      // fallen in Bob's game too, by his own hand
+	bob.Hear(Received(f, 2));
+	CHECK(bob.killed.empty());
+	f.fake->Drop(1);
+	Sync(f, 2);
+	for (int i = 0; i < 8; ++i) {
+		f.Advance(100s);
+		Says(f, 2, Offers(ANNA));
+		Says(f, 2, Protocol::Encode(Protocol::ActorHealth{ .refId = ANNA, .health = 0.5f }, MT::kReportHealth));
+	}
+	CHECK(std::ranges::none_of(Received(f, 2), [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kActorDied; }));
+	const auto carol = Joins(f, 3, "Carol", 0x33);
+	CHECK(carol.killed.empty());
+	CHECK(carol.raidDead.size() == 1);
+}
+
 TEST("server raids: two raid at once with a settler on both lists: dead for both, alive for the third")
 {
 	Fixture f{ Hosted() };

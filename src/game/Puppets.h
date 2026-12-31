@@ -368,6 +368,14 @@ namespace Puppets
 	// thread.
 	bool KeepEssential(RE::Actor* a_actor);
 
+	// Any actor made essential through its reference's override, as a stand-in is, and put back. GuardEssential answers what the
+	// override was (0 none, 1 essential, 2 not), for UnguardEssential to give back, healed and on its feet first. One laid down
+	// for its runner's (SetNpcDown) stays so: what its hold gives back is changed instead. Main thread.
+	[[nodiscard]] std::uint8_t GuardEssential(RE::Actor* a_actor);
+	void                       UnguardEssential(RE::Actor* a_actor, std::uint8_t a_before);
+	// Whether the reference's override makes it essential now.
+	[[nodiscard]] bool GuardedEssential(RE::Actor* a_actor);
+
 	// Furniture (StandInSeat.h). A held puppet is neither placed nor animated by its target: furniture it is in places and
 	// animates it, and one waiting to get in, or left beside it, stands where it is. Nor is its do-nothing package renewed
 	// meanwhile (a new package can make the engine walk an actor out of its furniture). Its target is still kept.

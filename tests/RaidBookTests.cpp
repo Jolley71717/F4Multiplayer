@@ -165,8 +165,10 @@ TEST("raid book: neither the death ahead of its raid nor the raid ahead of its d
 	for (const auto& known : { std::vector<Raid>{}, raids }) {
 		CHECK(!RaidBook::Kills({ HOST }, known, ANNA, BOB));
 		CHECK(!RaidBook::Kills({ HOST }, known, ANNA, CAROL));
-		CHECK(RaidBook::Kills({ HOST }, known, ANNA, HOST));
 	}
+	CHECK(RaidBook::Kills({ HOST }, raids, ANNA, HOST));
+	CHECK(!RaidBook::Kills({ HOST }, { { BENCH, BOB, { ANNA } } }, ANNA, BOB));  // Bob raids there too, and she fell in the host's alone
+	CHECK(!RaidBook::Kills({ HOST }, {}, ANNA, HOST));  // their raid is over: a world of theirs from before it keeps her
 	CHECK(!RaidBook::Kills({}, raids, ANNA, BOB));  // told as an ordinary one
 	CHECK(RaidBook::Kills({}, raids, ANNA, HOST));
 	CHECK(RaidBook::Kills({}, raids, CLEO, BOB));

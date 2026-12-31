@@ -56,6 +56,7 @@
 #include "game/SettlementGoals.h"
 #include "game/RadioTogether.h"
 #include "game/RaidSettlements.h"
+#include "game/RaidWard.h"
 #include "game/RealHits.h"
 #include "game/RealTime.h"
 #include "game/Rolls.h"
@@ -1344,6 +1345,7 @@ namespace Session
 			case MessageType::kActorOwners:
 				if (const auto msg = Protocol::DecodeOwners(a_data)) {
 					Spawns::OnOwners(*msg);  // first: NpcSync finds our spawns under the ids granted here
+					RaidWard::OnOwners(*msg);  // one hidden here that lives again is let go before NpcSync mirrors it
 					WorldSync::BeforeOwners(*msg);  // while NpcSync's table still names who ran each one
 					NpcSync::ApplyOwners(*msg);
 					WorldSync::OnActorOwners(*msg);
@@ -1391,6 +1393,7 @@ namespace Session
 				break;
 			case MessageType::kSettlementRunners:
 				if (const auto msg = Protocol::DecodeSettlementRunners(a_data)) {
+					RaidWard::OnRaids(msg->raids);
 					WorkshopSync::OnSettlementRunners(*msg);  // the settlements a friend's game runs: whose pieces stand there
 				}
 				break;
@@ -1972,6 +1975,7 @@ namespace Session
 			localId = 0;
 			hostId = 0;
 			hostInfoAsked = 0;
+			Guarded(LEAVE, "RaidWard", [&] { RaidWard::Reset(); });  // our own settlers hidden for another's raid stand again
 			Guarded(LEAVE, "Drops", [&] { Drops::Reset(); });  // our copies of what lies about go (the record stays: it is our world's)
 			Guarded(LEAVE, "Trades", [&] { Trades::Reset(); });  // the window closes, what is in it back with our player; what waits is the server's to keep
 			Guarded(LEAVE, "Gifts", [&] { Gifts::Reset(); });  // our copies of gifts leave the container; nothing is given back (the server waits for our record)
@@ -3224,6 +3228,13 @@ namespace Session
 			}
 		}
 
+		void DoRaidWard(Clock::time_point)
+		{
+			if (welcomed && InGame()) {
+				RaidWard::Frame();
+			}
+		}
+
 		void DoWorldSync(Clock::time_point)
 		{
 			// Events from our world go to the server only while we're in a session, and not from the
@@ -3657,6 +3668,7 @@ namespace Session
 				Part("Raids", &DoRaids, kEndsSession),  // before all that asks whose a settlement is
 				Part("WorldSync", &DoWorldSync, kEndsSession),
 				Part("Storage", &DoStorage, kEndsSession),
+				Part("RaidWard", &DoRaidWard, kEndsSession),  // before NpcSync offers to run anybody
 				Part("NpcSync", &DoNpcSync, kEndsSession),
 				Part("QuestSync", &DoQuestSync, kEndsSession),
 				Part("Achievements", &DoAchievements, kLogged),
@@ -3867,6 +3879,7 @@ namespace Session
 		step("the spawns", [a_load] { Spawns::DiscardCopies(a_load); });
 		step("the hug", [] { Together::BeforeSaveOrLoad(); });  // no save holds our player in one
 		step("the stand-ins", [save] { RemotePlayers::DespawnAll(save); });
+		step("the raids' settlers", [] { RaidWard::BeforeSaveOrLoad(); });  // no save holds one of ours hidden or shielded for another's raid
 		step("the mirrors", [save] { NpcSync::ReleaseMirrors(save); });
 		step("the shields", [] { WeaponFire::EndAllShields(); });  // a ghost made against a friend's explosion is never saved
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
@@ -3917,6 +3930,7 @@ namespace Session
 	{
 		// What we knew about the world described the game before the load.
 		Guarded(LOADED, "RaidSettlements", [&] { RaidSettlements::OnGameLoaded(); });  // first: the others ask it whose a settlement is
+		Guarded(LOADED, "RaidWard", [&] { RaidWard::OnGameLoaded(); });
 		Guarded(LOADED, "WorldSync", [&] { WorldSync::Reset(); });
 		worldOut.Clear();  // what our world did while the link was down (sent before the load if we were in): of the world before it
 		Guarded(LOADED, "QuestSync", [&] { QuestSync::Rebaseline(); });
@@ -4032,7 +4046,7 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + ParkedSuits::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + Overboss::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + Together::Describe() + " " + Chat::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Trades::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + StorageGuard::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear() + " " + Rides::Describe(), RemotePlayers::Describe()) +
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + ParkedSuits::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + Overboss::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + Together::Describe() + " " + Chat::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Trades::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + RaidWard::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + StorageGuard::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear() + " " + Rides::Describe(), RemotePlayers::Describe()) +
 		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + std::format(" {} {} ridesNamed={} rideHeldMost={} rideDriftMost={:.0f}", Lifts::Describe(), RemotePlayers::DescribeRides(), platformStates, platformRide.heldMost.count(), platformRide.driftMost) + RealHits::Describe() + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 

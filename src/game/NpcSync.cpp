@@ -58,6 +58,7 @@
 #include "game/QuestPutBack.h"
 #include "game/QuestStageLayout.h"
 #include "game/QuestSync.h"
+#include "game/RaidWard.h"
 #include "game/RealTime.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -1295,6 +1296,10 @@ namespace NpcSync
 					// the host's game the claim undoes one an older build saved by mistake (Dogmeat, taken for dead as he went down).
 					const bool essential = WorldSync::IsEssential(actor);
 					const bool companion = IsOurCompanion(actor);
+					// A settler of another player's raid is theirs to run, or nobody's; one that died in it is nobody's (RaidWard).
+					if (!companion && RaidWard::Spares(id)) {
+						continue;
+					}
 					// Our companion another game runs is not taken from it while a friend talks to it (their status names it,
 					// TalkOwner): the conversation is theirs, and the server refuses that takeover too (Server.cpp's handleClaims).
 					// Our claim goes once it is over.
@@ -4088,6 +4093,10 @@ namespace NpcSync
 			if (absentFought.size() < 1024 && absentFought.insert(a_refId).second) {
 				REX::INFO("NpcSync: {:08X} is player {}'s, and our game has no reference of it: it stays theirs to run (what we hit is our copy of it); our hits reach it there as damage", a_refId, owner);
 			}
+			return;
+		}
+		// A settler of another player's raid stays the raider's to run: our hits reach it there as damage (RaidWard).
+		if (owner != localId && RaidWard::Spares(a_refId)) {
 			return;
 		}
 		const auto claim = claimBook.OnHit(a_refId, owner, localId, now);

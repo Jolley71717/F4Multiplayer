@@ -768,7 +768,11 @@ TEST("vehicle: the world is locked while a collision group is set, and never whi
 	}
 	CHECK(count(code, "SetCollisionGroup(") == 2);
 	CHECK(count(code, "WorldLock lock{") == 2);
-	CHECK(Function(code, "~WorldLock()", "\n\t\t\t}\n").find("unlock(world)") != std::string::npos);
+	// The lock is Collisions.h's, for all that change a filter.
+	CHECK(Function(PluginCodeOf("src/game/Collisions.h"), "~WorldLock()", "\n\t\t}\n").find("unlock(world)") != std::string::npos);
+	const auto ward = Function(PluginCodeOf("src/game/RaidWard.cpp"), "void SetTouchable(", "\n\t\t}\n");
+	REQUIRE(ward.find("SetCollisionFilterInfo(") != std::string::npos);
+	CHECK(ward.find("WorldLock lock{") < ward.find("SetCollisionFilterInfo("));
 }
 
 TEST("vehicle: where the driver's hips rest is told once they sit still, again when they sit otherwise, and not of the seat before")
