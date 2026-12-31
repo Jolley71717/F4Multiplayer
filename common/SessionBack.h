@@ -1077,6 +1077,14 @@ namespace SessionBack
 			until = a_now + LOADS_WITHIN;
 			agreed = 0;
 		}
+		// A message box is up. It can be the game's own, asking whether to load a save made without Creations (+BF9980): the
+		// load waits for the player's answer there, so the time runs from when the box is gone.
+		void OnBoxOpen(Clock::time_point a_now)
+		{
+			if (key != 0 && a_now <= until) {
+				until = (std::max)(until, a_now + LOADS_WITHIN);
+			}
+		}
 		// A load began: in time, whatever it is.
 		void OnLoadBegins(Clock::time_point a_now)
 		{

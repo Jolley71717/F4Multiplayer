@@ -904,6 +904,17 @@ TEST("session back: a yes to it holds for the same save loaded once more, for no
 	CHECK(again.OnLoaded(false, 7, 0xA) == Loaded::kNotAsked);
 	CHECK(!again.TakeYes(0xA));
 
+	// The game asks first whether to load it, and the player takes their time: no late one until the box is long gone.
+	again.Ask(7, 0xA, now);
+	again.OnBoxOpen(now + 1s);
+	again.OnBoxOpen(now + 50s);
+	again.OnBoxOpen(now + 100s);
+	CHECK(!again.Late(now + 100s + SessionBack::LoadAgain::LOADS_WITHIN));
+	CHECK(again.Late(now + 101s + SessionBack::LoadAgain::LOADS_WITHIN));
+	again.OnBoxOpen(now + 200s);  // nothing waits any more
+	CHECK(!again.Waiting());
+	CHECK(!again.Late(now + 1h));
+
 	// The load never began.
 	again.Ask(7, 0xA, now);
 	CHECK(!again.Late(now + SessionBack::LoadAgain::LOADS_WITHIN));

@@ -2927,6 +2927,9 @@ namespace Session
 					backQuestion.Ask(now);
 				}
 			}
+			if (backAgain.Waiting() && OpenMenus::Open(OpenMenus::Menu::kMessageBox)) {
+				backAgain.OnBoxOpen(now);
+			}
 			if (backAgain.Late(now)) {
 				REX::WARN("Session: the save to go back to was not loaded in time: the shared session carries on");
 				Notify("back.hosting");
