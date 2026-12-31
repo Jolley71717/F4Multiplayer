@@ -11,6 +11,7 @@
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/GameKeys.h"
+#include "game/Gifts.h"
 #include "game/UiKeyNames.h"
 #include "AddressAllowList.h"
 #include "game/UiAddressEntry.h"
