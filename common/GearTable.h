@@ -61,6 +61,29 @@ namespace GearTable
 		return Protocol::IsGearEntry(a_entry);
 	}
 
+	// What tells classes apart.
+	struct Key
+	{
+		std::uint32_t              base = 0;
+		std::vector<std::uint32_t> mods;  // sorted; one that is there twice counts twice
+		std::string                name;
+		std::int16_t               percent = -1;
+
+		auto operator<=>(const Key&) const = default;
+		bool operator==(const Key&) const = default;
+	};
+
+	[[nodiscard]] inline Key KeyOf(const Entry& a_entry)
+	{
+		Key key{ .base = a_entry.base, .mods = {}, .name = a_entry.name, .percent = a_entry.percent };
+		key.mods.reserve(a_entry.mods.size());
+		for (const auto& mod : a_entry.mods) {
+			key.mods.push_back(mod.mod);
+		}
+		std::ranges::sort(key.mods);
+		return key;
+	}
+
 	class Table
 	{
 	public:
@@ -114,29 +137,6 @@ namespace GearTable
 		}
 
 	private:
-		// What tells classes apart.
-		struct Key
-		{
-			std::uint32_t              base = 0;
-			std::vector<std::uint32_t> mods;  // sorted; one that is there twice counts twice
-			std::string                name;
-			std::int16_t               percent = -1;
-
-			auto operator<=>(const Key&) const = default;
-			bool operator==(const Key&) const = default;
-		};
-
-		[[nodiscard]] static Key KeyOf(const Entry& a_entry)
-		{
-			Key key{ .base = a_entry.base, .mods = {}, .name = a_entry.name, .percent = a_entry.percent };
-			key.mods.reserve(a_entry.mods.size());
-			for (const auto& mod : a_entry.mods) {
-				key.mods.push_back(mod.mod);
-			}
-			std::ranges::sort(key.mods);
-			return key;
-		}
-
 		std::vector<Entry>           entries;  // number - FIRST is the place
 		std::map<Key, std::uint32_t> numbers;  // each entry's class -> its number
 	};
