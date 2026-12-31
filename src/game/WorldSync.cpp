@@ -2540,6 +2540,18 @@ namespace WorldSync
 				PutInNow(a_change);
 			}
 
+			// A friend's move at a container of ours that was scrapped before it came. A watched workbench's change is told as a
+			// move of ours, as the scrap's own were: Apply makes it as one of Storage's, which the watcher leaves out.
+			void AtScrapBench(const Protocol::ContainerChange& a_change) override
+			{
+				Apply(a_change);
+				if (Storage::WatchesBench(a_change.container)) {
+					ReportBenchMove(a_change.container, a_change.item, a_change.count);
+				}
+				REX::INFO("WorldSync: a friend's move of {} of {:08X} came after their container was scrapped here: made at workbench {:08X}, where the rest went", a_change.count,
+					a_change.item, a_change.container);
+			}
+
 			// Shared storage: who keeps a container, and our view of a friend's (Storage).
 			StorageView::Keeper Keeper(std::uint32_t a_holder) override { return Storage::KeeperOf(a_holder); }
 
@@ -5682,6 +5694,12 @@ namespace WorldSync
 		lootInbox.push_back(Move{ a_bench, a_item, a_count });
 	}
 
+	void OwnPieceScrapped(std::uint32_t a_piece, std::uint32_t a_bench)
+	{
+		MainThread::Assert("WorldSync::OwnPieceScrapped");
+		loot.Scrapped(a_piece, a_bench);
+	}
+
 	OwnContainerWork::OwnContainerWork() { ++ownContainerWork; }
 	OwnContainerWork::~OwnContainerWork() { --ownContainerWork; }
 
@@ -5983,8 +6001,8 @@ namespace WorldSync
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
 		       std::format(" lastWords={} oldRunnerWords={}/{}/{}/{}", lastWordsSent, handOverWords.TookOvers(), handOverWords.LateBlows(), handOverWords.Lowered(), wordsNotTakenLog.Count()) +
-		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{} companionTakes={}/{} npcTakes={}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
+		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{} companionTakes={}/{} npcTakes={} builtLate={}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
 			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort, stats.machineSent, scriptedMoves.Size(),
-			   stats.builtContents, stats.machineShort, scriptedInboxFull, stats.companionSent, takenInboxFull, stats.othersTook);
+			   stats.builtContents, stats.machineShort, scriptedInboxFull, stats.companionSent, takenInboxFull, stats.othersTook, stats.builtLate);
 	}
 }
