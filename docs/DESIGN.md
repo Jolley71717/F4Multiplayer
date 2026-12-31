@@ -10266,8 +10266,8 @@ friend's game in a session whose host is there and whose shared workshop is the 
 (0xFF......) that is linked as a workshop's own to a workbench the host's game named as its own (`hostSettlements`),
 alive, with the command keyword on the live actor (a settler: what the host's game shares one by, `SettlerSpawns::BenchToName`;
 a brahmin or any other animal has none; animals, robots and turrets: below), no armor rack, not our player's companion, and no copy of a
-friend's spawn or piece and no stand-in (`PutAway::SettlerOfHost`); and of those, only a persistent reference in an
-attached cell (`PutAway::SettlerEligible`: below, why). A plugin's settler is the same in every game (NpcSync runs it) and
+friend's spawn or piece and no stand-in (`PutAway::SettlerOfHost`); and of those, only a persistent reference (a turret: any, made
+persistent by us) in an attached cell (`PutAway::SettlerEligible`: below, why). A plugin's settler is the same in every game (NpcSync runs it) and
 stays. They are looked for twice a second in each host workbench's linked children and among the actors in high process
 linked there.
 
@@ -10318,7 +10318,15 @@ pre-save step's reach, and our handle to it dies; a save after that would hold i
 enough alone:
 - *Only a reference that cannot be unloaded while held is put away*: one with the persistent flag (1 << 10: a persistent
   reference stays in memory wherever it goes, its 3D alone unloads), in an attached cell. Every frame, one we hold that is no
-  longer both (its quest's alias let it go, so it is temporary again; its cell detached) is let go at once, shown standing.
+  longer both (its cell detached) is let go at once, shown standing. So that it stays persistent, we hold it ourselves
+  while it is put away (`PutAway::Holds`): the game makes a built turret persistent only now and then, and one was put away and
+  shown again every half second (rig, 2026-12-31). Before our disable the engine is asked to keep it
+  (`BGSDynamicPersistenceManager::PromoteReference`, the reference's own base object as the owner), and to let go
+  (`DemoteReference`, the same owner) once it is enabled again, or at once when the game's own disable is left on it. One that is
+  not persistent after the asking is left standing and not asked for again in the session (`settlersRefused=`); so is one that
+  stops being persistent all the same (a warning in the log). A turret therefore need not be persistent before; a settler or a
+  robot must be. A save in the session may hold our promotion with the reference. The worst of that is one reference
+  kept in memory: nothing is lost, and the next session's let-go takes it off.
 - *Before its cell can go*, at the cell's pre-detach event (`CellAttachDetachEvent`, kPreDetach; a cell detaches before it
   can unload, on fast travel, a door, walking out of the loaded grid), each one we hold in that cell whose disable is ours has
   its flag cleared there and then, and the next frame lets it go (`settlersDetached=`). Whatever the engine stores of it from
@@ -10397,7 +10405,7 @@ that the hook sees a script's Disable and that the event comes before every unlo
 
 **Dev and the rig.** `wsputaway` adds `settlersAway settlersPutAway settlersAgain settlersShown settlersWaits settlersSaved
 settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady settlersScriptWatched settlersDropped
-settlersSwitches robotsPutAway turretsPutAway animalsPutAway` (the last three are part of `settlersPutAway`); the log says
+settlersSwitches robotsPutAway turretsPutAway settlersHeld settlersRefused animalsPutAway` (robots, turrets and animals are part of `settlersPutAway`); the log says
 `our settler <ref> '<name>' (base ..) at workbench <bench> is put away for the session` (the first 16), the count per workbench
 as it changes, how many were let go and why, and each cell that detaches with any of them. Rig recipes (not run; first,
 the VM's `settlersReady=true`):
