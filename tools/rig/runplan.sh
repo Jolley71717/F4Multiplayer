@@ -796,7 +796,7 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		elif [ "$d" = set ]; then setup_fault "$on: $(_label "set $name" "$lab")" "'${TOK[3]}' said '${got:0:160}', not /$re/"; stop_step "a value could not be read"
 		else EV_CTX=$(tail -3 "$f"); fail_mod "$on: $(_label "log $name" "$lab")" "no line /$re/ in the step's window$(_ctx_keep "$on")"; stop_step "a value could not be read"; fi ;;
 	travelto)
-		who=${TOK[1]}; _soft
+		local soft=0; _soft && soft=1; who=${TOK[1]}
 		if bash "$RIG_DIR/travelto.sh" "$who" "${TOK[2]}" "${TOK[3]:-200}" "${TOK[4]:-600}" > "$A_OUT/walk.txt" 2>&1; then :
 		else walk_failed "$who" "$(_label "travelto ${TOK[2]}" "$lab")" "$soft"; fi ;;
 	walkto)
