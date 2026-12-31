@@ -1,0 +1,82 @@
+# lost-link.plan: issue 1458. Pieces built at The Castle stood with no link to their workbench within seconds, and every scrap, store
+# and move a friend asked for was refused ("no such piece of the host's"). Here a friend builds three pieces at the host's Sanctuary,
+# the host's piece loses its link, and the friend scraps the first, stores the second and moves the third.
+# Real: the builds from the build menu, the looks, and the workshop's own Scrap, Store and Accept keys.
+# Set-up by console or the dev channel, said so: Sanctuary made both games' own (settle-trace.sh setup), and the link taken off
+# (wsunlink, the engine's own SetLinkedRef). What cut it in the player's game isn't known, so this proves what comes after the loss,
+# not the loss itself. Sanctuary, not The Castle. Nobody saves.
+
+title  A piece that lost its link to the workbench: a friend scraps, stores and moves it
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'WorkshopSync: .*(built for player|lost its link|reads as off|request [0-9]+ \()'
+
+step setup
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true .*sharedWorkshopEdit=true|sharedWorkshopEdit=true .*sharedWorkshop=true'
+run repro/settle-trace.sh setup
+expect exit 0
+run repro/settle-trace.sh enter vm
+expect exit 0 -- the friend is in workshop mode by a real E
+
+step scrap
+run repro/settle-trace.sh build vm gen POWER,GENERATORS
+expect exit 0 -- the friend builds it from the menu
+run repro/settle-trace.sh landed gen
+expect exit 0
+log A host 'WorkshopSync: ([0-9A-F]{8}) .*built for player [0-9]+ at workbench 000250FE'
+dc host wsunlink $A -- set-up: the host's piece loses its link
+expect reply 'bench before=000250FE now=00000000 '
+wait 8 -- the host's compare reads it meanwhile
+dc host wsunlink $A
+expect reply 'bench before=00000000 now=00000000 .* disabled=false deleted=false ' -- it stands, still loose
+run repro/settle-trace.sh scrap vm gen
+expect exit 0 -- the friend scraps it with the Scrap key
+run repro/settle-trace.sh same gen gone
+expect exit 0 -- it is gone in both games
+expect host has 'WorkshopSync: $A, a piece built there that had lost its link, linked to workbench 000250FE here too$'
+expect host has 'WorkshopSync: player [0-9]+.s request [0-9]+ \(scrap\) at workbench 000250FE: applied, scrapped $A'
+
+step store
+run repro/settle-trace.sh build vm bed FURNITURE,BEDS
+expect exit 0 -- the friend builds it from the menu
+run repro/settle-trace.sh landed bed
+expect exit 0
+log B host 'WorkshopSync: ([0-9A-F]{8}) .*built for player [0-9]+ at workbench 000250FE'
+dc host wsunlink $B -- set-up: the host's piece loses its link
+expect reply 'bench before=000250FE now=00000000 '
+wait 8 -- the host's compare reads it meanwhile
+dc host wsunlink $B
+expect reply 'bench before=00000000 now=00000000 .* disabled=false deleted=false ' -- it stands, still loose
+run repro/settle-trace.sh store vm bed
+expect exit 0 -- the friend stores it with the Store key
+run repro/settle-trace.sh same bed gone
+expect exit 0 -- it is gone in both games
+expect host has 'WorkshopSync: $B, a piece built there that had lost its link, linked to workbench 000250FE here too$'
+expect host has 'WorkshopSync: player [0-9]+.s request [0-9]+ \(store\) at workbench 000250FE: applied, stored $B'
+
+step move
+run repro/settle-trace.sh build vm gen2 POWER,GENERATORS
+expect exit 0 -- the friend builds it from the menu
+run repro/settle-trace.sh landed gen2
+expect exit 0
+log C host 'WorkshopSync: ([0-9A-F]{8}) .*built for player [0-9]+ at workbench 000250FE'
+dc host wsunlink $C -- set-up: the host's piece loses its link
+expect reply 'bench before=000250FE now=00000000 '
+wait 8 -- the host's compare reads it meanwhile
+dc host wsunlink $C
+expect reply 'bench before=00000000 now=00000000 .* disabled=false deleted=false ' -- it stands, still loose
+run repro/settle-trace.sh grab vm gen2
+expect exit 0 -- the friend picks it up
+run repro/settle-trace.sh drop vm
+expect exit 0 -- and puts it down elsewhere
+run repro/settle-trace.sh same gen2 moved
+expect exit 0 -- it moved in both games
+expect host has 'WorkshopSync: $C, a piece built there that had lost its link, linked to workbench 000250FE here too$'
+expect host has 'WorkshopSync: player [0-9]+.s request [0-9]+ \(move\) at workbench 000250FE: applied, moved $C'
+dc host wsinfo $C
+expect reply '00054BA6=000250FE' -- and the host's piece has its link again
+
+final
+expect both none 'WorkshopSync: .*no such piece'
