@@ -3194,6 +3194,7 @@ namespace Session
 			} else {
 				Spawns::IdleFrame();  // the hits on our player by our encounter actors, taken as they come
 			}
+			CombatReactions::Frame(welcomed);  // the friends' companions a hit of ours leaves calm
 			VatsTargets::Frame(welcomed);  // the friends' companions VATS leaves out (bVatsSkipsFriendsCompanions); none out of a session
 			// In a session: the host's attacks reported, a friend's mirrored, a friend's own roll at the host's settlement stopped.
 			// Out of one too: what a session left behind (a load's leftovers, the runs being closed down as it ended).
