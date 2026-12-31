@@ -22,9 +22,14 @@
 #include <utility>
 #include <vector>
 
+namespace ServerParts
+{
+	class ServerRun;
+}
+
 // The session server: relays player state and keeps the shared world state (kills, loot, doors,
 // quests, NPC ownership). Runs on its own thread; used by the standalone F4MPServer.exe and by
-// the game plugin when a player hosts.
+// the game plugin when a player hosts. What it does with each message is in common/server (ServerRun.h says which file has what).
 class Server
 {
 public:
@@ -331,6 +336,8 @@ public:
 	[[nodiscard]] bool DirectOpen() const { return directOpen; }
 
 private:
+	friend class ServerParts::ServerRun;  // the thread's own part: one for each run
+
 	void Run();
 
 	struct DirectRequest
