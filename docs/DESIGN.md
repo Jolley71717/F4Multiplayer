@@ -8841,7 +8841,7 @@ the one value put on a friend's workbench at the host's settlement (`WorkshopNum
 no workshop event, so the quest's `HandleWorkshopEvent` is called when it has changed. A friend's smoke grenade counts the
 host's guns too, as `MinArtilleryScript` reads the same value.
 
-## Using what someone built (src/game/BuiltUse.h, WorkshopSync.cpp)
+## Using what someone built (src/game/BuiltUse.h, WorkshopBuiltUse.cpp)
 
 Every built piece is a reference its builder's game made at runtime, with an id that means nothing in another game, and
 every other game holds a copy of it (`WorkshopSync`). WorldSync shares presses on the world's own activators only
@@ -8957,7 +8957,7 @@ maintainer's PC with xEdit, form lists expanded), 2294 in all.
   builder's next press, the bookkeeping's later updates and the save read it wrong. So after a friend's press on one,
   the builder's game sets `bRadioOn` as the player's press would have (`BuiltUse::RadioOnAfter`: on exactly when the
   switch is closed, as the player's presses keep them from the piece's start, or flipped for a radio that isn't a switch)
-  and queues the parent's own `UpdateRadioObject(self)` (`SetRadioOn` in WorkshopSync.cpp). The keyword is matched as
+  and queues the parent's own `UpdateRadioObject(self)` (`SetRadioOn` in WorkshopBuiltUse.cpp). The keyword is matched as
   the script's own `HasKeyword` does, by the property's VM handle. Only the script by its own name, so the Nuka-World
   raider transmitter, whose script extends it and updates its station for anyone, is left to its own press. The
   friend's copy is consistent as it is. Its base carries only the bookkeeping script, so the copy starts no scripts
@@ -8986,7 +8986,7 @@ presser's, blocked, its open state, and for a
 copy its builder's key and the open state and power its builder's game said, for our piece whether it's tracked and
 powered), `wsuse copy <theirRef>` (our copy of a piece by its builder's id).
 
-## Machines players build (src/game/MachineShare.h, WorldSync.cpp, WorkshopSync.cpp)
+## Machines players build (src/game/MachineShare.h, WorldSync.cpp, WorkshopBuiltUse.cpp)
 
 Contraptions Workshop's builders, hoppers, sorters, storage, mortars and elevators, and any mod's that work the same way.
 Told by what the pieces are and what their scripts do (a built container, a scripted animation, a part linked to its
