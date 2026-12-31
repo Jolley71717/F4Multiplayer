@@ -7,6 +7,9 @@
 #           and the frame time again. The friend leaves: the copies stand, and the frame time once more (the pieces without the player).
 #   recruits  RECRUITS settlers made there by the friend alone. The friend joins: the host's game has a copy of every one, taken as a
 #           settler. The friend leaves: the copies go. The friend comes back: they are there again.
+#   cleared   JUNK of the settlement's own things (trees, wrecks) gone in the friend's world before the session, standing in the host's. The
+#           friend joins: the host's game hides each, and none is switched off or deleted there. The friend leaves: they stay hidden. The
+#           host's switch for it is not touched. How many things stand in the cell's one mesh, and can't be hidden, is a look.
 #   owner   The host becomes the owner with both standing there: nothing changes while anybody is there. Both go away: the host runs it, the
 #           copies are gone from the host's game, and every piece still stands in the friend's own world.
 #   saved   The host's quick save (a real F5) in the session, with the copies in it; then the host out of the session loads it (a real F9):
@@ -14,6 +17,7 @@
 #
 # Set-up, by console and the dev channel, said so: Sanctuary made the friend's own out of the session (WorkshopScript.SetOwnedByPlayer)
 # and PIECES pieces built there by the friend alone (wsreport place + wsfinish, the engine's own finish), in rows by the river.
+# The junk is gone by console (disable, markfordelete), which leaves a thing as workshop mode's scrap does.
 # The recruits come of WorkshopParentScript.CreateActor (what a recruitment beacon calls), by console.
 # Real: the friend's joins and leaves, the quick save and load.
 #
@@ -29,13 +33,15 @@ run_cap "${REPRO_CAP:-5400}"
 BENCH=000250FE
 PIECES=${PIECES:-300}
 RECRUITS=${RECRUITS:-6}
+JUNK=${JUNK:-10}
 KINDS=(00118F57 0009F42A)   # a bed and a box
 FRAMES=${FRAMES:-60}        # s, for a frame time
 COMES=${COMES:-120}         # s, for all of the pieces to come
 STATE=${PLAN_OUT:-$REPRO_OUT}/friends-settlement.state
 BUILT=${PLAN_OUT:-$REPRO_OUT}/friends-settlement.pieces
 MADE=${PLAN_OUT:-$REPRO_OUT}/friends-settlement.recruits
-PART=$1; touch "$STATE" "$BUILT" "$MADE"
+GONE=${PLAN_OUT:-$REPRO_OUT}/friends-settlement.cleared
+PART=$1; touch "$STATE" "$BUILT" "$MADE" "$GONE"
 
 BAD=""
 bad() { BAD="$BAD [$1]"; say "FAIL: $1"; }
@@ -177,5 +183,35 @@ recruits() {
 	end "the host's game shows all $n of the friend's settlers while the friend is there, and none after"
 }
 
+# clearable <game>: the things its game would hide around its player, one a line
+clearable() { dc "$1" "wsputaway near $BENCH 4000" | tee "$REPRO_OUT/clearable-$1.txt" | sed 's/.*|//' | grep -oE '[0-9A-F]{8}' | sort -u; }
+hides() { [[ $(dc host "wsputaway $1") == *"culled=true away=true"* ]]; }
+hidden() { local p n=0; while read -r p; do hides "$p" && n=$((n + 1)); done < "$GONE"; echo "$n"; }
+all_hidden() { [ "$(hidden)" = "$(grep -c . "$GONE")" ]; }
+cleared() {
+	local p n
+	owned host && [ "$(sed -n 's/^owner //p' "$STATE")" != yes ] && verdict VOID "the host's game owns Sanctuary already: a fresh world is needed"
+	dc host 'god on' >/dev/null; dc vm 'god on' >/dev/null
+	leave; own_it vm || verdict VOID "Sanctuary is not the friend's own"
+	rwalk vm ${FRIEND_SPOT:--79900 89350} 100; rwalk host ${HOST_SPOT:--79750 89150} 100
+	if [ "$(grep -c . "$GONE")" = 0 ]; then
+		comm -12 <(clearable host) <(clearable vm) | head -n "$JUNK" > "$GONE"
+		say "look: what stands around the host, and why it can or can't be hidden: $(sed 's/ |.*//' "$REPRO_OUT/clearable-host.txt")"
+		say "set-up, the friend alone: $(grep -c . "$GONE") things of the settlement's own gone (console disable, markfordelete)"
+		while read -r p; do dc vm "console $p.disable" >/dev/null; dc vm "console $p.markfordelete" >/dev/null; done < "$GONE"
+	fi
+	n=$(grep -c . "$GONE"); [ "$n" -gt 0 ] || verdict VOID "nothing around both players can be hidden ($(sed 's/ |.*//' "$REPRO_OUT/clearable-host.txt"))"
+	while read -r p; do [[ $(dc vm "refinfo $p") == *"deleted=true disabled=true"* ]] || verdict VOID "$p is not gone in the friend's world"; done < "$GONE"
+	[ "$(hidden)" = 0 ] || say "the host's game hides $(hidden) of them from before (an earlier part)"
+	join
+	wait_for 30 runs vm ours 1 || verdict VOID "the friend's game does not run its settlement"
+	wait_for 90 all_hidden || bad "the host's game hides $(hidden) of the $n things gone in the friend's world"
+	say "the friend's: $(dc vm wsputaway | grep -oE 'cleared: .*')"; say "the host's: $(dc host wsputaway | grep -oE 'cleared: .*')"
+	while read -r p; do [[ $(dc host "refinfo $p") == *"deleted=false disabled=false"* ]] || bad "$p is switched off or deleted in the host's world"; done < "$GONE"
+	leave; sleep 10
+	all_hidden || bad "after the friend left the host's game hides $(hidden) of $n"
+	join; end "the host's game hides all $n, also after the friend leaves, and none is switched off or deleted in its world"
+}
+
 need_session
-case "$PART" in show | recruits | owner | saved) "$PART";; *) verdict VOID "no part '$PART'";; esac
+case "$PART" in show | recruits | cleared | owner | saved) "$PART";; *) verdict VOID "no part '$PART'";; esac

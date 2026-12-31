@@ -83,6 +83,7 @@
 #include "game/MapShare.h"
 #include "game/Destructibles.h"
 #include "game/MovedObjects.h"
+#include "game/WorkshopCleared.h"
 #include "game/WorkshopSync.h"
 #include "game/PlacingPreview.h"
 #include "game/VehicleModels.h"
@@ -1391,6 +1392,11 @@ namespace Session
 			case MessageType::kSettlementRunners:
 				if (const auto msg = Protocol::DecodeSettlementRunners(a_data)) {
 					WorkshopSync::OnSettlementRunners(*msg);  // the settlements a friend's game runs: whose pieces stand there
+				}
+				break;
+			case MessageType::kClearedPieces:
+				if (const auto msg = Protocol::DecodeClearedPieces(a_data)) {
+					WorkshopCleared::OnCleared(*msg);  // what a friend had scrapped at a settlement their game runs
 				}
 				break;
 			case MessageType::kTimeScales:

@@ -238,6 +238,32 @@ TEST("cleared away: a game hides only what it would let its own player scrap the
 	CHECK(With([](auto& a_f) { a_f.scripted = true; }) == Verdict::kNotJunk);
 	CHECK(With([](auto& a_f) { a_f.holdsItems = true; }) == Verdict::kHoldsItems);
 	CHECK(With([](auto& a_f) { a_f.movable = true; }) == Verdict::kMovable);
+	CHECK(With([](auto& a_f) { a_f.combined = true; }) == Verdict::kCombined);  // part of the cell's one mesh: hiding its own 3D shows no change
+	for (std::uint8_t i = 0; i < static_cast<std::uint8_t>(Verdict::kCount); ++i) {
+		CHECK(std::string_view{ ClearedAway::NameOf(static_cast<Verdict>(i)) } != "?");
+	}
+}
+
+TEST("cleared away: a body is still when it is fixed or keyframed, whatever else it is")
+{
+	CHECK(!ClearedAway::Moves(0x1));
+	CHECK(!ClearedAway::Moves(0x4));
+	CHECK(!ClearedAway::Moves(0x4001));
+	CHECK(ClearedAway::Moves(0x2));
+	CHECK(ClearedAway::Moves(0xA));  // dynamic and awake
+	CHECK(ClearedAway::Moves(0));
+}
+
+TEST("cleared pieces: the workbench a piece is cleared at")
+{
+	Book book;
+	book.Take({ SANCTUARY, true, { TREE } });
+	book.Take({ RED_ROCKET, true, { WRECK } });
+	CHECK(book.BenchOf(TREE) == SANCTUARY);
+	CHECK(book.BenchOf(WRECK) == RED_ROCKET);
+	CHECK(book.BenchOf(HEAP) == 0);
+	book.ForgetAt(RED_ROCKET);
+	CHECK(book.BenchOf(WRECK) == 0);
 }
 
 TEST("cleared away: only at a settlement another friend's game runs, in a session, with the switch on")

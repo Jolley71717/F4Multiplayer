@@ -88,6 +88,17 @@ namespace ClearedJunk
 			return it != benches.end() && it->second.contains(a_piece);
 		}
 
+		// The workbench a piece is cleared at; 0 for none.
+		[[nodiscard]] std::uint32_t BenchOf(std::uint32_t a_piece) const
+		{
+			for (const auto& [bench, pieces] : benches) {
+				if (pieces.contains(a_piece)) {
+					return bench;
+				}
+			}
+			return 0;
+		}
+
 		// The settlement's, ascending; null for none.
 		[[nodiscard]] const std::set<std::uint32_t>* At(std::uint32_t a_bench) const
 		{

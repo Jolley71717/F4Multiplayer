@@ -15,11 +15,16 @@
 // game would let a player scrap there. Tests: tests/ClearedJunkTests.cpp.
 namespace ClearedAway
 {
+	// A physics body's flags (hknpBody::m_flags): fixed (1) or keyframed (4), or physics moves it. The engine's own test
+	// (bhkNPCollisionObject::SetMotionType).
+	[[nodiscard]] constexpr bool Moves(std::uint32_t a_bodyFlags) { return (a_bodyFlags & 0x5) == 0; }
+
 	struct Facts
 	{
 		bool ownPiece = false;   // a plugin's reference, the same in every game (Protocol::IsShareableRef)
 		bool standing = false;   // neither switched off nor deleted in our world
 		bool actor = false;
+		bool combined = false;   // the cell's precombined mesh holds it: that is what is seen of it, and culling its own 3D hides nothing
 		bool scrappable = false;  // our game lets a player scrap it (workshop mode's own test), and workshop mode builds or scraps its object
 		bool quest = false;      // a quest holds it (an alias)
 		bool switched = false;   // an enable parent switches it: the game shows and hides it by itself
@@ -38,7 +43,36 @@ namespace ClearedAway
 		kHoldsItems,
 		kMovable,
 		kElsewhere,   // outside that settlement
+		kCombined,
+		kWaits,       // its bodies aren't all made yet (never Judge's answer)
+		kCount,
 	};
+
+	[[nodiscard]] constexpr const char* NameOf(Verdict a_verdict)
+	{
+		switch (a_verdict) {
+		case Verdict::kHide:
+			return "hidden";
+		case Verdict::kGone:
+			return "gone";
+		case Verdict::kNotOurs:
+			return "notAPlugins";
+		case Verdict::kNotJunk:
+			return "notJunk";
+		case Verdict::kHoldsItems:
+			return "holdsItems";
+		case Verdict::kMovable:
+			return "movable";
+		case Verdict::kElsewhere:
+			return "elsewhere";
+		case Verdict::kCombined:
+			return "combined";
+		case Verdict::kWaits:
+			return "waits";
+		default:
+			return "?";
+		}
+	}
 
 	[[nodiscard]] constexpr Verdict Judge(const Facts& a_facts)
 	{
@@ -47,6 +81,9 @@ namespace ClearedAway
 		}
 		if (!a_facts.standing) {
 			return Verdict::kGone;
+		}
+		if (a_facts.combined) {
+			return Verdict::kCombined;
 		}
 		if (!a_facts.inArea) {
 			return Verdict::kElsewhere;

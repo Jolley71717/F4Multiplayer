@@ -460,6 +460,9 @@ namespace WorkshopSync
 	[[nodiscard]] std::string DescribePutAway();
 	// Dev: an armor rack as our game sees it when it tells friends what its own racks wear: ours, linked, listed, worn, told.
 	[[nodiscard]] std::string DescribeRack(RE::TESObjectREFR* a_ref);
+	// What our game would hide of the settlement's own things around our player, had a friend scrapped them (WorkshopCleared):
+	// how many are left standing and why, and the first 40 it would hide.
+	[[nodiscard]] std::string DescribeClearable(RE::TESObjectREFR* a_bench, float a_radius);
 	[[nodiscard]] std::string PutAwayByHand(RE::TESObjectREFR* a_ref, std::string_view a_mode);
 	// Dev: each copy here, and whose piece it is: "copy=builder:theirRef".
 	[[nodiscard]] std::string DescribeCopies();

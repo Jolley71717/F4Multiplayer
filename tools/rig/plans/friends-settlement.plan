@@ -9,12 +9,12 @@
 # SET-UP   By console and the dev channel, said so in each step's output (repro/friends-settlement.sh names all of it).
 # LOOKS    The host's frame times are "look:" lines, for reading, not checks: alone, with the friend and the pieces, with the pieces alone.
 # It builds 300 pieces first (PIECES), one by one: about an hour in all (an estimate, not timed).
-pr     1494
+pr     1495
 title  A settlement the friend built alone stands for everybody
 cell   SanctuaryExt
 restore latest
 newsession
-timeline both 'WorkshopSync: .*(is run by|our player owns|put away|shown again)'
+timeline both 'WorkshopSync: .*(is run by|our player owns|put away|shown again)|WorkshopCleared: '
 
 step show
 need vm 'net status' 'status=joined' rejoin
@@ -30,6 +30,13 @@ need vm 'net status' 'status=joined' rejoin
 run repro/friends-settlement.sh recruits
 expect exit 0 -- the host's game shows the settlers the friend recruited there, while the friend is in the session
 expect host has 'their settler of workbench 000250FE'
+
+step cleared
+need vm 'net status' 'status=joined' rejoin
+run repro/friends-settlement.sh cleared
+expect exit 0 -- what the friend had scrapped there before the session is hidden in the host's game, and still stands in its world
+expect vm has 'WorkshopCleared: told of [0-9]+ things scrapped before the session'
+expect host has 'WorkshopCleared: [0-9]+ things a friend had scrapped .* are hidden for the session'
 
 step owner
 need vm 'net status' 'status=joined' rejoin
