@@ -8,6 +8,21 @@ cell   SanctuaryExt
 restore latest
 timeline both '(CopyWatch: (hit on our copy|our copy)|WorkshopSync: .*(turret|copy))'
 
+step island-again
+run repro/island-weather.sh setup
+run repro/island-weather.sh go wild
+run repro/island-weather.sh send vm indoors
+run repro/island-weather.sh weather storm-friend-indoors commonwealth
+run repro/island-weather.sh rads storm-friend-indoors 90
+run repro/island-weather.sh send vm wild
+run repro/island-weather.sh send host indoors
+run repro/island-weather.sh weather storm-host-indoors commonwealth
+run repro/island-weather.sh rads storm-host-indoors 90
+run repro/island-weather.sh go wild swapped
+run repro/island-weather.sh weather swapped-fog fog
+run repro/island-weather.sh rads swapped-fog
+run repro/island-weather.sh home
+
 step setup
 run repro/settle-trace.sh setup
 expect exit 0
@@ -67,3 +82,5 @@ expect exit 0
 run repro/turret-fight.sh gone laser
 
 final
+run repro/island-weather.sh table
+expect exit 0

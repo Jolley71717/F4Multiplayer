@@ -3,6 +3,7 @@
 #   setup                     god mode off in both games, AI detection off and 5,000 more health (console), power armor and clothes said
 #   go <spot> [apart]         both players at that spot (console): wild (National Park HQ), town (Far Harbor); apart: the friend one cell
 #                             to the side and one up, some 5,800 units away
+#                             swapped: the host there instead, and the friend where the host was
 #   send host|vm <spot>       that player alone, there (console): wild, or indoors (the Last Plank)
 #   weather <label> <name>    the host's game forces that weather (console fw): fog, mist, storm (the island's own), commonwealth (the
 #                             Commonwealth's radiation storm, whose lightning gives rads outdoors), or none (the override let go)
@@ -26,7 +27,7 @@ _coast() {
 }
 _sky() { local c; c=$(dc "$1" "net status" | tr '\n' ' ' | grep -oE 'clock: .*' ); for f in weather forced hostWeather region hostRegion gameRegion pickedRegion following; do printf '%s=%s ' "$f" "$(grep -oE "(^| )$f=[^ ]*" <<<"$c" | head -1 | sed 's/^ *[^=]*=//')"; done; }
 _rads() { dc "$1" "av $PLAYER $RADS"; }
-_body() { echo "resistance $(dc "$1" "av $PLAYER $RESIST"), armor $(dc "$1" pa | grep -oE 'engineSaysPA=[^ ]*'), cell $(cell_of "$1")"; }
+_body() { echo "resistance $(dc "$1" "av $PLAYER $RESIST"), at $(pos_of "$1") z=$(field "$(dc "$1" "refinfo $PLAYER")" z), armor $(dc "$1" pa | grep -oE 'engineSaysPA=[^ ]*'), cell $(cell_of "$1")"; }
 # _steps <column> <file>: every change of that player's radiation, as seconds:from>to
 _steps() { awk -v c="$1" 'match($c, /-?[0-9]+(\.[0-9]+)?$/) { v = substr($c, RSTART); if (seen && v != last) printf "%.0fs:%s>%s ", $1 / 1000, last, v; last = v; seen = 1 }' FS='\t' "$2"; }
 need_session
@@ -42,7 +43,7 @@ go)
 	spot=$1; apart=$2
 	for w in host vm; do
 		if [ "$spot" = town ]; then dc $w "console player.moveto ${C}00A198" >/dev/null
-		elif [ $w = vm ] && [ -n "$apart" ]; then dc $w "console cow DLC03FarHarbor 4 9" >/dev/null
+		elif { [ $w = vm ] && [ "$apart" = apart ]; } || { [ $w = host ] && [ "$apart" = swapped ]; }; then dc $w "console cow DLC03FarHarbor 4 9" >/dev/null
 		else dc $w "console cow DLC03FarHarbor 3 8" >/dev/null; fi
 	done
 	sleep 15; wait_ingame host 60 && wait_ingame vm 60 || verdict VOID "a game did not come back from its loading"
