@@ -222,8 +222,13 @@ namespace WorldSync
 	void Reset();
 
 	// Save-game record (F4SE co-save): which session container changes this save contains.
-	void SaveResyncPoint(const F4SE::SerializationInterface* a_intfc);
-	void LoadResyncPoint(const F4SE::SerializationInterface* a_intfc, std::uint32_t a_version, std::uint32_t a_length);
+	struct SavedPoint
+	{
+		std::uint32_t             version = 0;
+		std::vector<std::uint8_t> bytes;  // empty: nothing to write
+	};
+	SavedPoint SaveResyncPoint();
+	void       LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_toOurs);
 	void RevertResyncPoint();
 
 	// True when remote changes can be applied (in the world, no loading screen).
