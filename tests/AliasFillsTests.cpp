@@ -194,6 +194,15 @@ TEST("alias fills: emptied when the host's lets go, when the copy goes and when 
 		keeper.Told({ QUEST, ALIAS, HOST, OTHER_BIKE });
 		keeper.Look(game, true);
 		CHECK(game.Has() == OTHER_COPY);
+		// ... and back, while the quest starts or stops: ours all the same, until it can be taken out
+		game.open = false;
+		keeper.Told(TOLD);
+		keeper.Look(game, true);
+		CHECK(game.Has() == OTHER_COPY);
+		CHECK(keeper.Ours().at(AT) == OTHER_COPY);
+		game.open = true;
+		keeper.Look(game, true);
+		CHECK(game.Has() == COPY);
 	}
 	{
 		// a script of this game holds the copy, from when the piece was this player's

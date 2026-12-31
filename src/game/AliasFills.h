@@ -89,11 +89,9 @@ namespace AliasFills
 				}
 				if (holds.what == Holds::What::kRef) {
 					// Our copy: put there by us, or by a script of this game when the piece was this player's. Either way it goes with
-					// the copy. Anything else is this player's own, in our copy's place if ours was there.
+					// the copy. Anything else is this player's own, or a copy of ours that couldn't be taken out yet (_ours still names it).
 					if (holds.ref == copy) {
 						_ours[alias] = copy;
-					} else {
-						_ours.erase(alias);
 					}
 					continue;
 				}

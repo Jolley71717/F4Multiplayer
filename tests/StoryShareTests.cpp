@@ -453,6 +453,7 @@ TEST("story wire: what no plan or move can hold is refused")
 		CHECK(!Protocol::DecodeStoryQuest(packet));
 		packet[more] = 1;
 		packet[more + 1] = static_cast<std::uint8_t>(Protocol::MAX_STORY_OBJECTIVES + 1);
+		packet.insert(packet.begin() + static_cast<std::ptrdiff_t>(more) + 2, 3 * (Protocol::MAX_STORY_OBJECTIVES - 1), 0);  // all of them there, one too many
 		CHECK(!Protocol::DecodeStoryQuest(packet));
 	}
 	auto goals = good;
