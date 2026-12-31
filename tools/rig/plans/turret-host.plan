@@ -3,7 +3,7 @@
 # The first four fights of turrets-two-games.plan, for when the host's build failed there or Codsworth took part.
 
 title  Whose enemies do machinegun turrets hurt, built by either player
-pr     1464
+pr     1470
 cell   SanctuaryExt
 restore latest
 timeline both '(CopyWatch: (hit on our copy|our copy)|WorkshopSync: .*(turret|copy))'
