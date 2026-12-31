@@ -7631,6 +7631,16 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   Drivers are faster than anybody runs, so between two states that both say they drive (`MotionPath::Driven`) the limits are
   others: a jump is 1024 units rather than 256, and a late state is carried on at up to 8000 units a second rather than 1200,
   whatever their own speed says, as they sit. The fastest vehicle known goes about 5100. Everybody else's are as they were.
+- No friend's stand-in ever meets our own vehicle, the mod's real one that our player drives or left standing (`OwnVehicle.h`,
+  tested). A stand-in goes where its friend's states say, through whatever is there: one the car had hit, or had left behind, was
+  put back across it and threw it up at up to 4,064 units a second with our player in it. So as long as there is such a vehicle, every
+  stand-in, wherever it is, has the vehicle's collision group on its character controller, its process' second body and its limbs: bodies
+  of one group don't meet. It is read back each frame, as the engine makes new bodies with a group of their own. Their own come back once
+  the vehicle is gone; of another vehicle they get that one's. If the vehicle or a body has no group, or it isn't taken, the collision
+  is taken off instead (bit 14 of the filter), and then our player walks through them too. A friend who drives keeps their own group, as the vehicle they
+  drive here has it too, and their controller's collision is off: the two vehicles still meet. What our player sits in counts as soon as the
+  physics moves it. The vehicle itself is only read. The price: a friend can stand in our car, isn't held up by its roof here, and friends don't
+  bump into each other. Our own player still meets them, and shots do, as theirs is another group (8).
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
   fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
   to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has
