@@ -9969,14 +9969,28 @@ A session gone back to with an older save of the host's keeps the settlement as 
 **The settlement's own pieces** (its houses, trees and junk): a move or scrap of one by the runner is made in every world wherever the
 runner stood, as the host's is (`SettlementRunners::HasLastWord`).
 
-Not covered: others can't build, wire, scrap or give jobs there; the settlement's figures and what the friend
-scrapped of the settlement's own junk aren't shown; attacks there are the friend's own; the workbench of a settlement the host comes to
+**What the runner had scrapped of them before the session** stands in the others' worlds, inside what the runner built, so their games
+hide it for the session (common/ClearedJunk.h, src/game/ClearedAway.h, WorkshopCleared.cpp). The runner's game tells of each piece as
+the walk over scrapped junk (`SavedScraps::Walk`, the host's, run by a friend's game too while it runs a settlement) finds it: scrapped there, or standing after all, as after
+loading an older save (`kReportClearedPieces` 300; only what the session doesn't know yet, so nothing shows itself for a moment as
+that player rejoins). The server takes it from the settlement's runner alone, passes on what is news and gives a joiner all of it
+after the runners (`kClearedPieces` 301; 4096 at a settlement, 32768 in all; not saved), and forgets a settlement's as its runner
+changes. The others' games hide those pieces for the session as they put their own away (the same `bPutAwayOwnSettlements`): 3D culled, collision off, never
+disabled or scrapped, so no save holds a trace of it. Each game judges by its own world what may be hidden: only what its own player
+could scrap there, and nothing scripted, held by a quest, with something in it, or that moves (without collision it would fall, and
+where it lands is saved: a body moves when it is neither fixed nor keyframed). A thing the cell's precombined mesh holds
+(`ExtraCombinedRefs`) stays standing too: that mesh is what is seen of it. How many are left standing, and why, is in the log and in
+`wsputaway`; `wsputaway near <workbench>` says it of what stands around. A loose thing that rested on a hidden piece falls, as with `bPutAwayWalkThrough`.
+
+Not covered: others can't build, wire, scrap or give jobs there; the settlement's figures aren't shown; scripted things (beds,
+crops) the friend had scrapped aren't told, as at the host's; NPCs still walk around a hidden tree; attacks there are the friend's own; the workbench of a settlement the host comes to
 own is listed as shared storage while a friend still runs it, and an attack there is shared as one on the host's
 (`SettlementAttacks` goes by the owner alone). Of two friends who own a place, the other becomes the runner if they come back first after a restart. A piece a
 player built there during the session, and which left the session as the runner changed, stands on in that player's own game (only
-pieces from before the session are put away). A settlement nobody runs is as it was (`bShareGuestBuilds`).
+pieces from before the session are put away). A robot is the other way round: one a player made there earlier in the session counts as from
+before it once another player's game runs the place (`RobotsBefore` first looks at the workbench then), and is put away until the session ends. A settlement nobody runs is as it was (`bShareGuestBuilds`).
 
-Rig: `friends-settlement` (the host's frame time with and without the settlement is among its looks).
+Rig: `friends-settlement-saved` (the host's save) and `friends-settlement` (the host's frame time with and without the settlement is among its looks).
 
 ### Our own pieces at the host's settlements are put away for the session (src/game/PutAway.h, WorkshopSync.cpp)
 

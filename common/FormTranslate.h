@@ -690,6 +690,18 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportClearedPieces:
+		case MessageType::kClearedPieces:
+			// The workbench, or not at all; a piece the other side can't name is left out, and with none left there is no news.
+			Apply<ClearedPieces>(a_packet, ctx, DecodeClearedPieces, [&](ClearedPieces& m) {
+				if (!ctx.Key(m.bench)) {
+					return false;
+				}
+				ctx.Ids(m.pieces);
+				std::ranges::sort(m.pieces);
+				return !m.pieces.empty();
+			}, typed);
+			break;
 		case MessageType::kReportSettlementOwner:
 		case MessageType::kSettlementOwner:
 			Apply<SettlementOwner>(a_packet, ctx, DecodeSettlementOwner, [&](SettlementOwner& m) { return ctx.Key(m.workshop); }, typed);

@@ -550,6 +550,9 @@ namespace ServerParts
 		// Whose game runs the friends' settlements, ahead of what is built there: their own pieces there make room for it.
 		if (options.rules.sharedWorkshop) {
 			send(a_player.key, Protocol::Encode(settlementRunners.Message()), true);
+			for (const auto& cleared : clearedPieces.Messages()) {
+				send(a_player.key, Protocol::Encode(cleared, Protocol::MessageType::kClearedPieces), true);
+			}
 		}
 		// Whose game keeps each storage container, ahead of the world state: their game judges its changes there by it.
 		if (options.rules.KeepsStorage()) {

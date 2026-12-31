@@ -4203,16 +4203,24 @@ namespace DevCommands
 		}
 
 		// wsputaway: what is put away of our own pieces at the host's settlements. wsputaway <refHex> cull|collision|both|off: one
-		// reference hidden or shown by hand (the experiment: what a hidden generator, lamp or table does).
+		// reference hidden or shown by hand (the experiment: what a hidden generator, lamp or table does). wsputaway near
+		// <benchHex> [radius]: what would be hidden of the settlement's own things there had a friend scrapped them.
 		std::string WsPutAway(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
 			if (args.empty()) {
 				return WorkshopSync::DescribePutAway();
 			}
+			if (args[0] == "near") {
+				const auto radius = args.size() == 3 ? ParseFloat(args[2]) : std::optional<float>{ 4000.0f };
+				if (args.size() < 2 || args.size() > 3 || !radius || *radius <= 0.0f) {
+					return "error: usage: wsputaway near <benchHex> [radius]";
+				}
+				return WorkshopSync::DescribeClearable(LookupRef(args[1]), *radius);
+			}
 			const auto ref = LookupRef(args[0]);
 			if (!ref || args.size() > 2) {
-				return "error: usage: wsputaway [<refHex> [cull|collision|both|off]]";
+				return "error: usage: wsputaway [<refHex> [cull|collision|both|off]] | near <benchHex> [radius]";
 			}
 			return WorkshopSync::PutAwayByHand(ref, args.size() == 2 ? args[1] : std::string_view{ "status" });
 		}
