@@ -50,13 +50,13 @@ case "$ACTION" in
 setup)
 	for w in host vm; do
 		dc $w focus >/dev/null; dc $w "god on" >/dev/null; dc $w "draw off" >/dev/null
-		dc $w "console $CODSWORTH.disable" >/dev/null
+		dc $w "console $CODSWORTH.setunconscious 1" >/dev/null
 	done
-	sleep 2; say "set-up: god mode for both, nothing drawn; Codsworth switched off (console): host $(field "$(dc host "refinfo $CODSWORTH")" disabled), friend $(field "$(dc vm "refinfo $CODSWORTH")" disabled)"
+	sleep 2; say "set-up: god mode for both, nothing drawn; Codsworth put to sleep (console): life state $(field "$(dc host "flags $CODSWORTH")" lifeState) and $(field "$(dc vm "flags $CODSWORTH")" lifeState), 3 is asleep"
 	for w in host vm; do say "$w: hostile already near: $(dc $w 'enemies 5000' | cut -c1-300)"; done
 	_done ready ;;
 codsworth)
-	for w in host vm; do dc $w "console $CODSWORTH.enable" >/dev/null; done; sleep 5
+	for w in host vm; do dc $w "console $CODSWORTH.setunconscious 0" >/dev/null; done; sleep 5
 	_put "$1" host $CODSWORTH; _put "$1@vm" vm $CODSWORTH
 	for w in host vm; do say "$w: $(dc $w "refinfo $CODSWORTH" | cut -c1-300)"; done
 	_done "Codsworth is back, run by player $(field "$(dc host "refinfo $CODSWORTH")" owner)" ;;
@@ -96,7 +96,7 @@ fight)
 	for w in host vm; do d=$DH; [ $w = vm ] && d=$DV; say "$label: $w's $name $d: $(dc $w "refinfo $d" | grep -oE '3d=[a-z]+|disabled=[a-z]+|hp=[-0-9.]+|owner=[0-9]+' | tr '\n' ' ') $(dc $w "wsinfo $d" | grep -oE 'copy=[a-z]+|theirPower=[a-z]+|powered=[a-z/]+' | tr '\n' ' ') $(dc $w "flags $d" | grep -oE 'lifeState=[0-9]+')"; done
 	# Codsworth, switched off at the set-up, was back and killed the friend's enemy for the turret once: off again before each fight not his
 	if [ "$DH" != "$CODSWORTH" ]; then
-		for w in host vm; do [ "$(field "$(dc $w "refinfo $CODSWORTH")" disabled)" = true ] || { say "$label: $w's Codsworth was back: switched off again"; dc $w "console $CODSWORTH.disable" >/dev/null; }; done
+		for w in host vm; do [ "$(field "$(dc $w "flags $CODSWORTH")" lifeState)" = 3 ] || { say "$label: $w's Codsworth was awake: put to sleep again"; dc $w "console $CODSWORTH.setunconscious 1" >/dev/null; }; done
 	fi
 	dc "$run" "turnto $BENCH 300" >/dev/null; sleep 1
 	rmark host fight; rmark vm fight; for w in host vm; do dc $w "launchlog 200" >/dev/null; done
