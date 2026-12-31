@@ -507,6 +507,29 @@ TEST("storage gear stash: a debt that is paid, and then told as a gun never name
 	HostsIsThere(w);
 }
 
+TEST("storage gear stash: a late move beside a debt of a gun never named is refused by the friend's own number, and there is one gun")
+{
+	for (const std::int32_t count : { -1, 1 }) {
+		Worlds w;
+		Owing(w);
+		auto settle = Unnamed(w.guest);
+		settle.late = { { CHEST, w.guest.Own(Gun(SIGHT)), count } };
+		w.guest.carried.Add(Gun(SIGHT), -count);
+		w.guest.Send(Protocol::Encode(settle));
+		w.Hear();
+		REQUIRE(w.guest.refused.size() == 1u);
+		CHECK((w.guest.refused[0] == StorageRefusal{ CHEST, w.guest.Own(Gun(SIGHT)), count, STORAGE_NOT_NUMBERED, StorageReason::kClosed }));
+		CHECK(w.guest.carried.Of(Gun(SIGHT)) == 1);
+		CHECK(w.host.chest.Of(Gun(SIGHT)) == 1);  // the debt is still to be paid
+		w.guest.Load(w.guest.Saved());
+		w.Hear();
+		CHECK(w.host.chest.Of(Gun(SIGHT)) == 0);
+		CHECK(w.guest.carried.Of(Gun(SIGHT)) == 1);
+		CHECK(w.Total(Gun(SIGHT)) == 1);
+		HostsIsThere(w);
+	}
+}
+
 TEST("storage gear stash: a debt named blank is left out, and the rest of the settle is done")
 {
 	Worlds w;
