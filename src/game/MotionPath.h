@@ -92,12 +92,13 @@ namespace MotionPath
 	// 171 units a state, so past JUMP with one or two lost. This takes five lost in a row.
 	inline constexpr float JUMP_DRIVEN = 1024.0f;
 
-	// Whether they drove in both states (Protocol::PlayerState::vehicle). An NPC's states say nothing of it: never.
+	// Whether they drove in both states (Protocol::PlayerState::vehicle), or rode on a vehicle, which is as fast (ride). An NPC's
+	// states say nothing of it: never.
 	template <class State>
 	[[nodiscard]] bool Driven([[maybe_unused]] const State& a_from, [[maybe_unused]] const State& a_to)
 	{
 		if constexpr (requires { a_from.vehicle.has_value(); }) {
-			return a_from.vehicle.has_value() && a_to.vehicle.has_value();
+			return (a_from.vehicle || a_from.ride) && (a_to.vehicle || a_to.ride);
 		} else {
 			return false;
 		}
