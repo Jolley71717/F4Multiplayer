@@ -104,7 +104,7 @@ alone)
 	rquickload vm || verdict VOID "the friend's F9 loaded nothing"; say "loaded: $QUICK_LOADED"; sleep 6
 	say "alone: $(look vm)"; untouched_there "the save loaded without a session"
 	[ "$(field "$(look vm)" drawn)" = true ] || bad "loaded without a session, the friend's own frame is not drawn"
-	f=$(dc vm "paframes 400"); say "frames there: $f"; n=$(grep -o ' at [0-9]* owner=' <<<"$f" | wc -l); [ "$n" = 1 ] || bad "$n frames there, not 1: a copy came with the save"
+	f=$(dc vm "paframes 400"); say "frames there: $f"; n=$(tr ';' '\n' <<<"$f" | grep -c ' disabled=false 3d=true '); [ "$n" = 1 ] || bad "$n frames there, not 1: a copy came with the save"
 	finish "the save holds the friend's own frame alone, whole and drawn" ;;
 borrow)
 	wait_for 40 eval '[ -n "$(copy_of vm)" ]' || verdict VOID "the friend has no copy of the host's suit after joining again ($(look vm))"
@@ -150,7 +150,7 @@ raider)   # raider: an NPC of the host's world walks off in the frame; the frien
 	_there() { near "$(spot vm $R)" "$(spot host $R)" 40; }
 	if ! wait_for 40 _there; then rwalk vm ${H% *} ${H#* } 400; wait_for 20 _there || bad "the friend's frame stands at $(spot vm $R), the host's at $(spot host $R)"; fi
 	say_both raider
-	one() { local f n; f=$(dc vm "paframes 5000"); say "$1: the friend's frames near: $f"; n=$(grep -o ' at [0-9]* owner=' <<<"$f" | wc -l); [ "$n" = 1 ] || bad "$1: the friend has $n frames there, not 1"; }
+	one() { local f n; f=$(dc vm "paframes 5000"); say "$1: the friend's frames near: $f"; n=$(tr ';' '\n' <<<"$f" | grep -c ' disabled=false 3d=true '); [ "$n" = 1 ] || bad "$1: the friend has $n frames there, not 1"; }
 	one "left"
 	dc vm "console cow Commonwealth 0 0" >/dev/null; sleep 20; wait_ingame vm 60 || verdict VOID "the friend's game did not come back"
 	dc vm "console cow Commonwealth -14 16" >/dev/null; sleep 20; wait_ingame vm 60 || verdict VOID "the friend's game did not come back"

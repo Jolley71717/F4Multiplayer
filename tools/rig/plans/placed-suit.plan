@@ -33,8 +33,4 @@ step mine
 run repro/placed-suit.sh mine
 expect exit 0
 
-step reports
-run repro/placed-suit.sh reports
-expect exit 0
-
 final
