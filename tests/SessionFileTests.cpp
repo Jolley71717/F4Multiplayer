@@ -1090,7 +1090,17 @@ TEST("session file: who last used each placed suit survives the file as layout 6
 	REQUIRE(out);
 	CHECK(out->frameUses == in.frameUses);
 	CHECK(out->deadActors == in.deadActors);  // what follows it is read as before
-	CHECK(!SessionFile::Readable(SessionFile::OTHERS_62));
+
+	// Beside what layout 62 holds: both are in one file.
+	auto both = in;
+	both.giftMarks = { { 7, 0x0004B003, 0x0004B004, 3 } };
+	const auto together = SessionFile::Encode(both);
+	CHECK(layoutOf(together) == SessionFile::FRAME_USES);
+	const auto again = SessionFile::Decode(together);
+	REQUIRE(again);
+	CHECK(again->giftMarks == both.giftMarks);
+	CHECK(again->frameUses == both.frameUses);
+	CHECK(again->deadActors == both.deadActors);
 
 	SessionFile::Snapshot alone;
 	CHECK(alone.Empty());

@@ -152,6 +152,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | Puppets.cpp:3647 | movement step +C66910 (ID 2229759) | the actor's movement and animation step +C66160 (ID 2229753) | 1 | |
 | RollHook.cpp:687 | IsResolved +5639E0 (ID 2202656) | leveled actor resolve +309B10 (ID 2192884) | 1 | |
 | Storage.cpp:517 | Workshop::AddOtherContainers +38A140 (ID 2195029) | workshop mode +392130, crafting +B28540 | 2 | Pick and Joins |
+| StorageGuard.cpp (Install) | the quick list's take +A0A5C0 (ID 2221653) | its button +A09F60 (ID 2221649), at +A09FC3 | 1 | |
 | SyncAnimProbe.cpp:216 (dev) | paired start +811860 (ID 2214431) | idle start +CE97A0, restart +CE9A70 | 2 | Common |
 | TextureWait.cpp:368 | PositionPlayerJob::Run | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
 | VatsTargets.cpp:228 | VATS IsValidTarget +B16220 (ID 2224729) | four target scans | 4 | Common |

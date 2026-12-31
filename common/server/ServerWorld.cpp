@@ -142,7 +142,7 @@ namespace ServerParts
 			world.containerChanges = slice(containerChanges, offset, containerFrom);
 			if (receiver != players.end()) {
 				for (auto& change : world.containerChanges) {
-					change = containerChangeFor(change, receiver->second);  // a built holder as this game knows it
+					change = containerChangeFor(change, receiver->second);  // a built holder as this game knows it; blank what isn't theirs to know
 				}
 			}
 			world.pickedUp = slice(picked, offset);
@@ -150,9 +150,16 @@ namespace ServerParts
 			world.questStages = slice(questStages, offset);
 			// Which of these changes are the pile's, before them (at most one mark a change: a chunk's fit one packet).
 			if (!world.containerChanges.empty()) {
-				if (auto marks = pile.Marks(world.containerFirstIndex, world.containerFirstIndex + static_cast<std::uint32_t>(world.containerChanges.size())); !marks.empty()) {
+				auto marks = pile.Marks(world.containerFirstIndex, world.containerFirstIndex + static_cast<std::uint32_t>(world.containerChanges.size()));
+				if (receiver != players.end()) {
+					hideMarks(receiver->second, marks);
+				}
+				if (!marks.empty()) {
 					send(a_to, Protocol::Encode(Protocol::PileMarks{ std::move(marks) }), true);
 				}
+			}
+			if (receiver != players.end()) {
+				tellGearIn(receiver->second, world.containerChanges);
 			}
 			send(a_to, Protocol::Encode(world), true);
 			offset += Protocol::WORLD_STATE_CHUNK;
@@ -161,6 +168,7 @@ namespace ServerParts
 		if (receiver != players.end()) {
 			const auto next = static_cast<std::uint32_t>(containerChanges.size());
 			const auto totals = pile.Totals(receiver->second.id, receiver->second.local);
+			tellGearOf(receiver->second, totals);
 			Protocol::ForEachChunk(totals, Protocol::MAX_PILE_TOTALS, [&](auto a_begin, auto a_end, bool a_last) {
 				send(a_to, Protocol::Encode(Protocol::PileTotals{ a_last, next, { a_begin, a_end } }), true);
 			});
@@ -225,12 +233,13 @@ namespace ServerParts
 
 	// After a world state from a_containerFrom on, what the player's takes at storage others keep were found short of, for those
 	// their world has numbered: the word of it may have been lost with their connection (StorageBook::ShortsOf).
-	void ServerRun::sendShorts(const Player& a_player, std::uint32_t a_containerFrom)
+	void ServerRun::sendShorts(Player& a_player, std::uint32_t a_containerFrom)
 	{
 		if (!options.rules.KeepsStorage()) {
 			return;
 		}
 		for (const auto& refusal : storage.ShortsOf(a_player.id, a_containerFrom, containerChanges)) {
+			tellGearIn(a_player, std::span{ containerChanges }.subspan(refusal.index, 1));  // (from before this world state)
 			send(a_player.key, Protocol::Encode(refusal), true);
 		}
 	}

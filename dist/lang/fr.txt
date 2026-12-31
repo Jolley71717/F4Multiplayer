@@ -379,6 +379,7 @@ drops.container_hint = Les armes et armures que vous mettez dans un conteneur re
 drops.not_given = Vos amis ne peuvent pas ramasser cet objet : il reste au sol dans votre partie uniquement
 drops.taken_first = Un ami l'a ramassé avant vous
 storage.closed = La copie de l'hôte de ce conteneur n'est pas ouverte pour l'instant (il en est loin, ou sa partie a chargé) : il s'est fermé, réessayez quand l'hôte en sera proche
+storage.no_access = Le propriétaire de ce conteneur ne vous a pas donné accès. Rien n'a été déplacé
 storage.take_refused = Ce n'était plus dans le conteneur de l'hôte (un ami l'a pris avant vous ?) : c'est retourné
 storage.put_refused = Ça ne pouvait pas aller dans le conteneur de l'hôte (son jeu n'a pas le mod ?) : vous l'avez récupéré
 storage.short = Le conteneur contenait moins qu'il n'affichait : ce qui n'y était pas a été repris

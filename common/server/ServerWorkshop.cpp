@@ -392,11 +392,11 @@ namespace ServerParts
 		if (!allowEvent(a_player)) {
 			return;
 		}
-		auto gear = Protocol::DecodeRackGears(a_data);
-		if (!gear) {
+		auto racks = Protocol::DecodeRackGears(a_data);
+		if (!racks) {
 			return;
 		}
-		relayOwnPieces(a_player, *gear, Protocol::MessageType::kRackGear);
+		relayOwnPieces(a_player, *racks, Protocol::MessageType::kRackGear);
 	}
 
 	// The weapons a player's own weapon racks show in their game: passed on as theirs, and not kept (their game sends the whole

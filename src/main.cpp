@@ -1179,7 +1179,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// CellEffects::Install's five calls share four (debris's two share one; an effect's attach, an explosion's strike and its reach one each),
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
 	// FriendBot::Install's two share one (dev channel only), AutoSave::Install's nine share five (the save gate, the three kinds of save it tells apart, and the exit save's name),
-	// Storage::InstallGather's two share one,
+	// Storage::InstallGather's two share one, StorageGuard::Install's one,
 	// VatsTargets::Install's four share one, BoneStrengths::Install's eight share three, Downed::Install's ten share one and its one more, Sneaking::Install's eight share four, EventTap::Install's two share one, HavokGuard::Install's clip sync's one), its
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).

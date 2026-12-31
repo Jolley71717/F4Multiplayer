@@ -548,6 +548,8 @@ namespace ServerParts
 				send(a_player.key, Protocol::Encode(Protocol::BenchLinks{ bench, links }, Protocol::MessageType::kBenchLinks), true);
 			}
 		}
+		// Which of them aren't everybody's: what their player may not use stays shut from the start.
+		welcomeAccess(a_player);
 		// The host's plan of quest mods' stories ahead of the world state, whose stages of them it says how to set.
 		if (!stories.Whole()) {
 			storyStagesTold.clear();  // they get the stages before the plan, and have to be told again once it is whole
@@ -729,9 +731,9 @@ namespace ServerParts
 				reward.kind == Protocol::RewardKind::kLine ? "line" : "stage", reward.source));
 		}
 		// ... and what those NPCs are wearing, as their owners reported it.
-		for (const auto& [ref, gear] : npcEquipment) {
+		for (const auto& [ref, worn] : npcEquipment) {
 			if (const auto owner = actorOwners.find(ref); owner != actorOwners.end()) {
-				auto told = gear;
+				auto told = worn;
 				told.playerId = owner->second.playerId;
 				npcBuilds.Tell(told);
 				send(a_player.key, Protocol::Encode(told, Protocol::MessageType::kNpcEquipment), true);
