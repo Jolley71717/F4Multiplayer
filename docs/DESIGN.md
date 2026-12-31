@@ -3665,7 +3665,12 @@ else.
   it; only when the book is unsure (below) is what it holds of the book taken to be the book's. A copy of a base that comes with things of its own (a
   toolbox) is emptied as it is made, there and then, stack by stack with the engine's `RemoveItem` (`WorkshopSync`'s `EmptyNow`, as
   the host's piece of a friend's build is): the console's `removeallitems` acts a moment later, so what goes in right after can go with it, the likeliest
-  cause of a friend's toolbox copy that held the host's rounds and showed none as its menu opened (2026-11-28). The player's own moves
+  cause of a friend's toolbox copy that held the host's rounds and showed none as its menu opened (2026-11-28). A friend's own
+  reference that becomes the copy (their build at the host's settlement, `Adopt`) is empty when workshop mode built it; one a
+  script, a mod or the console placed holds its base's things. What it came with is noted as it is asked of the host
+  (`StockedPiece.h`; only while nothing has read its inventory yet, or our player's own things couldn't be told from it) and
+  taken out as it becomes the copy, so none of it goes to their pockets with the copy (`cameWith=`: noted, items taken out). What
+  the player put in meanwhile stays theirs, and a piece the host refuses keeps its things. The player's own moves
   at a copy go into the book, and into what the copy shows, as they are reported. Book and shares go into the co-save's session record
   (version 2, which also keeps each waiting change's builder; `ResyncRecord.h`), written while there is a session or
   any share, so a copy a save kept is known by what it showed then; a record with neither a book nor a waiting change at

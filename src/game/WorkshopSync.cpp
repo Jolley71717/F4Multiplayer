@@ -73,6 +73,7 @@
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
+#include "game/StockedPiece.h"
 #include "game/Storage.h"
 #include "game/Story.h"
 #include "game/HookChain.h"
@@ -2314,6 +2315,76 @@ namespace WorkshopSync
 				InventoryStacks::MoveAll(&a_ref);
 			}
 			return emptied;
+		}
+
+		// A piece of ours asked of the host that a script, a mod or the console placed with its base's loot in it
+		// (StockedPiece.h): what it came with. Only one whose inventory nothing has read yet: what is in it is its base's roll,
+		// made by the read here. In one with its list made already, our player's own things can't be told from the base's (a
+		// piece they moved is placed again): left as it is, and said. The workshop's own build has an empty list by now.
+		StockedPiece::Book cameWith;
+		std::uint32_t      cameWithTaken = 0;  // items those came with, taken out as they became copies
+
+		StockedPiece::Items HeldItems(RE::TESObjectREFR& a_ref)
+		{
+			StockedPiece::Items held;
+			if (const auto list = a_ref.inventoryList) {
+				RE::BSAutoReadLock l{ list->rwLock };
+				for (auto& entry : list->data) {
+					if (entry.object) {
+						held[entry.object->GetFormID()] += entry.GetCount();
+					}
+				}
+			}
+			return held;
+		}
+
+		void NoteCameWith(RE::TESObjectREFR& a_ref)
+		{
+			if (!ComesStocked(a_ref.GetObjectReference())) {
+				return;
+			}
+			const auto id = a_ref.GetFormID();
+			if (a_ref.inventoryList) {
+				if (const auto [stacks, items] = HeldCount(&a_ref); stacks > 0) {
+					REX::INFO("WorkshopSync: our {:08X} is asked of the host with {} stacks, {} items in it, its inventory made before: whose they are isn't known, they stay", id, stacks, items);
+				}
+				return;
+			}
+			std::uint32_t count = 0;
+			a_ref.GetItemCount(count, RE::TESForm::GetFormByID(0x0000000F), false);  // any read makes the list (EmptyNow)
+			auto       held = HeldItems(a_ref);
+			const auto kinds = held.size();
+			if (kinds > 0 && cameWith.Note(id, a_ref.GetHandle().get_handle(), std::move(held))) {
+				REX::INFO("WorkshopSync: our {:08X}, asked of the host, came with {} kinds of things in it: they go as it becomes a copy", id, kinds);
+			}
+		}
+
+		// ...taken out of the piece as it becomes our copy of the host's, which is built empty. A quest's item stays.
+		void TakeOutCameWith(RE::TESObjectREFR& a_ref)
+		{
+			const auto came = cameWith.Take(a_ref.GetFormID(), a_ref.GetHandle().get_handle());
+			if (came.empty()) {
+				return;
+			}
+			const WorldSync::OwnContainerWork ourWork;  // never the machine's or the session's
+			std::int64_t                      taken = 0;
+			for (const auto& [item, count] : StockedPiece::ToTakeOut(came, HeldItems(a_ref))) {
+				auto left = count;
+				for (int i = 0; i < InventoryStacks::MAX_STACKS && left > 0; ++i) {
+					auto stack = InventoryStacks::FindStack(&a_ref, [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) {
+						return a_object->GetFormID() == item && !InventoryStacks::QuestItem(a_extra);
+					});
+					if (!stack || stack->count <= 0) {
+						break;
+					}
+					stack->count = static_cast<std::int32_t>((std::min<std::int64_t>)(stack->count, left));
+					InventoryStacks::RemoveStack(&a_ref, *stack);
+					left -= stack->count;
+				}
+				taken += count - left;
+			}
+			cameWithTaken += static_cast<std::uint32_t>(taken);
+			REX::INFO("WorkshopSync: our {:08X} became the host's piece: the {} items it was placed with are taken out, as the host's is built empty", a_ref.GetFormID(), taken);
 		}
 
 		void WatchRack(const Copy& a_copy);  // with the armor racks, below
@@ -6980,6 +7051,7 @@ namespace WorkshopSync
 				world.Discard(it->second);
 				copies.erase(it);
 			}
+			TakeOutCameWith(*ref);  // before the session's share of the piece goes in
 			auto copy = MakeCopy(ref->GetHandle(), Clock::now());
 			copies.emplace(a_key, copy);
 			NoteCopy(copy, a_pending.bench, a_key.first);
@@ -7398,6 +7470,7 @@ namespace WorkshopSync
 				return false;
 			}
 			MarkAsked(a_item->GetFormID(), Protocol::WorkshopRequestOp::kBuild);
+			NoteCameWith(*a_item);
 			NoteActorPiece(*a_item, Protocol::WorkshopOp::kPlaced);  // a turret that waits for its answer is a piece, never a spawn of ours
 			Protocol::WorkshopRequest request;
 			request.seq = *seq;
@@ -10231,6 +10304,7 @@ namespace WorkshopSync
 			keptOwnPieces.clear();
 			ForgetWaitingWords();
 			waitingOwn.Loaded();
+			cameWith.Clear();
 			requests.Clear();
 			resendDue = false;
 			served.Clear();  // (the host's side: the pieces it named are the old world's)
@@ -14081,6 +14155,7 @@ namespace WorkshopSync
 			scrapsServed, storesServed, eventsPosted.load(), eventsDropped.load()) +
 		       std::format(" | move: grab={} grabsAdmitted={} grabHeld={:08X} movesAsked={} movesWaiting={} movesLeft={} movesPutBack={} movesHeldBack={} movesServed={} | link: resent={} reasked={} lateAdopted={} late={} lateLeft={} withdrawsAsked={} withdrawn={} goneSince={} answeredAgain={} answeredAtSpot={} servedKept={} lose={} wiresReportedAgain={} editsResent={} editsOvertaken={}", grabsCopies.load() ? "on" : "off", grabsAdmitted.load(),
 				   GrabbedCopy(), movesAsked, movesWaiting.size(), movesLeft, movesPutBack, heldBack.size(), movesServed, requestsResent, requestsReasked, answersLateAdopted, requests.Late(), lateLeft, withdrawsAsked, withdrawn, buildsGoneSince, answeredAgain, answeredAtSpot, served.Size(), answersLost, wiresReportedAgain, editsResent, editsOvertaken) +
+		       std::format(" | cameWith={}/{}", cameWith.Size(), cameWithTaken) +
 		       std::format(" | away: told={} builds={} edits={} words={} adopted={} removed={} gone={} wiresOff={}", waitsTold, waitingOwn.Size(), waitingEdits.size(), waitingWords.size(),
 				   waitedAdopted, waitedRemoved, waitedGone, wiresWaiting) +
 		       std::format(" | hidden: watched={} shown={}", hiddenCopies.Size(), hiddenShown);
