@@ -14,6 +14,7 @@ O=$(other_game "$R"); HIM=00002F07; QUEST=000502AC; FACTION=000337F3; BENCH=0002
 WRONG=""
 void() { say "RECRUIT: $1 VOID"; exit 2; }
 settler() { dc "$1" "infaction $HIM $FACTION" | grep -q ': true$'; }
+beside() { dc $R "refinfo $HIM" | grep -q " 3d=true"; }
 look() {   # <when>
 	local w i
 	for w in host vm; do
@@ -28,10 +29,12 @@ dc host "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; [ 
 sleep 3
 dc $R "console startquest $QUEST" >/dev/null; sleep 2; dc $R "console setstage $QUEST 100" >/dev/null; sleep 3
 ID=$(field "$(dc $R "scriptvars $BENCH WorkshopScript WorkshopID")" WorkshopID); is_int "$ID" || void "the settlement has no number: $(dc $R "scriptvars $BENCH WorkshopScript WorkshopID" | cut -c1-160)"
+# Beside the player first: he is far off in an unloaded cell, and the script call does nothing for him there.
+dc $R "console $HIM.moveto player" >/dev/null; wait_for 30 beside || void "he did not come to the recruiter: $(dc $R "refinfo $HIM" | cut -c1-160)"
 dc $R "console cqf WorkshopParent \"WorkshopParentScript.AddPermanentActorToWorkshopPUBLIC\" $HIM $ID 1" >/dev/null
 wait_for 30 settler $R || say "RECRUIT: he is no settler in the $R's own game 30 s after"
 look "sent to settlement $ID"
-dc $R "console $HIM.moveto player" >/dev/null; sleep 20
+sleep 20
 look "with both players at the settlement"
 settler $R || WRONG="$WRONG not a settler for the player who sent him;"
 settler $O || WRONG="$WRONG not a settler in the other game;"
