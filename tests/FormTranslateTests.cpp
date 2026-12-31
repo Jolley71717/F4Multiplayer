@@ -796,7 +796,6 @@ TEST("form translate: a Far Harbor radiant's start goes between games that load 
 
 TEST("form translate: a cache job's enemy faction is named by the session's load order, and one the other side lacks goes as none")
 {
-	using MT = Protocol::MessageType;
 	using namespace Protocol;
 	// Ours: Nuka-World is load index 02 and Far Harbor 03. The session's: Nuka-World 04, no Far Harbor.
 	const FormIds::Mapper both(Protocol::ComparedLoadOrder({ "Fallout4.esm", "A.esp", "DLCNukaWorld.esm", "DLCCoast.esm" }, {}),

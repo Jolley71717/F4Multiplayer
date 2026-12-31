@@ -2247,11 +2247,11 @@ namespace RadiantSync
 			const bool reads = entry && RadiantRules::ReadsFaction(entry->file, entry->quest, a_stage);
 			const auto follows = FollowedRunOf(a_quest);
 			const auto before = factions.HoldCount();
-			const bool held = factions.HoldStage(a_quest, a_run, a_stage, a_live, a_from, reads, follows && *follows == a_run, book.RunsOf(a_quest), Clock::now());
+			const bool holding = factions.HoldStage(a_quest, a_run, a_stage, a_live, a_from, reads, follows && *follows == a_run, book.RunsOf(a_quest), Clock::now());
 			if (factions.HoldCount() > before) {
 				++factionStagesHeld;
 			}
-			return held;
+			return holding;
 		}
 
 		// The want's target (RadiantRules::FactionTarget), decided once: the owner's faction where this game takes it
@@ -2271,9 +2271,9 @@ namespace RadiantSync
 			const auto local = faction ? LocalOf(faction) : std::nullopt;
 			const auto associations = AssociationsHere(a_quest);
 			const auto filed = local ? std::optional<RadiantRules::Filed>{ RadiantRules::Filed{ local->first, local->second } } : std::nullopt;
-			const bool taken = RadiantRules::TakesFaction(filed, associations);
-			a_want.target = RadiantRules::FactionTarget(a_want.faction, taken);
-			if (!taken) {
+			const bool takes = RadiantRules::TakesFaction(filed, associations);
+			a_want.target = RadiantRules::FactionTarget(a_want.faction, takes);
+			if (!takes) {
 				++factionsRefused;
 				REX::WARN("RadiantSync: {:08X} '{}': player {}'s enemy faction {:08X} isn't taken here ({}): None is written, not this game's own roll", a_want.quest,
 					QuestName(a_quest), a_want.run.origin, a_want.faction,
@@ -3263,11 +3263,11 @@ namespace RadiantSync
 				// Our enemy faction changed since it was sent (sent before the job's 0 rolled it, or rolled again): sent again,
 				// so a friend writes ours, not the none sent before (RadiantRules::FactionTarget).
 				const auto faction = sentFactions.find(id);
-				const auto sent = faction != sentFactions.end() ? std::optional<std::uint32_t>{ faction->second } : std::nullopt;
-				if (RadiantRules::ResendsFaction(sent, EnemyFactionToSend(quest))) {
+				const auto before = faction != sentFactions.end() ? std::optional<std::uint32_t>{ faction->second } : std::nullopt;
+				if (RadiantRules::ResendsFaction(before, EnemyFactionToSend(quest))) {
 					SendAgain(id, run);
 					REX::INFO("RadiantSync: our run {} of {:08X} '{}': its enemy faction changed to {:08X} (sent {:08X}), so it is sent again", run.serial, id, QuestName(quest),
-						EnemyFactionToSend(quest), *sent);
+						EnemyFactionToSend(quest), *before);
 					continue;
 				}
 				const auto fills = sentFills.find(id);

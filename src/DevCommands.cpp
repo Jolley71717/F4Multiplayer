@@ -2707,6 +2707,25 @@ namespace DevCommands
 			return std::format("{:08X} in {:08X}: {}", actor->GetFormID(), faction->GetFormID(), actor->IsInFaction(faction));
 		}
 
+		// playerenemies: the factions whose record says the player is their enemy (what Faction.SetPlayerEnemy sets and IsPlayerEnemy
+		// reads), in form ID order, so two readings compare as text. Read only.
+		std::string PlayerEnemiesCommand(std::string_view)
+		{
+			constexpr std::uint32_t    PLAYER_IS_ENEMY = 1u << 3;
+			std::vector<std::uint32_t> found;
+			for (const auto faction : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::TESFaction>()) {
+				if (faction && (faction->data.flags & PLAYER_IS_ENEMY) != 0) {
+					found.push_back(faction->GetFormID());
+				}
+			}
+			std::ranges::sort(found);
+			std::string out = std::format("playerenemies={}", found.size());
+			for (const auto id : found) {
+				out += std::format(" {:08X}", id);
+			}
+			return out;
+		}
+
 		// barterinfo <actorHex>: whether the barter menu is open, and the chest it shows for that vendor: the merchant container of
 		// the vendor faction the engine worked out when it opened (Actor::vendorFaction), else the actor's own things. The menu is
 		// not looked up (OpenMenus says it is up); `menu BarterMenu hide` closes it. Read only.
@@ -6724,6 +6743,7 @@ namespace DevCommands
 			Entry{ "av", ActorValueCommand },
 			Entry{ "factions", FactionsCommand },
 			Entry{ "infaction", InFactionCommand },
+			Entry{ "playerenemies", PlayerEnemiesCommand },
 			Entry{ "vendorinfo", VendorInfoCommand },
 			Entry{ "barterinfo", BarterInfoCommand },
 			Entry{ "vendorsync", VendorSyncCommand },

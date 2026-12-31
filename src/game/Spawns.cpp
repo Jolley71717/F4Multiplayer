@@ -1536,9 +1536,9 @@ namespace Spawns
 		void GatherRunActors(std::uint32_t a_quest, std::vector<Removal>& a_out)
 		{
 			if (const auto form = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest)) {
-				const bool placed = RadiantSync::PlacesByScript(a_quest);
+				const bool byScript = RadiantSync::PlacesByScript(a_quest);
 				for (const auto alias : form->aliases) {
-					if (!alias || (alias->fillType != QuestActors::FILL_CREATED && !placed)) {
+					if (!alias || (alias->fillType != QuestActors::FILL_CREATED && !byScript)) {
 						continue;
 					}
 					const char* type = alias->QType().c_str();

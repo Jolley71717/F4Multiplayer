@@ -3290,7 +3290,7 @@ TEST("radiants: Nuka-World's cache jobs are a raider's runs with the owner's pla
 		// The clean-up is the owner's: a friend's REScript would set it once the owner's actors unload in the friend's game.
 		CHECK(!Reports(CACHE_FILE, quest, CACHE_REARM, false));
 		CHECK(Reports(CACHE_FILE, quest, CACHE_REARM, true));
-		for (const std::uint16_t stage : { 0, 9, 10, 11, 40, 50, 100, 150, 250 }) {
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 0, 9, 10, 11, 40, 50, 100, 150, 250 }) {
 			CHECK(Reports(CACHE_FILE, quest, stage, false));
 		}
 		CHECK(Reports(0, quest, CACHE_REARM, false));  // a Fallout4.esm quest by that id: no row
