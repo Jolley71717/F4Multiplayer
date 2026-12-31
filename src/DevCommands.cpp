@@ -6668,6 +6668,7 @@ namespace DevCommands
 			Entry{ "pad", VirtualPad::Command },
 			Entry{ "walkto", VirtualPad::WalkTo },
 			Entry{ "friendbot", FriendBot::Command },
+			Entry{ "travelto", FriendBot::Travel },
 			Entry{ "mouse", Mouse },
 			Entry{ "click", Click },
 			Entry{ "mousedev", MouseDev },

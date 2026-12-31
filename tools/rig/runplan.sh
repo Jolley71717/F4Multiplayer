@@ -155,6 +155,9 @@ check_words() {
 	log) [ $n = 4 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && { [[ ${TOK[2]} =~ $WHO_RE ]] || { [[ ${TOK[2]} == bot:* ]] && [[ ${TOK[2]#bot:} =~ $BOT_RE ]]; }; } || { echo "log wants <NAME> <host|vm|bot:<name>> <regex with a (group)>"; return; }
 		re_ok "${TOK[3]}" && [[ ${TOK[3]} == *"("* ]] || { echo "log's regex must compile and hold a (group): its value"; return; } ;;
 	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; }; walk_opts 3 ;;
+	travelto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "travelto wants <host|vm> <refHex|\$NAME> [radius] [timeout] [soft]"; return; }
+		[[ -z ${TOK[3]} || ${TOK[3]} =~ ^[1-9][0-9]*$ ]] || { echo "travelto's radius is a whole number (got '${TOK[3]}')"; return; }
+		[[ -z ${TOK[4]} || ${TOK[4]} =~ ^[1-9][0-9]*$ && ${TOK[4]} -le 3600 ]] || echo "travelto's timeout is a whole number of seconds up to 3600 (got '${TOK[4]}')" ;;
 	aim) [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] && { [ $n = 3 ] || [[ ${TOK[3]} =~ ^[1-9][0-9]*$ ]]; } || { echo "aim wants <host|vm> <refHex|\$NAME|name:text> [tries]"; return; } ;;
 	press) [ $n -ge 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] || { echo "press wants <host|vm> <refHex|\$NAME|name:text> <command...>"; return; } ;;
 	until) [ $n = 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[4]} =~ ^[1-9][0-9]*$ ]] && re_ok "${TOK[3]}" || { echo "until wants <host|vm> <command> <regex> <tries>"; return; } ;;
@@ -458,6 +461,8 @@ PLAN
 	nobad "a bot looked at before it was started" "expect bot:Rig has x" "no 'bot start Rig'"
 	nobad "a value from a bot that was not started" "log S bot:Rig 'quest stage: ([0-9a-f]+) 510'" "no 'bot start Rig'"
 	nobad "a set from a bot" "$(printf 'bot start Rig\nset S bot:Rig stages (x)')" 'set wants'
+	nobad "travelto to a name" 'travelto vm crate' 'travelto wants'
+	nobad "a travelto for two hours" 'travelto vm 0001CA7D 200 7200' "travelto's timeout is"
 	nobad "walking a bot" "$(printf 'bot start Rig\nwalkto bot:Rig 0001CA7D')" 'walkto wants'
 	nobad "hostini on the dev channel" 'hostini bDevChannel false' 'hostini wants'
 	nobad "hostini after a step" 'hostini bSharedWorkshop false' 'belongs before the first step'
@@ -790,6 +795,10 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 			VARS[$name]=${BASH_REMATCH[1]}; echo "  $name = ${VARS[$name]} ($on)"; echo "$STEP: $name = ${VARS[$name]} ($on)" >> "$NOTES"
 		elif [ "$d" = set ]; then setup_fault "$on: $(_label "set $name" "$lab")" "'${TOK[3]}' said '${got:0:160}', not /$re/"; stop_step "a value could not be read"
 		else EV_CTX=$(tail -3 "$f"); fail_mod "$on: $(_label "log $name" "$lab")" "no line /$re/ in the step's window$(_ctx_keep "$on")"; stop_step "a value could not be read"; fi ;;
+	travelto)
+		who=${TOK[1]}; _soft
+		if bash "$RIG_DIR/travelto.sh" "$who" "${TOK[2]}" "${TOK[3]:-200}" "${TOK[4]:-600}" > "$A_OUT/walk.txt" 2>&1; then :
+		else walk_failed "$who" "$(_label "travelto ${TOK[2]}" "$lab")" "$soft"; fi ;;
 	walkto)
 		local soft=0; _soft && soft=1
 		echo "  $who walks to ${TOK[2]}"
