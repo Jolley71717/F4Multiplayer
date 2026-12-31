@@ -1626,7 +1626,7 @@ so first, and its next state says it is back:
   Nothing is mirrored (a frame has no AI) and its pieces are its own game's (loot keeps frames per player). A
   synced frame is not written off as the receiver's own suit for having been moved, or for their player's earlier
   use of it (`ArmorFrames::OriginalFacts::synced`). `net status`: `frames=` run/standing, `frameStates=`,
-  `framesMoved=` in place/through the console, `frameGaveUp=`; the `mirror <ref>` dev command describes one.
+  `framesMoved=` in place/through the console; the `mirror <ref>` dev command describes one.
 
 ## Spawns (src/game/Spawns.cpp, src/game/SpawnBook.h)
 
