@@ -1,0 +1,76 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 34 and seed 5406076177400638446 with 14 workers on 14 cores with 1820MB heap and 64MB offheap memory [pid: 40393] (Mac OS X 27.0.1 aarch64, Oracle Corporation 25.0.3 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/F4MP-choices/specs/tla/StoryChoice.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Naturals.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Sequences.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module StoryChoice
+Starting... (2026-12-31 11:49:09)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-31 11:49:09.
+Error: Invariant SameChoiceAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ done = (p1 :> {} @@ p2 :> {} @@ p3 :> {})
+/\ unsaid = (p1 :> 0 @@ p2 :> 0 @@ p3 :> 0)
+/\ ran = (p1 :> {} @@ p2 :> {} @@ p3 :> {})
+/\ inS = (p1 :> TRUE @@ p2 :> TRUE @@ p3 :> FALSE)
+/\ list = {}
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>> @@ p3 :> <<>>)
+/\ waiting = (p1 :> {} @@ p2 :> {} @@ p3 :> {})
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>> @@ p3 :> <<>>)
+/\ asking = (p1 :> FALSE @@ p2 :> FALSE @@ p3 :> FALSE)
+
+State 2: <Choose line 105, col 5 to line 112, col 49 of module StoryChoice>
+/\ done = (p1 :> {} @@ p2 :> {1} @@ p3 :> {})
+/\ unsaid = (p1 :> 0 @@ p2 :> 1 @@ p3 :> 0)
+/\ ran = (p1 :> {} @@ p2 :> {1} @@ p3 :> {})
+
+State 3: <Choose line 105, col 5 to line 112, col 49 of module StoryChoice>
+/\ done = (p1 :> {2} @@ p2 :> {1} @@ p3 :> {})
+/\ unsaid = (p1 :> 2 @@ p2 :> 1 @@ p3 :> 0)
+/\ ran = (p1 :> {2} @@ p2 :> {1} @@ p3 :> {})
+
+State 4: <Report line 116, col 5 to line 119, col 63 of module StoryChoice>
+/\ unsaid = (p1 :> 0 @@ p2 :> 1 @@ p3 :> 0)
+/\ c2s = (p1 :> <<[t |-> "report", S |-> {2}]>> @@ p2 :> <<>> @@ p3 :> <<>>)
+
+State 5: <Server line 124, col 5 to line 131, col 60 of module StoryChoice>
+/\ list = {2}
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>> @@ p3 :> <<>>)
+/\ s2c = (p1 :> <<>> @@ p2 :> <<[t |-> "stage", S |-> {2}]>> @@ p3 :> <<>>)
+
+State 6: <Report line 116, col 5 to line 119, col 63 of module StoryChoice>
+/\ unsaid = (p1 :> 0 @@ p2 :> 0 @@ p3 :> 0)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<[t |-> "report", S |-> {1}]>> @@ p3 :> <<>>)
+
+State 7: <Server line 124, col 5 to line 131, col 60 of module StoryChoice>
+/\ list = {1, 2}
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>> @@ p3 :> <<>>)
+/\ s2c = ( p1 :> <<[t |-> "stage", S |-> {1}]>> @@
+  p2 :> <<[t |-> "stage", S |-> {2}]>> @@
+  p3 :> <<>> )
+
+State 8: <Hear line 142, col 5 to line 145, col 62 of module StoryChoice>
+/\ s2c = (p1 :> <<>> @@ p2 :> <<[t |-> "stage", S |-> {2}]>> @@ p3 :> <<>>)
+
+State 9: <Hear line 142, col 5 to line 145, col 62 of module StoryChoice>
+/\ done = (p1 :> {2} @@ p2 :> {1} @@ p3 :> {})
+/\ unsaid = (p1 :> 0 @@ p2 :> 0 @@ p3 :> 0)
+/\ ran = (p1 :> {2} @@ p2 :> {1} @@ p3 :> {})
+/\ inS = (p1 :> TRUE @@ p2 :> TRUE @@ p3 :> FALSE)
+/\ list = {1, 2}
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>> @@ p3 :> <<>>)
+/\ waiting = (p1 :> {} @@ p2 :> {} @@ p3 :> {})
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>> @@ p3 :> <<>>)
+/\ asking = (p1 :> FALSE @@ p2 :> FALSE @@ p3 :> FALSE)
+
+2609 states generated, 1211 distinct states found, 601 states left on queue.
+The depth of the complete state graph search is 10.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 4).
+Finished in 00s at (2026-12-31 11:49:09)
