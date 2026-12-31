@@ -31,20 +31,25 @@ wait_for 20 done_in host $FAIL || verdict VOID "the mission did not fail: $(dc h
 wait_for 40 done_in vm $FAIL || say "note: the friend's game did not take the failure: $(dc vm "stages $QUEST" | cut -c1-160)"
 say "failed: host $(dc host "stages $QUEST" | cut -c1-120); vm $(dc vm "stages $QUEST" | cut -c1-120)"
 
+# The engine's own box before a load is answered; any other stays, as another may lead to the sign-in screen.
+engine_box() {
+	menu_open host MessageBoxMenu || return 0
+	local box; box=$(rmsgbox host)
+	if grep -qiE "currently loaded|not present" <<<"$box"; then asking || rkey host $VK_ENTER; else say "note: a box is up, not answered: $(cut -c1-160 <<<"$box")"; fi
+}
 hosts || verdict VOID "the host does not host"
 rmark host back; rmark vm back; dc host focus >/dev/null; dc host "console load $S1" >/dev/null
 ASKED=""
 for _ in $(seq 1 60); do
 	sleep 2; asking && { ASKED=1; break; }
-	menu_open host MessageBoxMenu || continue
-	BOX=$(rmsgbox host)   # the engine's own before a load: Enter only at the one known, as another may lead to the sign-in screen
-	if grep -qiE "currently loaded|not present" <<<"$BOX"; then asking || rkey host $VK_ENTER; else say "note: a box is up, not answered: $(cut -c1-160 <<<"$BOX")"; fi
+	engine_box
 done
 [ -n "$ASKED" ] || verdict YES "no question came after the load: $(dc host 'net back')"
 hosts || verdict YES "hosting stopped behind the question"
 say "the question: $(rmsgbox host | cut -c1-400)"
 rkey host $VK_DOWN; sleep 0.5; rkey host $VK_ENTER
-again() { rsince host back | grep -q "the save to go back to is loaded: hosting stops and starts again" && hosts && dc host status | grep -q 'ingame=true'; }
+sleep 2   # the question's own box goes before the load's is looked for
+again() { engine_box; rsince host back | grep -q "the save to go back to is loaded: hosting stops and starts again" && hosts && dc host status | grep -q 'ingame=true'; }
 wait_for 120 again || verdict YES "the host is stuck: $(dc host 'net back'); $(dc host 'net status' | cut -c1-200)"
 rsince host back | grep -E "Session: .*(going back|back at|carries on|earlier|set aside)" | cut -c1-300 | while read -r l; do say "  host: $l"; done
 rsince host back | grep -q "the session is back at the save's copy" || verdict YES "hosting started again without going back"
