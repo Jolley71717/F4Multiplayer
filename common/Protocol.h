@@ -284,7 +284,13 @@ namespace Protocol
 	// The same: what an NPC took out of shared storage (kReportOthersTook 297, OthersTook). A new message id only, no welcome bytes,
 	// no session layout change.
 	//
-	// After 0.47.0 (the release that takes it is a new minor version): a pressure plate that went off (TrapState::kSprung, in
+	// After 0.47.0 (the release that takes it is a new minor version): a stage of the plan that only the host's game runs, with the objectives the others see (StoryStage::hostsBench). Two
+	// bytes more for each stage of a plan's quest (kStoryPlan 222 and its report), and three for each objective; the session file keeps no stages of one.
+	//
+	// The same: which built piece an alias of a shared quest holds in the host's game (kAliasPiece 304, AliasPiece). A new message id only,
+	// no welcome bytes; not in the session file: the host's game says it afresh after a restart.
+	//
+	// The same: a pressure plate that went off (TrapState::kSprung, in
 	// kReportTrap and a live kTraps alone). No new message ids, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
@@ -497,6 +503,7 @@ namespace Protocol
 	//   296       the placed power armor frames a player used (kFrameUsed)
 	//   297       what an NPC in the host's game took out of shared storage (kReportOthersTook)
 	//   298, 299  the settlements each player owns, and those a friend's game runs (kReportOwnSettlements, kSettlementRunners)
+	//   304       the built piece an alias of a quest mod's story holds in the host's game (kAliasPiece, the same number both ways)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -744,6 +751,7 @@ namespace Protocol
 		kSetStorageAccess = 292,  // (client -> server) who may use a container of shared storage, from its owner alone (SetStorageAccess)
 		kStorageAccess = 293,     // whether the receiver may use a container of shared storage, and what its owner set (StorageAccessRight)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
+		kAliasPiece = 304,        // both ways, the host's game's: the built piece an alias of a shared quest holds there, or that it holds none (AliasPiece)
 		kFrameUsed = 296,         // (client -> server) the placed power armor frames the sender's player used: just now, or as their save remembers them (FrameUses)
 	};
 

@@ -44,6 +44,9 @@ namespace QuestClassifierReport
 			}
 			parts.push_back(std::format("hostile ({}){}", *a_verdict.hostileChain, rows.empty() ? std::string{ ": no faction named" } : rows));
 		}
+		if (a_verdict.breaks) {
+			parts.push_back(std::format("damages a workbench's own pieces ({})", *a_verdict.breaks));
+		}
 		if (a_verdict.leftOut) {
 			parts.emplace_back("a stage 0 that is no start-up stage");
 		}

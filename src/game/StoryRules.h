@@ -296,12 +296,17 @@ namespace StoryRules
 			if (it == a_quest.stages.end() || it->stage != a_which) {
 				return;
 			}
-			// what a rules file says of a start-up stage alone (doer, own choice) says nothing of the stage that starts the quest
+			// what a rules file says of a start-up stage alone (doer, own choice), and that one's being the host's (hostsBench),
+			// says nothing of the stage that starts the quest
 			const auto flags = a_own ? it->flags : static_cast<std::uint8_t>(it->flags & ~(StoryStage::kOnlyDoer | StoryStage::kOwnChoice));
 			if (!care) {
 				care = *it;
 				care->stage = a_stage;
 				care->flags = flags;
+				if (!a_own) {
+					care->hostsBench = false;
+					care->objectives.clear();
+				}
 				return;
 			}
 			care->flags |= flags;
@@ -343,6 +348,7 @@ namespace StoryRules
 
 	struct Situation
 	{
+		bool otherHosts = false;  // another player's game hosts: not ours, and not a dedicated server, where nobody's does
 		bool                           live = false;         // as the doer did it just now, not caught up
 		bool                           nearDoer = false;
 		bool                           factionNear = false;  // of the factions it turns on this player
@@ -391,6 +397,7 @@ namespace StoryRules
 		kHostileWaits,
 		kDoerWaits,   // the doer's own move is still to come
 		kMark,        // done without its script
+		kHostsBench,  // the same, with its log entries and objectives: its script is the host's game's (StoryStage::hostsBench)
 		kOwn,         // never set here
 	};
 
@@ -503,6 +510,9 @@ namespace StoryRules
 		using Protocol::StoryStage;
 		if (a_stage.flags & StoryStage::kOwnChoice) {
 			return Verdict::kOwn;
+		}
+		if (a_stage.hostsBench && a_now.otherHosts) {
+			return Verdict::kHostsBench;
 		}
 		if (a_stage.flags & StoryStage::kOnlyDoer) {
 			return Verdict::kMark;

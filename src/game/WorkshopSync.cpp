@@ -81,6 +81,7 @@
 #include "game/StageRules.h"
 #include "game/Storage.h"
 #include "game/Story.h"
+#include "game/StoryAliases.h"
 #include "game/HookChain.h"
 #include "MainThread.h"
 #include "Text.h"
@@ -1771,6 +1772,7 @@ namespace WorkshopSync
 
 		void DeleteNow(RE::TESObjectREFR* a_ref, const char* a_why, std::uint32_t a_heir)
 		{
+			StoryAliases::CopyGoes(a_ref->GetFormID());
 			CopyPartsEngine partsEngine;
 			if (const auto parts = CopyParts::TakeAway(partsEngine, *a_ref); parts > 0) {
 				copyPartsGone += static_cast<std::uint32_t>(parts);
@@ -1831,6 +1833,7 @@ namespace WorkshopSync
 		// scrap, deletes it even if we were elsewhere.
 		void Remove(Copy& a_copy, const char* a_why)
 		{
+			StoryAliases::CopyGoes(a_copy.id);  // before it waits, too: no quest holds one on its way out
 			const bool known = static_cast<bool>(a_copy.ref.get());
 			const auto ref = Live(a_copy);
 			if (!ref) {
@@ -15407,10 +15410,22 @@ namespace WorkshopSync
 
 	std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltContainerKey(RE::TESObjectREFR& a_ref)
 	{
-		MainThread::Assert("WorkshopSync::BuiltContainerKey");
-		const auto id = a_ref.GetFormID();
 		const auto base = a_ref.GetObjectReference();
-		if (!Protocol::IsBuiltHolderRef(id) || a_ref.IsDeleted() || !base || !base->Is(RE::ENUM_FORM_ID::kCONT) || IsWorkbenchAnchor(&a_ref)) {
+		return base && base->Is(RE::ENUM_FORM_ID::kCONT) ? BuiltPieceKey(a_ref) : std::nullopt;
+	}
+
+	std::uint32_t CopyOfPiece(std::uint32_t a_builder, std::uint32_t a_ref)
+	{
+		MainThread::Assert("WorkshopSync::CopyOfPiece");
+		const auto it = copies.find({ a_builder, a_ref });
+		return it != copies.end() ? it->second.id : 0;
+	}
+
+	std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltPieceKey(RE::TESObjectREFR& a_ref)
+	{
+		MainThread::Assert("WorkshopSync::BuiltPieceKey");
+		const auto id = a_ref.GetFormID();
+		if (!Protocol::IsBuiltHolderRef(id) || a_ref.IsDeleted() || IsWorkbenchAnchor(&a_ref)) {
 			return std::nullopt;
 		}
 		for (const auto& [key, copy] : copies) {

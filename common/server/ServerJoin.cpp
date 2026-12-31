@@ -118,6 +118,10 @@ namespace ServerParts
 				if (takenPieces.Clear()) {
 					broadcast(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kTakenPieces), true, a_player.key);
 				}
+				// ... and what its quests' aliases hold.
+				if (aliasPieces.Clear()) {
+					broadcast(Protocol::Encode(Protocol::AliasPiece{}), true, a_player.key);
+				}
 				// ... and its settlements: the others' caravan menus list their own again.
 				if (hostSettlements.Clear()) {
 					broadcast(Protocol::Encode(Protocol::HostSettlements{}, Protocol::MessageType::kHostSettlements), true, a_player.key);
@@ -705,6 +709,10 @@ namespace ServerParts
 			// ... and which of its pieces have a settler (a friend's workshop card warns of the others alone).
 			for (const auto& list : takenPieces.All()) {
 				send(a_player.key, Protocol::Encode(list, Protocol::MessageType::kTakenPieces), true);
+			}
+			// ... and which built pieces its shared quests' aliases hold (a friend's game puts its copies in).
+			for (const auto& piece : aliasPieces.All()) {
+				send(a_player.key, Protocol::Encode(piece), true);
 			}
 			// ... and every settlement it owns, with its Local Leader rank (a friend's caravan menu lists those there).
 			if (!hostSettlements.Owned().empty()) {

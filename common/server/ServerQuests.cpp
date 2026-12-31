@@ -232,6 +232,26 @@ namespace ServerParts
 		});
 	}
 
+	// The host's game says which built piece an alias of a shared quest holds (common/AliasPieces.h). From the host's own game
+	// alone, under the rule and outside the event budget, as its settlers are. A piece told as the host's own (0) is named as the
+	// others know it: by who its report came from, or the builder id its world's pieces are kept apart under.
+	void ServerRun::handleAliasPiece(Player& a_player, std::span<const std::uint8_t> a_data)
+	{
+		if (!a_player.welcomed || !a_player.local || !options.rules.sharedWorkshop) {
+			return;
+		}
+		auto told = Protocol::DecodeAliasPiece(a_data);
+		if (!told || (told->ref != 0 && !stories.Find(told->quest) && !stories.HasPluginOf(told->quest))) {
+			return;
+		}
+		if (told->ref != 0 && told->builder == 0) {
+			told->builder = workshop.BuilderOf(a_player.id, a_player.characterKnown ? drops.CharacterOf(a_player.id) : 0, told->ref);
+		}
+		if (aliasPieces.Take(*told)) {
+			broadcast(Protocol::Encode(*told), true, a_player.key);
+		}
+	}
+
 	// The plan is whole: what the session has of its quests may have been done in another version of their mod, where the numbers
 	// may stand for something else. That is set aside, and what was set aside of the version played now counts again
 	// (StoryBook::Turn). Where nobody can say in which version stages were done, they are dropped. Not a moment before the plan
