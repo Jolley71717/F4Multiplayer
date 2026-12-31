@@ -3948,6 +3948,10 @@ counts every item across the host's chest and the players' inventories in each s
     it. It would have carried on from the `.bak`, still the older layout, without the shares; so the first save with a pile writes the
     `.bak` in the new layout too and keeps the session *from before the stashes went in* as `.before-pile`, and the log says so. Going
     back to that file by hand loses what friends had put in, unless they load saves from before it too.
+    Layout 62, written once there is any of it, adds what the numbers of weapons and armor stand for (`kGearTable`, 291, as it is sent),
+    which gifts went into the pile and who may use a container; the session from before is kept as `.before-gear`. A file with numbers has them
+    used with the switch for gear off too. In one without them, a change of an item that looks like such a number (made at runtime in one
+    game) is blanked as it is read, and what the pile knew of it goes.
   - *Room.* The pile uses at most a third of the session's log (20000 of 60000 changes), ways back included; ordinary loot always has
     the rest. Past it a stash stays its player's own, and they and the host are told once.
   - *The game's part* (`Storage.cpp`, `StashWorld.h`). Used: the engine marks a reference whose inventory anything was put in or taken from
@@ -3965,7 +3969,26 @@ counts every item across the host's chest and the players' inventories in each s
     session file, and come the next time.
   - *The co-save's `STSH` record* holds what waits, the containers only the session changed, and the characters, whatever session the save
     was made in.
-  - *A container for some players only* is a pile of its own, to come: `PileEntry::access` is its room, refused unless 0.
+  - *Weapons and armor* (off: `Server::Options::storageGear`, which nothing turns on, and no game sends or reads any of it yet). The pile
+    counts items by one number, and two guns of one base can differ in their mods, name and condition. So each kind that differs in one of
+    these gets a number of its own from the server (`common/GearTable.h`), at most 8192 in a session and never given back, and the pile, the
+    listings and the moves have that number where another item has its base. The first item of a kind is kept whole, and every later one
+    is handed out as that one. A game names its weapons and armor by numbers of its own (`kNameGear`, 290), so it can use one at
+    once, and the server puts the session's in their place; what the server sends has the session's, told before they are used (`kGearTable`,
+    291). A gun or armor whose mods the host's game lacks stays out. A gift that lies in a container of the pile goes in as one of its
+    things. In a container a player built, a move of a weapon or armor is refused: the session has no count of them there.
+    A game tells which one moved from its stacks of the base before and after, summed by kind, since the engine's event has only a base
+    and a count; when the two don't fit together it says so and doesn't guess. It takes one out by its kind alone, condition and name
+    too, or none (`src/game/GearStacks.h`, game-free). Its moves are asked about first (`src/game/StorageGate.h`).
+  - *A container for some players only.* Its owner says who may use it (`kSetStorageAccess`, 292: everyone, those chosen, or its owner
+    alone); the owner is the host for a container without a rule. The server keeps the rule by identity (`common/StorageAccess.h`, in
+    layout 62), tells each player whether they may as they join and at each change (`kStorageAccess`, 293; the rule and who is chosen to
+    the owner alone), and decides at each view, move, stash and gift (`common/server/ServerAccess.cpp`), never as the container was
+    opened. Whoever may not is refused (`kNoAccess`), and their share is handed out as if they left: a friend's once they are here and
+    settled, the host's player's in one change that is out of the container and into their hands. They get the numbers of the others' changes there
+    blank, but their own whole. Gifts that lie in it are hidden from them, but for those they gave. With shared storage off the rules are
+    kept and do nothing. No game sends a rule yet, so every container is everyone's, and a game that is told of one only logs it
+    (tests/StorageAccessTests.cpp).
 - *The host's workbench (protocol 60).* One pile of building materials at the host's settlements: a workbench of a
   settlement the host owns is listed like any storage (LootScope's `sharedBench`: a workbench is per player unless
   shared storage keeps it), so whatever either player scraps or stores there is there for both, and a build or a
@@ -11095,6 +11118,10 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kReportStash` | a friend's game, of its own copy of a container the host keeps | the one pile on, the event budget, the sender's moves settled, the sender not leaving, the container listed and open; 1 to 1024 stacks, one per item; only while the pile's third of the log has room for each and its way back (else refused) | (the change it makes is one by nobody) | yes (`kStashRefused`, or the change) |
 | `kReportPileDone` | the hosting game | the server's local player only; no further than the log goes; at most 1024 takes that wait, ascending | - | no |
 | `kLeaving` | a friend's game | once; its share goes out within the time limit | - | yes (`kGoodbye`) |
+| `kNameGear` (290) | any game, of its own numbers for weapons and armor | the switch for gear on (`Server::gearOn`; no game sends it yet); outside the event budget, as one left out would shift every later number of the sender's; it must go on from the sender's last number; 1 to 64 entries, 8192 a game, each of forms every game could have (a blank one keeps its number); a friend adds at most 2048 new kinds in a run of the server, the host's game any | - | the kinds, as `kGearTable` |
+| `kGearTable` (291) | the server alone | sent to a player before the first message that has the number, each number once a connection | not read yet | yes (layout 62) |
+| `kSetStorageAccess` (292) | the container's owner: the host, for one without a rule (no game sends it yet) | the event budget; a reference every game shares, a known rule, at most 64 changes, each a player the session keeps an identity of (others are skipped); from anyone else it does nothing and is logged once; one that doesn't fit (too many containers with a rule, or too many chosen) changes nothing, and the owner is told how it stands | - | the rule, by identity (layout 62) |
+| `kStorageAccess` (293) | the server alone | as a player joins, for each container with a rule, and at each change of it for those it is about; the rule and who is chosen to its owner alone | only logged yet (`Storage::OnAccess`) | no (made from the rule) |
 | `kReportDrop` | any game, of an item its player dropped | the giver's welcome first; a known base and count 1..32767, mods and name within the wire's caps, the place in the world; within 16384 units of where the giver is, in the same space, or was before they last changed place (a door, a load, a fast travel) in the 30 s before (`nearLately`; a giver who never said where they are is near nothing; refused to the giver only, logged once a connection); 1024 lying in the session, 256 a player (past them refused to the giver only), one report per nonce | a copy only of an item whose base and every mod this game has, and only what a drop gives (`DropBook::Receivable`: an inventory item, not a key, a note, a book or a bobblehead, never an NPC, a projectile or an explosion; `ItemCopies::InventoryObject`), within 5000 units of our player, 2 a frame; it can't be picked up without the server's grant | yes |
 | `kClaimDrop` | anyone, of an item lying about | kTake: the first claim wins, the rest are told who has it; kGiveBack: only the taker | our player takes only a copy of ours, only after the grant, as their own Take; a copy scrapped in workshop mode is claimed the same way | yes |
 | `kDropRecord` | each game, of its own world | at most 4 a second (the last one is answered too); another session's counts as empty; a player's own drops and takes only | | no |
