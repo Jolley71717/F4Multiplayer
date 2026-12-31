@@ -63,6 +63,12 @@ namespace WorkshopResources
 	// those the engine says produce, beside the workbench's own values.
 	[[nodiscard]] std::string DescribeProduce(RE::TESObjectREFR* a_ref);
 	[[nodiscard]] std::string SumPieces(RE::TESObjectREFR* a_bench);
+	// Every figure the workbench's recount goes through that isn't 0 on the reference, by its editor ID: the population
+	// among them, which DescribeValues doesn't name.
+	[[nodiscard]] std::string DescribeCounted(RE::TESObjectREFR* a_ref);
+	// The actors linked to the workbench as the workshop's own (settlers, robots, turrets, animals), loaded or not, and
+	// whether each is disabled and whether it is our copy of another player's.
+	[[nodiscard]] std::string DescribePeople(RE::TESObjectREFR* a_bench);
 	// The buildable objects (a recipe makes them) whose name holds the text.
 	[[nodiscard]] std::string FindBuildable(std::string_view a_text);
 }

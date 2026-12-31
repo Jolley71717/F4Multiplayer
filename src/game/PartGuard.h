@@ -161,6 +161,7 @@ namespace PartGuard
 		case kReportPickup:
 		case kReportStorage:
 		case kReportStorageShort:
+		case kReportOthersTook:
 		case kStorageSettle:
 		case kReleaseStorage:
 		case kReportPileDone:

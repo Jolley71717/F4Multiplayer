@@ -164,6 +164,8 @@ namespace WorldSync
 	// now, while the world they were made in stands, and what is the session's joins what TakeOutgoing
 	// returns (ahead of a load's request, so the server numbers it before answering).
 	void FlushLoot();
+	// Whether anything was taken from or put into a container since, not yet looked at (an NPC may act on another thread).
+	[[nodiscard]] bool MovedSince(std::uint32_t a_container);
 
 	// WorkshopSync is about to remove our copy of a container someone built: what it shows of the session's loot of the piece
 	// comes out of it first (that is in the piece, in its builder's game), so only our player's own things go to their pockets.
@@ -186,6 +188,10 @@ namespace WorldSync
 	// see (Storage made it as one of its own changes: a build taken back returns what the workbench gave it, and takes out
 	// the leftover parts it put in). Reported with the frame's other moves. Any thread.
 	void ReportBenchMove(std::uint32_t a_bench, std::uint32_t a_item, std::int32_t a_count);
+
+	// A container our player built was scrapped or stored, and the engine put what it held into a_bench: a friend's move at it
+	// that comes later is made there (LootSync's Scrapped). Main thread.
+	void OwnPieceScrapped(std::uint32_t a_piece, std::uint32_t a_bench);
 
 	// While one lives, what changes in a built container on this thread is our own code's work (a new piece emptied), never
 	// a machine's: nothing of it is reported (MachineShare.h).
