@@ -254,6 +254,91 @@ TEST("cleared away: a body is still when it is fixed or keyframed, whatever else
 	CHECK(ClearedAway::Moves(0));
 }
 
+TEST("cleared away: pieces that wait for their bodies never keep the ones after them from being hidden")
+{
+	using ClearedAway::Judging;
+	constexpr std::size_t   PER_FRAME = 48;
+	constexpr auto          FRAME = std::chrono::milliseconds(50);
+	constexpr std::uint32_t WAITING = 3000;  // more than a second's frames have turns for
+	Judging                 judging;
+	auto                    now = Judging::Clock::time_point{} + std::chrono::hours(1);
+	std::uint32_t           asked = 0;
+	bool                    made = false;
+	// One frame over all of them, the one that can be hidden last; whether the look came to its end.
+	const auto frame = [&](std::uint32_t a_waiting, bool& a_hidden) {
+		judging.Begin(now, PER_FRAME);
+		std::uint32_t before = asked;
+		for (std::uint32_t piece = 1; piece <= a_waiting + 1; ++piece) {
+			const bool last = piece > a_waiting;
+			const auto verdict = judging.Of(
+				piece, 0x1000 + piece, [&] { ++asked; return last || made ? Verdict::kHide : Verdict::kWaits; }, [] { return true; });
+			CHECK(asked - before <= PER_FRAME);
+			if (!verdict) {
+				return false;
+			}
+			a_hidden = a_hidden || (last && *verdict == Verdict::kHide);
+		}
+		judging.End();
+		return true;
+	};
+	const auto look = [&](std::uint32_t a_waiting) {
+		bool hidden = false;
+		for (std::uint32_t frames = 1; frames <= a_waiting / PER_FRAME + 2; ++frames, now += FRAME) {
+			if (frame(a_waiting, hidden)) {
+				return hidden;
+			}
+		}
+		return false;
+	};
+	for (const auto waiting : { 47u, 48u, 49u, 200u, WAITING }) {
+		judging.Clear();
+		CHECK(look(waiting));
+	}
+
+	// Within the second nobody is asked again; past it each is, and hidden once its bodies are made.
+	judging.Clear();
+	CHECK(look(60));
+	const auto once = asked;
+	CHECK(look(60));
+	CHECK(asked == once);
+	made = true;
+	now += Judging::WAIT;
+	CHECK(look(60));
+	CHECK(asked == once + 60);
+	CHECK(judging.Counts()[static_cast<std::size_t>(Verdict::kHide)] == 61);
+}
+
+TEST("cleared away: a piece is judged once for its 3D, again after a while when it was left standing, and forgotten once it is gone")
+{
+	using ClearedAway::Judging;
+	Judging       judging;
+	auto          now = Judging::Clock::time_point{} + std::chrono::hours(1);
+	std::uint32_t asked = 0;
+	Verdict       says = Verdict::kHoldsItems;
+	bool          still = true;
+	const auto    ask = [&](std::uintptr_t a_root) {
+		judging.Begin(now, 1);
+		const auto verdict = judging.Of(TREE, a_root, [&] { ++asked; return says; }, [&] { return still; });
+		judging.End();
+		return verdict;
+	};
+	CHECK(ask(1) == Verdict::kHoldsItems);
+	says = Verdict::kHide;
+	now += std::chrono::seconds(5);
+	CHECK(ask(1) == Verdict::kHoldsItems);
+	CHECK(asked == 1);
+	CHECK(ask(2) == Verdict::kHide);  // its cell came again: another 3D
+	now += Judging::LOOK_AGAIN;
+	CHECK(ask(2) == Verdict::kHide);
+	CHECK(asked == 2);  // a hidden one's bodies are not asked again
+	still = false;      // a quest took hold of it
+	CHECK(ask(2) == Verdict::kNotJunk);
+	CHECK(asked == 2);
+	judging.Begin(now, 1);
+	judging.End();
+	CHECK(judging.Counts() == decltype(judging.Counts()){});
+}
+
 TEST("cleared pieces: the workbench a piece is cleared at")
 {
 	Book book;

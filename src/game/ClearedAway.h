@@ -1,6 +1,11 @@
 #pragma once
 
+#include <array>
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <unordered_map>
 
 // Another player's game runs this settlement (common/SettlementRunners.h), and in that player's world some of its own things (a
 // tree, a wreck, a heap of junk) were scrapped before the session (common/ClearedJunk.h). In ours they stand, inside what that
@@ -103,4 +108,91 @@ namespace ClearedAway
 	{
 		return a_switch && a_inSession && a_runner != 0 && a_runner != a_us;
 	}
+
+	// What was judged of each piece, so that each is judged once for the 3D it has and only so many a frame. A look over all of
+	// them may take several frames, each of which starts at the first piece again: whatever this look has judged already costs
+	// nothing then, a piece that waits for its bodies too, or enough of those would keep the pieces after them from their turn.
+	class Judging
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+
+		static constexpr auto LOOK_AGAIN = std::chrono::seconds(10);  // one left standing: its items were taken, its build area came in
+		static constexpr auto WAIT = std::chrono::seconds(1);         // one whose bodies weren't all made
+
+		// A frame's turn: a new look, or on with the one before.
+		void Begin(Clock::time_point a_now, std::size_t a_budget)
+		{
+			if (!unfinished) {
+				started = a_now;
+			}
+			unfinished = true;  // until End
+			now = a_now;
+			left = a_budget;
+			++turn;
+		}
+
+		// The piece's verdict, a_judge asked only when it is due; none when this frame's are used up (the look goes on in the
+		// next). a_stillHidden: asked of a piece judged to be hidden, whose bodies are out of the world and say nothing any more.
+		template <class Judge, class StillHidden>
+		std::optional<Verdict> Of(std::uint32_t a_piece, std::uintptr_t a_root, Judge&& a_judge, StillHidden&& a_stillHidden)
+		{
+			auto& one = judged[a_piece];
+			one.seen = turn;
+			const bool known = one.root == a_root && a_root != 0;
+			if (known && one.verdict == Verdict::kHide) {
+				if (!a_stillHidden()) {
+					one.verdict = Verdict::kNotJunk;
+					one.at = now;
+				}
+				return one.verdict;
+			}
+			if (known && (one.at >= started || now - one.at < (one.verdict == Verdict::kWaits ? Clock::duration{ WAIT } : Clock::duration{ LOOK_AGAIN }))) {
+				return one.verdict;
+			}
+			if (left == 0) {
+				return std::nullopt;
+			}
+			--left;
+			one.root = a_root;
+			one.verdict = a_judge();
+			one.at = now;
+			return one.verdict;
+		}
+
+		// The look came to its end: what it didn't meet is forgotten.
+		void End()
+		{
+			unfinished = false;
+			std::erase_if(judged, [&](const auto& a_entry) { return a_entry.second.seen != turn; });
+		}
+
+		void Forget(std::uint32_t a_piece) { judged.erase(a_piece); }
+		void Clear() { *this = {}; }
+
+		[[nodiscard]] std::array<std::size_t, static_cast<std::size_t>(Verdict::kCount)> Counts() const
+		{
+			std::array<std::size_t, static_cast<std::size_t>(Verdict::kCount)> out{};
+			for (const auto& [piece, one] : judged) {
+				++out[static_cast<std::size_t>(one.verdict)];
+			}
+			return out;
+		}
+
+	private:
+		struct One
+		{
+			std::uintptr_t    root = 0;
+			Verdict           verdict = Verdict::kGone;
+			Clock::time_point at{};
+			std::uint64_t     seen = 0;
+		};
+
+		std::unordered_map<std::uint32_t, One> judged;
+		Clock::time_point                      started{};  // this look
+		Clock::time_point                      now{};
+		std::size_t                            left = 0;
+		std::uint64_t                          turn = 0;
+		bool                                   unfinished = false;
+	};
 }

@@ -11,13 +11,11 @@
 #include "game/SaveGuard.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstring>
 #include <format>
 #include <mutex>
 #include <set>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -30,7 +28,6 @@ namespace WorkshopCleared
 		using ClearedAway::Verdict;
 
 		constexpr auto ROUND_EVERY = std::chrono::milliseconds(500);  // as our own pieces' (WorkshopSync's PutAwayFrame)
-		constexpr auto LOOK_AGAIN = std::chrono::seconds(10);         // one left standing is judged anew: its items were taken, its build area came in
 
 		// Whether the cell's precombined mesh holds the reference (ExtraCombinedRefs): its own 3D is not what is seen of it.
 		constexpr REL::ID IS_COMBINED{ 0, 0, 2200244 };
@@ -42,16 +39,7 @@ namespace WorkshopCleared
 		std::mutex                        hiddenLock;
 		std::unordered_set<std::uint32_t> hidden;  // `away`'s references, for Hides
 
-		// Each piece judged once for the 3D it has.
-		struct Judged
-		{
-			std::uintptr_t    root = 0;
-			Verdict           verdict = Verdict::kGone;
-			Clock::time_point at{};
-			std::uint64_t     seen = 0;
-		};
-		std::unordered_map<std::uint32_t, Judged> judged;
-		std::uint64_t                             round = 0;
+		ClearedAway::Judging judged;
 		Clock::time_point                         nextRound{};
 		std::uint32_t                             told = 0;    // pieces told of by our game
 		std::uint32_t                             heard = 0;   // ...and by the others'
@@ -144,7 +132,7 @@ namespace WorkshopCleared
 					std::scoped_lock l{ hiddenLock };
 					hidden.erase(one.ref);
 				}
-				judged.erase(one.ref);
+				judged.Forget(one.ref);
 				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(one.ref) };
 				const auto                             root = ref && !ref->IsDeleted() ? ref->Get3D() : nullptr;
 				if (root && reinterpret_cast<std::uintptr_t>(root) == one.root) {  // a 3D made since is shown and solid as it is
@@ -159,18 +147,9 @@ namespace WorkshopCleared
 			}
 		}
 
-		std::array<std::size_t, static_cast<std::size_t>(Verdict::kCount)> Counts()
-		{
-			std::array<std::size_t, static_cast<std::size_t>(Verdict::kCount)> out{};
-			for (const auto& [ref, one] : judged) {
-				++out[static_cast<std::size_t>(one.verdict)];
-			}
-			return out;
-		}
-
 		std::string DescribeCounts()
 		{
-			const auto  counts = Counts();
+			const auto  counts = judged.Counts();
 			std::string out;
 			for (std::size_t i = 0; i < counts.size(); ++i) {
 				out += std::format("{}{}={}", i == 0 ? "" : " ", ClearedAway::NameOf(static_cast<Verdict>(i)), counts[i]);
@@ -252,13 +231,12 @@ namespace WorkshopCleared
 		}
 		if (benches.empty()) {
 			Show(away.All(), "no settlement another friend's game runs, or bPutAwayOwnSettlements is off");
-			judged.clear();
+			judged.Clear();
 			return;
 		}
 		std::vector<std::uint32_t> looked;
-		std::size_t                budget = PutAway::PER_FRAME;
 		away.Begin();
-		++round;
+		judged.Begin(now, PutAway::PER_FRAME);
 		for (const auto id : benches) {
 			const RE::NiPointer<RE::TESObjectREFR> bench{ SaveGuard::LookUp<RE::TESObjectREFR>(id) };
 			if (!bench || !a_workshop.isWorkbench(*bench)) {
@@ -272,28 +250,14 @@ namespace WorkshopCleared
 					continue;  // not loaded: let go, and judged and hidden as its 3D comes
 				}
 				const auto address = reinterpret_cast<std::uintptr_t>(root.get());
-				auto&      one = judged[piece];
-				one.seen = round;
-				// A piece already hidden is only asked what may have changed under it; its bodies are out of the world.
-				const bool same = one.root == address && (one.verdict == Verdict::kHide ? !ref->IsDisabled() && !ref->IsDeleted() && !HeldByQuest(*ref) : now - one.at < LOOK_AGAIN);
-				if (!same) {
-					if (budget == 0) {
-						nextRound = now;  // the rest next frame; nothing is shown again on half a look
-						return;
-					}
-					--budget;
-					// (one that was hidden until now is not judged by its bodies: End shows it)
-					const auto verdict = one.root == address && one.verdict == Verdict::kHide ? std::optional{ Verdict::kNotJunk } : JudgeNow(a_workshop, *bench, *ref, root.get());
-					if (!verdict) {
-						one.root = 0;
-						one.verdict = Verdict::kWaits;
-						continue;
-					}
-					one.root = address;
-					one.verdict = *verdict;
-					one.at = now;
+				const auto verdict = judged.Of(
+					piece, address, [&] { return JudgeNow(a_workshop, *bench, *ref, root.get()).value_or(Verdict::kWaits); },
+					[&] { return !ref->IsDisabled() && !ref->IsDeleted() && !HeldByQuest(*ref); });
+				if (!verdict) {
+					nextRound = now;  // the rest next frame; nothing is shown again on half a look
+					return;
 				}
-				if (one.verdict != Verdict::kHide) {
+				if (*verdict != Verdict::kHide) {
 					continue;
 				}
 				const bool first = away.Want(piece, id, address);
@@ -305,7 +269,7 @@ namespace WorkshopCleared
 			}
 		}
 		Show(away.End(looked, benches), "stands after all, held by a quest, or no longer another friend's");
-		std::erase_if(judged, [](const auto& a_entry) { return a_entry.second.seen != round; });
+		judged.End();
 		for (const auto& [bench, count] : away.Changed()) {
 			REX::INFO("WorkshopCleared: {} things a friend had scrapped at the settlement of workbench {:08X} are hidden for the session (of all looked at: {})", count, bench, DescribeCounts());
 		}
@@ -320,7 +284,7 @@ namespace WorkshopCleared
 	void Leave()
 	{
 		Show(away.All(), "leaving the session");
-		judged.clear();
+		judged.Clear();
 		book.Clear();
 		teller.Clear();
 		heardAt.clear();
@@ -331,7 +295,7 @@ namespace WorkshopCleared
 	void ForgetWorld()
 	{
 		Show(away.All(), "the world is gone");
-		judged.clear();
+		judged.Clear();
 		teller.Clear();
 		nextRound = {};
 	}
