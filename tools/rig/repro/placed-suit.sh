@@ -10,6 +10,7 @@
 #            drawn, and no copy is left
 #   borrow   (after joining again) the friend walks to the copy, E: lent by the host, walked in, given back, the host's pieces as before
 #   mine     the friend gets into their OWN frame: theirs from now on, the host's stays where it is, drawn, with its pieces
+#   reports  a suit of the host's own, placed by console, seen by the friend before the host ever got in (1459) and after they got out (1460)
 #   raider   (a plan of its own) a raider of the host's world gets into the frame, walks off after the host and gets out: the friend's own
 #            untouched frame stands there too, one frame alone, also after the area is loaded again
 # REPRO: NO all as said (exit 0). YES something else, named (exit 1). VOID the scene was not reached (exit 2).
@@ -140,5 +141,21 @@ raider)   # raider: an NPC of the host's world walks off in the frame; the frien
 	_there || bad "after a reload of the area the friend's frame stands at $(spot vm $R), the host's at $(spot host $R)"
 	one "reloaded"; changed vm && bad "the friend's frame is marked changed (0x20)"
 	finish "one frame where the raider left it, in both games, also after a reload" ;;
+reports)   # reports: a suit the host has standing at hand, which the host never got into: the friend sees it with its plates (issue 1459), and still does once the host got in and out (issue 1460)
+	list() { dc "$1" "refs 42 $2" | grep -oE 'FF[0-9A-F]{6}' | sort -u; }
+	new() { comm -13 <(tr ' ' '\n' <<<"$1" | sort -u) <(list "$2" 3000) | head -1; }
+	h=$(list host 3000 | tr '\n' ' '); v=$(list vm 3000 | tr '\n' ' ')
+	dc host "console player.placeatme 0019DED9 1" >/dev/null; sleep 4; P=$(new "$h" host); [ -n "$P" ] || verdict VOID "no suit was made"
+	dc host "console $P.moveto player 0 260 5" >/dev/null; dc host "console $P.additem $CORE 1" >/dev/null
+	_copy() { C=$(new "$v" vm); [ -n "$C" ] && [ "$(field "$(dc vm "refinfo $C")" 3d)" = true ]; }
+	plates() { tr ' ' '\n' <<<"$(pieces "$1" "$2")" | grep -v "^$CORE" | grep . | tr '\n' ' '; }
+	if wait_for 30 _copy; then sleep 4; p0=$(plates vm "$C"); say "1459: the host never got into $P ('$(plates host "$P")'); the friend sees a copy $C with '$p0'"
+	else say "1459: SEEN: the friend has nothing where the host's suit $P stands"; bad "1459: the friend doesn't see a suit the host never got into"; p0=""; fi
+	[ -n "$p0" ] || bad "1459: the friend sees no plates on it"
+	get_in host "$P" || verdict VOID "the host did not get into $P;$BAD"; sleep 5
+	pa_climb_out host 3 || verdict VOID "the host doesn't get out: $PA_DIAG;$BAD"
+	T0=$(date +%s); for i in 1 2 3 4 5 6; do C=$(new "$v" vm); say "1460: $(($(date +%s) - T0)) s after the host got out, the friend's copy '${C:-none}' has '$([ -n "$C" ] && plates vm "$C")', the host's '$(plates host "$P")'"; sleep 2; done
+	[ -n "$C" ] && [ "$(plates vm "$C" | wc -w)" = "$(plates host "$P" | wc -w)" ] || bad "1460: the plates on the friend's copy are not those the host's suit holds"
+	finish "the friend sees the plates before the host ever got in and after they got out" ;;
 *) verdict VOID "no such part '$PART'" ;;
 esac
