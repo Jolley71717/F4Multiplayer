@@ -1069,6 +1069,10 @@ namespace WorkshopSync
 			if (IsPendingPiece(id) && !IsReportedPiece(id)) {
 				return;  // never reported placed: nothing to report scrapped (the host's piece, if made, stands)
 			}
+			// A container of ours: the engine put what it held into the workbench, and a friend's move still on its way goes there.
+			if (a_ref && a_bench && Protocol::IsBuiltHolderRef(id) && a_ref->GetObjectReference() && a_ref->GetObjectReference()->Is(RE::ENUM_FORM_ID::kCONT)) {
+				WorldSync::OwnPieceScrapped(id, a_bench->GetFormID());
+			}
 			// The wires strung to it go with it: the game takes them away and tells of no scrap of theirs.
 			if (a_ref && !IsWire(a_ref->GetObjectReference())) {
 				for (const auto& wire : WiresOf(*a_ref)) {
