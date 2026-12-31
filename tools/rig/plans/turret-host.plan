@@ -47,4 +47,21 @@ run repro/turret-fight.sh fight 4r-friendTurret-friendRaider vm 45 mgv
 expect exit 0
 run repro/turret-fight.sh gone mgv
 
+step laser
+run repro/settle-trace.sh enter host
+expect exit 0
+run repro/settle-trace.sh build host gen POWER,GENERATORS
+expect exit 0
+run repro/settle-trace.sh make laser 0019A7F2 gen 150 120 wire
+expect exit 0
+run repro/settle-trace.sh wired gen laser
+expect exit 0
+run repro/settle-trace.sh leave host
+wait 5
+run repro/turret-fight.sh fight 7-laser-hostEnemy host 75 laser
+expect exit 0
+run repro/turret-fight.sh fight 8-laser-friendEnemy vm 75 laser
+expect exit 0
+run repro/turret-fight.sh gone laser
+
 final
