@@ -9875,8 +9875,8 @@ figures, settlers, jobs, power of the settlement's own pieces) and turns down re
 the moment their game has them loaded, as a settler spawn that names the workbench (`SettlerBenchToShare`). The server takes one as a
 settler only from the game that runs that settlement (`SettlementRunners::Speaks`); anyone else's is a plain spawn. The copies
 wear what the settler wears, are linked to no workbench, are in no settlement's figures, and their trade window stays shut. The
-128 settlers' places are the session's: the host's and friends' take them first come. They go as their player leaves, though the
-pieces stand on. Anyone else's own recruits there are put away as at the host's settlements (`PutAwayBenches`), the host's included.
+128 settlers' places are the session's: the host's and friends' take them first come. They go as their player leaves, or is
+away from the place, though the pieces stand on; so none is about when the runner changes, as nobody stands there then. Anyone else's own recruits there are put away as at the host's settlements (`PutAwayBenches`), the host's included.
 Settlers the plugins place (Sturges) stand as each game's own.
 
 **When the runner changes, and when a friend becomes the first**, everything anybody but the new runner had built there leaves the
