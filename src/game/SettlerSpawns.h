@@ -29,7 +29,7 @@ namespace SettlerSpawns
 		return a_kind == Protocol::SpawnKind::kSettler;
 	}
 
-	// ---- The host's game: which of its runtime NPCs is a settler to share ------------------------------------
+	// ---- The game that runs the settlement: which of its runtime NPCs is a settler to share ------------------
 
 	struct Facts
 	{
@@ -43,6 +43,20 @@ namespace SettlerSpawns
 		                                         // actor (the roster's test): no turret, brahmin or anything else linked there
 		bool          built = false;             // a robot (its live race's keyword): a piece workshop mode builds, shared as the pieces are
 	};
+
+	// What a game knows of the workbench its actor is linked to: whose game runs the settlement (0: no friend is named for it),
+	// which player ours is, whether our player owns the workbench in our world, and whether our game is the host's own with
+	// the rule in force. Ours alone decides benchOurs: who runs the settlement is serves' to say, in a friend's game as in the
+	// host's.
+	[[nodiscard]] constexpr Facts FactsAt(std::uint32_t a_bench, bool a_workbench, std::uint32_t a_runner, std::uint32_t a_us, bool a_owns, bool a_servesAsHost)
+	{
+		Facts facts;
+		facts.serves = a_runner != 0 ? a_runner == a_us : a_servesAsHost;
+		facts.bench = a_bench;
+		facts.benchIsWorkbench = a_workbench;
+		facts.benchOurs = a_workbench && a_owns;
+		return facts;
+	}
 
 	// The workbench to name the actor's spawn with, 0 when it is not shared as a settler. A workbench a plugin places only
 	// (the same reference in every game): one made at run time names nothing a friend's game has.

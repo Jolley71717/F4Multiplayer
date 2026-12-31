@@ -9,7 +9,7 @@
 # SET-UP   By console and the dev channel, said so in each step's output (repro/friends-settlement.sh names all of it).
 # LOOKS    The host's frame times are "look:" lines, for reading, not checks: alone, with the friend and the pieces, with the pieces alone.
 # It builds 300 pieces first (PIECES), one by one: about an hour in all (an estimate, not timed).
-pr     1489
+pr     1494
 title  A settlement the friend built alone stands for everybody
 cell   SanctuaryExt
 restore latest
