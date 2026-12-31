@@ -518,6 +518,7 @@ namespace ServerParts
 		// How near a player must be to an NPC to have it loaded in their game, outdoors (an interior is loaded whole).
 		static constexpr float REVIVE_REACH = 8192.0f;
 		bool storageFullLogged = false;
+		bool putBackFullLogged = false;  // what an NPC took of friends' shares waits for room in the log
 		static constexpr auto GOODBYE_HEARD_WITHIN = std::chrono::seconds{ 2 };  // past pileLeaveLimit; under Session's GOING_WITHIN
 		std::vector<std::size_t> directSlots;
 
@@ -789,6 +790,9 @@ namespace ServerParts
 		}
 		void showContents(Player& a_player, const Protocol::StorageListing& a_contents);
 		void handleReportStorage(Player& a_player, std::span<const std::uint8_t> a_data);
+		void tellViewers(std::uint32_t a_container);
+		void handleOthersTook(Player& a_player, std::span<const std::uint8_t> a_data);
+		void putBackTaken();
 		void releaseStorage(std::uint32_t a_keeper, std::uint32_t a_container);
 		void handleReleaseStorage(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleBenchLinks(Player& a_player, std::span<const std::uint8_t> a_data);

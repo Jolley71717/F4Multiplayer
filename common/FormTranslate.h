@@ -1173,6 +1173,10 @@ namespace FormTranslate
 			// Our own move, so both are ours; the item 0 of a closed view stays 0.
 			Apply<StorageRefusal>(a_packet, ctx, DecodeStorageRefusal, [&](StorageRefusal& m) { return ctx.Key(m.container) && ctx.Key(m.item); }, plain);
 			break;
+		case MessageType::kReportOthersTook:
+			// (An item the session can't name is in no listing, and nobody's share.)
+			Apply<OthersTook>(a_packet, ctx, DecodeOthersTook, [&](OthersTook& m) { return ctx.Key(m.container) && ctx.Key(m.item); }, plain);
+			break;
 		case MessageType::kReportStorageShort:
 			break;  // a change's number and a count
 		case MessageType::kStorageSettle:

@@ -479,6 +479,7 @@ namespace ServerParts
 		bool                       goodbyeHeard = false;  // and their game said it back: it has every share sent before
 		std::optional<Protocol::WorldOrigin> origin;  // what their world was made from (kWorldOrigin)
 		bool                       pileFullTold = false;  // the pile taking no more of theirs is logged once
+		bool                       othersTookRefused = false;  // an NPC's take told by them and left out is logged once (handleOthersTook)
 		std::uint32_t              containersHeard = 0;  // their kReportContainer messages read since their last hello (Protocol::BuiltContents::heard)
 		// A hello that came when their budget had no world state for it (a game rejoining over and over):
 		// handled when it refills, so each hello's welcome (who runs which NPC, what's built) is paid for too.
