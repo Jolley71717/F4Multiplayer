@@ -1489,6 +1489,9 @@ namespace WorkshopSync
 		std::unordered_set<std::uint32_t> settlersTemporarySeen;  // ours there but temporary references: left standing (logged once each)
 		std::unordered_set<std::uint32_t> settlersDroppedSeen;    // ...with dropped items a disable would delete (the same)
 		std::unordered_set<std::uint32_t> settlersSwitchesSeen;   // ...with others switched on and off with them (the same)
+		PutAway::Holds                    settlersHolds;          // our own hold on each, so none turns temporary. Main thread
+		std::unordered_map<std::uint32_t, std::pair<RE::ObjectRefHandle, std::uint32_t>> settlersHeldRefs;  // ...its reference and the owner's id. Main thread
+		std::uint64_t                     settlersRefused = 0;    // left standing: the engine didn't keep them for us
 		PutAway::RobotsBefore             robotsBefore;           // our robots there from before the session. Main thread
 		std::uint64_t                     robotsPutAway = 0, turretsPutAway = 0;  // of settlersPutAway
 		PutAwayCount::Due                 settlersRecounts;        // workbenches to recount once what we did there has landed. Main thread
@@ -10290,6 +10293,10 @@ namespace WorkshopSync
 			requests.Clear();
 			keptOwnPieces.clear();
 			robotsBefore.Left();
+			{
+				std::scoped_lock l{ settlersAwayLock };
+				settlersAway.Left();
+			}
 			ForgetWaiting();  // (they stay in our world, as ours: the server names them again should we come back)
 			resendDue = false;
 			served.Clear();
@@ -12040,6 +12047,71 @@ namespace WorkshopSync
 			}
 		};
 
+		// The engine's side of PutAway::Holds: a reference kept persistent by our own word, its own base object as the owner (as
+		// Equipment::HoldFrame), so our letting go never takes the game's own hold off. Main thread, settlersAwayLock not held.
+		struct SettlerKeeper
+		{
+			RE::NiPointer<RE::TESObjectREFR> Ref(std::uint32_t a_ref) const
+			{
+				const auto it = settlersHeldRefs.find(a_ref);
+				auto       ref = it != settlersHeldRefs.end() ? it->second.first.get() : RE::NiPointer<RE::TESObjectREFR>{};
+				return ref && ref->GetFormID() == a_ref && !ref->IsDeleted() ? ref : RE::NiPointer<RE::TESObjectREFR>{};
+			}
+			bool Gone(std::uint32_t a_ref) const { return !Ref(a_ref); }
+			bool Disabled(std::uint32_t a_ref) const
+			{
+				const auto ref = Ref(a_ref);
+				return ref && ref->IsDisabled();
+			}
+			bool Persistent(std::uint32_t a_ref) const
+			{
+				const auto ref = Ref(a_ref);
+				return ref && (ref->formFlags & PERSISTENT_FLAG) != 0;
+			}
+			void Hold(std::uint32_t a_ref) const
+			{
+				const auto ref = Ref(a_ref);
+				const auto owner = ref ? RE::TESForm::GetFormByID(settlersHeldRefs.at(a_ref).second) : nullptr;
+				if (const auto manager = RE::BGSDynamicPersistenceManager::GetSingleton(); manager && owner) {
+					manager->PromoteReference(ref.get(), owner);
+				}
+			}
+			void LetGo(std::uint32_t a_ref) const
+			{
+				const auto ref = Ref(a_ref);
+				const auto owner = ref ? RE::TESForm::GetFormByID(settlersHeldRefs.at(a_ref).second) : nullptr;
+				if (const auto manager = RE::BGSDynamicPersistenceManager::GetSingleton(); manager && owner) {
+					manager->DemoteReference(ref.get(), owner, false);
+				}
+			}
+		};
+
+		// Before our first disable of one. False: the engine doesn't keep it, it is left standing.
+		bool HoldOurSettler(RE::Actor& a_actor)
+		{
+			const auto id = a_actor.GetFormID();
+			if (!settlersHolds.Has(id)) {  // (one still waiting to be let go of keeps the owner it was held with)
+				const auto base = a_actor.GetObjectReference();
+				settlersHeldRefs[id] = { a_actor.GetHandle(), base ? base->GetFormID() : 0 };
+			}
+			SettlerKeeper keeper;
+			if (settlersHolds.Take(id, keeper)) {
+				return true;
+			}
+			settlersHeldRefs.erase(id);
+			return false;
+		}
+
+		// One let go of: our hold goes too, once it is enabled (a_games: the game's own disable, left as it is).
+		void LetGoOfSettler(std::uint32_t a_id, bool a_games)
+		{
+			SettlerKeeper keeper;
+			settlersHolds.Release(a_id, a_games, keeper);
+			if (!settlersHolds.Has(a_id)) {
+				settlersHeldRefs.erase(a_id);
+			}
+		}
+
 		void DisableOurSettler(RE::Actor& a_actor)
 		{
 			ourSettlerDisable = true;
@@ -12148,7 +12220,8 @@ namespace WorkshopSync
 		}
 
 		// One let go while our disable of it was still queued stays in the book until it lands (PutAway::Settlers::Landed):
-		// checked before every frame's game work (MainThread::Post, in a session or out of it) until none is left.
+		// checked before every frame's game work (MainThread::Post, in a session or out of it) until none is left. So is one whose
+		// Enable has not landed: our hold on it goes then (PutAway::Holds::Check).
 		void SettlersLandingCheck()
 		{
 			std::vector<PutAway::SettlerRelease> landed;
@@ -12158,6 +12231,18 @@ namespace WorkshopSync
 				SettlerFlags flags;
 				landed = settlersAway.Landed(flags);
 			}
+			if (settlersHolds.Waiting() != 0) {
+				std::unordered_set<std::uint32_t> games;
+				{
+					std::scoped_lock l{ settlersAwayLock };
+					for (const auto& [id, when] : settlersGameDisabling) {
+						games.insert(id);
+					}
+				}
+				SettlerKeeper keeper;
+				settlersHolds.Check(keeper, [&](std::uint32_t a_ref) { return games.contains(a_ref); });
+				std::erase_if(settlersHeldRefs, [](const auto& a_one) { return !settlersHolds.Has(a_one.first); });
+			}
 			SettlersShowThese(landed, "our disable landed after it was let go");
 		}
 
@@ -12165,7 +12250,7 @@ namespace WorkshopSync
 		{
 			{
 				std::scoped_lock l{ settlersAwayLock };
-				if (settlersLandingPosted || settlersAway.Releasing() == 0) {
+				if (settlersLandingPosted || (settlersAway.Releasing() == 0 && settlersHolds.Waiting() == 0)) {
 					return;
 				}
 				settlersLandingPosted = true;
@@ -12188,6 +12273,7 @@ namespace WorkshopSync
 				}
 				const auto ref = handle.get();
 				if (!ref || ref->GetFormID() != one.ref || ref->IsDeleted()) {
+					LetGoOfSettler(one.ref, false);  // gone: only forgotten
 					continue;
 				}
 				if (one.flagCleared) {
@@ -12197,12 +12283,14 @@ namespace WorkshopSync
 				}
 				if (!one.enable) {
 					++leftGames;  // the game's own disable since ours: never ours to switch on
+					LetGoOfSettler(one.ref, true);
 					continue;
 				}
 				if (ref->IsDisabled()) {
 					ref->Enable(false);
 					++shown;
 				}
+				LetGoOfSettler(one.ref, false);
 			}
 			if (!a_these.empty()) {
 				settlersShownAgain += shown;
@@ -12235,6 +12323,8 @@ namespace WorkshopSync
 			robotsBefore.Loaded();
 			settlersRecounts.Clear();
 			settlersGameDisabling.clear();
+			settlersHolds.Forget();
+			settlersHeldRefs.clear();
 		}
 
 		// The game (a script, the console, the engine) called Disable on an actor: one we hold is the game's from then on.
@@ -12374,6 +12464,10 @@ namespace WorkshopSync
 			}
 			facts.persistent = (a_actor.formFlags & PERSISTENT_FLAG) != 0;
 			facts.attached = a_actor.parentCell && a_actor.parentCell->IsAttached();
+			{
+				std::scoped_lock l{ settlersAwayLock };
+				facts.stands = settlersAway.Stands(id);
+			}
 			return facts;
 		}
 
@@ -12396,6 +12490,7 @@ namespace WorkshopSync
 		void SettlersGuardFrame()
 		{
 			std::vector<PutAway::SettlerRelease> go;
+			std::vector<std::uint32_t>           forced;  // in an attached cell, but no longer persistent though we hold it
 			{
 				std::scoped_lock l{ settlersAwayLock };
 				if (settlersAway.Size() == 0) {
@@ -12415,12 +12510,18 @@ namespace WorkshopSync
 					if (keep == PutAway::SettlerKeep::kKeep) {
 						continue;
 					}
+					if (keep == PutAway::SettlerKeep::kRelease && cell && cell->IsAttached() && settlersAway.LeaveStanding(id)) {
+						forced.push_back(id);
+					}
 					if (auto one = settlersAway.Drop(id)) {
 						go.push_back(*one);
 					}
 				}
 			}
 			settlersGuarded += go.size();
+			for (const auto id : forced) {
+				REX::WARN("WorkshopSync: our {:08X}, put away, is no longer persistent though we hold it: shown again, and left standing for the session", id);
+			}
 			SettlersShowThese(go, "its cell detaching or no longer attached, or no longer persistent: let go before it can be unloaded");  // (also when empty: one whose disable is still queued is watched till it lands)
 		}
 
@@ -12523,11 +12624,11 @@ namespace WorkshopSync
 					const auto facts = SettlerAwayFacts(*actor, bench);
 					const auto id = actor->GetFormID();
 					if (!PutAway::SettlerEligible(facts)) {
-						if (PutAway::SettlerOfHost(facts) && !facts.persistent && settlersTemporarySeen.size() < 4096 && settlersTemporarySeen.insert(id).second &&
+						if (PutAway::SettlerOfHost(facts) && !facts.persistent && !facts.turret && settlersTemporarySeen.size() < 4096 && settlersTemporarySeen.insert(id).second &&
 							settlersTemporarySeen.size() <= 16) {
 							REX::INFO("WorkshopSync: our settler {:08X} at workbench {:08X} is a temporary reference: left standing (one its cell could unload while it is put away would be saved so)",
 								id, bench);
-						} else if (PutAway::SettlerOfHost(facts) && facts.persistent && !PutAway::Harmless(facts)) {
+						} else if (PutAway::SettlerOfHost(facts) && PutAway::Keepable(facts) && !PutAway::Harmless(facts)) {
 							auto& seen = facts.dropped ? settlersDroppedSeen : settlersSwitchesSeen;
 							if (seen.size() < 4096 && seen.insert(id).second && seen.size() <= 16) {
 								REX::INFO("WorkshopSync: our {} {:08X} at workbench {:08X} is left standing: {}", KindName(facts), id, bench,
@@ -12561,6 +12662,17 @@ namespace WorkshopSync
 						++settlersWaits;
 						break;
 					case PutAway::SettlerDo::kPutAway:
+						if (!HoldOurSettler(*actor)) {
+							{
+								std::scoped_lock l{ settlersAwayLock };
+								settlersAway.Refused(id);
+								settlersAwayHandles.erase(id);
+							}
+							if (++settlersRefused <= 16) {
+								REX::INFO("WorkshopSync: our {} {:08X} at workbench {:08X} is left standing for the session: the engine doesn't keep it persistent for us", KindName(facts), id, bench);
+							}
+							break;
+						}
 						DisableOurSettler(*actor);
 						SettlersAskRecount(bench);
 						robotsPutAway += facts.robot ? 1 : 0;
@@ -12857,11 +12969,11 @@ namespace WorkshopSync
 		// The dev command (wsputaway): what is put away, and a piece hidden or shown by hand for the experiment.
 		std::string DescribePutAwayState()
 		{
-			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={} settlersScriptWatched={} settlersDropped={} settlersSwitches={} robotsPutAway={} turretsPutAway={} settlersCounted={} settlersRecounted={}",
+			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={} settlersScriptWatched={} settlersDropped={} settlersSwitches={} robotsPutAway={} turretsPutAway={} settlersHeld={} settlersRefused={} settlersCounted={} settlersRecounted={}",
 				PutAwayActive(), Config::Get().putAwayOwnSettlements, Config::Get().putAwayWalkThrough, putAway.Size(), putAwayShown, putAwayDone, keptOwnPieces.size(),
 				hostSettlements.Owned().size(), settlersAway.Size(), settlersPutAway, settlersAgain, settlersShownAgain, settlersWaits, settlersSaved,
 				settlersGameDisabled, settlersLeftGames, settlersDetached, settlersGuarded, settlersTemporarySeen.size(), settlersAwayReady, scriptDisablesWatched,
-				settlersDroppedSeen.size(), settlersSwitchesSeen.size(), robotsPutAway, turretsPutAway, settlersCounted.load(std::memory_order_relaxed), settlersRecounted);
+				settlersDroppedSeen.size(), settlersSwitchesSeen.size(), robotsPutAway, turretsPutAway, settlersHolds.Size(), settlersRefused, settlersCounted.load(std::memory_order_relaxed), settlersRecounted);
 		}
 
 		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Theirs): a
