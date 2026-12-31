@@ -3685,6 +3685,7 @@ namespace Session
 	{
 		loadedSave = a_save.substr(0, a_save.find('\0'));
 		backAgain.OnLoadBegins(Clock::now());
+		startAgain = false;  // for the world that goes now; hosting follows the next one's character as after any load (DoHosting)
 		// The others first: what follows can take a while, and our states stop here (the load clears our world).
 		OnLoadStarting(Protocol::LoadingKind::kSaveLoad);
 		binding.OnLoadStarting();
@@ -3869,10 +3870,14 @@ namespace Session
 		if (a_newGame) {
 			loadedSave.clear();
 		}
-		if (backAgain.OnLoaded(a_newGame, CharacterBinding::Character(CurrentCharacter()), backWorld.SavedKey()) && hostedServer) {
+		using Again = SessionBack::LoadAgain::Loaded;
+		if (const auto again = backAgain.OnLoaded(a_newGame, CharacterBinding::Character(CurrentCharacter()), backWorld.SavedKey()); again == Again::kSame && hostedServer) {
 			REX::INFO("Session: the save to go back to is loaded: hosting stops and starts again with it");
 			Guarded(LOADED, "going back", [] { StopHosting(false); });
 			startAgain = true;
+		} else if (again == Again::kOther) {
+			REX::WARN("Session: another world was loaded than the save to go back to ({:016X}): the shared session doesn't go back", backWorld.SavedKey());
+			Notify("back.hosting");
 		}
 		// Then whether the loaded world is the session's at all: another character's (or a new game's opening) isn't. The
 		// host stops hosting (Frame starts it again with that character's session, out of the opening), and a friend

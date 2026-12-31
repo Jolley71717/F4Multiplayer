@@ -1084,13 +1084,19 @@ namespace SessionBack
 				until = Clock::time_point::max();
 			}
 		}
-		// It ended with this world. True: the one asked for, so hosting is to stop now. Any other ends it.
-		[[nodiscard]] bool OnLoaded(bool a_newGame, std::uint64_t a_character, std::uint64_t a_key)
+		enum class Loaded
 		{
-			const bool same = key != 0 && !a_newGame && a_character == character && a_key == key;
-			key = 0;
+			kNotAsked,  // no load was waited for
+			kSame,      // the save asked for: hosting is to stop now
+			kOther,     // another world (an autosave took the save's slot, or the player loaded something else): it is over, and they are told
+		};
+		// A load ended with this world.
+		[[nodiscard]] Loaded OnLoaded(bool a_newGame, std::uint64_t a_character, std::uint64_t a_key)
+		{
+			const auto wanted = std::exchange(key, 0);
+			const bool same = wanted != 0 && !a_newGame && a_character == character && a_key == wanted;
 			agreed = same ? a_key : 0;
-			return same;
+			return same ? Loaded::kSame : wanted != 0 ? Loaded::kOther : Loaded::kNotAsked;
 		}
 		// The load never began. True once.
 		[[nodiscard]] bool Late(Clock::time_point a_now)

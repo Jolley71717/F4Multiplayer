@@ -873,34 +873,35 @@ TEST("session back: a save loaded while hosting brings the question each time qu
 TEST("session back: a yes to it holds for the same save loaded once more, for nothing else, and once")
 {
 	using Clock = SessionBack::LoadAgain::Clock;
+	using Loaded = SessionBack::LoadAgain::Loaded;
 	const auto             now = Clock::now();
 	SessionBack::LoadAgain again;
-	CHECK(!again.OnLoaded(false, 7, 0));  // nothing asked for
+	CHECK(again.OnLoaded(false, 7, 0) == Loaded::kNotAsked);
 	CHECK(!again.TakeYes(0));
 
 	again.Ask(7, 0xA, now);
 	CHECK(again.Waiting());
 	again.OnLoadBegins(now + 1s);
 	CHECK(!again.Late(now + 10min));  // a slow load is no late one
-	CHECK(again.OnLoaded(false, 7, 0xA));
+	CHECK(again.OnLoaded(false, 7, 0xA) == Loaded::kSame);
 	CHECK(!again.Waiting());
 	CHECK(again.TakeYes(0xA));
 	CHECK(!again.TakeYes(0xA));
 
-	// Another save, another character's or a new game instead: hosting goes on, and nothing is agreed to.
+	// Another save, another character's or a new game instead: nothing is agreed to, and the player is told.
 	const auto instead = [&](bool a_new, std::uint64_t a_character, std::uint64_t a_key) {
 		again.Ask(7, 0xA, now);
 		again.OnLoadBegins(now + 1s);
-		return again.OnLoaded(a_new, a_character, a_key) || again.TakeYes(0xA) || again.Waiting();
+		return again.OnLoaded(a_new, a_character, a_key) == Loaded::kOther && !again.TakeYes(0xA) && !again.Waiting();
 	};
-	CHECK(!instead(false, 7, 0xB));
-	CHECK(!instead(false, 8, 0xA));
-	CHECK(!instead(true, 7, 0xA));
+	CHECK(instead(false, 7, 0xB));  // a new autosave in its slot
+	CHECK(instead(false, 8, 0xA));
+	CHECK(instead(true, 7, 0xA));
 
 	// Agreed to, but hosting could not ask by then: the next load knows nothing of it.
 	again.Ask(7, 0xA, now);
-	CHECK(again.OnLoaded(false, 7, 0xA));
-	CHECK(!again.OnLoaded(false, 7, 0xA));
+	CHECK(again.OnLoaded(false, 7, 0xA) == Loaded::kSame);
+	CHECK(again.OnLoaded(false, 7, 0xA) == Loaded::kNotAsked);
 	CHECK(!again.TakeYes(0xA));
 
 	// The load never began.
@@ -908,7 +909,7 @@ TEST("session back: a yes to it holds for the same save loaded once more, for no
 	CHECK(!again.Late(now + SessionBack::LoadAgain::LOADS_WITHIN));
 	CHECK(again.Late(now + SessionBack::LoadAgain::LOADS_WITHIN + 1s));
 	CHECK(!again.Late(now + SessionBack::LoadAgain::LOADS_WITHIN + 1s));
-	CHECK(!again.OnLoaded(false, 7, 0xA));
+	CHECK(again.OnLoaded(false, 7, 0xA) == Loaded::kNotAsked);
 }
 
 TEST("session back: after a yes the same save, loaded again with hosting stopped, is one hosting can go back with")
