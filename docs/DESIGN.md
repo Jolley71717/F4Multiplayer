@@ -1814,7 +1814,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
     ours is only not drawn meanwhile, and all in it is there when the copy has gone.
     One that was changed goes undrawn too while no armor is on it and all else of this holds (`FrameShare::MayHide`): up to 0.46
     ours was brought to where a friend's stood, and a bare one there would keep their copy away. Such a one is our player's
-    by use alone (worn, last used, in the save's record), not by standing in a settlement they own with a core in it. What is
+    by use alone (worn, last used, with a time of use in the save's record: `SuitBook::Book::KnownUse`), not by standing in a
+    settlement they own with a core in it, which the record holds too, without a time, as it does one from before times were kept. What is
     in it stays in it, and can't be reached while the friend's copy stands on it.
     A press on it goes to the copy. Any other frame of ours at that spot stays, and the copy is not placed there: with pieces
     of its own on it, or a suit of our player's, we see ours, not the friend's, until they leave theirs somewhere else.

@@ -101,6 +101,24 @@ TEST("suit book: when a suit was used last is kept with it, only forward, and go
 	CHECK(book.UsedAt(PLACED.id) == 0);
 }
 
+TEST("suit book: a suit written down for where it stands is no use known of it, also after a save, until they use it")
+{
+	SuitBook::Book       book;
+	const SuitBook::Suit suit{ 0x000370E3, 0x0019DED9 };
+	CHECK(!book.KnownUse(suit));
+	book.Note(suit);
+	CHECK(book.Has(suit));
+	CHECK(!book.KnownUse(suit));
+	SuitBook::Book loaded;
+	for (const auto& one : book.All()) {
+		loaded.Note(one);
+	}
+	CHECK(!loaded.KnownUse(suit));
+	book.Use(suit.id, 1000);
+	CHECK(book.KnownUse(suit));
+	CHECK(!book.KnownUse({ suit.id, 0x00000001 }));  // another frame under its id
+}
+
 TEST("suit book: a full book forgets when the one it lets go was used")
 {
 	Book book;

@@ -273,7 +273,7 @@ namespace ParkedSuits
 			{
 				std::scoped_lock l{ bookLock };
 				out.usedHere = book.UsedAt(id) != 0;
-				out.byPlace = out.ours.mine && !book.Has(SuitOf(a_frame));
+				out.byPlace = out.ours.mine && !book.KnownUse(SuitOf(a_frame));
 			}
 			out.lent = FrameLoans::LentOut(id);
 			auto flags = EnableParents::ChangeFlags(a_frame);

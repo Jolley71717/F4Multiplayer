@@ -52,6 +52,9 @@ namespace SuitBook
 
 		[[nodiscard]] bool                     Has(const Suit& a_suit) const { return std::ranges::find(suits, a_suit) != suits.end(); }
 		[[nodiscard]] const std::vector<Suit>& All() const { return suits; }
+		// One of theirs that we know they got into, out of or fitted out. One in the book without a time is there by where it
+		// stands (MineByPlace, written down like the rest), or from a save made before times were kept.
+		[[nodiscard]] bool                     KnownUse(const Suit& a_suit) const { return Has(a_suit) && UsedAt(a_suit.id) != 0; }
 		void                                   Clear()
 		{
 			suits.clear();
