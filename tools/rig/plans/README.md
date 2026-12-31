@@ -74,6 +74,8 @@ At the step's end, each game's new lines are also checked for `[E]` lines, asser
 | `walkrel <who> <from> <distance> <bearing> [radius] [soft]` | the same, to a point that far from `<from>`'s player. Bearing 0 is +y, 90 is +x |
 | `talk <who> pick <regex> [seconds]` | a real answer in a conversation, with the pad. Waits up to that long (60) until the dialogue menu takes one, reads the answers off the menu, presses the button of the one whose text matches (in any case) and checks that the talk went on. Answers the game hides because the speaker is out of view are brought back by turning to them. Not offered, or two that match, is RIG and says what was offered. Never asked, or a press not taken, is a FAIL |
 | `talk <who> over [seconds]` | waits until that player is out of the conversation |
+| `agree <questHex> [seconds [except=<stage,stage>]]` | both games have the same stages of that quest done, the same objectives, and no stage waiting, within that long (20). Says what differs. `except` names stages that are each player's own |
+| `fight <who> <radius> [seconds]` | the player shoots the enemies within the radius with the pad's trigger, and walks up to those behind a wall, until nobody is left for 4 s (120 s at most). One that still stands after 60 s is passed over and named. Somebody left is RIG |
 | `bot start <name> [--flag value ...]` | one more player in the host's session, played by F4MPBot. See "A bot in the session" |
 | `bot stop <name>` | that bot leaves |
 | `wait <seconds>` | waits |
