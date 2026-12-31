@@ -281,6 +281,8 @@ namespace GiftBook
 		virtual std::optional<LootScope::Item> KindOf(std::uint32_t a_base) = 0;
 		virtual void Send(std::vector<std::uint8_t> a_packet) = 0;
 		virtual void Notify(Notice a_notice) = 0;
+		// Our player's own gifts asked for (Client::TakeHome) are all answered: a_got of them are in their inventory now.
+		virtual void Home([[maybe_unused]] std::size_t a_got) {}
 		virtual std::uint64_t     NewNonce() = 0;
 		virtual Clock::time_point Now() = 0;
 
@@ -544,11 +546,36 @@ namespace GiftBook
 			if (!strays.empty() && !view) {
 				TakeOutStrays();
 			}
+			AskHome();
 			if (view) {
 				Sync();
 				ShowCopies();
 				NoteCarried();
 			}
+		}
+
+		// The gifts our player gave that still lie somewhere and that our game can hold: what TakeHome asks for.
+		[[nodiscard]] std::vector<std::uint32_t> Own()
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [id, drop] : lying) {
+				if (localId != 0 && drop.ownerId == localId && !claims.contains(id) && engine.Placeable(drop) && Receivable(drop, engine.KindOf(drop.base))) {
+					out.push_back(id);
+				}
+			}
+			return out;
+		}
+
+		// Our player wants back what they gave, wherever it lies: each is claimed as a take from its container is, and comes
+		// into their inventory on the server's grant alone, so one a friend has first is the friend's. No more at once than
+		// can wait for an answer; the rest follow from Frame.
+		void TakeHome()
+		{
+			for (const auto id : Own()) {
+				homeward.insert(id);
+				homing = true;
+			}
+			AskHome();
 		}
 
 		// ---- the server's messages ----------------------------------------------------------------------------
@@ -643,6 +670,7 @@ namespace GiftBook
 				now[drop.dropId] = std::move(drop);
 			}
 			listing.clear();
+			listed = true;
 			for (const auto& [id, drop] : lying) {
 				if (!now.contains(id)) {
 					RemoveCopy(id);
@@ -667,6 +695,10 @@ namespace GiftBook
 		{
 			view.reset();
 			claims.clear();
+			homeward.clear();
+			homeAsked.clear();
+			homeGot = 0;
+			homing = false;
 			puts.clear();
 			unplaceable.clear();
 			vanished.clear();
@@ -684,6 +716,7 @@ namespace GiftBook
 			strays = left;
 			lying.clear();
 			listing.clear();
+			listed = false;
 			localId = 0;
 			rule = false;
 		}
@@ -692,6 +725,8 @@ namespace GiftBook
 
 		[[nodiscard]] const Stats&                                           Counters() const { return stats; }
 		[[nodiscard]] const std::map<std::uint32_t, Protocol::DroppedItem>& Lying() const { return lying; }
+		[[nodiscard]] bool                                                   Listed() const { return listed; }  // Lying() is what the server said, whole
+		[[nodiscard]] std::uint32_t                                          LocalId() const { return localId; }
 		[[nodiscard]] std::optional<std::uint32_t>                           Viewing() const { return view ? std::optional{ view->holder } : std::nullopt; }
 		[[nodiscard]] std::size_t                                            Copies() const { return view ? view->copies.size() : 0; }
 		[[nodiscard]] bool                                                   Shows(std::uint32_t a_dropId) const { return view && view->copies.contains(a_dropId); }
@@ -747,8 +782,52 @@ namespace GiftBook
 			Clock::time_point     sent{};
 		};
 
+		// The next of our player's own gifts they want back (TakeHome).
+		void AskHome()
+		{
+			while (!homeward.empty() && claims.size() + (view ? view->copies.size() : 0) < MAX_CLAIMS) {
+				const auto id = homeward.extract(homeward.begin()).value();
+				RemoveCopy(id);  // shown to them just now: its copy goes, and a take of it, if any, is claimed
+				const auto drop = lying.find(id);
+				if (drop == lying.end()) {
+					continue;  // a friend's by now
+				}
+				if (!claims.contains(id)) {
+					claims[id] = { drop->second, Class{ .base = drop->second.base }, true, false, engine.Now() };
+					Claim(id, Protocol::DropClaim::kTake);
+				}
+				homeAsked.insert(id);
+			}
+			HomeDone();
+		}
+
+		void HomeDone()
+		{
+			if (homing && homeward.empty() && homeAsked.empty()) {
+				homing = false;
+				engine.Home(std::exchange(homeGot, 0));
+			}
+		}
+
+		// One of them is answered. a_got: it is in our player's inventory.
+		void HomeAnswered(std::uint32_t a_id, bool a_got)
+		{
+			if (homeAsked.erase(a_id) == 0) {
+				return;
+			}
+			homeGot += a_got ? 1 : 0;
+			HomeDone();
+		}
+
 		// Our claim of a gift no longer lying there, answered: granted to a_taker (0: withdrawn).
 		void GoneFor(std::uint32_t id, std::uint32_t a_taker)
+		{
+			const auto received = stats.received;
+			Settle(id, a_taker);
+			HomeAnswered(id, stats.received != received);
+		}
+
+		void Settle(std::uint32_t id, std::uint32_t a_taker)
 		{
 			const auto claim = claims.find(id);
 			if (localId != 0 && a_taker == localId) {
@@ -1118,6 +1197,11 @@ namespace GiftBook
 		std::map<std::uint32_t, TakeClaim>             claims;
 		std::map<std::uint32_t, Protocol::DroppedItem> lying;
 		std::vector<Protocol::DroppedItem>             listing;
+		bool                                           listed = false;
+		std::set<std::uint32_t>                        homeward;   // our player's own gifts they want back, not yet asked for
+		std::set<std::uint32_t>                        homeAsked;  // and those waiting for their answer
+		std::size_t                                    homeGot = 0;
+		bool                                           homing = false;  // TakeHome's answers are awaited
 		std::set<std::uint32_t>                        unplaceable;
 		// Gifts whose copy went from the container we view, but not to our player (another mod's script, say): not shown here
 		// again until a load or a rejoin, so a script that empties the container makes one item of each gift a load or a

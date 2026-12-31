@@ -1776,6 +1776,20 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   only for show: our player is kept out of a friend's frame copy, its Transfer menu included (`FriendFrame`).
   `net status`: `kits: kitsSent= kitsHeard= kitsFilled= kitsAlreadyOn=` (spawns). A game from before 0.33.0 drops both
   message types unread, and never joins a 0.33.0 session.
+- Every suit of a player's, not only the last one used (`src/game/SuitBook.h`, game-free and tested; `ParkedSuits.cpp`;
+  0.46.0). The engine remembers one frame of the player's and marks no other: getting out gives a frame an owner only
+  where it has none and its cell has one (+98B580, ID 2219448). So a guest with several parked suits had one shared after a
+  join. Each game now writes down the frames its player got into or put a piece on (id and base, in the co-save's `SUIT`
+  record), in a session or not, and shares the ones its game made. One parked before that counts when it holds
+  pieces and stands in the build area of a settlement its player owns.
+- The pieces on a frame a plugin placed. That frame is each game's own, with its own pieces, so a friend's changes to it
+  never showed. The game that runs one its player calls theirs tells what it holds, in the same message under the frame's
+  own id. The server takes that from the one who runs it alone, and forgets it when they stop. Every other game draws those
+  pieces on its own frame and changes nothing in it (`Equipment::DrawFramePieces`: the two halves of the engine's
+  +98C470, on the 3D and on the frame's list of drawn mods). Its own pieces are drawn again before a save, when the session
+  ends, when the friend's game stops running the frame, and when anyone here gets into it. Getting into such a frame still
+  gives each player the pieces their own game has on it. After a rejoin a guest's changed frame of this kind shows
+  again once the guest uses it. `net status`: `suits: own= kitsSent= kitsHeard= shown= drawnNow= putBack=`.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and
   tested; the server's side in `Server.cpp`). Their press of E on its copy asks the owner's game for it (`kBorrowFrame`;
   the server keeps one loan per frame and per borrower and relays the ask as `kLoanAsked`), which says yes while its
@@ -4636,6 +4650,13 @@ place is that container (`DroppedItem::holder`, a session reference, count 1), a
 for any drop (offered to the giver alone, laid down on their kPlaced, the first claim granted, the record after each
 welcome and load making the session agree). Each game shows the gifts lying in a container while its player has that
 container's menu open or looks at it with its quick list up, and only then.
+
+**Home, and alone.** The session menu's "Take home what you gave" (`Client::TakeHome`) claims every gift of our player's own
+that still lies somewhere, wherever it lies, as a take from its container is claimed: each comes on the server's grant alone,
+so one a friend takes first is the friend's, and no more than `MAX_CLAIMS` wait at once. No game's save holds a gift, so a
+player alone finds those chests without them. What lies where is noted beside the settings (`F4Multiplayer.gifts`,
+src/game/GiftNotes.h, by the character's world and the session), and a chest opened or looked at outside a session says once
+that weapons and armor of the session lie in it. The file is only read to say so: no item is ever made or taken from it.
 
 - **Where, and what.** A gift's place is a container (`LootScope::Holder::kContainer`, a session reference, or a
   container a player built: below): not a settlement's workbench (each player's own), a merchant's chest or a
@@ -7610,6 +7631,16 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   Drivers are faster than anybody runs, so between two states that both say they drive (`MotionPath::Driven`) the limits are
   others: a jump is 1024 units rather than 256, and a late state is carried on at up to 8000 units a second rather than 1200,
   whatever their own speed says, as they sit. The fastest vehicle known goes about 5100. Everybody else's are as they were.
+- No friend's stand-in ever meets our own vehicle, the mod's real one that our player drives or left standing (`OwnVehicle.h`,
+  tested). A stand-in goes where its friend's states say, through whatever is there: one the car had hit, or had left behind, was
+  put back across it and threw it up at up to 4,064 units a second with our player in it. So as long as there is such a vehicle, every
+  stand-in, wherever it is, has the vehicle's collision group on its character controller, its process' second body and its limbs: bodies
+  of one group don't meet. It is read back each frame, as the engine makes new bodies with a group of their own. Their own come back once
+  the vehicle is gone; of another vehicle they get that one's. If the vehicle or a body has no group, or it isn't taken, the collision
+  is taken off instead (bit 14 of the filter), and then our player walks through them too. A friend who drives keeps their own group, as the vehicle they
+  drive here has it too, and their controller's collision is off: the two vehicles still meet. What our player sits in counts as soon as the
+  physics moves it. The vehicle itself is only read. The price: a friend can stand in our car, isn't held up by its roof here, and friends don't
+  bump into each other. Our own player still meets them, and shots do, as theirs is another group (8).
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
   fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
   to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has
@@ -9976,6 +10007,28 @@ ID 2225003, at +0x1040), whose answer it compares with nothing at all.
 
 If the call isn't where 1.11.240 has it, nothing is patched and the card warns as before. With 0.42.0 on either side too.
 `takenHook=`, `takenBenches=`, `takenHere=`, `takenYes=` and `takenSent=` in `wsmode`. **Not seen in a game yet.**
+
+### The host's settlers and their jobs (common/SettlerJobs.h, WorkshopSync.cpp)
+
+Two things only the scripts of the host's game know, both reported by players. The workshop card called every one of the host's
+settlers "Unassigned" to a friend. And Sheffield, recruited by the host, went on asking the friend to be taken in: the measured
+run had him in `WorkshopNPCFaction` (000337F3) in the host's game and in no such faction in the friend's, though quest stage 100
+had arrived.
+
+- The host's game looks every 2 s, while it serves the rule, at its player's loaded settlements, and every 10 s at all of them.
+  It tells each one's living settlers with their jobs (`kReportSettlerJobs` 294) when they change: the actors linked to the
+  workbench that are in the settlers' faction. A job is the game's own answer (+37D4F0, ID 2194878), read only while the
+  settlement is loaded. Elsewhere the last one told stays, or it is unknown.
+- The server keeps and hands on the lists as it does the taken pieces' (`kSettlerJobs` 295).
+- A friend's card (+B309E0 at +0x988) is answered with the host's word for the host's settlers at the open settlement. The hook
+  runs on the card's thread and compares addresses under a lock.
+- A friend's `GetInFaction` condition (+59DF90, ID 2203813) about `WorkshopNPCFaction` is answered yes for a plugin's NPC among
+  them, wherever that NPC is. An NPC of the companions' kind is left out. The faction itself is given to nobody, so the friend's
+  save holds none of it, and alone the friend can still recruit Sheffield.
+
+`wsmode` says `jobHook jobBenches jobsHere jobsYes jobsSent recruitHook recruited recruitedYes`. **Not seen in a game yet.** Not known
+is whether a workbench that isn't loaded still lists its settlers in every save. Where it doesn't, a recruit is told once the
+host has been at that settlement.
 
 ### A settler's store: its vendor faction is the friend's game's too (src/game/NpcRoll.h, Rolls.cpp, NpcSync.cpp)
 

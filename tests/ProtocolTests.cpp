@@ -1891,10 +1891,14 @@ TEST("protocol: the pieces on a frame a game made read back as they were sent, a
 	// Nothing on it is news too: every piece taken off.
 	const FrameKit bare{ 3, RUNTIME_REF, {} };
 	CHECK(DecodeFrameKit(Encode(bare, MT::kFrameKit)) == bare);
-	// Only a spawn's frame has a kit sent: a frame of a plugin is each game's own.
+	// A frame a plugin placed goes by its own id. No frame at all, and the player, are refused.
 	auto plugin = kit;
 	plugin.spawnId = 0x0001A2B3;
-	CHECK(!DecodeFrameKit(Encode(plugin, MT::kFrameKit)));
+	CHECK(DecodeFrameKit(Encode(plugin, MT::kFrameKit)) == plugin);
+	for (const std::uint32_t none : { 0x00000000u, 0x00000014u }) {
+		plugin.spawnId = none;
+		CHECK(!DecodeFrameKit(Encode(plugin, MT::kFrameKit)));
+	}
 	// A slot named twice, or an item no game could make, is no kit.
 	auto twice = kit;
 	twice.kit[1].slot = 0;

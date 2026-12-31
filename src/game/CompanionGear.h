@@ -64,6 +64,7 @@ namespace CompanionGear
 		std::uint32_t              copy = 0;  // our copy's form ID: a loan for another copy of the same NPC is not this one's
 		std::vector<std::uint32_t> lent;      // items we gave it, one each
 		std::vector<std::uint32_t> putAway;   // items of its own we took off
+		std::vector<std::uint32_t> putOn;     // items of its own we put on, which it did not wear: not put on again at the give-back
 		std::vector<std::uint32_t> taken;     // lent items gone from our copy that we didn't take out: never lent again
 
 		// Nothing of ours on it and nothing of its own off: a give-back has nothing to do.
@@ -195,11 +196,30 @@ namespace CompanionGear
 				a_loan.lent.push_back(item);
 			}
 		}
+		// Codsworth changes his weapon in a fight every few seconds, each time with a report: the one he had on here is put away,
+		// and the one we put on for a moment is not his to get back (a give-back put that on over his own).
 		for (const auto item : a_plan.putAway) {
-			if (!std::ranges::contains(a_loan.putAway, item)) {
+			if (!std::ranges::contains(a_loan.putAway, item) && !std::ranges::contains(a_loan.putOn, item)) {
 				a_loan.putAway.push_back(item);
 			}
 		}
+	}
+
+	// What the pass put on afterwards (GearPlan::Equip), noted when it is the copy's own and was not on as the loan began.
+	inline void RecordPutOn(Loan& a_loan, const std::vector<std::uint32_t>& a_equipped)
+	{
+		for (const auto item : a_equipped) {
+			if (!std::ranges::contains(a_loan.lent, item) && !std::ranges::contains(a_loan.putAway, item) && !std::ranges::contains(a_loan.putOn, item)) {
+				a_loan.putOn.push_back(item);
+			}
+		}
+	}
+
+	// Whether a pass is worth a line in the log: something of the owner's came, went or was taken, or a piece of the copy's own is
+	// put away for the first time. Its own two weapons changed for one another is not (95 lines in a player's 4 hours).
+	[[nodiscard]] inline bool Tells(const Plan& a_plan, std::size_t a_putAwayBefore, std::size_t a_putAwayNow)
+	{
+		return !a_plan.giveBack.empty() || !a_plan.lend.empty() || !a_plan.lost.empty() || a_putAwayNow > a_putAwayBefore;
 	}
 
 	// The loan given back: every lent item it still holds out, and what it put away of its own that it still carries and
@@ -231,10 +251,22 @@ namespace CompanionGear
 	{
 		a_loan.lent.clear();
 		a_loan.putAway.clear();
+		a_loan.putOn.clear();
 		for (const auto item : a_back.taken) {
 			if (!std::ranges::contains(a_loan.taken, item)) {
 				a_loan.taken.push_back(item);
 			}
 		}
+	}
+
+	// A loan that ended, given back or with nothing to give back (Empty: only putOn is left of it): only what was taken from it is
+	// remembered. putOn kept into the next loan would take an item of its own that it wears by then for one we put on, and leave
+	// it off at that one's give-back. False when nothing was taken, so there is nothing to keep.
+	[[nodiscard]] inline bool KeepsTaken(Loan& a_loan)
+	{
+		a_loan.lent.clear();
+		a_loan.putAway.clear();
+		a_loan.putOn.clear();
+		return !a_loan.taken.empty();
 	}
 }
