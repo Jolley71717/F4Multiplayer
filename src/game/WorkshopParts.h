@@ -1,8 +1,9 @@
 #pragma once
 
 // What the parts of WorkshopSync share. The namespace is written in several files, one for each job: WorkshopSync.cpp (all
-// that isn't split off yet), WorkshopBuiltUse.cpp (using what someone built) and WorkshopRacks.cpp (armor racks). For those
-// files alone: the rest of the mod uses WorkshopSync.h.
+// that isn't split off yet), WorkshopBuiltUse.cpp (using what someone built), WorkshopRacks.cpp (armor racks),
+// WorkshopDamage.cpp (how wrecked pieces are) and WorkshopWorth.cpp (what they count for in a settlement). For those files
+// alone: the rest of the mod uses WorkshopSync.h.
 
 #include "Protocol.h"
 #include "game/BuiltUse.h"
@@ -11,13 +12,17 @@
 #include "game/CraftingWorkshop.h"
 #include "game/MachineShare.h"
 #include "game/RackGearShare.h"
+#include "game/RefSet.h"
+#include "game/ResourceMirror.h"
 #include "game/SendPacer.h"
 #include "game/WorkshopApply.h"
 #include "game/WorkshopDamage.h"
 #include "game/WorkshopGraveyard.h"
 #include "game/WorkshopInbox.h"
+#include "game/WorkshopNumbers.h"
 #include "game/WorkshopPower.h"
 #include "game/WorkshopResend.h"
+#include "game/WorkshopResources.h"
 
 namespace WorkshopSync
 {
@@ -98,6 +103,10 @@ namespace WorkshopSync
 		RE::Workshop::ExtraData*        WorkshopDataOf(const RE::TESObjectREFR* a_bench);
 		extern std::set<std::uint32_t>  powerBenches;  // workbenches seen in loaded cells, and ones a copy was linked to
 		bool                            IsWorkshopObject(const RE::TESObjectREFR* a_ref);
+		bool                            IsWire(const RE::TESBoundObject* a_base);
+		bool                            IsTurretBase(std::uint32_t a_base);
+		std::uint32_t                   HandleOf(std::uint32_t a_id);
+		extern RefSet                   retired;  // copies switched off and kept
 		bool                            IsRackBase(const RE::TESForm* a_base);  // an armor rack's (ArmorRacks.h)
 		bool                            IsRackCopy(const RE::TESObjectREFR& a_ref);
 		bool                            OwnPiece(RE::TESObjectREFR& a_ref, bool a_turrets = false, bool a_racks = false);
@@ -172,6 +181,70 @@ namespace WorkshopSync
 		void        UndressRacks();
 		void        RackFrame(Clock::time_point a_now);
 		std::string DescribeRacks();
+
+		// ---- Damage (WorkshopDamage.cpp) ----
+
+		extern WorkshopDamage::Reporter      damageReporter;  // our own pieces that can be damaged
+		extern bool                          damageMirrorOn;
+		extern bool                          repairsOn;
+		extern std::uint32_t                 damageSent;
+		extern std::uint32_t                 damageReceived;
+		extern std::uint32_t                 copiesBack;
+		extern std::set<WorkshopDamage::Key> copiesLost;
+		extern std::uint32_t                 repairsAsked;
+		extern std::atomic<std::uint32_t>    repairsNotAsked;
+		extern std::uint32_t                 repairsServed;
+		extern std::uint32_t                 repairsUnpaid;
+		extern std::uint32_t                 repairsRefunded;
+
+		RE::Actor*                           TurretOf(RE::TESObjectREFR& a_ref);
+		float                                TurretHealth(RE::Actor& a_turret);
+		bool                                 TurretIsDown(RE::Actor& a_turret);
+		bool                                 TurretIsGone(RE::Actor& a_turret);
+		void                                 HealTurret(RE::Actor& a_turret);
+		bool                                 TakeTurretDown(RE::Actor& a_turret);
+		bool                                 NeedsRepair(RE::TESObjectREFR& a_ref);
+		std::optional<WorkshopDamage::State> DamageOf(RE::TESObjectREFR* a_ref, bool* a_destructible = nullptr);
+		std::string                          HealthText(const WorkshopDamage::State& a_state);
+		void                                 DamageFrame(Clock::time_point a_now);
+
+		// ---- What pieces count for in a settlement (WorkshopWorth.cpp) ----
+
+		using BenchValues = std::vector<std::pair<std::uint32_t, ResourceMirror::Values>>;
+
+		struct BenchEngine
+		{
+			bool Add(std::uint32_t a_bench, ResourceMirror::Kind a_kind, float a_delta) { return WorkshopResources::AddToBench(a_bench, a_kind, a_delta); }
+			std::optional<float> Temporary(std::uint32_t a_bench, ResourceMirror::Kind a_kind) { return WorkshopResources::TemporaryOf(a_bench, a_kind); }
+		};
+
+		extern ResourceMirror::Reporter   resources;       // our pieces that count for something
+		extern ResourceMirror::Tally      theirResources;  // what friends' games say theirs count for
+		extern ResourceMirror::Applier    onBenches;       // what of theirs is on our workbenches
+		extern std::uint32_t              resourcesSent;
+		extern std::uint32_t              resourcesReceived;
+		extern std::uint32_t              resourceChanges;
+		extern std::uint32_t              resourcesHushed;
+		extern std::uint32_t              resourcesLeftover;
+		extern std::int64_t               resourcePollUsMax;
+		extern std::mutex                 resourceRecordLock;
+		extern ResourceMirror::SaveRecord resourceRecord;   // under resourceRecordLock
+		extern BenchValues                resourcesLoaded;  // under resourceRecordLock
+
+		extern std::mutex             numbersLock;
+		extern WorkshopNumbers::Heard numbersHeard;    // under numbersLock
+		extern std::size_t            numbersLeftOut;  // under numbersLock
+
+		extern std::map<std::uint32_t, ResourceMirror::Values> friendsWorth;
+		extern std::map<std::uint32_t, float>                  artillerySeen;
+
+		void NoteResourcesOn();
+		void SeeMainMenu();
+		void PutResourcesOn(Clock::time_point a_now);
+		void ForgetOwnPieces(std::string_view a_why);
+		void ResourceFrame(Clock::time_point a_now);
+		void ClearResourcesForNewWorld(bool a_newGame);
+		void TakeResourcesOff(std::string_view a_why);
 	}
 	using namespace Parts;
 }

@@ -148,7 +148,12 @@ set_up() {
 	put begun yes
 	need_session
 	for g in host vm; do dc "$g" 'god on' >/dev/null; done
-	own_it host; own_it vm
+	# the settlement goes to the first game that tells the server it owns it, and stays there while anybody is around: the host first, as
+	# in a session where the host owns it before the friend joins
+	rmark host owns; own_it host
+	_host_told() { rsince host owns | grep -q 'the settlements our player owns, told to the server: [1-9]'; }
+	wait_for 20 _host_told || say "set-up: no word that the host told the server of its settlement (it owned it before?)"; sleep 1
+	own_it vm
 	rwalk vm ${FRIEND_SPOT:--79900 89350} 100; rwalk host ${HOST_SPOT:--79750 89150} 100
 	alone bare
 	p=$(dc vm pos); x=$(field "$p" x); y=$(field "$p" y); z=$(field "$p" z); x=${x%.*}; y=${y%.*}; z=${z%.*}
