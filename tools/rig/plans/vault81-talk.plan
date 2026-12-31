@@ -29,10 +29,10 @@ press host 0015076A pad button a 120 -- the vault door's console
 talk host pick '^vault 111$' 40
 talk host pick '^let me in$'
 wait 4
-dc host turnto 000A9B64 250 -- the host turns away from the speaker, which hides the answers
-wait 1
+dc host turnto 0015076A 250 aim 0 3000 -- the host turns a quarter away from the speaker, which holds the answers back
+wait 15
 dc host dialogue
-expect reply 'shown=false' -- the answers are hidden, so the next pick has to turn back first
+expect reply 'dialogueMenu=true.*allowInput=false' -- no answers 15 s on, so the next pick has to turn back first
 talk host pick '^i.m interested$'
 talk host pick '^i.ll do it$'
 talk host over
@@ -60,13 +60,13 @@ expect reply 'done\([0-9]+\)=.*300.* waiting=none'
 agree 000B8464 40 -- and the open door
 
 step fight
-dc host console player.additem 4822 1 -- set-up: a pistol, its rounds, and three ghouls a few steps off
-dc host console player.additem 1F276 200
-dc host console player.equipitem 4822
+dc host console player.additem DF42E 1 -- set-up: a shotgun, its shells, and three ghouls a few steps off
+dc host console player.additem 1F673 200
+dc host console player.equipitem DF42E
 wait 3
 dc host spawnenemies 001D475E 3 700
 wait 3
-fight host 2500 120
+fight host 2500 240
 wait 3
 dc vm enemies 2500
 expect reply '^(none|( ?[0-9A-F]{8} .Machine Gun Turret.[^;]*;?)+)$' -- nobody is left for the friend either, but the vault turrets behind the wall

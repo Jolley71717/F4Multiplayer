@@ -778,7 +778,7 @@ LOAD_BEGINS=12   # seconds a console load gets to begin, before it is sent again
 # The game shows the answers only while the speaker's face is in view (no answer is taken before): a speaker who walks on, or the idle
 # camera, hides them. Then the player ends the idle camera with the look stick and turns to the speaker, as somebody with a mouse would
 _talk_read() { local f n; f=$(win "$1"); n=$(wc -l < "$f"); dc "$1" "gfx DialogueMenu root.Menu_mc.FadeHolder_mc 5" >/dev/null; sleep 1; f=$(win "$1"); tail -n +$((n + 1)) "$f" | talk_wheel; }
-_talk_face() {  # _talk_face <who> <the dialogue reply>
+_talk_face() {  # _talk_face <who> <the dialogue reply>: nobody talks and still no answer is asked for
 	local sp; sp=$(sed -nE 's/.* speaker=([0-9A-F]{8}).*/\1/p' <<<"$2")
 	dc "$1" controls | grep -q 'camera=1$' && { dc "$1" 'pad stick r 0.6 0 150' >/dev/null; sleep 0.5; }
 	[ -n "$sp" ] && [ "$sp" != 00000000 ] && { dc "$1" "turnto $sp 250 3" >/dev/null; echo "  $1 turns to $sp: the answers were not shown"; sleep 0.5; }
@@ -795,8 +795,8 @@ talk_step() {
 	fi
 	s=${s:-60}; t=$((SECONDS + s)); echo "  $who picks /$re/"
 	until got=$(dc "$who" dialogue); [[ $got == *allowInput=true* ]]; do
-		[ $SECONDS -lt $t ] || { fail_mod "$who: $(_label "talk pick $re" "$lab")" "no answer was asked for in $s s: ${got:0:200}"; stop_step "a conversation never took an answer"; return; }
-		[[ $got == *dialogueMenu=true* && $got == *" shown=false"* ]] && hid=$((hid + 1)) || hid=0
+		[ $SECONDS -lt $t ] || { fail_mod "$who: $(_label "talk pick $re" "$lab")" "no answer was asked for in $s s: ${got:0:600}"; stop_step "a conversation never took an answer"; return; }
+		[[ $got == *dialogueMenu=true* && ( $got == *" shown=false"* || $got == *" talking=false"* ) ]] && hid=$((hid + 1)) || hid=0
 		[ $hid -gt 0 ] && [ $((hid % 3)) = 0 ] && _talk_face "$who" "$got"
 		sleep 1
 	done
