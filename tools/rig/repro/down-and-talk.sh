@@ -1,5 +1,5 @@
 #!/bin/bash
-# down-and-talk.sh <ramp|teleport|waiting|doctor|refused|treated>: one part of tools/rig/plans/down-and-talk.plan, both games in one
+# down-and-talk.sh <ramp|teleport|waiting|doctor|refused|notices|treated>: one part of tools/rig/plans/down-and-talk.plan, both games in one
 # session in Sanctuary. Exit 0: right, 1: wrong, 2: VOID (the scene was not reached).
 #   ramp      the friend walks up a flight of stairs and goes down there: "You're down!" on their screen, the notice on the host's, the
 #             camera over the feet while they look round (real mouse), and the host walks over and helps them up.
@@ -8,7 +8,8 @@
 #             the main page and on Host controls, and Let in lets that one in.
 #   doctor    set-up: a settler of the host's as the beacon's recruit is made, given a first aid station.
 #   refused   the friend talks to that doctor (a real E); the host's press on the same doctor is refused, with the name.
-#   treated   in that talk the friend picks the answer about their wounds: health back, caps paid, the closing scene not stopped.
+#   notices   the host's screen still shows a message (their own player list) after that refusal.
+#   treated   the plan has picked "Cure Health" in that talk: caps paid and health back.
 # Said as set-up: the stairs (console PlaceAtMe, in the friend's game alone), the down (console damageav), caps and wounds (console), the
 # station (wsreport place, wsfinish), the job (the workshop's own AssignActorToObjectPUBLIC), the time of day, and where the host
 # stands before the teleport (console coc). The bot's session password is read from the host's settings file and never shown.
@@ -16,7 +17,7 @@ REPRO_OUT=${REPRO_OUT:-${PLAN_OUT:+$PLAN_OUT/down-and-talk-$1}}
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 run_cap 600
-PART=$1; BENCH=000250FE; STAIRS=000E0BB1; STATION=0018AF95; CLINIC=0010C047; CAPS=0000000F; HEALTH=000002D4; CLOSING=0005FD41
+PART=$1; BENCH=000250FE; STAIRS=000E0BB1; STATION=0018AF95; CLINIC=0010C047; CAPS=0000000F; HEALTH=000002D4
 STATE=${PLAN_OUT:-$REPRO_OUT}/down-and-talk.state; touch "$STATE"
 put() { echo "$*" >> "$STATE"; }
 get() { sed -n "s/^$1 //p" "$STATE" | tail -1; }
@@ -50,15 +51,14 @@ ramp() {
 	done
 	[ $((z2 - z)) -gt 30 ] || void "the friend is not on the stairs"
 	rmark vm down; rmark host down
-	PLAN_OUT=$REPRO_OUT bash ./vm-burst.sh start 60 >/dev/null
 	dc vm 'console player.damageav health 10000' >/dev/null
 	wait_for 8 down true || void "the friend did not go down"
 	for i in 1 2 3 4 5 6; do
-		h=$(rhud vm); [[ $h == *"You're down"* ]] && hud_vm=$h; [ $i = 1 ] && say "the friend's messages: $h"
 		h=$(rhud host); [[ $h == *"is down!"* ]] && hud_host=yes
+		h=$(rhud vm); [[ $h == *"You're down"* ]] && hud_vm=$h; [ $i = 1 ] && say "the friend's messages: $h"
 		dc vm focus >/dev/null; dc vm "mouse 250 $((i % 2 ? 40 : -40))" >/dev/null; sleep 0.5
 	done
-	for i in 1 2 3; do dc vm "mouse 300 0" >/dev/null; sleep 0.4; done
+	for i in 1 2 3; do dc vm "mouse 300 0" >/dev/null; sleep 0.4; [ -z "$RIG_SHOT" ] || $RIG_SHOT "$(cygpath -w "$REPRO_OUT/down-$i.png")" >/dev/null 2>&1; done   # RIG_SHOT: a command that takes a picture of the friend's screen
 	ok "\"You're down!\" showed to the friend" "$([ -n "$hud_vm" ] && echo yes || echo no)"
 	ok "the host was told that the friend is down" "$([ -n "$hud_host" ] && echo yes || echo no)"
 	ok "the friend can look round while down" "$(saw vm down 'Downed: looking around while down' && echo yes || echo no)"
@@ -72,7 +72,6 @@ ramp() {
 	ok "no \"You're down!\" is left on the friend's screen" "$([[ $h == *"You're down"* ]] && echo no || echo yes)"
 	ok "the game's own line was left out" "$(saw vm down "the game's own line for a down is left out" && echo yes || echo no)"
 	say "$(rsince vm down | grep "notices are over" | tail -1 | cut -c1-200)"
-	PLAN_OUT=$REPRO_OUT bash ./vm-burst.sh fetch ramp | tail -2 | while read -r l; do say "$l"; done
 	dc vm 'god on' >/dev/null; end
 }
 
@@ -80,7 +79,7 @@ teleport() {
 	local a b n
 	dc host "console coc RedRocketExt" >/dev/null; sleep 4; wait_ingame host 60 || void "the host's game is not back"
 	sleep 6; say "set-up: the host in $(field "$(dc host status)" cell), the friend in Sanctuary"
-	rmark vm go; rkey vm 0x4C 1200; say "the friend holds the teleport key: $KEY_SAID"
+	rmark vm go; rkey vm 0x76 1200; say "the friend holds the teleport key: $KEY_SAID"
 	_there() { saw vm go 'Party: (teleported to|arrived beside) player'; }
 	wait_for 60 _there; wait_ingame vm 60; sleep 5
 	n=$(rsince vm go | grep -cE 'Party: (teleported to|arrived beside) player')
@@ -103,7 +102,8 @@ press() {   # press <label regex>: the button with that label, waited for up to 
 	return 1
 }
 waiting() {
-	local st pos hash port pw bot log=$REPRO_OUT/bot.log ini="$HOST_PLUGINS/F4Multiplayer.ini"
+	local st pos hash port pw bot log=$REPRO_OUT/bot.log ini="$HOST_GAME/Data/F4SE/Plugins/F4Multiplayer.ini"
+	[ -f "$ini" ] || void "no settings file of the host"
 	[ -f "$RIG_BOT" ] || void "no bot (RIG_BOT)"
 	hash=$(field "$(dc host 'net status')" hash); st=$(dc host status); pos=$(dc host pos)
 	port=$(tr -d '\r' < "$ini" | sed -nE 's/^iPort[[:blank:]]*=[[:blank:]]*([0-9]+).*/\1/p' | head -1)
@@ -178,7 +178,7 @@ refused() {
 	put health "$(dc vm "av 00000014 $HEALTH")"; put caps "$(dc vm "count 00000014 $CAPS")"
 	rmark vm talk; rmark host talk
 	start_talk vm "$c" || void "the friend's talk did not open"
-	sleep 2; say "the friend talks: $(field "$(dc vm 'net status')" talkingTo)"
+	ok "a message shows on the host's screen before their press" "$(shows host && echo yes || echo no)"; sleep 6; say "the friend talks: $(field "$(dc vm 'net status')" talkingTo)"
 	rwalk host "$d" 130; say "the host walks to the doctor: $WALKED"
 	rpress_e host "$d"; say "the host presses on '$ROLLOVER' at $PRESS_DIST"
 	for h in 1 2 3 4 5 6; do h=$(rhud host); [[ $h == *"is talking to"* ]] && { hud=$h; break; }; sleep 0.4; done
@@ -190,29 +190,28 @@ refused() {
 	ok "the friend's talk goes on" "$(in_talk vm && echo yes || echo no)"
 	end
 }
-treated() {
-	local c i was now caps paid
-	c=$(get copy); [ -n "$c" ] || void "no doctor was made"
-	in_talk vm || start_talk vm "$c" || void "the friend's talk did not open"
-	rmark vm treat; rmark host treat; was=$(get health); caps=$(get caps)
-	_treated() { [ "$(dc vm "count 00000014 $CAPS")" != "$caps" ]; }
-	for i in $(seq 1 25); do   # the answer about the wounds is the lower one, the pad's A
-		_treated && break
-		dc vm 'dialogue menu' | grep -q 'buttonsShown=true' && { dc vm 'pad button a 100' >/dev/null; say "the friend picks the lower answer"; }
-		sleep 1.5
-	done
-	_treated || void "no treatment began (health $was, caps $caps)"
-	say "paid; the doctor's scene is on: $(dc vm dialogue | grep -oE 'playerScene=[0-9A-F]+')"
-	sleep 14; now=$(dc vm "av 00000014 $HEALTH"); paid=$(dc vm "count 00000014 $CAPS")
-	say "health: $was, then $now; caps: $caps, then $paid"
-	ok "healed" "$(awk -v a="$was" -v b="$now" 'BEGIN { print (b > a + 20) ? "yes" : "no" }')"
-	ok "scene $CLOSING was not stopped" "$(saw vm treat "stopping scene $CLOSING" && echo no || echo yes)"
-	for i in $(seq 1 12); do   # "we're done" is the answer on the right
-		in_talk vm || break; dc vm 'dialogue menu' | grep -q 'buttonsShown=true' && dc vm 'pad button b 100' >/dev/null; sleep 1.5
-	done
-	ok "the talk ends" "$(in_talk vm && echo no || echo yes)"
-	ok "the host did not get the scene" "$(saw host treat "scene $CLOSING" && echo no || echo yes)"
-	dc vm 'pad unplug' >/dev/null; dc host "console $(get doctor).setrestrained 0" >/dev/null
+shows() {   # shows <who>: that player's own list (what the player list key does) shows on their screen
+	local i h; dc "$1" "party list" >/dev/null
+	for i in 1 2 3 4; do h=$(rhud "$1"); [ -n "$h" ] && return 0; done
+	return 1
+}
+notices() {
+	say "the host: menus $(menus host | cut -c1-120), $(dc host dialogue | cut -c1-200)"
+	say "the host: $(dc host controls | cut -c1-300)"
+	ok "a message shows on the host's screen after the refused talk" "$(shows host && echo yes || echo no)"
+	if [ $WRONG = 1 ]; then
+		dc host "gfx HUDMenu root 2" >/dev/null; sleep 1; say "the host's screen: $(rlog host 200 | grep -E 'gfx: root\.[A-Za-z_]+ ' | grep -oE 'root\.[^ ]+ |visible=[a-z]+ alpha=[0-9.]+' | paste -sd' ' - | cut -c1-900)"
+		sleep 20; say "20 s later a message shows: $(shows host && echo yes || echo no)"
+	fi
 	end
 }
-case "$PART" in ramp | teleport | waiting | doctor | refused | treated) "$PART" ;; *) echo "down-and-talk.sh ramp|teleport|waiting|doctor|refused|treated"; exit 2 ;; esac
+treated() {
+	local i was now caps paid
+	was=$(get health); caps=$(get caps)
+	_paid() { paid=$(dc vm "count 00000014 $CAPS"); [ "$paid" != "$caps" ]; }
+	wait_for 30 _paid || void "no treatment began (health $was, caps $caps)"
+	_healed() { now=$(dc vm "av 00000014 $HEALTH"); awk -v a="$was" -v b="$now" 'BEGIN { exit !(b > a + 20) }'; }
+	wait_for 25 _healed; ok "healed: health $was, then $now; caps $caps, then $paid" "$(_healed && echo yes || echo no)"
+	end
+}
+case "$PART" in ramp | teleport | waiting | doctor | refused | notices | treated) "$PART" ;; *) echo "down-and-talk.sh ramp|teleport|waiting|doctor|refused|notices|treated"; exit 2 ;; esac

@@ -7,8 +7,16 @@ cell   SanctuaryExt
 restore latest
 hostini iMaxPlayers 3
 
-step doctor
+step ramp
 need vm 'net status' 'status=joined' rejoin
+run repro/down-and-talk.sh ramp
+expect exit 0
+
+step waiting
+run repro/down-and-talk.sh waiting
+expect exit 0
+
+step doctor
 run repro/down-and-talk.sh doctor
 expect exit 0
 
@@ -17,16 +25,16 @@ run repro/down-and-talk.sh refused
 expect exit 0
 
 step treated
+talk vm pick '^cure health' 60 -- the friend, in that talk
 run repro/down-and-talk.sh treated
 expect exit 0
+talk vm pick '^(nothing|never mind)$' 60
+talk vm over 60
 expect vm none 'stopping scene 0005FD41'
+expect host none 'scene 0005FD41'
 
-step ramp
-run repro/down-and-talk.sh ramp
-expect exit 0
-
-step waiting
-run repro/down-and-talk.sh waiting
+step notices
+run repro/down-and-talk.sh notices
 expect exit 0
 
 step teleport
