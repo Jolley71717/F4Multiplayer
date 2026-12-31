@@ -1457,7 +1457,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// WorkshopSync::InstallPicks' nineteen calls share fifteen (the pick test, the store test, the scrap button, the scrap key,
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
-	// one, EffectTasks::Install's one, PatrolSleep::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one,
+	// two, EffectTasks::Install's one, PatrolSleep::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one,
 	// SyncAnimProbe::Install's two share one, KillMoveSync::InstallXpHook's one, CreatureKills::Install's two,
 	// CellEffects::Install's five calls share four (debris's two share one; an effect's attach, an explosion's strike and its reach one each),
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
@@ -1520,7 +1520,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	EngineCheck::Install(EngineIds::Feature::kFormTypeGuard, &FormTypeGuard::Install);  // the game's record type lookup never answers with another thread's type (FormTypeLookup.h)
 	EngineCheck::Install(EngineIds::Feature::kHavokGuard, &HavokGuard::Install);   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	EngineCheck::Install(EngineIds::Feature::kInertShots, &InertShots::Install);   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
-	CombatReactions::Install();  // a queued hit reaction skips a victim disabled since (a replaced stand-in), which crashed in EnterCombat (CombatReaction.h)
+	CombatReactions::Install();  // a queued hit reaction skips a victim disabled since (a replaced stand-in), which crashed in EnterCombat, and a companion stays calm when a friend hits it (CombatReaction.h)
 	Sneaking::Install();         // enemies notice a friend by the friend's own sneaking, and a sneak attack goes by what the real enemy noticed (SneakRules.h)
 	EventTap::Install();         // every hit event the engine sends is seen before any sink, so one another plugin's sink stops before ours is still handled (EventTapRules.h)
 	EngineCheck::Install(EngineIds::Feature::kEffectTasks, &EffectTasks::Install);      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)

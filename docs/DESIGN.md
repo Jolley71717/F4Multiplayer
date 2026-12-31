@@ -818,6 +818,11 @@ what goes over the wire includes places in the engine's own lists.
   target's entry with the attack, which the target selector weighs. Only for a victim hostile to that attacker already,
   so a companion or a settler a friend grazes is not turned on their stand-in (`CombatReaction::JudgeBlow`,
   `friendsBlowsReacted=` and `friendsBlowsSkipped=` in `net status`).
+  A shot of ours at a friend's companion, and a stand-in's hit handled here on ours, still got the engine's own reaction:
+  it leaves two of the player's teammates in peace, and to it neither a stand-in nor a friend's companion is one. The companion
+  fought the friend until it was sent away. So the call in `Actor::DoHitMe` (+0x2298) is hooked as well, and among the players
+  and their companions a hit has no reaction, unless the victim is hostile to the attacker already
+  (`CombatReaction::KeepsCalm`, `companionsKeptCalm=` in `net status`). Our own companion hit by us stays the game's to judge.
 - An effect with hit-effect art refreshes it through the task queue's message 0x0F (2229195, +C46060, queued by 2226031),
   which keeps the effect as a bare pointer and takes no reference (the queue's other messages that keep an object take
   one). An actor's effects live in its AI process, which `TESObjectREFR::Disable` deletes at once: a refresh queued before
