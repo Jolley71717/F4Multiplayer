@@ -730,7 +730,7 @@ namespace ServerParts
 		void pileDebt(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item, std::int32_t a_count, std::int64_t a_unpaid);
 		bool gearOn();
 		void handleNameGear(Player& a_player, std::span<const std::uint8_t> a_data);
-		void listGear(const Player& a_player, std::vector<Protocol::StorageStack>& a_stacks);
+		[[nodiscard]] bool listGear(Player& a_player, Protocol::StorageListing& a_listing);
 		std::uint32_t sessionGear(const Player& a_player, std::uint32_t a_item);
 		bool canHold(std::uint32_t a_player, std::uint32_t a_item);
 		bool canHoldGear(std::uint32_t a_player, const Protocol::GearEntry& a_entry);

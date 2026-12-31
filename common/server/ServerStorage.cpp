@@ -183,17 +183,29 @@ namespace ServerParts
 		return gearOn() ? a_player.gearNames.Of(Protocol::OwnGearNumber(a_item)) : 0;
 	}
 
-	// The gear in the host's listing, from its game's own numbers to the session's. One it never named, or that got no number, is left
-	// out. Two of its own may be one of the session's (a name loses what can't be shown on its way): the book adds them up (List).
-	void ServerRun::listGear(const Player& a_player, std::vector<Protocol::StorageStack>& a_stacks)
+	// The gear in the host's listing, from its game's own numbers to the session's. One that was named and got no number is left out.
+	// Two of its own may be one of the session's (a name loses what can't be shown on its way): the book adds them up (List).
+	//
+	// False: one of them its game never named, and nothing of the listing may be used. Left out, that gun would look like one the host
+	// took, and what is missing there can come off a friend's share.
+	bool ServerRun::listGear(Player& a_player, Protocol::StorageListing& a_listing)
 	{
-		std::erase_if(a_stacks, [&](Protocol::StorageStack& a_stack) {
+		if (gearOn()) {
+			for (const auto& stack : a_listing.stacks) {
+				if (Protocol::IsGearNumber(stack.item) && Protocol::OwnGearNumber(stack.item) > a_player.gearNames.Size()) {
+					refusedOnce(a_player, "storage listing with a weapon or armor it never named", std::format("{} of {:08X} at {:08X}", stack.count, stack.item, a_listing.container));
+					return false;
+				}
+			}
+		}
+		std::erase_if(a_listing.stacks, [&](Protocol::StorageStack& a_stack) {
 			if (!Protocol::IsGearNumber(a_stack.item)) {
 				return false;
 			}
 			a_stack.item = sessionGear(a_player, a_stack.item);
 			return a_stack.item == 0;
 		});
+		return true;
 	}
 
 	// Whether a player's game has what an item of the session's is made of: for a weapon or armor its base and every mod on it, as a
@@ -391,7 +403,9 @@ namespace ServerParts
 		if (!listing) {
 			return;
 		}
-		listGear(a_player, listing->stacks);
+		if (!listGear(a_player, *listing)) {
+			return;
+		}
 		bool changed = false;
 		const auto keptBy = storage.KeeperOf(listing->container);
 		const auto listed = storage.List(a_player.id, a_player.local, *listing, containerChanges, &changed, [&](std::uint32_t a_index) {

@@ -121,6 +121,29 @@ TEST("storage gear stash: the host's chest is short of a share: its owner gets w
 	HostsIsThere(w);
 }
 
+TEST("storage gear stash: the host lists a number it never named where a friend's gun is: every share stays, the ammo's too, until a good listing")
+{
+	Worlds w;
+	w.host.chest.Add(Ammo(), 10);
+	Shared(w);
+	CHECK(w.Booked(Ammo()) == 10);
+	w.host.Send(Protocol::Encode(Protocol::StorageListing{ CHEST, w.host.next, { { AMMO, 3 }, { w.host.Own(Gun(STIMPAK)), 1 }, { OwnGearItem(static_cast<std::uint32_t>(w.host.named.size()) + 1), 1 } } }, MT::kReportStorage));
+	w.Hear();
+	CHECK(w.Booked(Gun(SIGHT)) == 1);
+	CHECK(w.Booked(Gun(STIMPAK)) == 1);
+	CHECK(w.Booked(Ammo()) == 10);
+
+	w.host.List();  // names what it hasn't, and says the same chest
+	w.Hear();
+	CHECK(w.Booked(Gun(SIGHT)) == 1);
+	CHECK(w.Booked(Ammo()) == 10);
+	CHECK(Leaves(w, w.guest));
+	CHECK(w.guest.stash.Of(Gun(SIGHT)) == 1);
+	CHECK(w.Total(Gun(SIGHT)) == 1);
+	CHECK(w.host.chest.Of(Ammo()) == 10);
+	HostsIsThere(w);
+}
+
 TEST("storage gear stash: two of a friend's numbers for one gun: each stack goes in, and back, on its own")
 {
 	Worlds w;
