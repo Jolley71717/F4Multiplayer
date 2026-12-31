@@ -411,13 +411,16 @@ namespace GearTest
 			case MT::kWorldState:
 				return std::ranges::all_of(Protocol::DecodeWorldState(a_packet)->containerChanges, own);
 			case MT::kPileMarks:
-				for (const auto& mark : Protocol::DecodePileMarks(a_packet)->entries) {
+			{
+				const auto marks = Protocol::DecodePileMarks(a_packet);
+				for (const auto& mark : marks->entries) {
 					if (mark.playerId != id) {
 						return false;
 					}
 					ownMarks.insert(mark.index);
 				}
 				return true;
+			}
 			case MT::kDropPlaced:
 				{
 					const auto drop = Protocol::DecodeDroppedItem(a_packet);
