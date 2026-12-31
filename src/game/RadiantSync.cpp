@@ -4116,6 +4116,28 @@ namespace RadiantSync
 		return entry && entry->spawned && entry->placed;
 	}
 
+	bool ClearAliasNow(RE::TESQuest* a_quest, std::uint32_t a_alias)
+	{
+		if (!a_quest || !Encounters::ForceOpen(a_quest->data.flags, a_quest->promoteTask.get() != nullptr)) {
+			return false;
+		}
+		for (const auto alias : a_quest->aliases) {
+			if (alias && alias->aliasID == a_alias) {
+				if (!alias->flags.all(RE::BGSBaseAlias::FLAGS::kOptional)) {
+					return false;
+				}
+				// TESQuest's clear of one alias (1.11.240: +66FD50, ID 2207789): what ReferenceAlias.Clear's native (+1116C80,
+				// ID 2252212) goes to for an optional alias. It takes the quest's alias lock, empties the alias and undoes its hold
+				// on the reference before it returns.
+				using clear_t = void(RE::TESQuest*, RE::BGSBaseAlias*);
+				static REL::Relocation<clear_t> clear{ REL::ID(2207789) };
+				clear(a_quest, alias);
+				return true;
+			}
+		}
+		return false;
+	}
+
 	bool ForceAliasRefNow(RE::TESQuest* a_quest, std::uint32_t a_alias, std::uint32_t a_local)
 	{
 		return ForceAliasRefEngine(a_quest, a_alias, a_local);

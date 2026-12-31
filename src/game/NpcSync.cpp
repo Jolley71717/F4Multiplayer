@@ -4046,6 +4046,11 @@ namespace NpcSync
 		peerTalks.Gone(a_player);
 	}
 
+	bool FriendTalksTo(std::uint32_t a_sessionId)
+	{
+		return peerTalks.Holder(a_sessionId, localId, Clock::now()).has_value();
+	}
+
 	void ApplyShot(std::uint32_t a_refId, std::uint32_t a_sound)
 	{
 		const auto it = mirrors.find(a_refId);

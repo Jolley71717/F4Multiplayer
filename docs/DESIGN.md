@@ -6372,6 +6372,13 @@ game's and none of ours in a shared quest's scene, is not ours: `Dialogue::Holds
 scene stopped, reset, menu hidden last) and the scene stopped; the scene may open the menu once more as it stops, and the retry
 (every 5 s, 3 times) ends that one too. A conversation our E opened, a scene with an NPC our game runs (Codsworth's greeting
 when our game runs him), an unshared quest's scene and the session's own scene are left alone.
+A talk of ours is over as its menu closes, but its quest can go on in another scene with the same speaker: a clinic's treatment
+starts its closing scene (0005FD41) from the line chosen. A friend's copy of a recruited settler is the host's to run all through
+the talk (NpcSync names NPCs by the session's id, and the talk's speaker has a runtime id there), so that scene was the host's by
+the rule above and was stopped 1.5 s in. So a scene that goes on from our talk is ours too (`ForeignScene::Chain`): of the quest the
+talk was in, first seen while its menu was open or within 5 s after it, with the talk's speaker in it; and so on from that one.
+Not one that a friend's talk may have begun: a friend's stage of the quest was set here within 30 s before it, or a friend's status
+says they talk to the speaker. A player who did not talk to the speaker has nothing for a scene to go on from.
 A talk with a thing has no NPC to go by. At Vault 81's intercom a friend beside the host was caught up on V81_00_Intro 15, whose
 script starts the talk: their game opened its own copy, menu and camera, and every later stage waited for it, the one that opens
 the vault's door among them (the rig, 2026-12-26, on 0.40.3). So a scene with player dialogue (the scene's flag, or its menu) in
@@ -7697,6 +7704,14 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`bhkCharacterController::fallStartHeight` follows the player down). Refused in dialogue (`DialogueMenu`), a scene (`GetCurrentScene`; not one a
   friend's stage started here, `QuestSync::SessionScene`: the friend is playing it and their stages end it),
   furniture (sit/sleep state) and Survival (`GetDifficultyLevel`), where it could strand a quest.
+- Out of the world (src/game/PlayerOutOfWorld.h, tested): each frame the game asks whether the cell at a moving reference's
+  position is still its own (+2D19B0, ID 2192054) and moves it over if not (+514F80, ID 2201149). With no cell at that position
+  the reference loses its 3D and its cell. The position isn't checked first, and a player in no cell is never asked about
+  again, so they are nowhere while the game goes on. Seen once in a long walk; its cause is not known. In a session the plugin
+  remembers our player's last good spot, and after 2 s in no place, with no load, travel, menu or death on, it logs what it
+  can read of them, puts their position back and, unless they still have a loaded cell there, loads the spot's place as a teleport does. A second try 10 s after
+  the first has ended, then no more. From a position that is no number it doesn't wait: the game moved such a player to the
+  worldspace's cell 0, 0 and hung. A travel or a loaded save forgets the spot.
 - Compass (src/game/Compass.cpp): each friend in our cell or worldspace gets a shape in their color
   (blue circle, orange square, pink diamond, purple triangle by player ID), drawn with the Flash
   drawing API into `HUDMenu`'s `root.BottomCenterGroup_mc.CompassWidget_mc` from inside the HUD's
@@ -11354,6 +11369,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kPlayerFactions` | any player, for their own | the event budget; at most 64, each a plugin's form, none twice, no rank below 0; goes on as the sender's, and only when it changed | only the sender's stand-in, put in the ones that are factions here and taken out of those alone; never PlayerFaction or the current companion's | no |
 | `kSneak` | any player for their own numbers; the game that runs the NPC for what it noticed | the event budget; numbers finite and in bounds, the newest kept when they come too often; at most 32 NPCs, each run by the sender and alive | how well other games' enemies notice the sender; the named friend's sneak attack and HIDDEN line on that NPC, for 5 s | no |
 | `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
+| `kAliasPiece` (304, both ways) | the host's own game, under `bSharedWorkshop` | outside the event budget; a quest of the plan or of the plugin of one, unless it is told empty; an alias of at most 16 bits; a runtime reference; at most 256 kept, out of the session file; the others are told only a change, a joiner all of them; gone with the piece and as the host's game leaves | our copy of that piece, once it stands, goes into that alias if it is empty or its reference is gone, only for a quest shared here and only while the calls of the host's stages are left out; out again before the copy goes, a save or the session's end | no |
 | `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |
 | `kPlayerState`'s ride on a vehicle | any player, for themselves | a player's number other than 0 and a place within 16384 units of the vehicle's, or the state is refused; left out when that player isn't there or is the sender | where the sender's stand-in is put, only near where their state has them | no |
 | `kVehicle` (289, both ways) | any player, of the vehicle they drive or left standing | a budget of 10 and 5 a second (not the event budget; the end of one always goes on, once); a number newer than their last; a plugin's object; driving: hips within 256 units, or none; parked: one space, a place in the world, angles within ten turns; goes on as the sender's; kept for joiners while it is said again within 5 s, and gone with its player | shown only if the base is furniture one sits in, with a model of at most 512 nodes, in our player's space; at most 32 kinds a session; a copy of the model, never a reference | no |

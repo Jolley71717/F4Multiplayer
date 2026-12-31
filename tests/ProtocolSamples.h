@@ -204,6 +204,9 @@ namespace ProtocolSamples
 			s.push_back({ "StoryPicks", Encode(StoryPicks{ 2, 0x05000800, { { 2, 1, 0x05000200 }, { 3, 0, 0x0001ABCD }, { 9, 0, RADIANT_UNSHARED_REF }, { 11, 0, 0 } } }, type), D(DecodeStoryPicks) });
 			s.push_back({ "StoryPicks asked", Encode(StoryPicks{ 2, 0x05000800 }, type), D(DecodeStoryPicks) });
 		}
+		s.push_back({ "AliasPiece", Encode(AliasPiece{ 0x05000800, 12, 2, RUNTIME_REF }), D(DecodeAliasPiece) });
+		s.push_back({ "AliasPiece none", Encode(AliasPiece{ 0x05000800, 12 }), D(DecodeAliasPiece) });
+		s.push_back({ "AliasPiece forget", Encode(AliasPiece{}), D(DecodeAliasPiece) });
 		for (const auto type : { MT::kReportStoryMove, MT::kStoryMove }) {
 			s.push_back({ "StoryMove", Encode(StoryMove{ 2, 5, StoryStep::kLanded, 0x05000800, 0x05000B00, 0, 0x0000003C, 100.0f, -200.0f, 30.0f }, type), D(DecodeStoryMove) });
 			s.push_back({ "StoryMove begun", Encode(StoryMove{ 2, 5, StoryStep::kBegun, 0x05000800, 0x05000B00 }, type), D(DecodeStoryMove) });
@@ -806,6 +809,7 @@ namespace ProtocolSamples
 		case MT::kPinged:
 		case MT::kPingWordOf:
 		case MT::kPlacing:
+		case MT::kAliasPiece:
 		case MT::kVehicle:
 		case MT::kPartyXp:
 		case MT::kHeartbeatAck:

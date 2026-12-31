@@ -62,6 +62,8 @@ namespace NpcSync
 	// A friend's status named the NPC they talk to (0: none), or the friend left.
 	void OnPeerTalk(std::uint32_t a_player, std::uint32_t a_talkingTo);
 	void OnPeerGone(std::uint32_t a_player);
+	// Whether a friend is in a conversation with this NPC (by its session id), as their status last said.
+	[[nodiscard]] bool FriendTalksTo(std::uint32_t a_sessionId);
 
 	// The NPC fired in its owner's world: play the firing animation on our copy, with the sound of the
 	// owner's copy's gun (Shot::sound).

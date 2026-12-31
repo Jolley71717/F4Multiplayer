@@ -1841,3 +1841,121 @@ TEST("quest classifier: a stage whose fragment is in a script the game names but
 	const auto found = classifier.Judge(TABLED_QUEST, 20);  // an effect found in the script that was read stands
 	CHECK(found.moves == script + ".Fragment_Stage_0020_Item_00: FadeOutGame");
 }
+
+namespace
+{
+	// Made up in the shape such a stage has: 10 calls its quest's script, which goes through a workbench's list and damages
+	// each; 20 reads the same list and only looks; 30 damages one thing it knows; 40 sets 10; 50 does as 10, one objective only
+	// on a condition; 60 writes over the variable first; 70 mends (SetDestroyed(false)).
+	constexpr std::string_view BENCH = R"(facts 1
+quest 05000800 ModQuest 2 0000 10
+script ModQuestScript Quest
+type ::Bench_var objectreference
+type ::Power_var actorvalue
+type ::Thing_var objectreference
+function - BreakAll
+local list ObjectReference[]
+local one ObjectReference
+local ::temp0 ObjectReference
+local ::nonevar None
+i 23 GetWorkshopResourceObjects ::Bench_var list ::Power_var 0
+i 32 ::temp0 list 0
+i 13 one ::temp0
+i 23 DamageObject one ::nonevar 9999.0
+i 26 None
+function - LookAtAll
+local list ObjectReference[]
+local one ObjectReference
+local ::nonevar None
+i 23 GetWorkshopResourceObjects ::Bench_var list ::Power_var 0
+i 32 one list 0
+i 23 IsDestroyed one ::nonevar
+i 26 None
+function - BreakAnother
+local list ObjectReference[]
+local one ObjectReference
+local ::nonevar None
+i 23 GetWorkshopResourceObjects ::Bench_var list ::Power_var 0
+i 32 one list 0
+i 13 one ::Thing_var
+i 23 DamageObject one ::nonevar 9999.0
+i 26 None
+function - MendAll
+local list ObjectReference[]
+local one ObjectReference
+local ::nonevar None
+i 23 GetWorkshopResourceObjects ::Bench_var list ::Power_var 0
+i 32 one list 0
+i 23 SetDestroyed one ::nonevar False
+i 26 None
+script Fragments:Quests:QF_ModQuest_05000800 Quest
+type ::Thing_var objectreference
+function - Fragment_Stage_0010_Item_00
+local kmyQuest ModQuestScript
+local ::nonevar None
+i 23 SetObjectiveCompleted self ::nonevar 5 True
+i 23 SetObjectiveDisplayed self ::nonevar 6 True False
+i 23 BreakAll kmyQuest ::nonevar
+function - Fragment_Stage_0020_Item_00
+local kmyQuest ModQuestScript
+local ::nonevar None
+i 23 SetObjectiveCompleted self ::nonevar 5 True
+i 23 LookAtAll kmyQuest ::nonevar
+function - Fragment_Stage_0030_Item_00
+local ::nonevar None
+i 23 DamageObject ::Thing_var ::nonevar 9999.0
+function - Fragment_Stage_0040_Item_00
+local ::nonevar None
+i 23 SetStage self ::nonevar 10
+function - Fragment_Stage_0050_Item_00
+local kmyQuest ModQuestScript
+local ::temp0 Bool
+local ::nonevar None
+i 23 SetObjectiveFailed self ::nonevar 7 True
+i 23 GetStageDone self ::temp0 20
+i 22 ::temp0 2
+i 23 SetObjectiveDisplayed self ::nonevar 8 True False
+i 23 BreakAll kmyQuest ::nonevar
+function - Fragment_Stage_0060_Item_00
+local kmyQuest ModQuestScript
+local ::nonevar None
+i 23 BreakAnother kmyQuest ::nonevar
+function - Fragment_Stage_0070_Item_00
+local kmyQuest ModQuestScript
+local ::nonevar None
+i 23 MendAll kmyQuest ::nonevar
+fragment 05000800 10 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0010_Item_00
+fragment 05000800 20 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0020_Item_00
+fragment 05000800 30 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0030_Item_00
+fragment 05000800 40 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0040_Item_00
+fragment 05000800 50 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0050_Item_00
+fragment 05000800 60 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0060_Item_00
+fragment 05000800 70 Fragments:Quests:QF_ModQuest_05000800 - Fragment_Stage_0070_Item_00
+)";
+}
+
+TEST("quest classifier: a stage whose script damages what a workbench lists as its own is told, with what it surely does to its objectives")
+{
+	constexpr Form QUEST = 0x05000800;
+	const auto     ten = JudgeOne(BENCH, QUEST, 10);
+	REQUIRE(ten.breaks);
+	CHECK(ten.breaks->contains("BreakAll"));
+	const std::vector<QuestClassifier::ObjectiveSet> both{ { 5, true }, { 6, false } };
+	CHECK(ten.objectives == both);
+	CHECK(ten.untold.empty());
+	CHECK(QuestClassifierReport::Words(ten).contains("a workbench's own pieces"));
+
+	const auto twenty = JudgeOne(BENCH, QUEST, 20);
+	CHECK(!twenty.breaks);
+	CHECK(twenty.objectives.empty());
+	CHECK(!JudgeOne(BENCH, QUEST, 30).breaks);  // one thing the quest knows, the same in every game
+	CHECK(!JudgeOne(BENCH, QUEST, 40).breaks);  // the stage it sets has a verdict of its own
+	CHECK(!JudgeOne(BENCH, QUEST, 60).breaks);
+	CHECK(!JudgeOne(BENCH, QUEST, 70).breaks);
+
+	const auto fifty = JudgeOne(BENCH, QUEST, 50);
+	CHECK(fifty.breaks.has_value());
+	CHECK(fifty.objectives.empty());
+	const std::vector<int> untold{ 7, 8 };  // one failed, one only on a condition
+	CHECK(fifty.untold == untold);
+}

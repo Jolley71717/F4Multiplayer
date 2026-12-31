@@ -142,6 +142,10 @@ namespace RadiantSync
 	// the engine's forces here.
 	bool ForceAliasRefNow(RE::TESQuest* a_quest, std::uint32_t a_alias, std::uint32_t a_local);
 
+	// Empties the quest's alias at once, through the engine's own function and behind the same guards. False when it was not done:
+	// also for an alias the game can't leave empty.
+	bool ClearAliasNow(RE::TESQuest* a_quest, std::uint32_t a_alias);
+
 	// What one RefillAliases call did, for the caller's counters.
 	struct RefillCount
 	{

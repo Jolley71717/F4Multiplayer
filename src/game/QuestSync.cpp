@@ -2942,6 +2942,7 @@ namespace QuestSync
 			}
 			StoryRules::Situation now;
 			now.live = liveNow;
+			now.otherHosts = StoryShare::OtherHosts();
 			const std::uint32_t friendId = live ? live->playerId : 0u;
 			now.nearDoer = now.live && !Party::TeleportingTo(friendId) && NearFriend(friendId);
 			now.callsLeftOut = StoryNatives::Watching();
@@ -2995,6 +2996,19 @@ namespace QuestSync
 				}
 				REX::INFO("QuestSync: {:08X} '{}' stage {} marked done without its script: a rules file says only the player who does it has it", id, name ? name : "", a_stage);
 				return StageLog::Set::kSet;
+			case StoryRules::Verdict::kHostsBench:
+				{
+					if (!MarkFriendsStage(a_quest, a_stage)) {
+						return StageLog::Set::kSkipped;
+					}
+					const auto journal = QuestStageLayout::LogEntries(a_quest, a_stage);
+					for (const auto& [objective, done] : care.objectives) {
+						ConsoleQueue::Run(std::format("{} {:08X} {} 1", done ? "setobjectivecompleted" : "setobjectivedisplayed", id, objective));
+					}
+					REX::INFO("QuestSync: {:08X} '{}' stage {} marked done without its script, which damages a workbench's own pieces: the host's game runs it ({} log entries, {} objectives)", id,
+						name ? name : "", a_stage, journal.logged, care.objectives.size());
+					return StageLog::Set::kSet;
+				}
 			case StoryRules::Verdict::kWarn:
 				warnedAt = a_now;
 				Hud::Notify(Text::Format("story.warn", { { "quest", ShownName(a_quest, name) }, { "n", std::chrono::duration_cast<std::chrono::seconds>(StoryRules::WarningFor(care, now.nearDoer)).count() } }));

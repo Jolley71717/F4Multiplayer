@@ -1,0 +1,39 @@
+# vault88-bike.plan: Vault 88's first experiment played by two. The host builds the bike, a friend's quest goes by the friend's copy.
+#
+# CLAIM    A friend's quest holds the copy of what the host built, never in the friend's save. The stage that damages a workbench's
+#          own pieces runs in the host's game alone, so the friend's own generators stay whole.
+# NEEDS    Vault-Tec Workshop on both games (the AMD PC has it). A world where "Power to the People" has not begun.
+# ALONE    Each step runs by itself: its script makes what it needs when no step before it did.
+# SAVES    Only the friend's game (the VM) saves, one quick save, in the saved step. The host never does.
+# SET-UP   By console and the dev channel, said so in the output (repro/vault88-bike.sh names all of it). Clem never rides here:
+#          stage 600 is set by console in the host's game.
+# NOT SEEN The objective's marker on the compass, the talks with the Overseer and Clem, a bike the friend builds.
+# First run: the bike's row in the build menu and room for it by the workbench are not proven. A miss there is VOID and names where it stood.
+pr     1509
+title  Vault 88 bike: the quest of the friend follows, and the friend keeps whole generators
+cell   SanctuaryExt
+restore latest
+hostini bShareModQuests true
+newsession
+timeline both 'StoryAliases: |marked done without its script|left to the host.s game'
+
+step built
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true'
+run repro/vault88-bike.sh built
+expect exit 0 -- the friend's quest holds the friend's copy of the bike, with the host's stages and objectives
+expect vm has 'StoryAliases: .*alias 2 holds our copy'
+expect vm none 'StoryAliases: .*can.t be left empty'
+
+step saved
+need vm 'net status' 'status=joined' rejoin
+run repro/vault88-bike.sh saved
+expect exit 0 -- the friend's save, loaded alone, holds nothing of ours, and back in the session the quest holds the copy again
+expect vm has 'StoryAliases: .*alias 2 let go of our copy'
+expect vm none 'StoryAliases: .*could not be read'
+
+step blast
+need vm 'net status' 'status=joined' rejoin
+run repro/vault88-bike.sh blast
+expect exit 0 -- stage 600 damages the host's generators and leaves the friend's own whole, also after the friend leaves
+expect vm has 'stage 600 marked done without its script, which damages a workbench.s own pieces'
