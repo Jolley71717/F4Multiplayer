@@ -4015,7 +4015,8 @@ namespace DevCommands
 		// new one of that base, put a step in front of the player) as if just placed (or scrapped) in workshop mode.
 		// A new one needs its workbench: the others' games place a copy only once its workbench is loaded there. "quiet" only
 		// makes the reference and prints it, for wsfinish to place it with the engine's own steps (the rig's stand-in for a
-		// build in workshop mode: the budget, the scripts and the placed event as the engine does them).
+		// build in workshop mode: the budget, the scripts and the placed event as the engine does them). A new container is
+		// emptied, as workshop mode empties what it builds before it says it is placed.
 		std::string WsReport(std::string_view a_args)
 		{
 			auto args = SplitArgs(a_args);
@@ -4041,6 +4042,9 @@ namespace DevCommands
 				data.world = cell->IsInterior() ? nullptr : cell->worldSpace;
 				data.clearStillLoadingFlag = true;
 				ref = RE::TESDataHandler::GetSingleton()->CreateReferenceAtLocation(data).get().get();
+				if (ref) {
+					WorkshopSync::EmptyAsBuilt(*ref);
+				}
 				args.erase(args.begin(), args.begin() + 2);
 			} else {
 				ref = args.empty() ? nullptr : LookupRef(args[0]);
