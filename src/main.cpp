@@ -55,6 +55,7 @@
 #include "game/RealTime.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "game/RiderStrikes.h"
 #include "game/ItemRollHook.h"
 #include "game/RollHook.h"
 #include "BugReport.h"
@@ -1479,7 +1480,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1382 of 2048 bytes used: eighty-nine 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1396 of 2048 bytes used: ninety 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallTaken's one (the workshop card's question of an owner) and InstallJobs' one (of a settler's job);
@@ -1492,7 +1493,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// WorkshopSync::InstallPicks' nineteen calls share fifteen (the pick test, the store test, the scrap button, the scrap key,
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
-	// two, EffectTasks::Install's one, PatrolSleep::Install's one, ExitInventory::Install's one, ExitAnimation::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one, Puppets::InstallControllerPlace's one,
+	// two, RiderStrikes::Install's one, EffectTasks::Install's one, PatrolSleep::Install's one, ExitInventory::Install's one, ExitAnimation::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one, Puppets::InstallControllerPlace's one,
 	// SyncAnimProbe::Install's two share one, KillMoveSync::InstallXpHook's one, CreatureKills::Install's two,
 	// CellEffects::Install's five calls share four (debris's two share one; an effect's attach, an explosion's strike and its reach one each),
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
@@ -1556,6 +1557,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	EngineCheck::Install(EngineIds::Feature::kHavokGuard, &HavokGuard::Install);   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	EngineCheck::Install(EngineIds::Feature::kInertShots, &InertShots::Install);   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
 	CombatReactions::Install();  // a queued hit reaction skips a victim disabled since (a replaced stand-in), which crashed in EnterCombat, and a companion stays calm when a friend hits it (CombatReaction.h)
+	RiderStrikes::Install();     // our own modded vehicle doesn't run over the friend who rides on it (RiderStrike.h)
 	Sneaking::Install();         // enemies notice a friend by the friend's own sneaking, and a sneak attack goes by what the real enemy noticed (SneakRules.h)
 	EventTap::Install();         // every hit event the engine sends is seen before any sink, so one another plugin's sink stops before ours is still handled (EventTapRules.h)
 	EngineCheck::Install(EngineIds::Feature::kEffectTasks, &EffectTasks::Install);      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)

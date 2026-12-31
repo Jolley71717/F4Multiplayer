@@ -528,6 +528,16 @@ if ($null -ne $react -and $null -ne $enterCombat) {
 	}
 }
 
+# The queued knock-down, whose call RiderStrikes::Install hooks (src/game/RiderStrike.h): the task queue's unpack calls it at +0x819.
+$knock = Resolve 2232584
+$knockUnpack = Resolve 2229323
+Report ($knock -eq 0xD46AB0) ('the queued knock-down ID 2232584 is +{0:X}' -f $knock)
+if ($null -ne $knock -and $null -ne $knockUnpack) {
+	$at = $knockUnpack + 0x819
+	$call = BytesAt $at 5
+	Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $knock) ('2229323+0x819 (+{0:X}): the task queue''s unpack calls the knock-down' -f $at)
+}
+
 # The hit-effect refresh, whose queued call EffectTasks::Install hooks (src/game/EffectTask.h): the task queue's unpack calls
 # it for message 0x0F at +0x92C (the plugin checks this call itself at load); the message's queueing (2229195) keeps the
 # effect as a bare pointer (mov [rsp+28h],rbx with no lock inc); the refresh calls the controller at +0x10 (lea rcx,[r15+10h])

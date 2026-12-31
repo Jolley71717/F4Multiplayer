@@ -11,6 +11,7 @@
 #include "game/OwnVehicle.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "game/RiderStrikes.h"
 #include "game/SaveGuard.h"
 #include "game/Seats.h"
 #include "game/StandInSeat.h"
@@ -924,6 +925,7 @@ namespace VehicleModels
 			return;
 		}
 		KeepApart();
+		RiderStrikes::Now(RemotePlayers::RidersOnOurs());
 		static std::vector<std::uint32_t> players;  // (kept, so a frame with no vehicle allocates nothing)
 		players.clear();
 		shown.Each([](std::uint32_t a_player, std::uint32_t) { players.push_back(a_player); });
@@ -1003,6 +1005,7 @@ namespace VehicleModels
 		which = {};
 		ourVehicle = 0;
 		rides.Drop();
+		RiderStrikes::Now({});
 		FreeParked();
 		sender.Loaded();
 	}
@@ -1017,6 +1020,7 @@ namespace VehicleModels
 		which = {};
 		ourVehicle = 0;
 		rides.Drop();
+		RiderStrikes::Now({});
 		vehicles.clear();
 		FreeParked();
 		kinds.clear();
@@ -1064,6 +1068,7 @@ namespace VehicleModels
 			out += std::format("; our player rides on player {}'s", rideTold);
 		}
 		out += RemotePlayers::DescribeRiders();
+		out += "; " + RiderStrikes::Describe();
 		RemotePlayers::EachStandIn([&](std::uint32_t a_player, RE::Actor& a_figure) {
 			const auto it = guests.find(a_figure.GetFormID());
 			if (it == guests.end()) {

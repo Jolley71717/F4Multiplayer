@@ -4417,6 +4417,18 @@ namespace RemotePlayers
 		return out;
 	}
 
+	std::vector<std::uint32_t> RidersOnOurs()
+	{
+		std::vector<std::uint32_t> out;
+		for (const auto& [id, player] : players) {
+			const auto actor = player.rideOn != 0 && player.rideOn == Session::LocalId() ? GetActor(player) : nullptr;
+			if (actor) {
+				out.push_back(actor->GetFormID());
+			}
+		}
+		return out;
+	}
+
 	void EachStandIn(const std::function<void(std::uint32_t, RE::Actor&)>& a_each)
 	{
 		for (const auto& [id, player] : players) {

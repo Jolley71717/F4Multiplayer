@@ -7643,6 +7643,13 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   vehicle's way. Our player's view doesn't turn with the vehicle.
   In the driver's game the stand-in never touches the vehicle, as no stand-in does (next). Riding only puts it in its place, on the
   vehicle whose group the stand-ins have. Not carried: whoever walks about in a car that stands on somebody's ferry.
+- Our own vehicle doesn't run over its rider (`RiderStrike.h`, tested). The mod knocks down and hits whoever is in the vehicle's way,
+  and at speed it took the stand-in on its roof for one ("struck ... at 7.2 m/s"). Knocked down, a stand-in is where its ragdoll is,
+  for 5 to 6 seconds, up to 2,000 units off. The mod asks by `AIProcess::KnockExplosion` (+D35990, ID 2232384), which queues a task,
+  and the task queue's unpack (+C4D320, ID 2229323) carries it out at +0x819 by +D46AB0 (ID 2232584), called from nowhere else. That
+  call is hooked, and left out for a stand-in that rides on our own vehicle: on the way onto it and off it and through a hop, too. Its
+  hit (our player's, with no weapon and no projectile) isn't passed on to the friend's game either. A shot at a rider is, with friendly
+  fire on, and a friend on foot is run over as before.
 - No friend's stand-in ever meets our own vehicle, the mod's real one that our player drives or left standing (`OwnVehicle.h`,
   tested). A stand-in goes where its friend's states say, through whatever is there: one the car had hit, or had left behind, was
   put back across it and threw it up at up to 4,064 units a second with our player in it. So as long as there is such a vehicle, every

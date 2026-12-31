@@ -125,6 +125,7 @@ game's own code can:
   who rides whose it is, how far their place on it is from where they say they are (`apart=`) and how far their stand-in is drawn from
   that place (`drawnOff=`).
   Also where the physics would have put them against where we did (`push=`: up) and how often that was left out (`kept=`).
+  `strikes=` is whether our own vehicle's knock-downs of its riders are looked for, `knocksLeftOut=` and `hitsLeftOut=` how many were left out.
   At the end of `vehicles`: our own vehicle and its group (`ours:`),
   and each friend's stand-in kept off it, with the filters of its bodies (high 16 bits the group, bit 14, 0x4000, no collision).
 - **Friends on the Pip-Boy's maps** (DESIGN.md, Map): `friendmap` says, for the world and the local map, how many
