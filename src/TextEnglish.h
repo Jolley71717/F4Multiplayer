@@ -439,7 +439,7 @@ namespace Text
 		{ "drops.taken_first", "A friend picked it up first" },
 		{ "storage.closed", "The host's copy of this container isn't open now (they are away from it, or their game loaded): it closed, try again once they are near it" },
 		{ "storage.too_many_kinds", "There are too many different weapons and armor in this game for the shared containers. Nothing was moved" },
-		{ "storage.too_full", "A container of yours holds too many different things to share (more than 1,024). Friends see it as it was until there are fewer" },
+		{ "storage.too_full", "One of your containers holds too many different things to share. Friends see it as it was until it holds fewer" },
 		{ "storage.no_access", "The owner of this container hasn't given you access. Nothing was moved" },
 		{ "storage.take_refused", "That was gone from the host's container (a friend took it first?): it went back" },
 		{ "storage.put_refused", "That couldn't go into the host's container (their game lacks its mod?): it came back to you" },
