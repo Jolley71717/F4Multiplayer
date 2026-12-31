@@ -456,6 +456,21 @@ TEST("frame share: a changed frame of ours with no armor on it gives way to a fr
 	kept([](Double& a_one) { a_one.lent = true; });
 	kept([](Double& a_one) { a_one.parented = true; });
 
+	// A core left in it, in a settlement our player owns: theirs by its place alone, and never used. The same one used is left alone.
+	auto core = bare;
+	core.ours.mine = true;
+	core.byPlace = true;
+	CHECK(Hides(core, SANCTUARY_STATION));
+	CHECK(!KeepsSpot(core, SANCTUARY_STATION));
+	auto used = core;
+	used.byPlace = false;
+	CHECK(!Hides(used, SANCTUARY_STATION));
+	CHECK(KeepsSpot(used, SANCTUARY_STATION));
+	auto armored = core;  // with pieces on it, its place is reason enough
+	armored.bare = false;
+	armored.changed = false;
+	CHECK(!Hides(armored, SANCTUARY_STATION));
+
 	const auto held = [](std::vector<Held> a_held) { return std::optional{ std::move(a_held) }; };
 	CHECK(Bare(held({})));
 	CHECK(Bare(held({ { .base = 0x75FE4, .count = 1 } })));  // a core left in it

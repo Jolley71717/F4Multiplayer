@@ -1,6 +1,6 @@
-# placed-suit-late.plan: a placed suit of the host's as two players reported it (repro/placed-suit.sh apart, missing, strip, bare).
+# placed-suit-late.plan: a placed suit of the host's as two players reported it (repro/placed-suit.sh apart, missing, strip, bare, after).
 # Real: the joins, the host's walk, E and climb out. Set-up by console or the dev channel, said so: both frames brought to one spot in
-# Sanctuary, the friend's own switched off, then emptied, and the friend's leaving. Nothing is saved.
+# Sanctuary, the friend's own switched off, then stripped to a core, and the friend's leaving. Nothing is saved.
 
 title  A friend sees the pieces of a placed suit, whatever their own world has of it
 pr     1473
@@ -24,6 +24,10 @@ expect exit 0
 step bare
 need vm 'net status' 'status=joined' rejoin
 run repro/placed-suit.sh bare
+expect exit 0
+
+step after
+run repro/placed-suit.sh after
 expect exit 0
 
 final

@@ -273,6 +273,7 @@ namespace ParkedSuits
 			{
 				std::scoped_lock l{ bookLock };
 				out.usedHere = book.UsedAt(id) != 0;
+				out.byPlace = out.ours.mine && !book.Has(SuitOf(a_frame));
 			}
 			out.lent = FrameLoans::LentOut(id);
 			auto flags = EnableParents::ChangeFlags(a_frame);
@@ -280,12 +281,9 @@ namespace ParkedSuits
 			if (const auto left = leftSpots.find(id); flags != EnableChain::CHANGES_UNKNOWN && left != leftSpots.end() && RemoteEdits::Within(RemoteEdits::Distance(out.ours.at, left->second), FrameShare::SAME_SPOT)) {
 				flags &= ~FrameShare::PLACE_CHANGED;
 			}
-			out.changed = false;
-			if (flags == EnableChain::CHANGES_UNKNOWN || (flags & FrameShare::ITEMS_CHANGED) != 0) {
-				const auto held = HeldBy(a_frame);
-				out.changed = flags == EnableChain::CHANGES_UNKNOWN || FrameShare::ChangedHere(flags, held, GivenBy(a_frame));
-				out.bare = FrameShare::Bare(held);
-			}
+			const auto held = HeldBy(a_frame);
+			out.changed = flags == EnableChain::CHANGES_UNKNOWN || FrameShare::ChangedHere(flags, held, GivenBy(a_frame));
+			out.bare = FrameShare::Bare(held);
 			out.parented = a_frame->extraList && a_frame->extraList->HasType(RE::EXTRA_DATA_TYPE::kEnableStateParent);
 			return out;
 		}

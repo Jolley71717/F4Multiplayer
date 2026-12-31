@@ -265,6 +265,7 @@ namespace FrameShare
 	struct Double
 	{
 		Ours ours;
+		bool byPlace = false;   // ours.mine only as it stands with things in it in a settlement our player owns, not by any use
 		bool usedHere = false;  // our player used it in this session
 		bool lent = false;      // to a friend (FrameLoans): hidden by that already
 		bool changed = true;    // our save keeps a change of what it holds, or that can't be read (ChangedHere)
@@ -341,11 +342,13 @@ namespace FrameShare
 
 	// Whether ours may go undrawn under a friend's copy: an untouched one, or one changed that has no armor on it. A bare frame
 	// is drawn over theirs otherwise, or keeps their copy away (0.45 brought ours to where theirs stood, and it stands there
-	// in the save, stripped). What is left in it stays in it.
+	// in the save, stripped). What is left in it stays in it. Such a frame is our player's by use alone here: a core left in it, in
+	// a settlement both saves own, is no reason to show it.
 	constexpr bool MayHide(const Double& a_double)
 	{
 		auto facts = a_double;
 		facts.changed = a_double.changed && !a_double.bare;
+		facts.ours.mine = a_double.ours.mine && !(a_double.bare && a_double.byPlace);
 		return Untouched(facts);
 	}
 

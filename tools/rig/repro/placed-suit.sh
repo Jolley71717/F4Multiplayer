@@ -11,8 +11,8 @@
 #   borrow   (after joining again) the friend walks to the copy, E: lent by the host, walked in, given back, the host's pieces as before
 #   mine     the friend gets into their OWN frame: theirs from now on, the host's stays where it is, drawn, with its pieces
 #   reports  a suit of the host's own, placed by console, seen by the friend before the host ever got in (1459) and after they got out (1460)
-#   apart, missing, strip, bare   (a plan of their own) the two players' reports as their games had them: a placed suit of the host's in
-#            Sanctuary, off in the friend's world, which the host never got into (1459), then the friend's own bare on the same spot (1460)
+#   apart, missing, strip, bare, after   (a plan of their own) the two players' reports as their games had them: a placed suit of the host's in
+#            Sanctuary, off in the friend's world, which the host never got into (1459), then the friend's own bare but for a core, on the same spot (1460)
 #   raider   (a plan of its own) a raider of the host's world gets into the frame, walks off after the host and gets out: the friend's own
 #            untouched frame stands there too, one frame alone, also after the area is loaded again
 # REPRO: NO all as said (exit 0). YES something else, named (exit 1). VOID the scene was not reached (exit 2).
@@ -164,18 +164,23 @@ apart | strip)   # the friend out of the session: the two worlds set up by conso
 	dc vm "net leave" >/dev/null; _left() { ! grep -q "status=joined" <<<"$(dc vm "net status")"; }; wait_for 20 _left || verdict VOID "the friend did not leave"; sleep 4
 	if [ "$PART" = apart ]; then
 		: > "$KEEP"; for w in host vm; do dc $w "god on" >/dev/null; done
-		dc host "console 000250FE.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 2
+		for w in host vm; do dc $w "console 000250FE.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; done; sleep 2   # the settlement is theirs in both worlds
 		dc host "console $R.moveto player 0 260 5" >/dev/null; sleep 4; keep at "$(dc host "refinfo $R" | grep -oE ' [xyz]=[-0-9.]+' | cut -d= -f2 | tr '\n' ' ')"
 		dc vm "console $R.moveto player 0 260 5" >/dev/null; sleep 3; dc vm "console $R.disable" >/dev/null
 	else
-		dc vm "console $R.enable" >/dev/null; sleep 3; dc vm "console $R.removeallitems" >/dev/null; sleep 2
+		dc vm "console $R.enable" >/dev/null; sleep 3; for p in $(pieces vm $R); do [ "${p%x*}" = $CORE ] || dc vm "console $R.removeitem ${p%x*} ${p#*x}" >/dev/null; done; dc vm "console $R.additem $CORE 1" >/dev/null; sleep 2; keep own "$(pieces vm $R)"
 	fi
 	read -r x y z <<<"$(kept at)"; [ -n "$z" ] || verdict VOID "no spot of the host's suit"
 	for a in "x $x" "y $y" "z $z"; do dc vm "console $R.setpos $a" >/dev/null; done; sleep 4
 	for w in host vm; do say "$w: $(dc $w "refinfo $R" | cut -c1-260)"; say "$w: holds '$(pieces $w $R)' $(look $w)"; done
 	[ "$(pieces host $R | wc -w)" = 6 ] || verdict VOID "the host's suit has not six pieces"
-	[ "$PART" = apart ] || [ -z "$(pieces vm $R)" ] || verdict VOID "the friend's own is not empty"
+	[ "$PART" = apart ] || [ "$(kept own)" = "${CORE}x1 " ] || verdict VOID "the friend's own does not hold one core alone ('$(kept own)')"
 	finish "set up; the friend joins again next" ;;
+after)   # the friend out of the session: their own frame drawn again, with what was left in it
+	dc vm "net leave" >/dev/null; sleep 8; say "after: $(dc vm "refinfo $R" | cut -c1-240) $(look vm)"
+	[ "$(pieces vm $R)" = "$(kept own)" ] || bad "after the session the friend's own frame held '$(kept own)' and holds '$(pieces vm $R)'"
+	[ "$(field "$(look vm)" drawn)" = true ] || bad "after the session the friend's own frame is not drawn"
+	finish "the friend's own frame is back with its core" ;;
 missing | bare)
 	_six() { C=$(copy_of vm); [ -n "$C" ] && [ "$(field "$(dc vm "refinfo $C")" 3d)" = true ] && [ "$(pieces vm "$C" | grep -oE '[0-9A-F]{8}x1' | grep -vc "^$CORE")" = 6 ]; }
 	wait_for 60 _six || bad "joined: the friend has no copy of the host's suit with six pieces (copy '$(copy_of vm)', '$([ -n "$(copy_of vm)" ] && pieces vm "$(copy_of vm)")')"
@@ -185,7 +190,7 @@ missing | bare)
 		dc host "console $R.additem $CORE 1" >/dev/null; sleep 2; get_in host $R || verdict VOID "the host did not get in;$BAD"; sleep 5
 		pa_climb_out host 3 || verdict VOID "the host doesn't get out: $PA_DIAG;$BAD"; sleep 5
 		wait_for 40 _six || bad "after the host got in and out: the friend has no copy with six pieces (copy '$(copy_of vm)')"
-		say_both "in and out"; [ -z "$(pieces vm $R)" ] || bad "the friend's own frame holds '$(pieces vm $R)'"
+		say_both "in and out"; [ "$(pieces vm $R)" = "$(kept own)" ] || bad "the friend's own frame held '$(kept own)' and holds '$(pieces vm $R)'"
 	fi
 	finish "$PART: the friend sees the host's suit with its six pieces" ;;
 *) verdict VOID "no such part '$PART'" ;;

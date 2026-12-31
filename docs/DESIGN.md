@@ -1813,9 +1813,12 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
     better mod our player put on a piece at a power armor station without ever getting in (the piece keeps its list's id):
     ours is only not drawn meanwhile, and all in it is there when the copy has gone.
     One that was changed goes undrawn too while no armor is on it and all else of this holds (`FrameShare::MayHide`): up to 0.46
-    ours was brought to where a friend's stood, and a bare one there would keep their copy away. What is in it stays in it.
+    ours was brought to where a friend's stood, and a bare one there would keep their copy away. Such a one is our player's
+    by use alone (worn, last used, in the save's record), not by standing in a settlement they own with a core in it. What is
+    in it stays in it, and can't be reached while the friend's copy stands on it.
     A press on it goes to the copy. Any other frame of ours at that spot stays, and the copy is not placed there: with pieces
     of its own on it, or a suit of our player's, we see ours, not the friend's, until they leave theirs somewhere else.
+    A placed suit in the wild that nobody used is each world's own: it is not shown to a friend whose world has it no more.
   - A friend borrows such a suit as they do one a game made (below), under the placed frame's own id.
   `net status`: `suits: own= usesSent= told= kitsSent= kitsHeard= hides= hiddenNow= shownAgain= npcLeftSent= npcLeftHeard= npcLeftMoved=`.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and
