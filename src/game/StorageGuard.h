@@ -27,7 +27,7 @@ namespace StorageGuard
 	// The engine moved something (WorldSync's ContainerWatcher, on whatever thread): part of the move this thread is making, if it is.
 	void OnChanged(std::uint32_t a_from, std::uint32_t a_to, std::uint32_t a_item, std::int32_t a_count);
 
-	void Install();  // the quick list's take, and what a companion told to loot a container finds there
+	void Install();  // the quick list's take, what a companion told to loot a container finds there, and the weapons a fighting NPC finds
 	void Frame();    // main thread: says what the noted moves were
 
 	[[nodiscard]] std::string Describe();

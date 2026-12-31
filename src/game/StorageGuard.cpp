@@ -45,11 +45,25 @@ namespace StorageGuard
 		NextToTakeFn originalNextToTake = nullptr;
 		std::size_t  nextToTakeHooked = 0;
 
+		// A fighting NPC looks around for a better weapon (+F09250, ID 2241000): a search answers with those near it, loose ones and ones in
+		// containers, and each is weighed by itself (+F09540, ID 2241002), with the reference it lies at. That answers nothing, and adds the
+		// weapon to those to choose from if it is any good. Not called for one, that one is no choice; with none left the NPC fights on with
+		// what they have. It looks again later, as it does at a place without weapons. For a weapon without ammo it searches for that too
+		// (+F09771 and +F09EC8), and may find it in a container of the pile: left alone, an ordinary take that the host's listing tells of.
+		// Read from the reference, not run.
+		constexpr REL::ID     WEAPONS_NEAR{ 2241000 };
+		constexpr REL::ID     WEIGH_WEAPON{ 2241002 };
+		constexpr std::size_t WEIGH_WEAPON_CALL = 0x120;
+
+		using WeighWeaponFn = void (*)(void* a_search, RE::TESObjectREFR* a_at, void* a_weapon, float a_distanceSquared, void* a_who);
+		WeighWeaponFn originalWeighWeapon = nullptr;
+
 		using QuickTakeFn = void (*)(void*);
 		QuickTakeFn originalQuickTake = nullptr;
 
 		std::atomic<bool> sharing{ false };
 		std::atomic<bool> gear{ false };
+		std::atomic<bool> weaponsInPile{ false };  // both, and there is a container of the pile: asked first for every fighting NPC
 
 		std::mutex                     lock;
 		StorageGate::Containers        containers;  // under lock, as the next three
@@ -59,6 +73,7 @@ namespace StorageGuard
 
 		std::atomic<std::uint32_t> refused{ 0 };
 		std::atomic<std::uint32_t> companionRefused{ 0 };  // orders
+		std::atomic<std::uint32_t> passedOver{ 0 };        // weapons in the pile that no NPC may choose
 		std::atomic<std::uint32_t> noted{ 0 };
 		std::atomic<std::uint32_t> unknown{ 0 };  // moves of which nobody can say what they took
 
@@ -105,6 +120,46 @@ namespace StorageGuard
 				}
 			}
 			return originalNextToTake(a_from, a_companion, a_filter, a_keyword, a_quiet);
+		}
+
+		// For every fighting NPC who looks, on any thread. A weapon on the ground is its own reference, and no container.
+		void WeighWeaponHook(void* a_search, RE::TESObjectREFR* a_at, void* a_weapon, float a_distanceSquared, void* a_who)
+		{
+			if (a_at && weaponsInPile.load()) {
+				const auto id = a_at->GetFormID();
+				bool       pass = false;
+				{
+					std::scoped_lock l{ lock };
+					pass = StorageGate::PassedOver(containers.Of(id, sharing.load(), gear.load()));
+				}
+				if (pass) {
+					passedOver.fetch_add(1);
+					return;
+				}
+			}
+			originalWeighWeapon(a_search, a_at, a_weapon, a_distanceSquared, a_who);
+		}
+
+		// Under lock: after anything of it changed.
+		void NoteWeapons() { weaponsInPile = sharing.load() && gear.load() && containers.AnyKept(); }
+
+		void InstallWeighWeapon()
+		{
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("StorageGuard: no room for the NPCs' hook ({} bytes free); one who fights may take a weapon out of shared storage, and a friend's is put back", trampoline.free_size());
+				return;
+			}
+			const auto site = HookChain::Site(WEAPONS_NEAR.id(), WEIGH_WEAPON_CALL, WEIGH_WEAPON.address());
+			const auto found = HookChain::AtCall(site, WEIGH_WEAPON.address());
+			if (!HookChain::Note(found, "StorageGuard: the weapons a fighting NPC finds")) {
+				REX::WARN("StorageGuard: a fighting NPC's look for weapons doesn't weigh them where 1.11.240 does (another plugin's patch?); one may take a weapon out of shared "
+						  "storage, and a friend's is put back");
+				return;
+			}
+			originalWeighWeapon = reinterpret_cast<WeighWeaponFn>(found.target);  // set before the patch, so the hook never finds none
+			trampoline.write_call<5>(site, &WeighWeaponHook);
+			REX::INFO("StorageGuard: a fighting NPC's look for weapons hooked ({:X}+{:X})", WEAPONS_NEAR.address(), WEIGH_WEAPON_CALL);
 		}
 
 		void InstallQuickTake()
@@ -166,8 +221,19 @@ namespace StorageGuard
 		}
 	}
 
-	void SetSharing(bool a_on) { sharing = a_on; }
-	void SetGear(bool a_on) { gear = a_on; }
+	void SetSharing(bool a_on)
+	{
+		std::scoped_lock l{ lock };
+		sharing = a_on;
+		NoteWeapons();
+	}
+
+	void SetGear(bool a_on)
+	{
+		std::scoped_lock l{ lock };
+		gear = a_on;
+		NoteWeapons();
+	}
 
 	void OnAccess(const Protocol::StorageAccessRight& a_right)
 	{
@@ -179,12 +245,14 @@ namespace StorageGuard
 	{
 		std::scoped_lock l{ lock };
 		containers.Keep(a_container, a_kept);
+		NoteWeapons();
 	}
 
 	void ForgetKept()
 	{
 		std::scoped_lock l{ lock };
 		containers.ForgetKept();
+		NoteWeapons();
 	}
 
 	void Clear()
@@ -192,6 +260,7 @@ namespace StorageGuard
 		sharing = false;
 		std::scoped_lock l{ lock };
 		containers.Clear();
+		NoteWeapons();
 		notes.clear();
 	}
 
@@ -267,6 +336,7 @@ namespace StorageGuard
 	{
 		InstallQuickTake();
 		InstallNextToTake();
+		InstallWeighWeapon();
 	}
 
 	void Frame()
@@ -303,7 +373,7 @@ namespace StorageGuard
 
 	std::string Describe()
 	{
-		return std::format("guard: quick={} companion={}/6 refused={}+{} noted={} unknown={}", originalQuickTake != nullptr, nextToTakeHooked, refused.load(), companionRefused.load(),
-			noted.load(), unknown.load());
+		return std::format("guard: quick={} companion={}/6 npc={} refused={}+{} passed={} noted={} unknown={}", originalQuickTake != nullptr, nextToTakeHooked, originalWeighWeapon != nullptr, refused.load(),
+			companionRefused.load(), passedOver.load(), noted.load(), unknown.load());
 	}
 }

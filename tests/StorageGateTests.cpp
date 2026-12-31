@@ -66,6 +66,24 @@ TEST("storage gate: every case of sharing, a rule, the pile and gear")
 	}
 }
 
+TEST("storage gate: a fighting NPC passes over the weapons in the pile alone, whoever may use the container")
+{
+	for (int i = 0; i < 16; ++i) {
+		const StorageGate::Facts facts{ .sharing = (i & 1) != 0, .shut = (i & 2) != 0, .gear = (i & 4) != 0, .kept = (i & 8) != 0 };
+		CHECK(StorageGate::PassedOver(facts) == (facts.sharing && facts.gear && facts.kept));
+	}
+	Containers containers;
+	CHECK(!containers.AnyKept());
+	containers.Take(Right(LOCKER, false));
+	CHECK(!containers.AnyKept());  // a rule alone doesn't make it the pile's
+	containers.Keep(CHEST, true);
+	CHECK(containers.AnyKept());
+	CHECK(StorageGate::PassedOver(containers.Of(CHEST, true, true)));
+	CHECK(!StorageGate::PassedOver(containers.Of(LOCKER, true, true)));
+	containers.Keep(CHEST, false);
+	CHECK(!containers.AnyKept());
+}
+
 TEST("storage gate: a container is shut from the server's word until it takes it back")
 {
 	Containers containers;

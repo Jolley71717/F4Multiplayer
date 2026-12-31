@@ -48,6 +48,10 @@ namespace StorageGate
 		return a_facts.gear && a_facts.kept ? Answer::kRunNoted : Answer::kRun;
 	}
 
+	// Whether a fighting NPC who looks for a better weapon passes over what lies in the container: it takes whatever suits it, a friend's
+	// too. Only where weapons are in the pile, and shut or not, as it is no player's move.
+	[[nodiscard]] constexpr bool PassedOver(const Facts& a_facts) { return a_facts.sharing && a_facts.gear && a_facts.kept; }
+
 	// What we know of the containers. A container the server never spoke of is everyone's.
 	class Containers
 	{
@@ -78,6 +82,8 @@ namespace StorageGate
 		}
 		// The owner table comes again; the rules don't (the session started or stopped keeping storage as it runs).
 		void ForgetKept() { kept.clear(); }
+
+		[[nodiscard]] bool AnyKept() const { return !kept.empty(); }
 
 		[[nodiscard]] Facts Of(std::uint32_t a_container, bool a_sharing, bool a_gear) const
 		{
