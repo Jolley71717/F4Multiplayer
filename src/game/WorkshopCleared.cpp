@@ -39,13 +39,13 @@ namespace WorkshopCleared
 		std::mutex                        hiddenLock;
 		std::unordered_set<std::uint32_t> hidden;  // `away`'s references, for Hides
 
-		ClearedAway::Judging judged;
-		Clock::time_point                         nextRound{};
-		std::uint32_t                             told = 0;    // pieces told of by our game
-		std::uint32_t                             heard = 0;   // ...and by the others'
-		std::uint32_t                             shown = 0;   // shown again
-		bool                                      fullSaid = false;
-		std::set<std::uint32_t>                   heardAt;  // the workbenches the server told of since TakeLookAgain
+		ClearedAway::Judging    judged;
+		Clock::time_point       nextRound{};
+		std::uint32_t           told = 0;    // pieces told of by our game
+		std::uint32_t           heard = 0;   // ...and by the others'
+		std::uint32_t           shown = 0;   // shown again
+		bool                    fullSaid = false;
+		std::set<std::uint32_t> heardAt;  // the workbenches the server told of since TakeLookAgain
 
 		bool Combined(RE::TESObjectREFR& a_ref)
 		{
