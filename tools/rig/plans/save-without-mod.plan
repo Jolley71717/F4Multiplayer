@@ -1,0 +1,54 @@
+# save-without-mod.plan: one save made with the mod's DLL gone loses no gift and doubles none.
+#
+# CLAIM    A friend who gave a gun and took one, and then played and saved once without the mod, comes back to both as they were.
+# SCENE    The mailbox by the street in Sanctuary (00086214). The friend's world begins as a save the mod never touched, so its key is
+#          made from its character's ID (one made up for the run, in the save's name). The DLL is moved out of the VM's plugin folder, checked in F4SE's own log and in the save.
+# CHECK    The shared container holds the same rounds and caps in both games. The given gun lies there once, in nobody's hands; the taken one is with the friend once and lies nowhere.
+# BREAK    0.45.0 with save-without-mod-base.plan: the steps without and hosted fail (the given gun lost, the taken one doubled, the container wrong).
+# NOT HERE An autosave's name, a co-save lost by itself, a full history (tests/RecordHistoryTests.cpp), shared storage's own records.
+
+title  A save made without the mod loses no gift and doubles none
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '(Drops: the loaded save|Save: (loading|.* written)|server: .*gift)'
+
+step bare
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+run repro/save-without-mod.sh bare
+expect exit 0
+
+step gifts
+need vm 'net status' 'status=joined' rejoin
+run repro/save-without-mod.sh gifts
+expect exit 0 -- check: rounds and caps moved, one gun given, one taken
+
+step control
+run repro/save-without-mod.sh control
+expect exit 0 -- check: the same save loaded with the mod, both guns as they were
+
+step without
+run repro/save-without-mod.sh without
+expect exit 0 -- check: saved once without the mod, both guns as they were
+
+step death
+run repro/save-without-mod.sh death
+expect exit 0 -- check: a death loads that save, both guns as they were
+
+step older
+run repro/save-without-mod.sh older
+expect exit 0 -- check: an older save looked at in between, both guns as they were
+
+step hosted
+run repro/save-without-mod.sh hosted
+expect exit 0 -- check: the host's save without the mod, the shared container as it was
+
+step cleanup
+run repro/save-without-mod.sh clean
+expect exit 0
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'
+expect vm none 'SaveHistory: the file of the save being loaded was'
