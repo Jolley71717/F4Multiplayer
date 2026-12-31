@@ -28,7 +28,11 @@ aim host 0015076A 9
 press host 0015076A pad button a 120 -- the vault door's console
 talk host pick '^vault 111$' 40
 talk host pick '^let me in$'
-dc host pad stick r 1 0 700 -- the host looks away from the speaker, which hides the answers
+wait 4
+dc host turnto 000A9B64 250 -- the host turns away from the speaker, which hides the answers
+wait 1
+dc host dialogue
+expect reply 'shown=false' -- the answers are hidden, so the next pick has to turn back first
 talk host pick '^i.m interested$'
 talk host pick '^i.ll do it$'
 talk host over
@@ -65,7 +69,7 @@ wait 3
 fight host 2500 120
 wait 3
 dc vm enemies 2500
-expect reply '^none' -- nobody is left for the friend either
+expect reply '^(none|( ?[0-9A-F]{8} .Machine Gun Turret.[^;]*;?)+)$' -- nobody is left for the friend either, but the vault turrets behind the wall
 
 final
 expect vm has 'set 000B8464 .* stage 55'

@@ -470,6 +470,8 @@ PLAN
 	tt "fight one in sight" "$(fight_next "$en")" "FF001002 900 true"
 	tt "fight behind a wall" "$(fight_next "$en" "FF001002")" "FF001001 120 false"
 	tt "fight nobody" "$(fight_next none)" ""
+	tt "fight not a calm one behind a wall" "$(fight_next "${en//combat=true target=00000014 targetPlayer=1 los=true/combat=false target=00000000 targetPlayer=0 los=false}" "FF001001")" ""
+	tt "fight a calm one in sight" "$(fight_next "${en//combat=true/combat=false}")" "FF001002 900 true"
 	# the wheel as the plugin log gives it (Vault 81s intercom), a hidden place left out, the pad button of each place
 	local wl="" pl; g() { printf "[10:00:00.000] [1] [I] gfx: root.Menu_mc.FadeHolder_mc.%s x=0.0 visible=%s alpha=1.00%s\n" "$1" "$2" "$3"; }
 	wl=$(for pl in "Question|VAULT 81?" "Neutral|NOT TELLING" "Negative|OPEN UP" "Positive|VAULT 111"; do g "${pl%%|*}" true; g "${pl%%|*}.Holder.Button_mc.textField_tf" true " text='${pl#*|}' color=FFFFFF embed=true"; done; g Negative false; g SpeechChallengeAnim_mc false)
@@ -829,7 +831,8 @@ fight_step() {
 		read -r ref dist los <<<"$(fight_next "$got" "$skip")"
 		if [ -z "$ref" ]; then
 			clear=$((clear + 1)); [ $clear -ge 4 ] || { sleep 1; continue; }
-			[ -z "$skip" ] && { pass "$who: $(_label "nobody within $r is left to fight" "$lab")" "$shots shots"; return; }
+			[ -n "$old" ] || { setup_fault "$who: $(_label "somebody within $r to fight" "$lab")" "nobody was ever in sight or fighting: ${got:0:200}"; stop_step "there was no fight"; return; }
+			[ -z "$skip" ] && { pass "$who: $(_label "nobody within $r is left to fight" "$lab")" "$shots shots$([[ $got == none* ]] || echo "; calm and out of sight, left alone: ${got:0:120}")"; return; }
 			break
 		fi
 		clear=0; [ "$ref" = "$old" ] || { old=$ref; since=$SECONDS; echo "    $ref at $dist, in sight: $los"; }

@@ -22,8 +22,9 @@ quest_differs() {
 	echo "${out#; }"; return 1
 }
 # fight_next <dev enemies reply> [skip]: "<ref> <distance> <true|false: in sight>" of the nearest enemy not in the space list `skip`,
-# one in sight before one behind a wall. Nothing: nobody is left
+# one in sight before one behind a wall. One that is neither in sight nor fighting is left alone (a turret behind a shut door is no part
+# of the fight, and nobody walks to it). Nothing: nobody is left
 fight_next() {
-	tr ';' '\n' <<<"$1" | sed -nE 's/^ ?([0-9A-F]{8}) .* los=(true|false) dist=([0-9]+) .*/\1 \3 \2/p' |
+	tr ';' '\n' <<<"$1" | grep -E ' combat=true | los=true ' | sed -nE 's/^ ?([0-9A-F]{8}) .* los=(true|false) dist=([0-9]+) .*/\1 \3 \2/p' |
 		awk -v skip=" $2 " 'index(skip, " " $1 " ") { next } $3 == "true" { print; got = 1; exit } first == "" { first = $0 } END { if (!got && first != "") print first }'
 }
