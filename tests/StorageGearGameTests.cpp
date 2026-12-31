@@ -332,6 +332,8 @@ TEST("storage gear: names that leave a gap, or come twice, change nothing")
 	s.Hear(v);
 	CHECK(v.stacks.size() == 1u);
 	CHECK(v.Count(Gun(BARREL)) == 1);
+	CHECK(s.f.LoggedCount("names of weapons and armor: they start at 3, and 2 was expected") == 1u);
+	CHECK(s.f.LoggedCount("names of weapons and armor") == 1u);  // once, for the first
 
 	s.Name(HOST_PEER, 2, { Gun(SIGHT) });  // the next one still counts
 	s.List({ { OwnGearItem(1), 1 }, { OwnGearItem(2), 1 } });

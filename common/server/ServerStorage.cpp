@@ -159,6 +159,9 @@ namespace ServerParts
 		}
 		const auto names = Protocol::DecodeGearNames(a_data);
 		if (!names || names->first != a_player.gearNames.Size() + 1) {
+			// Every later one is dropped with it, and so is each listing, move and stash that has one of them.
+			const auto expected = a_player.gearNames.Size() + 1;
+			refusedOnce(a_player, "names of weapons and armor", names ? std::format("they start at {}, and {} was expected", names->first, expected) : std::format("they can't be read, and {} was expected", expected));
 			return;
 		}
 		for (const auto& entry : names->entries) {
