@@ -11,6 +11,7 @@
 #include "game/QuestActors.h"
 #include "game/QuestStageLayout.h"
 #include "game/RadiantSync.h"
+#include "game/RaidSettlements.h"
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
 #include "game/Story.h"
@@ -271,13 +272,12 @@ namespace SettlementAttacks
 			return bench && bench->Get3D() != nullptr;
 		}
 
-		// Whether our player owns the settlement in our save (Storage's test: WorkshopScript.SetOwnedByPlayer makes the
-		// player's NPC the workbench's owner; PlayerFaction counts too). RadiantRules::StartsOwned is another question on
-		// purpose (a job script's own test, GetActorOwner, which gives no faction): neither is to be made like the other.
+		// Whether our player owns the settlement in our save, one they are raiding themselves included (RaidHold.h).
+		// RadiantRules::StartsOwned is another question on purpose (a job script's own test, GetActorOwner, which gives no
+		// faction): neither is to be made like the other.
 		bool OwnBench(RE::TESObjectREFR* a_bench)
 		{
-			const auto owner = a_bench ? a_bench->GetOwner() : nullptr;
-			return owner && (owner->GetFormID() == 0x00000007 || owner->GetFormID() == 0x0001C21C);
+			return RaidSettlements::Owns(a_bench);
 		}
 
 		// The host's word on a settlement as our game reads it (the host's game).

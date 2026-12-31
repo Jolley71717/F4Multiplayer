@@ -9959,6 +9959,29 @@ pieces from before the session are put away). A settlement nobody runs is as it 
 
 Rig: `friends-settlement` (the host's frame time with and without the settlement is among its looks).
 
+### A settlement under a raid (src/game/RaidHold.h, RaidSettlements.cpp)
+
+A player who joined Nuka-World's raiders can raid a settlement they own. The raid's stage 20 takes the settlement from them (the
+workbench has no owner any more), and only an outpost gives it back, at the end. Told as it is, that was a settlement lost: a friend
+who owns the same place became its runner as soon as nobody stood there, the raider's pieces left the session, and the shared
+storage closed. So the raider's game goes on naming the settlement as theirs from stage 20 until the raid is over (stage 1000, or
+its quest stopped), in all it tells the session: settlements, figures, jobs, settlers, pieces, shared storage, attacks. The game itself is left alone:
+its player still can't open workshop mode there meanwhile.
+
+A raid is known by the script all raids extend, not by a list of quests, and read from its quest at every question: whether it runs,
+its two stages, the workbench in its alias, and the script's own word on whether the settlement was the player's when the raid was
+agreed. One that wasn't theirs isn't held, or a raid would take it from a friend who owns it. Nothing is kept, so a save loaded in the
+middle says the same, and one from before or after the raid says what holds there. The stage is marked done before its script clears
+the owner, so there is no moment between.
+
+- *An outpost:* the player owns it again before the raid is over, so the session hears of no change at all.
+- *A vassal, or a raid that failed or was called off:* the settlement is nobody's in the raider's world, and from then on it is one the player lost, as any
+  other: the storage is given back, each player's own again; a friend who owns the place becomes its runner once nobody stands
+  there; with no such friend everything stays as it stood. Nothing is removed from the raider's world by it. What friends put in the shared
+  storage lies in the host's workbench, as after any loss of a settlement.
+
+It is the same in a friend's game for the settlements they own and raid.
+
 ### Our own pieces at the host's settlements are put away for the session (src/game/PutAway.h, WorkshopSync.cpp)
 
 A friend and the host who both own Sanctuary each have their own version of it. Under the shared workshop everyone sees the host's

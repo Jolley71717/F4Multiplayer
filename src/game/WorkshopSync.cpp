@@ -29,6 +29,7 @@
 #include "game/PutAway.h"
 #include "game/PutAwayCount.h"
 #include "game/QuestActors.h"
+#include "game/RaidSettlements.h"
 #include "game/RefSet.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -5954,14 +5955,12 @@ namespace WorkshopSync
 			notOwnedBenches.erase(a_bench);
 		}
 
-		// A settlement the host's game owns: the way a settlement becomes the player's (WorkshopScript.SetOwnedByPlayer) makes the
-		// player's NPC the workbench's owner, and losing it clears that; PlayerFaction counts too (Storage.cpp's OwnBench).
+		// A settlement our player owns, one they are raiding themselves included (RaidHold.h).
 		// RadiantRules::StartsOwned is another question on purpose (a job script's own test, GetActorOwner, which gives no
 		// faction): neither is to be made like the other.
 		bool OwnBench(RE::TESObjectREFR* a_bench)
 		{
-			const auto owner = a_bench ? a_bench->GetOwner() : nullptr;
-			return owner && (owner->GetFormID() == 0x00000007 || owner->GetFormID() == 0x0001C21C);
+			return RaidSettlements::Owns(a_bench);
 		}
 
 		void PushShared(std::vector<std::uint8_t> a_packet)
@@ -14136,7 +14135,7 @@ namespace WorkshopSync
 				use.taughtNotOwned = notOwnedBenches.contains(id);
 			}
 			use.activationBlocked = ActivationBlocked(a_ref);
-			use.ownedHere = OwnBench(a_ref);
+			use.ownedHere = RaidSettlements::OwnerIsPlayer(a_ref);
 			use.inWorkshopMode = OpenMenus::Open(OpenMenus::Menu::kWorkshop);
 			return use;
 		}
