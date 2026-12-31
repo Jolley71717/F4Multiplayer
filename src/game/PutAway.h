@@ -313,7 +313,8 @@ namespace PutAway
 		bool          hostOwns = false;     // ...which is one of the host's settlements (the host's game said so)
 		bool          alive = false;
 		bool          companion = false;    // our player's companion: the companion handling's, never put away
-		bool          commandable = false;  // our workshop mode would offer Command on it (no turret, brahmin or other creature)
+		bool          commandable = false;  // our workshop mode would offer Command on it (no turret, brahmin or other animal)
+		bool          animal = false;       // one of the settlement's animals (SettlerSpawns::Animal): goes as a settler does
 		bool          rack = false;         // an armor rack: a piece that is an actor, never one of these
 		bool          robot = false;        // a robot (its live race's keyword)...
 		bool          wasCompanion = false; // ...that has been our player's companion
@@ -329,7 +330,7 @@ namespace PutAway
 	};
 
 	// Whether it is of a kind that goes: a turret by the pieces' rule, a robot from before the session that never was our
-	// companion, a settler.
+	// companion, a settler, an animal of the settlement's.
 	[[nodiscard]] constexpr bool KindGoes(const SettlerFacts& a_facts)
 	{
 		if (a_facts.rack) {
@@ -338,7 +339,7 @@ namespace PutAway
 		if (a_facts.turret) {
 			return a_facts.covered && !a_facts.powered && !a_facts.madeNow;
 		}
-		return a_facts.commandable && !(a_facts.robot && (a_facts.wasCompanion || a_facts.madeNow));
+		return (a_facts.commandable || a_facts.animal) && !(a_facts.robot && (a_facts.wasCompanion || a_facts.madeNow));
 	}
 
 	// Whether the actor is one of our own settlers, robots or turrets at one of the host's settlements, whatever its
