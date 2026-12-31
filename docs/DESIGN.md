@@ -9851,12 +9851,15 @@ game tells the server the settlements its player owns, each with its workbench's
 told on a change, and once after each welcome and load, also when there is none). The server alone decides (`SettlementRunners::Book`)
 and tells everyone the settlements run by friends (`kSettlementRunners` 299; the host's need no entry; a joiner gets them ahead of
 what is built). It decides nothing before the host's game has told its own, nor while that game is away; a dedicated server
-has nobody to wait for. All of it only under `bSharedWorkshop`, and none of it is in the session file: the games say it again.
+has nobody to wait for. All of it only under `bSharedWorkshop`. What each player owns is not saved, the games say it again; the
+settlements friends run are (session layout 64: workbench and player), so an evening later nothing changes hands by itself.
 
 **A runner never changes while anybody stands at the settlement** (within 16384 units of the workbench in the same worldspace, or in
 its interior cell; a player whose place isn't known yet counts as there), since pieces would go from under them. A host who becomes
 the owner in the session stays a guest there until everyone has left it, and then the host's game runs it. A settlement nobody ran
-gets its runner at once. A runner who left the session, or lost the settlement, stays named until somebody else is to run it: their
+gets its runner at once, unless that is a friend and somebody else's pieces stand there in the session (built there by the host or
+a third player, or told under `bShareGuestBuilds`, on a dedicated server, or by an older version): then it waits as a change does.
+Until then everything there is as before. A runner who left the session, or lost the settlement, stays named until somebody else is to run it: their
 pieces go on standing for the others, as any player's who left do.
 
 **What the runner's game does.** It reports what its player built there before the session (`BuiltWalk`, as the host's game does; the
@@ -9876,15 +9879,26 @@ wear what the settler wears, are linked to no workbench, are in no settlement's 
 pieces stand on. Anyone else's own recruits there are put away as at the host's settlements (`PutAwayBenches`), the host's included.
 Settlers the plugins place (Sturges) stand as each game's own.
 
-**When the runner changes**, everything the one before had built there goes from the others' games first
-(`WorkshopStore::TakeOut`: scraps to all but the builder, in whose own world it stands), then the new list goes out, and the new
-runner's game tells of its own. Nothing of the old one's is kept as lost, so nothing brings it back until they run it again. What the
-session knows of a container among them is kept (its builder still has it); gifts lying in one fall loose where it stood.
+**When the runner changes, and when a friend becomes the first**, everything anybody but the new runner had built there leaves the
+session: it goes from every game but its builder's first (`WorkshopStore::TakeOut`: scraps), in whose own world it stands, then the
+new list goes out, and the new runner's game tells of its own. Every other game forgets its own pieces there as the list reaches it
+(`OnSettlementRunners`: the walk, the comparison with the workbench's list, the turrets it shares as pieces), so what the games forgot
+and what the server took out are the same. Nothing is kept as lost, so nothing brings it back until its builder's game tells of it
+again. What the session knows of a container among them is kept (its builder still has it); gifts lying in one fall loose where it
+stood, and a build that waited for the host's game isn't built there any more. What a third player adds there afterwards stays, also
+over a restart, until the next change. The host as a settlement's first runner is no change: no game hears of it, and nothing goes.
+A session gone back to with an older save of the host's keeps the settlement as it is now, without the host's pieces taken out since
+(`SessionBack::Merge`).
+
+**The settlement's own pieces** (its houses, trees and junk): a move or scrap of one by the runner is made in every world wherever the
+runner stood, as the host's is (`SettlementRunners::HasLastWord`).
 
 Not covered: others can't build, wire, scrap or give jobs there; the settlement's figures and what the friend
 scrapped of the settlement's own junk aren't shown; attacks there are the friend's own; the workbench of a settlement the host comes to
-own is listed as shared storage while a friend still runs it. The runners aren't saved, so pieces a friend left in a kept session stay
-if the host comes to own the place before that friend is back. A settlement nobody runs is as it was (`bShareGuestBuilds`).
+own is listed as shared storage while a friend still runs it, and an attack there is shared as one on the host's
+(`SettlementAttacks` goes by the owner alone). Of two friends who own a place, the other becomes the runner if they come back first after a restart. A piece a
+player built there during the session, and which left the session as the runner changed, stands on in that player's own game (only
+pieces from before the session are put away). A settlement nobody runs is as it was (`bShareGuestBuilds`).
 
 Rig: `friends-settlement` (the host's frame time with and without the settlement is among its looks).
 

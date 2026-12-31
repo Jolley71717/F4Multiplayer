@@ -19,9 +19,13 @@
 // everyone the settlements a friend runs (Protocol::SettlementRunners; Table). No game guesses.
 //
 // - The host runs what it owns. Among friends, the one who runs it goes on; else the one who told of settlements first.
-// - A settlement nobody runs yet gets its runner at once. One somebody runs changes only while no player stands there: the
-//   pieces would go from under them. So a host who becomes the owner with a friend's settlement around them stays a guest there
-//   until everyone has left it.
+// - A settlement has one player's pieces from the session's side: at each change, everybody's own but the new runner's leave the
+//   session (WorkshopStore::TakeOut), as each of those players' games forgets its own there.
+// - A settlement nobody runs yet gets its runner at once, unless a friend is to run it and another player's pieces stand there:
+//   that, and every change of one somebody runs, waits until no player stands there, as the pieces would go from under them.
+//   So a host who becomes the owner with a friend's settlement around them stays a guest there until everyone has left it.
+// - The host as a settlement's first runner is no change to any game: nothing is taken out and nobody is told.
+// - Those friends run are kept with the session (SessionFile, layout 64): carried on, they are no first naming.
 // - A runner who left the session, or lost the settlement, stays named until somebody else is to run it: their pieces stand.
 // - With a host's game expected (not a dedicated server), nothing is decided before it has said what its player owns, or
 //   while it is away: a friend would be given what is the host's.
@@ -83,9 +87,10 @@ namespace SettlementRunners
 		[[nodiscard]] bool Heard(std::uint32_t a_player) const { return owners.contains(a_player); }
 
 		// Who runs what from now on. a_hosted: this session has a host's game (a dedicated server has none); a_host: its player
-		// while it is in the session (0: not now). a_stands: whether any player is at the place (or may be). What changed.
-		template <class Stands>
-		std::vector<Change> Decide(bool a_hosted, std::uint32_t a_host, Stands&& a_stands)
+		// while it is in the session (0: not now). a_stands: whether any player is at the place (or may be). a_others: whether the
+		// session has pieces at the workbench that anyone but the player built. What changed.
+		template <class Stands, class Others>
+		std::vector<Change> Decide(bool a_hosted, std::uint32_t a_host, Stands&& a_stands, Others&& a_others)
 		{
 			std::vector<Change> out;
 			if (a_hosted && (a_host == 0 || !Heard(a_host))) {
@@ -99,7 +104,10 @@ namespace SettlementRunners
 				if (next == now || next == 0) {
 					continue;
 				}
-				if (now == 0 ? runners.size() >= MAX_BENCHES : a_stands(at)) {
+				if (now == 0 && runners.size() >= MAX_BENCHES) {
+					continue;
+				}
+				if ((now != 0 || (next != host && a_others(bench, next))) && a_stands(at)) {
 					continue;
 				}
 				runners[bench] = { next, at };
@@ -114,7 +122,23 @@ namespace SettlementRunners
 			return it != runners.end() ? it->second.player : 0;
 		}
 
-		// What everyone is told: the settlements run by anyone but the host.
+		// Whether a change takes the pieces of everybody but the new runner out: all but the host as a settlement's first.
+		[[nodiscard]] bool TakesOut(const Change& a_change) const { return a_change.from != 0 || a_change.to != host; }
+
+		// The friends' settlements a kept session had (Message's). a_host: the host's player as the session knows them, 0 for none
+		// or a new one. What it says they run is left out: the host's are in no list, so their game would hear of a change.
+		void Restore(const std::vector<Protocol::SettlementRunner>& a_kept, std::uint32_t a_host)
+		{
+			for (const auto& one : a_kept) {
+				if (one.player != a_host && runners.size() < MAX_BENCHES) {
+					runners[one.bench] = { one.player, {} };  // (its place comes with the first game that owns it)
+				}
+			}
+		}
+
+		void Clear() { *this = {}; }
+
+		// What everyone is told, and what is kept with the session: the settlements run by anyone but the host.
 		[[nodiscard]] Protocol::SettlementRunners Message() const
 		{
 			Protocol::SettlementRunners out;
@@ -176,6 +200,13 @@ namespace SettlementRunners
 		std::uint64_t                                    orders = 0;
 		std::uint32_t                                    host = 0;  // the host's player, once it was in the session
 	};
+
+	// Whether a player's move or scrap of a piece the settlement came with is made in every world, wherever they stood: from the
+	// host's game always, and at a settlement a friend runs (a_runner, 0 for none) from theirs too.
+	[[nodiscard]] constexpr bool HasLastWord(std::uint32_t a_player, std::uint32_t a_host, std::uint32_t a_runner)
+	{
+		return a_player != 0 && (a_player == a_host || a_player == a_runner);
+	}
 
 	// Every game's: the settlements friends run, as the server said.
 	class Table
