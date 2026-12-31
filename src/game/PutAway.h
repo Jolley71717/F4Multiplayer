@@ -741,6 +741,19 @@ namespace PutAway
 		[[nodiscard]] bool        Ours(std::uint32_t a_ref) const { return kept.contains(a_ref) && kept.at(a_ref).ours; }
 		[[nodiscard]] std::size_t Size() const { return kept.size(); }
 
+		// Those at the workbench whose disable is ours: what our own world's recount there leaves out (PutAwayCount.h).
+		[[nodiscard]] std::vector<std::uint32_t> OursAt(std::uint32_t a_bench) const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [ref, entry] : kept) {
+				if (entry.bench == a_bench && entry.ours) {
+					out.push_back(ref);
+				}
+			}
+			std::ranges::sort(out);
+			return out;
+		}
+
 		[[nodiscard]] std::size_t At(std::uint32_t a_bench) const
 		{
 			return static_cast<std::size_t>(std::ranges::count_if(kept, [&](const auto& a_entry) { return a_entry.second.bench == a_bench; }));
