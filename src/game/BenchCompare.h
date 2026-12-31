@@ -154,6 +154,17 @@ namespace BenchCompare
 
 		[[nodiscard]] bool Knows(std::uint32_t a_ref) const { return known.contains(a_ref); }
 
+		// The workbench we reported that very piece at (0: none we know). For a piece that stands though its link to the
+		// workbench is gone (issue 1458): the same reference, by its handle and base, never another that has the ID now.
+		[[nodiscard]] std::uint32_t BenchTold(std::uint32_t a_ref, std::uint32_t a_handle, std::uint32_t a_base) const
+		{
+			const auto it = known.find(a_ref);
+			if (it == known.end() || it->second.deleted || it->second.wasDeleted || a_handle == 0 || a_base == 0 || it->second.handle != a_handle || it->second.item.base != a_base) {
+				return 0;
+			}
+			return it->second.item.workshop;
+		}
+
 		// The cells around us changed: what was under way is dropped, and that workbench has its round afresh. So is what was
 		// seen of a deletion: a piece that comes back with its area has a new handle, and is no other piece for that.
 		void Drop()
