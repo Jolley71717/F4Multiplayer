@@ -174,8 +174,23 @@ log says so. An item each player gets for themselves isn't a pick.
 **Damages a workbench's own pieces** is read off the script: it takes the workbench's list of what was built there and damages
 what is in it. Run in a friend's game, that would be the friend's own settlement. So a friend's own script can't set such a
 stage either: the call is left out, and if a timer made it, the timer is started again, so a player who leaves the session or
-loads its save alone still gets there. The stage waits until the host's own game reaches it. On a dedicated server nobody's
-game hosts, and the stage is a plain one. The blast itself isn't shown to a friend.
+loads its save alone still gets there. The stage waits until the host's own game reaches it, also while the link is down and
+the friend's game joins again. On a dedicated server nobody's game hosts, and the stage is a plain one. The blast itself isn't
+shown to a friend.
+
+**A piece the player builds for a quest** (a desk, a machine) goes into an alias of the quest, by its script and in the game of
+the one whose settlement it is. A friend's game has only a copy of the piece, and its alias stayed empty. The host's game now
+tells which built piece each alias of the plan's plugins holds (`kAliasPiece` 304), and a friend's game puts its copy there
+(`common/AliasPieces.h`, `src/game/AliasFills.h`):
+
+- only once the copy stands, and only into an alias that is empty or whose reference is gone: what the friend's own save has
+  there stays;
+- never into an alias the game can't leave empty: the log names it;
+- out again before the copy goes, when the host's alias lets go of the piece, when the session ends and before every save, and
+  in again after the save. Should a save be made just as the quest starts or stops, when the engine takes no change, the save's
+  record names the alias, and it is emptied after a load.
+
+A value a script sets beside the alias (a global) is not carried over.
 
 A scene or a line can move the player too, with no stage. The doer's game sees its own script call and names the scene or
 line that made it. It tells the others at once (they are warned), and again when the doer has landed (they are brought

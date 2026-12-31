@@ -471,6 +471,10 @@ namespace WorkshopSync
 	// no copy), or our copy of another player's ({builder, their ID}); none for anything else (no container, a workbench, a
 	// copy on its way out).
 	[[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltContainerKey(RE::TESObjectREFR& a_ref);
+	// The same for a piece of any kind.
+	[[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltPieceKey(RE::TESObjectREFR& a_ref);
+	// Our copy of that player's piece, here or not: its reference ID, 0 when none.
+	[[nodiscard]] std::uint32_t CopyOfPiece(std::uint32_t a_builder, std::uint32_t a_ref);
 	// Our copy of that player's piece while it is here (in memory, in a cell) and a container: its reference ID, 0 when none.
 	[[nodiscard]] std::uint32_t LiveCopyOf(std::uint32_t a_builder, std::uint32_t a_ref);
 	// Dev: the power grids of this workbench (or of every one seen), with any copy or deleted reference they name.

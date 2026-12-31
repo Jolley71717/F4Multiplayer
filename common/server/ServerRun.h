@@ -390,6 +390,7 @@ namespace ServerParts
 		std::unordered_set<std::uint64_t>                     countedThisRun;  // Hello::identity of the games sent a world state this run
 		std::vector<Protocol::QuestStage>                     questStages;  // in order, no repeats
 		StoryBook                                             stories;      // the host's plan of quest mods' stories (0.35.0)
+		AliasPieces::Book                                     aliasPieces;  // the built pieces its quests' aliases hold in the host's game; not in the session file
 		std::set<std::uint32_t>                               storyPicksTold;    // quests whose picks everyone here was told since the plan is whole
 		std::set<std::uint64_t>                               storyStagesTold;  // a plan's stages told as it became whole: once, however often a plan comes
 		std::vector<Protocol::QuestStage>                     storyStagesKept;  // read from the session file, of quests only a plan shares: until one does
@@ -887,6 +888,7 @@ namespace ServerParts
 		void handleQuestDone(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleQuestReward(Player& a_player, std::span<const std::uint8_t> a_data);
 		void takeUpStoryStages();
+		void handleAliasPiece(Player& a_player, std::span<const std::uint8_t> a_data);
 		void turnStories();
 		void handleStoryPlan(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleStoryOffer(Player& a_player, std::span<const std::uint8_t> a_data);

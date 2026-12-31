@@ -44,6 +44,7 @@
 #include "NpcSeats.h"
 #include "SessionLevel.h"
 #include "SettlerJobs.h"
+#include "AliasPieces.h"
 #include "SettlerRoster.h"
 #include "TakenPieces.h"
 #include "StageAuthority.h"

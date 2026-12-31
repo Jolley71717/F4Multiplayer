@@ -27,6 +27,7 @@ namespace Protocol
 	inline constexpr std::size_t MAX_STORY_GOALS = 1024;     // of one quest
 	inline constexpr std::size_t MAX_STORY_AFTER = 1024;     // of one quest: the stages its goals come after, all its goals' together
 	inline constexpr std::uint8_t MAX_STORY_WARN = 30;       // seconds
+	inline constexpr std::uint32_t MAX_ALIAS = 0xFFFF;       // the number of a quest's alias (a pick's goes in 16 bits too)
 
 	// What a stage of a planned quest needs of a game it is set in from another's.
 	struct StoryObjective
@@ -412,6 +413,48 @@ namespace Protocol
 		r.Type();
 		const StoryOffer msg{ r.U16() };
 		return r.AtEnd() && msg.changed <= MAX_STORY_QUESTS ? std::optional{ msg } : std::nullopt;
+	}
+
+	// The built piece an alias of a shared quest holds in the host's game (common/AliasPieces.h): told by the host's game, by the
+	// server to the others. builder: who built it, as a WorkshopItem's playerId tells it; the host's own is 0 from its game.
+	// A ref of 0: it holds none any more. A quest of 0: no alias holds any (the host's game left).
+	struct AliasPiece
+	{
+		std::uint32_t quest = 0;
+		std::uint32_t alias = 0;
+		std::uint32_t builder = 0;
+		std::uint32_t ref = 0;  // made at run time
+
+		bool operator==(const AliasPiece&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const AliasPiece& a_msg)
+	{
+		Writer w{ MessageType::kAliasPiece };
+		w.U32(a_msg.quest);
+		w.U32(a_msg.alias);
+		w.U32(a_msg.builder);
+		w.U32(a_msg.ref);
+		return w.Data();
+	}
+
+	inline std::optional<AliasPiece> DecodeAliasPiece(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		AliasPiece msg;
+		msg.quest = r.U32();
+		msg.alias = r.U32();
+		msg.builder = r.U32();
+		msg.ref = r.U32();
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		if (msg.quest == 0) {
+			return msg == AliasPiece{} ? std::optional{ msg } : std::nullopt;
+		}
+		const bool piece = msg.ref == 0 ? msg.builder == 0 : (msg.ref >> 24) == 0xFF && msg.ref != 0xFFFFFFFF;
+		return IsShareableRef(msg.quest) && msg.alias <= MAX_ALIAS && piece ? std::optional{ msg } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const StoryPicks& a_msg, MessageType a_type)

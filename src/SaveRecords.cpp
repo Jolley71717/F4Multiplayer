@@ -2,6 +2,7 @@
 
 #include "RewardBook.h"
 #include "SessionBack.h"
+#include "game/AliasFills.h"
 #include "game/BodySave.h"
 #include "game/Drops.h"
 #include "game/FrameLoan.h"
@@ -22,6 +23,7 @@
 #include "game/StashWorld.h"
 #include "game/Storage.h"
 #include "game/StorageRecord.h"
+#include "game/StoryAliases.h"
 #include "game/StoryHandOver.h"
 #include "game/StoryNatives.h"
 #include "game/StoryRuns.h"
@@ -162,6 +164,12 @@ namespace SaveRecords
 				.save = &Of<&StoryHandOver::SaveRecord>,
 				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs& a_toOurs) { StoryHandOver::LoadRecord(a_bytes, a_toOurs); },
 				.revert = &StoryHandOver::RevertRecord },
+			// The quests' aliases this save holds copies of the host's pieces in (StoryAliases): none, unless their quests started or
+			// stopped as it was made. Emptied after its load.
+			Row{ .tag = 'ALIP', .name = "the quests' aliases", .oldest = AliasFills::RECORD_VERSION, .newest = AliasFills::RECORD_VERSION, .longest = 6 + 12 * AliasFills::MAX_SAVED,
+				.save = &Of<&StoryAliases::SaveRecord>,
+				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs& a_toOurs) { StoryAliases::LoadRecord(a_bytes, a_toOurs); },
+				.revert = &StoryAliases::RevertRecord },
 			// A companion's new body under way in this game (QuestSync's NewBody, BodySave: a few seconds, in a game that mirrors her
 			// quest): the game that loads this save carries it on from the step it is in.
 			Row{ .tag = 'BODY', .name = "a companion's new body", .oldest = 1, .newest = 1, .longest = BodySave::MAX_LENGTH,

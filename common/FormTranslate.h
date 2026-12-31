@@ -740,6 +740,10 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kAliasPiece:
+			// (the piece is one made at run time, by its builder's own number for it)
+			Apply<AliasPiece>(a_packet, ctx, DecodeAliasPiece, [&](AliasPiece& m) { return m.quest == 0 || ctx.Key(m.quest); }, plain);
+			break;
 		case MessageType::kReportStoryPicks:
 		case MessageType::kStoryPicks:
 			Apply<StoryPicks>(a_packet, ctx, DecodeStoryPicks, [&](StoryPicks& m) { return detail::MapStoryPicks(ctx, m); }, typed);

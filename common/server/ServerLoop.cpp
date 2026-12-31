@@ -243,6 +243,9 @@ namespace ServerParts
 		case MessageType::kReportStoryMove:
 			handleStoryMove(a_player, a_data);
 			break;
+		case MessageType::kAliasPiece:
+			handleAliasPiece(a_player, a_data);
+			break;
 		case MessageType::kReportStoryPicks:
 			handleStoryPicks(a_player, a_data);
 			break;
