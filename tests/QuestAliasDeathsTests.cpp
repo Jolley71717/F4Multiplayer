@@ -866,6 +866,7 @@ namespace
 		Book                  book;
 		Kept                  kept;
 		std::set<Key>         alive;
+		bool                  hosting = false;
 		bool                  joined = false;
 		std::size_t           told = 0;
 
@@ -874,7 +875,7 @@ namespace
 			const auto welcome = f.Join(peer, Fixture::MakeHello(name, identity));
 			REQUIRE(welcome);
 			joined = true;
-			kept.Welcomed(welcome->sessionId, welcome->wentBack, now);
+			kept.Welcomed(welcome->sessionId, welcome->wentBack, hosting, now);
 			book.Welcomed();
 			f.fake->Deliver(peer, At(1, 1000.0f, 2000.0f));
 			Hear();
@@ -1019,18 +1020,39 @@ TEST("quest alias deaths: a friend's live spawn stands over a death told after a
 	CHECK(OwnersOf(Received(f, 1), SPAWN).empty());  // hers lives on
 }
 
+TEST("quest alias deaths: the host's game tells nothing late, so its save from before the fight has the creature alive")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	PlayerGame host{ f, 1, "Host", HOST_IDENTITY };
+	host.hosting = true;
+	host.Join();
+	JoinAs(f, 2, "Bob", 0xB0B);  // somewhere the server doesn't know yet
+	host.Makes(MOLERAT01);
+	host.Makes(MOLERAT02);
+	host.Kills(MOLERAT02, false);
+	host.LinkFails();
+	host.Kills(MOLERAT01);
+	host.now += 30s;
+	host.Join();
+	CHECK(host.told == 0);
+
+	f.fake->Deliver(1, LoadRequest());
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{});
+}
+
 TEST("quest alias deaths: a kept death goes at a load, a leave, another session, one that went back, and past the grace")
 {
 	constexpr std::uint64_t SESSION = 0x51, OTHER = 0x52;
 	const Kept::Clock::time_point start{ 1h };
 	const auto nobody = [](const Key&) { return false; };
 	const auto down = [&](Kept& a_kept) {
-		a_kept.Welcomed(SESSION, 2, start);
+		a_kept.Welcomed(SESSION, 2, false, start);
 		a_kept.Lost(start);
 		a_kept.Died(MOLERAT01, start + 10s);
 	};
 	const auto told = [&](Kept& a_kept, std::uint64_t a_session, std::uint32_t a_wentBack, Kept::Clock::duration a_after) {
-		a_kept.Welcomed(a_session, a_wentBack, start + a_after);
+		a_kept.Welcomed(a_session, a_wentBack, false, start + a_after);
 		return a_kept.Take(start + a_after, nobody).size();
 	};
 	{ Kept kept; down(kept); CHECK(told(kept, SESSION, 2, 60s) == 1); }
@@ -1045,13 +1067,13 @@ TEST("quest alias deaths: a kept death goes at a load, a leave, another session,
 		// Welcomed, and gone again before the list came: still kept.
 		Kept kept;
 		down(kept);
-		kept.Welcomed(SESSION, 2, start + 30s);
+		kept.Welcomed(SESSION, 2, false, start + 30s);
 		kept.Lost(start + 31s);
 		CHECK(told(kept, SESSION, 2, 60s) == 1);
 	}
 	{
 		Kept kept;
-		kept.Welcomed(SESSION, 2, start);
+		kept.Welcomed(SESSION, 2, false, start);
 		kept.Lost(start);
 		for (std::uint16_t i = 0; i < Kept::MAX + 5; ++i) {
 			kept.Died({ DN119, i }, start + 1s);

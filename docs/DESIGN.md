@@ -2120,7 +2120,9 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   the quests' stages are. The message is the same `kReportQuestAliasDeath`, with no place, as the player may have moved on.
   A kept death goes, and the creature stays alive for the session, whenever it may not be the session's: another
   session or a leave, a load, a link down for five minutes or more, a session that went back with a save of the host's
-  meanwhile, or a living creature in that alias here. Only a creature our game noted while the session ran is kept.
+  meanwhile, or a living creature in that alias here. Only a creature our game noted while the session ran is kept,
+  and the host's own game keeps none. With no place the server could take a death no friend saw for a shared one, and a save
+  of the host's from before the fight would find the creature dead.
   `aliasToldLate=` counts them.
 
   Only a quest the engine runs once is judged (`QuestAliasDeaths::Judged`: the run-once flag, `TESQuest::data.flags`

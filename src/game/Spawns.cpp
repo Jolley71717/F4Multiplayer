@@ -4073,9 +4073,9 @@ namespace Spawns
 		keptDeaths.Left();
 	}
 
-	void OnWelcome(std::uint64_t a_session, std::uint32_t a_wentBack)
+	void OnWelcome(std::uint64_t a_session, std::uint32_t a_wentBack, bool a_hosting)
 	{
-		keptDeaths.Welcomed(a_session, a_wentBack, Clock::now());
+		keptDeaths.Welcomed(a_session, a_wentBack, a_hosting, Clock::now());
 		aliasDeaths.Welcomed();
 	}
 

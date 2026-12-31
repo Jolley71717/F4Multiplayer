@@ -75,7 +75,9 @@
 // kept death goes whenever it may not be the session's: another session, a load, a link down past
 // LinkOutbox::Outbox's RECONNECT_GRACE (playing alone by then), a session that went back with the host's save meanwhile, or
 // a new creature of that alias alive here. Only a creature whose alias was noted while the session ran is kept: out of it
-// our game can't tell which quests the session shares.
+// our game can't tell which quests the session shares. The host's own game keeps none. Its link to its server can fail too (20 s
+// of silence, in a long stall), and a late death has no place, so the server could take one no friend saw for a shared one: a
+// save of the host's from before the fight would then find the creature dead.
 //
 // A collection's member (Match::kNear) or a script's placing (Match::kPlaced) is left as it was: neither names one creature
 // by its alias alone.
@@ -318,7 +320,7 @@ namespace QuestAliasDeaths
 		bool          current = false;
 	};
 
-	// Our creatures' deaths that the session may not have heard, for a welcome back into it.
+	// Our creatures' deaths that the session may not have heard, for a welcome back into it: a friend's game's, never the host's.
 	class Kept
 	{
 	public:
@@ -328,10 +330,12 @@ namespace QuestAliasDeaths
 		static constexpr auto        RESEND_WINDOW = Outbox::RESEND_WINDOW;
 		static constexpr std::size_t MAX = 32;  // under the server's burst of deaths (DEATH_BURST), as they go at once; past it the creature lives
 
-		// a_wentBack: how often the session went back with a save of the host's (Protocol::Welcome::wentBack).
-		void Welcomed(std::uint64_t a_session, std::uint32_t a_wentBack, Clock::time_point a_now)
+		// a_hosting: ours is the host's game. a_wentBack: how often the session went back with a save of the host's
+		// (Protocol::Welcome::wentBack).
+		void Welcomed(std::uint64_t a_session, std::uint32_t a_wentBack, bool a_hosting, Clock::time_point a_now)
 		{
-			if (!lostAt || a_now - *lostAt >= GRACE || a_session != session || a_wentBack != wentBack) {
+			hosting = a_hosting;
+			if (hosting || !lostAt || a_now - *lostAt >= GRACE || a_session != session || a_wentBack != wentBack) {
 				deaths.clear();
 			}
 			again.clear();
@@ -373,6 +377,9 @@ namespace QuestAliasDeaths
 		// Our creature of that alias died: told to the session, or with the link down.
 		void Died(const Key& a_key, Clock::time_point a_now)
 		{
+			if (hosting) {
+				return;
+			}
 			if (inSession) {
 				std::erase_if(deaths, [&](const Death& a_death) { return a_now - a_death.at >= RESEND_WINDOW; });
 			} else if (!lostAt || a_now - *lostAt >= GRACE) {
@@ -422,5 +429,6 @@ namespace QuestAliasDeaths
 		std::uint64_t                    session = 0;
 		std::uint32_t                    wentBack = 0;
 		bool                             inSession = false;
+		bool                             hosting = false;
 	};
 }
