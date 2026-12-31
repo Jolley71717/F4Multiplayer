@@ -77,10 +77,11 @@ namespace GiftBook
 
 	// What our player puts there is given. Not where the container's own script acts on what is put in it: a weapon rack
 	// takes the gun out of itself as the menu closes and hangs it up, and a gift, gone from it by then, left it nothing to
-	// hang. A gift an older version laid in one is still shown there, to be taken.
+	// hang. A gift an older version laid in one is still shown there, to be taken. Nor where shared storage has the weapons and
+	// armor too: it goes into the pile, or stays its player's.
 	constexpr bool GivesWhatIsPut(const LootScope::HolderFacts& a_holder)
 	{
-		return GiftPlace(a_holder) && !a_holder.ownPuts;
+		return GiftPlace(a_holder) && !a_holder.ownPuts && !a_holder.pileGear;
 	}
 
 	constexpr bool GiftKind(LootScope::Item a_kind)
@@ -496,6 +497,31 @@ namespace GiftBook
 			}
 			Open(a_holder);
 			return view && view->holder == a_holder;
+		}
+
+		// Our copies of gifts among a_stacks, all of a_holder's as read now: the class of each. None: it can't be told which are
+		// copies yet (our view hasn't seen the last change there, or copies went out of memory with the container).
+		[[nodiscard]] std::optional<std::vector<Class>> CopiesAmong(std::uint32_t a_holder, const std::vector<Stack>& a_stacks) const
+		{
+			if (std::ranges::contains(strays, a_holder, &Stray::holder)) {
+				return std::nullopt;
+			}
+			std::vector<Class> out;
+			if (!view || view->holder != a_holder) {
+				return out;
+			}
+			Counts known;
+			for (const auto& [id, cls] : view->copies) {
+				++known[cls];
+				out.push_back(cls);
+			}
+			const auto have = Count(a_stacks);
+			for (const auto& [cls, n] : known) {
+				if (CountOf(have, cls) != n + CountOf(view->real, cls)) {
+					return std::nullopt;
+				}
+			}
+			return out;
 		}
 
 		// The menu closed (or a save or a load is about to be made, or the session ends): our copies leave the container.

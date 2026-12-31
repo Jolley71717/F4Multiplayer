@@ -43,6 +43,19 @@ namespace GearStacks
 		return GiftBook::Givable(a_stack) && GearTable::Valid(EntryOf(a_stack));
 	}
 
+	// a_stacks without the copies that stand for gifts (GiftBook::Client::CopiesAmong). None: one of them isn't there.
+	[[nodiscard]] inline std::optional<std::vector<Stack>> WithoutCopies(std::vector<Stack> a_stacks, const std::vector<GiftBook::Class>& a_copies)
+	{
+		for (const auto& cls : a_copies) {
+			const auto stack = std::ranges::find_if(a_stacks, [&](const Stack& a_stack) { return a_stack.count > 0 && Shareable(a_stack) && GiftBook::ClassOf(a_stack) == cls; });
+			if (stack == a_stacks.end()) {
+				return std::nullopt;
+			}
+			--stack->count;
+		}
+		return a_stacks;
+	}
+
 	// ---- which gun moved -----------------------------------------------------------------------------------
 
 	// How many more (> 0) or fewer (< 0) a holder has of one class.

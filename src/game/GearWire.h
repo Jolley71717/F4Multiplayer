@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <utility>
@@ -60,6 +61,23 @@ namespace GearWire
 		// The inner number of a_entry's class. 0: it can't be shared, or as many classes as there are numbers came up in this run.
 		[[nodiscard]] std::uint32_t Number(const GearStacks::Entry& a_entry) { return inner.Number(a_entry); }
 		[[nodiscard]] std::uint32_t Number(const GearStacks::Stack& a_stack) { return GearStacks::Shareable(a_stack) ? inner.Number(GearStacks::EntryOf(a_stack)) : 0; }
+
+		// How many a_stacks hold of each class the session may have, by inner number. None: there is no number for one of them.
+		[[nodiscard]] std::optional<std::map<std::uint32_t, std::int64_t>> Count(const std::vector<GearStacks::Stack>& a_stacks)
+		{
+			std::map<std::uint32_t, std::int64_t> out;
+			for (const auto& stack : a_stacks) {
+				if (stack.count <= 0 || !GearStacks::Shareable(stack)) {
+					continue;
+				}
+				const auto number = Number(stack);
+				if (number == 0) {
+					return std::nullopt;
+				}
+				out[number] += stack.count;
+			}
+			return out;
+		}
 
 		// What an inner number stands for; null: nothing. Good until the next Number or FromServer.
 		[[nodiscard]] const GearStacks::Entry* Find(std::uint32_t a_inner) const { return inner.Find(a_inner); }

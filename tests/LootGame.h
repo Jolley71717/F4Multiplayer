@@ -12,6 +12,7 @@
 #include "ServerFixture.h"
 
 #include "game/CompanionRules.h"
+#include "game/GearWire.h"
 #include "game/LootSync.h"
 #include "game/ResyncRecord.h"
 #include "game/ShareRecord.h"
@@ -57,6 +58,13 @@ namespace LootTest
 		std::map<std::uint32_t, std::int64_t> carried;
 		std::map<std::uint32_t, std::uint32_t> companions;  // our player's (CurrentCompanionFaction) -> the player whose game runs them (0: nobody yet)
 		std::set<std::uint32_t>               dead;  // actors dead here (WorldSync's dead set; the kill is applied)
+		// Weapons and armor (Storage::SetGear): one counts in holders and carried by our game's own number for its class, which no other
+		// game's is. gear: in the pile too. gearUntold: containers whose guns can't be told now.
+		GearWire::Wire                        wire;
+		bool                                  gear = false;
+		std::set<std::uint32_t>               gearUntold;
+		std::uint32_t                         gearSent = 0;  // names sent, and messages with a gun in them
+
 		LootSync::Loot                        loot;
 		Clock::time_point                     now{};  // the game's clock: tests move it on
 		std::uint64_t                         sessionId = 0;
@@ -168,6 +176,7 @@ namespace LootTest
 		{
 			auto hello = Fixture::MakeHello(a_name, identity);
 			hello.world = loot.Hello(now);
+			(void)wire.ToServer(Protocol::Encode(hello));  // (Session::SendOut)
 			const auto welcome = a_f.Join(peer, hello);
 			REQUIRE(welcome);
 			sessionId = welcome->sessionId;
@@ -281,7 +290,13 @@ namespace LootTest
 		Packets Fetch(Fixture& a_f)
 		{
 			Sync(a_f, peer);
-			return a_f.fake->Take(peer);
+			Packets out;
+			for (auto& packet : a_f.fake->Take(peer)) {
+				if (auto in = wire.FromServer(packet); !in.dropped) {  // Session::Receive
+					out.push_back(in.packet ? std::move(*in.packet) : std::move(packet));
+				}
+			}
+			return out;
 		}
 
 		// Session's frame: the packets as Session::HandlePacket hands them to WorldSync and Storage, then the frame.
@@ -889,6 +904,9 @@ namespace LootTest
 
 		LootScope::ItemFacts Item(std::uint32_t a_item) override
 		{
+			if (Protocol::IsGearNumber(a_item)) {
+				return wire.Find(a_item) ? LootScope::ItemFacts{ .kind = LootScope::Item::kWeapon, .numbered = true } : LootScope::ItemFacts{};
+			}
 			const auto it = items.find(a_item);
 			return it != items.end() ? it->second : LootScope::ItemFacts{ .kind = LootScope::Item::kMisc };
 		}
@@ -938,12 +956,28 @@ namespace LootTest
 			if (const auto h = holders.find(a_holder); h != holders.end()) {
 				for (const auto& [item, count] : h->second) {
 					if (count > 0) {
-						stacks.push_back({ item, static_cast<std::int32_t>(count), questStacks.contains({ a_holder, item }) });
+						const auto gun = wire.Find(item);  // (the engine's lists know a gun by its base)
+						stacks.push_back({ gun ? gun->base : item, static_cast<std::int32_t>(count), questStacks.contains({ a_holder, item }) });
 					}
 				}
 			}
 			return stacks;
 		}
+
+		// WorldSync's Gear: a holder's guns by our numbers.
+		std::optional<std::map<std::uint32_t, std::int64_t>> Gear(std::uint32_t a_holder) override
+		{
+			std::map<std::uint32_t, std::int64_t> out;
+			if (gear && gearUntold.contains(a_holder)) {
+				return std::nullopt;
+			}
+			if (const auto h = holders.find(a_holder); gear && h != holders.end()) {
+				std::ranges::copy_if(h->second, std::inserter(out, out.end()), [](const auto& a_entry) { return Protocol::IsGearNumber(a_entry.first) && a_entry.second > 0; });
+			}
+			return out;
+		}
+
+		std::uint32_t Number(const Protocol::GearEntry& a_gun) { return wire.Number(a_gun); }
 
 		// A holder whose inventory this game hasn't made yet (never loaded here).
 		std::set<std::uint32_t> unstocked;
@@ -1061,7 +1095,14 @@ namespace LootTest
 						loot.Sent(*change);  // WorldSync::Sent
 					}
 				}
-				a_f.fake->Deliver(peer, std::move(packet));
+				auto out = wire.ToServer(packet);  // Session::SendOut
+				gearSent += static_cast<std::uint32_t>(out.names.size()) + (out.packet ? 1 : 0);
+				for (auto& name : out.names) {
+					a_f.fake->Deliver(peer, std::move(name));
+				}
+				if (!out.dropped) {
+					a_f.fake->Deliver(peer, out.packet ? std::move(*out.packet) : std::move(packet));
+				}
 			}
 			if (connected) {
 				loot.AllSent();  // WorldSync::AllSent

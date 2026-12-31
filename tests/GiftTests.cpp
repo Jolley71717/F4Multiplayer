@@ -2202,3 +2202,56 @@ TEST("gifts: a gift in a built chest outlives the host's server stopping (layout
 	CHECK(!SessionFile::Load(damaged.path));
 	NoFailures({ &alice, &bob });
 }
+
+TEST("gifts: which of a chest's guns are copies of gifts is known, but not while one just moved")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, 0xA }, bob{ 2, 0xB };
+	const auto gun = Gun();
+	bob.Give(CHEST, gun);  // one of their own just like it
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	(void)GiveGun(f, alice, { &alice, &bob }, gun);
+	const auto among = [&] { return bob.gifts.CopiesAmong(CHEST, bob.inventories[CHEST]); };
+	REQUIRE(among());
+	CHECK(among()->empty());  // no menu open: none is there
+
+	bob.Open(f, CHEST);
+	REQUIRE(among());
+	REQUIRE(among()->size() == 1u);
+	CHECK(among()->front() == ClassOf(gun));
+
+	auto chest = bob.inventories[CHEST];
+	--chest.front().count;  // taken, and our view hasn't seen it: which of the two it was isn't known
+	CHECK(!bob.gifts.CopiesAmong(CHEST, chest));
+	bob.Close(f);
+	REQUIRE(among());
+	CHECK(among()->empty());
+
+	bob.Open(f, CHEST);
+	bob.away.insert(CHEST);  // out of memory with our copy in it
+	bob.Close(f);
+	bob.away.erase(CHEST);
+	CHECK(!among());
+	bob.Receive(f);  // back, and taken out
+	REQUIRE(among());
+	CHECK(among()->empty());
+}
+
+TEST("gifts: a gun put where shared storage has the guns too is no gift")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, 0xA };
+	const auto gun = Gun();
+	alice.holderFacts[CHEST] = { .kind = LootScope::Holder::kContainer, .storage = true, .pileGear = true };
+	alice.Give(PLAYER, gun);
+	alice.Join(f, "Alice");
+	CHECK(!alice.gifts.Gives(CHEST));
+	alice.Open(f, CHEST);
+	REQUIRE(alice.Put(f, CHEST, ClassOf(gun)));
+	alice.Receive(f);
+	alice.Close(f);
+	CHECK(alice.gifts.Counters().reported == 0u);
+	CHECK(alice.gifts.Lying().empty());
+	CHECK(alice.Holds(ClassOf(gun)) == 1);
+}

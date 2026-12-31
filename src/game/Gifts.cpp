@@ -7,12 +7,14 @@
 #include "game/Drops.h"
 #include "game/Equipment.h"
 #include "game/FrameLoans.h"
+#include "game/GearStacks.h"
 #include "game/GiftBook.h"
 #include "game/GiftNotes.h"
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
 #include "game/StandInGear.h"
+#include "game/Storage.h"
 #include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
 
@@ -239,6 +241,7 @@ namespace Gifts
 				auto facts = WorldSync::HolderFactsOf(a_ref);
 				if (const auto ref = GiftBook::GiftPlace(facts) ? Ref(a_ref) : nullptr) {
 					facts.ownPuts = BaseScripts::Handles(*ref, "OnItemAdded");
+					facts.pileGear = Storage::GearOn() && Storage::KeeperOf(a_ref) != StorageView::Keeper::kNone;
 				}
 				return facts;
 			}
@@ -723,6 +726,13 @@ namespace Gifts
 	bool Applying()
 	{
 		return applying;
+	}
+
+	std::optional<std::vector<GiftBook::Stack>> OwnStacks(std::uint32_t a_holder)
+	{
+		auto       stacks = engine.Stacks(a_holder, 0);
+		const auto copies = stacks ? client.CopiesAmong(a_holder, *stacks) : std::nullopt;
+		return copies ? GearStacks::WithoutCopies(std::move(*stacks), *copies) : std::nullopt;
 	}
 
 	bool GivesIn(std::uint32_t a_holder)

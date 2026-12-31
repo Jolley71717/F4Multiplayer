@@ -24,6 +24,10 @@ namespace Gifts
 	// Any thread: whether one was lent (Stack::lent) is left out, which only the main thread knows (FrameLoans::IsLentItem).
 	[[nodiscard]] std::optional<std::vector<GiftBook::Stack>> ReadStacks(RE::TESObjectREFR* a_ref, std::uint32_t a_base);
 
+	// Main thread: a_holder's weapons and armor without our copies of gifts, and with what a friend lent marked. None: it has no
+	// inventory to read, or which are copies can't be told yet.
+	[[nodiscard]] std::optional<std::vector<GiftBook::Stack>> OwnStacks(std::uint32_t a_holder);
+
 	// ---- the session (Session.cpp) ------------------------------------------------------------------------
 
 	// We were welcomed as a_playerId in a_sessionId; a_rule: the host's bContainerGifts.

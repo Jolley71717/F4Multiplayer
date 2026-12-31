@@ -2500,7 +2500,32 @@ namespace WorldSync
 				return ref && !ref->IsDeleted() && ref->inventoryList != nullptr;
 			}
 
-			LootScope::ItemFacts Item(std::uint32_t a_item) override { return ReadItemFacts(RE::TESForm::GetFormByID(a_item)); }
+			LootScope::ItemFacts Item(std::uint32_t a_item) override
+			{
+				if (Protocol::IsGearNumber(a_item)) {
+					const auto entry = Storage::Gear().Find(a_item);
+					auto       facts = ReadItemFacts(entry ? RE::TESForm::GetFormByID(entry->base) : nullptr);
+					facts.numbered = true;
+					return facts;
+				}
+				return ReadItemFacts(RE::TESForm::GetFormByID(a_item));
+			}
+
+			std::optional<std::map<std::uint32_t, std::int64_t>> Gear(std::uint32_t a_holder) override
+			{
+				if (!Storage::GearOn()) {
+					return std::map<std::uint32_t, std::int64_t>{};
+				}
+				const auto stacks = Gifts::OwnStacks(a_holder);
+				if (!stacks) {
+					return std::nullopt;
+				}
+				auto counted = Storage::Gear().Count(*stacks);
+				if (!counted) {
+					Storage::GearUncounted(a_holder);
+				}
+				return counted;
+			}
 
 			bool QuestAlias(std::uint32_t a_holder, std::uint32_t a_item) override
 			{

@@ -57,6 +57,7 @@ namespace Storage
 			std::uint32_t listFailed = 0;   // the host's listings put off (the ledger still asking)
 			std::uint32_t unsentSeen = 0;   // our reports the session's numbering couldn't carry (Unsent)
 			std::uint32_t released = 0;     // the host's workbenches given back (their settlement no longer our player's)
+			std::uint32_t gearUnsaid = 0;   // messages and listings that didn't go, as a weapon or armor in them has no number
 		} counts;
 
 		thread_local bool applying = false;
@@ -459,6 +460,7 @@ namespace Storage
 		StorageView::Client client{ engine };  // main thread
 		StorageView::Side&  side = client.State();
 		std::atomic<bool>   ruleOn{ false };  // for the menu's entry points, which run on any thread
+		std::atomic<bool>   gearOn{ false };  // weapons and armor in the pile (SetGear)
 		bool                hosting = false;
 		std::optional<std::uint32_t> menuOn;  // the container our menu is open on (main thread)
 		std::uint64_t       live = 0;  // the session we are welcomed into (0: none)
@@ -1446,6 +1448,31 @@ namespace Storage
 		return wire;
 	}
 
+	namespace
+	{
+		void SayNoNumber(std::uint32_t a_container, std::string_view a_what)
+		{
+			static std::set<std::uint32_t> logged;
+			++counts.gearUnsaid;
+			if (logged.size() < 256 && logged.insert(a_container).second) {
+				REX::WARN("Storage: {:08X} has a weapon or armor there is no number for ({} kinds came up in this run of the game); not sent: its {}", a_container, Gear().Size(), a_what);
+			}
+		}
+	}
+
+	void SetGear(bool a_on)
+	{
+		gearOn = a_on;
+		StorageGuard::SetGear(a_on);
+	}
+
+	bool GearOn() { return gearOn; }
+
+	void GearUncounted(std::uint32_t a_container)
+	{
+		SayNoNumber(a_container, "listing: the session keeps what it was last told of it");
+	}
+
 	void GearUnsent(std::span<const std::uint8_t> a_packet)
 	{
 		std::uint32_t container = 0;
@@ -1460,10 +1487,7 @@ namespace Storage
 			container = took->container;
 			what = "NPC's take: no friend's share is paid for it";
 		}
-		static std::set<std::uint32_t> logged;
-		if (logged.size() < 256 && logged.insert(container).second) {
-			REX::WARN("Storage: {:08X} has a weapon or armor there is no number for ({} kinds came up in this run of the game); not sent: its {}", container, Gear().Size(), what);
-		}
+		SayNoNumber(container, what);
 	}
 
 	void OnMenuShown(RE::ObjectRefHandle a_container)
@@ -1770,7 +1794,7 @@ namespace Storage
 			c.localKept, c.localUnpaid, c.stashPaid, bench.supply.size(), heard.Benches(), reporter.Benches(), reporter.Reports(), gathered.load(), counts.released,
 			c.buildsFollowed, c.buildsTakenBack, c.buildsKept, c.buildsUnsettled, c.stashIn, c.stashBack, c.stashAgain, c.sharesBack, c.owed, stashLater.Waiting().size(), untouched.All().size(), mirrored.All().size(),
 			hosting ? "-" : engine.Related() ? "yes" : "no", Gear().Size(), Gear().Stats().named, Gear().Stats().told, Gear().Stats().unnamed, Gear().Stats().unknown,
-			Gear().Stats().dropped);
+			counts.gearUnsaid);
 	}
 
 	std::string Command(std::string_view a_args)

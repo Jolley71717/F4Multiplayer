@@ -85,6 +85,12 @@ namespace Storage
 	// friend's storage among them is undone, as it never went.
 	void Unsent(std::span<const std::uint8_t> a_packet);
 
+	// Whether weapons and armor are in the one pile too. Nothing turns it on yet but tests of the game's code.
+	void               SetGear(bool a_on);
+	[[nodiscard]] bool GearOn();
+	// The host's container has a weapon or armor there is no number for, so it isn't listed: said once for each.
+	void GearUncounted(std::uint32_t a_container);
+
 	// The numbers weapons and armor have in our game, for its messages (Session) and for what counts them. The main thread.
 	[[nodiscard]] GearWire::Wire& Gear();
 	// One of our messages has a weapon or armor there is no number for, and doesn't go: said once for each container.

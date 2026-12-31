@@ -107,6 +107,10 @@ namespace LootSync
 		virtual LootScope::HolderFacts Holder(std::uint32_t a_holder) = 0;
 		// The item's own facts (questAlias is the holder's: see QuestAlias).
 		virtual LootScope::ItemFacts   Item(std::uint32_t a_item) = 0;
+		// Weapons and armor in shared storage: how many of each class a_holder has that the session may have, by inner number
+		// (GearWire.h), without the copies that stand for gifts. Empty with gear off. None: it can't be told now, or there is no
+		// number for one of them.
+		virtual std::optional<std::map<std::uint32_t, std::int64_t>> Gear(std::uint32_t) { return std::map<std::uint32_t, std::int64_t>{}; }
 		// The holder's stack of the item fills a quest alias.
 		virtual bool                   QuestAlias(std::uint32_t a_holder, std::uint32_t a_item) = 0;
 		// Puts another player's change into the world, there and then (a take takes what is there): what is read after it (the
@@ -827,7 +831,8 @@ namespace LootSync
 		// so claims it): its shared stacks, with the changes still waiting to go into it, as of the first numbered change our
 		// world lacks (the server counts the friends' changes from there in). Nothing while our world still waits for an
 		// answer from the server (a hello's, a load's, a gap's), nor for a container whose inventory the game hasn't made
-		// (it would list as empty): listed once it has come.
+		// (it would list as empty): listed once it has come. Nor for one whose weapons and armor can't all be said (World::Gear): a
+		// kind left out reads as taken by the host, and what is missing can come off a friend's share.
 		std::optional<Protocol::StorageListing> Listing(std::uint32_t a_container, World& a_world)
 		{
 			if (receiver.Numbers().Asking() || !a_world.Stocked(a_container)) {
@@ -845,6 +850,15 @@ namespace LootSync
 					held[stack.item] += stack.count;
 				}
 			}
+			const auto gear = a_world.Gear(a_container);
+			if (!gear) {
+				return std::nullopt;
+			}
+			for (const auto& [item, count] : *gear) {
+				if (shared(item, false, LootScope::Direction::kTake)) {
+					held[item] += count;
+				}
+			}
 			for (const auto& entry : pending) {
 				const auto& change = entry.change;
 				if (change.container == a_container && change.item != Protocol::CONTAINER_EMPTIED &&
@@ -853,10 +867,40 @@ namespace LootSync
 				}
 			}
 			Protocol::StorageListing listing{ a_container, receiver.Numbers().Next(), {}, a_world.UsedByUs(a_container) ? Protocol::StorageListing::kHostUsed : std::uint8_t{ 0 } };
-			for (const auto& [item, count] : held) {
-				if (count > 0 && listing.stacks.size() < Protocol::MAX_STORAGE_STACKS) {
-					listing.stacks.push_back({ item, static_cast<std::int32_t>((std::min<std::int64_t>)(count, Protocol::MAX_ITEM_COUNT)) });
+			std::erase_if(held, [](const auto& a_entry) { return a_entry.second <= 0; });
+			const auto add = [&](std::uint32_t a_item, std::int64_t a_count) {
+				if (listing.stacks.size() < Protocol::MAX_STORAGE_STACKS) {
+					listing.stacks.push_back({ a_item, static_cast<std::int32_t>((std::min<std::int64_t>)(a_count, Protocol::MAX_ITEM_COUNT)) });
 				}
+			};
+			// More kinds than a listing has room for: first those another player put in, then those it had before. One that drops
+			// out of it reads as taken too.
+			std::set<std::uint32_t> first;
+			std::set<std::uint32_t> before;
+			if (std::ranges::any_of(held, [](const auto& a_entry) { return Protocol::IsGearNumber(a_entry.first); })) {
+				first = std::exchange(putIn[a_container], {});
+				std::erase_if(first, [&](std::uint32_t a_item) { return !held.contains(a_item); });
+				putIn[a_container] = first;
+				before = listedKinds[a_container];
+			}
+			for (const auto item : first) {
+				add(item, held.at(item));
+			}
+			for (const auto item : before) {
+				if (held.contains(item) && !first.contains(item)) {
+					add(item, held.at(item));
+				}
+			}
+			for (const auto& [item, count] : held) {
+				if (!first.contains(item) && !before.contains(item)) {
+					add(item, count);
+				}
+			}
+			std::ranges::sort(listing.stacks, {}, &Protocol::StorageStack::item);
+			auto& kinds = listedKinds[a_container];
+			kinds.clear();
+			for (const auto& stack : listing.stacks) {
+				kinds.insert(stack.item);
 			}
 			return listing;
 		}
@@ -1629,6 +1673,9 @@ namespace LootSync
 				TakeHeld(a_change.index, a_world);
 			}
 			const auto& change = a_change.change;
+			if (numbered && change.count > 0 && Protocol::IsGearNumber(change.item) && a_change.playerId != liveId && a_world.Keeper(change.container) != StorageView::Keeper::kFriend) {
+				putIn[change.container].insert(change.item);
+			}
 			if ((numbered && a_change.playerId == 0 && a_world.PileChange(a_change)) || change.count == 0) {
 				return;
 			}
@@ -1830,6 +1877,8 @@ namespace LootSync
 		std::vector<std::uint32_t> loadedShares;   // the loaded save's (LoadShares)
 		bool                      heldShare = false;  // TryHeld: the one tried is our player's share
 		std::vector<Pending>      pending;
+		// Our storage: the weapons and armor others put in, and the kinds its last listing had (Listing: which go first).
+		std::unordered_map<std::uint32_t, std::set<std::uint32_t>> putIn, listedKinds;
 		// Holders reported emptied (CONTAINER_EMPTIED) and not stocked with anything shared since: what ours held then, each
 		// item's count, moved on by our player's moves since (see Restocked).
 		std::unordered_map<std::uint32_t, std::unordered_map<std::uint32_t, std::int64_t>> toldBare;
