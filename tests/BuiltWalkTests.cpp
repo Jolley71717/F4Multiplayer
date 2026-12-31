@@ -160,8 +160,7 @@ TEST("built walk: whose settlement it is changes: all of it is looked over again
 {
 	using Cells = std::vector<std::uint32_t>;
 	const std::set<std::uint32_t> here{ 1, 2 };
-	constexpr std::uint32_t       BENCH = 0x000250FE;
-	constexpr std::uint32_t       OTHER = 0x000250FF;
+	constexpr std::uint32_t       OTHER = 0x00FEFEFE;
 	const auto                    piece = [](std::uint32_t a_ref, std::uint32_t a_bench) { return BuiltWalk::Piece{ .ref = a_ref, .bench = a_bench, .buildable = true }; };
 	struct Engine
 	{
