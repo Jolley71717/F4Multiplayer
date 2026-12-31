@@ -118,6 +118,7 @@ namespace PartGuard
 		case kContainerChanged:
 		case kRefPickedUp:
 		case kStorageOwners:
+		case kStorageAccess:
 		case kStorageEarlier:
 		case kStorageContents:
 		case kStorageCaughtUp:

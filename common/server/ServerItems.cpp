@@ -23,7 +23,8 @@ namespace ServerParts
 	}
 
 	// A numbered change as a_to's game is told it: a built holder's key as WorkshopStore::BuilderFor names it to them (their
-	// own piece in the world they play as their own player id). Anything else as it is.
+	// own piece in the world they play as their own player id), and one at a container they may not use blank (hidesChange).
+	// Anything else as it is.
 	std::uint32_t ServerRun::builderFor(const WorkshopStore::Key& a_key, const Player& a_to)
 	{
 		return workshop.BuilderFor(a_key, a_to.id, a_to.characterKnown ? drops.CharacterOf(a_to.id) : 0);
@@ -31,6 +32,9 @@ namespace ServerParts
 
 	Protocol::IndexedContainerChange ServerRun::containerChangeFor(const Protocol::IndexedContainerChange& a_change, const Player& a_to)
 	{
+		if (hidesChange(a_to, a_change)) {
+			return Protocol::Blank(a_change.index);
+		}
 		auto out = a_change;
 		if (Protocol::IsBuiltHolder(out.change)) {
 			out.change.builder = builderFor({ out.change.builder, out.change.container }, a_to);
@@ -49,7 +53,8 @@ namespace ServerParts
 		return out;
 	}
 
-	// kDropPlaced to a_to, and to every welcomed player but a_except: a gift in a built container told each as its key is to them.
+	// kDropPlaced to a_to, and to every welcomed player but a_except: a gift in a built container told each as its key is to them, and
+	// one in a container of shared storage only to those who may use it.
 	void ServerRun::sendDrop(const Player& a_to, const Protocol::DroppedItem& a_drop)
 	{
 		send(a_to.key, Protocol::Encode(dropFor(a_drop, a_to), Protocol::MessageType::kDropPlaced), true);
@@ -57,12 +62,12 @@ namespace ServerParts
 
 	void ServerRun::broadcastDrop(const Protocol::DroppedItem& a_drop, ConnectionKey a_except)
 	{
-		if (a_drop.holderBuilder == 0) {
+		if (a_drop.holderBuilder == 0 && !storageAccess.Find(a_drop.holder)) {
 			broadcast(Protocol::Encode(a_drop, Protocol::MessageType::kDropPlaced), true, a_except);
 			return;
 		}
 		for (const auto& [key, other] : players) {
-			if (key != a_except && other.welcomed) {
+			if (key != a_except && other.welcomed && !hidesGift(other, a_drop)) {
 				sendDrop(other, a_drop);
 			}
 		}
@@ -231,6 +236,13 @@ namespace ServerParts
 			refuse(Protocol::StorageReason::kClosed);  // a late move is only ever one at storage another game keeps
 			return;
 		}
+		// At one they may not use nothing goes through, late or not: decided now, not as they opened it. Their game undoes it, so a take on
+		// its way as access went leaves the thing in the pile, once. (The host's own moves are done in its container already, so they are
+		// numbered whoever may use it; its game keeps its player out.)
+		if (atFriends && !mayUse(a_player, change->container)) {
+			refuse(Protocol::StorageReason::kNoAccess);
+			return;
+		}
 		// A move at a container the host's game gave back a moment ago, by a player who was viewing it then: made at the true
 		// copy as their menu showed it, and on its way as the view closed. Numbered now it would be a move at a container
 		// nobody keeps, which no game applies, and the item would be gone: refused, so their game puts it back.
@@ -337,8 +349,9 @@ namespace ServerParts
 		const auto packet = Protocol::Encode(containerChanges.back());
 		for (auto& [key, other] : players) {
 			if (other.welcomed && !other.worldStateOwed && other.waitingHello.empty()) {
-				tellGearIn(other, std::span{ containerChanges }.last(1));
-				send(key, built ? Protocol::Encode(containerChangeFor(containerChanges.back(), other)) : packet, true);
+				const auto told = containerChangeFor(containerChanges.back(), other);
+				tellGearIn(other, std::span{ &told, 1 });
+				send(key, told == containerChanges.back() ? packet : Protocol::Encode(told), true);
 			}
 		}
 	}
@@ -503,6 +516,10 @@ namespace ServerParts
 			tlaReport(0, "refused");
 			refuse();  // a piece of the world a player scrapped: no game has it
 			return;
+		} else if (item->holder != 0 && !mayUse(a_player, item->holder)) {
+			tlaReport(0, "refused");
+			refuse();  // shared storage they may not use: the item stays in their own world
+			return;
 		}
 		// Kept only near where its dropper is (or just was): a drop or a gift is made where they stand, never at another
 		// player's feet across the map. Their game keeps the item as it is.
@@ -624,7 +641,10 @@ namespace ServerParts
 		case Protocol::DropClaim::kTake:
 			break;
 		}
-		if (const auto gone = drops.Take(a_player.id, claim->dropId)) {
+		// (A gift in a container they may not use is gone for them: their copy goes, and comes again with their access: accessChanged.)
+		const auto lies = drops.Find(claim->dropId);
+		const bool shut = lies && hidesGift(a_player, *lies);
+		if (const auto gone = shut ? std::nullopt : drops.Take(a_player.id, claim->dropId)) {
 			tlaClaim("take", "granted");
 			if (held) {
 				heldOurs().taken.push_back(claim->dropId);
@@ -691,6 +711,7 @@ namespace ServerParts
 		}
 		a_player.dropListAt = a_now;
 		auto lying = drops.Lying();
+		std::erase_if(lying, [&](const Protocol::DroppedItem& a_drop) { return hidesGift(a_player, a_drop); });
 		for (auto& drop : lying) {
 			drop = dropFor(drop, a_player);  // a gift in a built container named as its key is to them
 		}

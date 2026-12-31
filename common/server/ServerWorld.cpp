@@ -142,7 +142,7 @@ namespace ServerParts
 			world.containerChanges = slice(containerChanges, offset, containerFrom);
 			if (receiver != players.end()) {
 				for (auto& change : world.containerChanges) {
-					change = containerChangeFor(change, receiver->second);  // a built holder as this game knows it
+					change = containerChangeFor(change, receiver->second);  // a built holder as this game knows it; blank what isn't theirs to know
 				}
 			}
 			world.pickedUp = slice(picked, offset);
@@ -150,7 +150,11 @@ namespace ServerParts
 			world.questStages = slice(questStages, offset);
 			// Which of these changes are the pile's, before them (at most one mark a change: a chunk's fit one packet).
 			if (!world.containerChanges.empty()) {
-				if (auto marks = pile.Marks(world.containerFirstIndex, world.containerFirstIndex + static_cast<std::uint32_t>(world.containerChanges.size())); !marks.empty()) {
+				auto marks = pile.Marks(world.containerFirstIndex, world.containerFirstIndex + static_cast<std::uint32_t>(world.containerChanges.size()));
+				if (receiver != players.end()) {
+					hideMarks(receiver->second, marks);
+				}
+				if (!marks.empty()) {
 					send(a_to, Protocol::Encode(Protocol::PileMarks{ std::move(marks) }), true);
 				}
 			}

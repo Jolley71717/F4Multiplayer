@@ -587,6 +587,8 @@ namespace ProtocolSamples
 		const GearEntry gear{ .base = REF_B, .mods = { { 0x0004F46B, 0, 0 }, { REF_B, 1, 2 } }, .templateIndex = 3, .name = "Old Reliable", .percent = 75 };
 		const GearEntry plainGear{ .base = REF_A, .mods = {}, .name = {} };
 		s.push_back({ "GearNames", Encode(GearNames{ 5, { gear, GearEntry{}, plainGear } }), D(DecodeGearNames) });
+		s.push_back({ "SetStorageAccess", Encode(SetStorageAccess{ 0x0001'2345, AccessRule::kChosen, { { 2, true }, { 3, false } } }), D(DecodeSetStorageAccess) });
+		s.push_back({ "StorageAccessRight", Encode(StorageAccessRight{ 0x0001'2345, true, true, AccessRule::kChosen, { 2, 3 } }), D(DecodeStorageAccessRight) });
 		s.push_back({ "GearNumbers", Encode(GearNumbers{ { { FIRST_GEAR_NUMBER, gear }, { FIRST_GEAR_NUMBER + 6, plainGear } } }), D(DecodeGearNumbers) });
 		s.push_back({ "PileEntry(empty container)", Encode(PileEntry{ REF_A, 0, 0, {}, {} }), D(DecodePileEntry) });
 		s.push_back({ "PileRecords", Encode(std::vector<PileRecord>{ { 40, PileRecord::kPending, 2, 1, { { 2, 6 } }, {} }, { 44, PileRecord::kUndone, 0, 0, {}, { { 0, 1 }, { 3, 2 } } } }), D(DecodePileRecords) });
@@ -848,6 +850,8 @@ namespace ProtocolSamples
 		case MT::kPileTotals:
 		case MT::kNameGear:
 		case MT::kGearTable:
+		case MT::kSetStorageAccess:
+		case MT::kStorageAccess:
 		case MT::kStorageContents:
 		case MT::kStorageEarlier:
 		case MT::kStorageOwners:

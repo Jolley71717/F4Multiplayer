@@ -3950,7 +3950,14 @@ counts every item across the host's chest and the players' inventories in each s
     session file, and come the next time.
   - *The co-save's `STSH` record* holds what waits, the containers only the session changed, and the characters, whatever session the save
     was made in.
-  - *A container for some players only* is a pile of its own, to come: `PileEntry::access` is its room, refused unless 0.
+  - *A container for some players only.* Its owner says who may use it (`kSetStorageAccess`, 292: everyone, those chosen, or its owner
+    alone); the owner is the host for a container without a rule. The server keeps the rule by identity (`common/StorageAccess.h`, in
+    layout 62), tells each player whether they may as they join and at each change (`kStorageAccess`, 293; the rule and who is chosen to
+    the owner alone), and decides at each view, move, stash and gift (`common/server/ServerAccess.cpp`), never as the container was
+    opened. Whoever may not is refused (`kNoAccess`), and their share is handed out as if they left: a friend's once they are here and
+    settled, the host's player's in one change that is out of the container and into their hands. They get the numbers of the others' changes there
+    blank, but their own whole. With shared storage off the rules are kept and do nothing. The games only log it yet
+    (tests/StorageAccessTests.cpp).
 - *The host's workbench (protocol 60).* One pile of building materials at the host's settlements: a workbench of a
   settlement the host owns is listed like any storage (LootScope's `sharedBench`: a workbench is per player unless
   shared storage keeps it), so whatever either player scraps or stores there is there for both, and a build or a

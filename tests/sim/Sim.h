@@ -1957,6 +1957,9 @@ namespace Sim
 		case MT::kGoodbye:  // the server lets us go
 			unless(Protocol::DecodeGoodbye(a_data).has_value());
 			break;
+		case MT::kStorageAccess:  // whether a player may use a container: nobody sets a rule here
+			unless(Protocol::DecodeStorageAccessRight(a_data).has_value());
+			break;
 		case MT::kGearTable:  // what the session's numbers for weapons and armor stand for
 			unless(Protocol::DecodeGearNumbers(a_data).has_value());
 			break;

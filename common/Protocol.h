@@ -262,6 +262,9 @@ namespace Protocol
 	// After 0.45.0 (the release that takes it is a new minor version): the numbers that stand for weapons and armor in shared storage
 	// (kNameGear 290, kGearTable 291). New message ids only, no welcome bytes; session layout 62, only once there is
 	// such a number, a gift in the pile or a container for some only. Nothing sends them yet.
+	//
+	// The same: who may use a container of shared storage (kSetStorageAccess 292, kStorageAccess 293), and the answer to a move or a
+	// stash of one who may not (StorageReason::kNoAccess, StashReason::kNoAccess).
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -467,6 +470,7 @@ namespace Protocol
 	//   287       which saves a world was made from (kWorldOrigin, the same number both ways)
 	//   288       what the session had put into a viewer's own copy of storage before anybody kept it (kStorageEarlier)
 	//   290, 291  the numbers that stand for weapons and armor in shared storage (kNameGear, kGearTable)
+	//   292, 293  who may use a container of shared storage (kSetStorageAccess, kStorageAccess)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -705,6 +709,8 @@ namespace Protocol
 		kStorageEarlier = 288,    // before the contents a view shows: what the session had put into the viewer's own copy before anybody kept it (StorageListing)
 		kNameGear = 290,          // (client -> server) what the sender's own next numbers for weapons and armor stand for (GearNames)
 		kGearTable = 291,         // the session's numbers for weapons and armor, and what each stands for (GearNumbers)
+		kSetStorageAccess = 292,  // (client -> server) who may use a container of shared storage, from its owner alone (SetStorageAccess)
+		kStorageAccess = 293,     // whether the receiver may use a container of shared storage, and what its owner set (StorageAccessRight)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -1729,6 +1735,7 @@ namespace Protocol
 		kClosed = 1,    // the container can't be used now
 		kCantHold = 2,  // the host's game lacks the item, or the container is full of kinds
 		kPileFull = 3,  // the pile may use no more of the session's log: the stash stays its player's own
+		kNoAccess = 4,  // the container isn't theirs to use (kStorageAccess): none of it went in
 	};
 
 	struct StashRefusal
@@ -1820,6 +1827,45 @@ namespace Protocol
 	};
 	inline constexpr std::size_t MAX_PILE_RECORDS = 1024;  // in one packet
 
+	// Who may use a container of shared storage.
+	enum class AccessRule : std::uint8_t
+	{
+		kEveryone = 0,
+		kChosen = 1,     // its owner and the players they chose
+		kOwnerOnly = 2,
+	};
+	inline constexpr std::uint8_t ACCESS_RULES = 3;
+
+	// kSetStorageAccess: a container's owner (the host, for one of a plugin's) says who may use it; from anyone else the server refuses
+	// it and logs it once. The rule, and the players chosen or no longer chosen, by player id. One it doesn't name stays as they were
+	// while the rule is kChosen, so a friend who is away keeps their place: the server keeps the list by identity, with the session.
+	struct SetStorageAccess
+	{
+		using Change = SetBuilders::Change;
+		static constexpr std::size_t MAX_CHANGES = SetBuilders::MAX_CHANGES;
+
+		std::uint32_t       container = 0;
+		AccessRule          rule = AccessRule::kEveryone;
+		std::vector<Change> changes;
+
+		bool operator==(const SetStorageAccess&) const = default;
+	};
+
+	// kStorageAccess: whether the receiver may use a container now, and whether they are its owner. After a welcome for each container
+	// that isn't everybody's, and at each change, also as it is everybody's again. The rule and who is chosen (by player id, ascending)
+	// go to the owner alone: on the wire they follow only then.
+	struct StorageAccessRight
+	{
+		std::uint32_t              container = 0;
+		bool                       mayUse = true;
+		bool                       owner = false;
+		AccessRule                 rule = AccessRule::kEveryone;
+		std::vector<std::uint32_t> chosen;
+
+		bool operator==(const StorageAccessRight&) const = default;
+	};
+	inline constexpr std::size_t MAX_STORAGE_ACCESS_CHOSEN = 64;
+
 	enum class StorageReason : std::uint8_t
 	{
 		kClosed = 1,      // the game that keeps it is away, or its world hasn't said what it holds since its last load
@@ -1827,10 +1873,11 @@ namespace Protocol
 		kCantHold = 3,    // a put of an item the game that keeps it doesn't have (a mod it lacks), or the container is full
 		kShort = 4,       // a numbered take the keeper's container held less of than taken (index: that change)
 		kNotViewing = 5,  // a move at a container the sender isn't viewing (an old copy's contents are their own)
+		kNoAccess = 6,    // the container isn't theirs to use (kStorageAccess)
 	};
 
 	// kStorageRefused: the sender's move (container, item, count as reported) didn't go through, all of it, or for kShort
-	// `count` of a numbered take (index). item 0: the sender's view of the container closed (reason kClosed). Container 0
+	// `count` of a numbered take (index). item 0: the sender's view of the container closed (kClosed, or kNoAccess). Container 0
 	// with item 0: storage others keep is closed to the sender altogether, as their settle after a load could not be made
 	// (past their share of the log, or a full one), until a later load's settle can.
 	//
@@ -6521,7 +6568,7 @@ namespace Protocol
 		msg.container = r.U32();
 		const auto reason = r.U8();
 		auto       stacks = ReadStacks(r);
-		if (!stacks || !r.AtEnd() || !IsShareableRef(msg.container) || reason < 1 || reason > 3) {
+		if (!stacks || !r.AtEnd() || !IsShareableRef(msg.container) || reason < 1 || reason > static_cast<std::uint8_t>(StashReason::kNoAccess)) {
 			return std::nullopt;
 		}
 		msg.reason = static_cast<StashReason>(reason);
@@ -6884,6 +6931,91 @@ namespace Protocol
 		return msg;
 	}
 
+	inline std::vector<std::uint8_t> Encode(const SetStorageAccess& a_msg)
+	{
+		Writer     w{ MessageType::kSetStorageAccess };
+		const auto count = (std::min)(a_msg.changes.size(), SetStorageAccess::MAX_CHANGES);
+		w.U32(a_msg.container);
+		w.U8(static_cast<std::uint8_t>(a_msg.rule));
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.changes[i].playerId);
+			w.U8(a_msg.changes[i].chosen ? 1 : 0);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<SetStorageAccess> DecodeSetStorageAccess(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		SetStorageAccess msg;
+		msg.container = r.U32();
+		const auto rule = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || !IsShareableRef(msg.container) || rule >= ACCESS_RULES || count > SetStorageAccess::MAX_CHANGES) {
+			return std::nullopt;
+		}
+		msg.rule = static_cast<AccessRule>(rule);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			SetStorageAccess::Change change;
+			change.playerId = r.U32();
+			const auto chosen = r.U8();
+			if (!r.Ok() || change.playerId == 0 || chosen > 1) {
+				return std::nullopt;
+			}
+			change.chosen = chosen != 0;
+			msg.changes.push_back(change);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const StorageAccessRight& a_msg)
+	{
+		Writer w{ MessageType::kStorageAccess };
+		w.U32(a_msg.container);
+		w.U8(static_cast<std::uint8_t>((a_msg.mayUse ? 1 : 0) | (a_msg.owner ? 2 : 0)));
+		if (a_msg.owner) {
+			const auto count = (std::min)(a_msg.chosen.size(), MAX_STORAGE_ACCESS_CHOSEN);
+			w.U8(static_cast<std::uint8_t>(a_msg.rule));
+			w.U8(static_cast<std::uint8_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				w.U32(a_msg.chosen[i]);
+			}
+		}
+		return w.Data();
+	}
+
+	inline std::optional<StorageAccessRight> DecodeStorageAccessRight(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		StorageAccessRight msg;
+		msg.container = r.U32();
+		const auto flags = r.U8();
+		if (!r.Ok() || !IsShareableRef(msg.container) || flags > 3 || flags == 2) {  // (an owner always may)
+			return std::nullopt;
+		}
+		msg.mayUse = (flags & 1) != 0;
+		msg.owner = (flags & 2) != 0;
+		if (msg.owner) {
+			const auto rule = r.U8();
+			const auto count = r.U8();
+			if (!r.Ok() || rule >= ACCESS_RULES || count > MAX_STORAGE_ACCESS_CHOSEN || (count != 0 && rule != static_cast<std::uint8_t>(AccessRule::kChosen))) {
+				return std::nullopt;
+			}
+			msg.rule = static_cast<AccessRule>(rule);
+			for (std::uint8_t i = 0; i < count; ++i) {
+				const auto id = r.U32();
+				if (!r.Ok() || id == 0 || (!msg.chosen.empty() && id <= msg.chosen.back())) {
+					return std::nullopt;
+				}
+				msg.chosen.push_back(id);
+			}
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const StorageRefusal& a_msg)
 	{
 		Writer w{ MessageType::kStorageRefused };
@@ -6915,7 +7047,7 @@ namespace Protocol
 		// A built holder's: one move of the sender's that was never numbered (never a view's end, nor an emptying).
 		const bool built = msg.builder != 0 && IsValid(ContainerChange{ msg.container, msg.item, msg.count, msg.builder }) && msg.item != CONTAINER_EMPTIED &&
 		                   msg.index == STORAGE_NOT_NUMBERED;
-		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kNotViewing) ||
+		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kNoAccess) ||
 			msg.count < -MAX_ITEM_COUNT || msg.count > MAX_ITEM_COUNT || ((msg.item == 0) != (msg.count == 0))) {
 			return std::nullopt;
 		}

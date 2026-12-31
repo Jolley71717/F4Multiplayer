@@ -201,7 +201,7 @@ namespace ServerParts
 					gear = std::move(*table);
 					gearKept = true;
 				}
-				storageAccess = saved->access;
+				storageAccess.Restore(saved->access);
 				for (const auto& destruction : saved->destructions) {
 					destructions[destruction.refId] = destruction;
 				}
@@ -362,7 +362,7 @@ namespace ServerParts
 		for (const auto& [id, gift] : drops.InPile()) {
 			snapshot.giftMarks.push_back({ id, gift.container, gift.item, gift.index });
 		}
-		snapshot.access = storageAccess;
+		snapshot.access = storageAccess.All();
 		for (const auto& [id, destruction] : destructions) {
 			snapshot.destructions.push_back(destruction);
 		}
@@ -555,7 +555,7 @@ namespace ServerParts
 		gearAdded.clear();
 		gearKept = false;
 		giftStaysLogged = false;
-		storageAccess.clear();
+		storageAccess.Clear();
 		pileDone = 0;
 		pileWaiting.clear();
 		pileReleasing.clear();

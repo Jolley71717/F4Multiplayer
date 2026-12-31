@@ -1167,6 +1167,11 @@ namespace Storage
 		client.OnStashRefused(a_refusal);
 	}
 
+	void OnAccess(const Protocol::StorageAccessRight& a_right)
+	{
+		REX::INFO("Storage: {:08X} {}", a_right.container, a_right.owner ? "is ours to share" : a_right.mayUse ? "is ours to use too" : "isn't ours to use");
+	}
+
 	void OnGoodbye(const Protocol::Goodbye& a_goodbye)
 	{
 		client.OnGoodbye(a_goodbye);

@@ -147,7 +147,7 @@ TEST("part guard: the next session starts afresh")
 TEST("part guard: what losing a message asks for")
 {
 	using enum Protocol::MessageType;
-	for (const auto type : { kWelcome, kWorldState, kContainerChanged, kStorageContents, kStashRefused, kPileTotals, kGearTable, kDropList }) {
+	for (const auto type : { kWelcome, kWorldState, kContainerChanged, kStorageContents, kStashRefused, kPileTotals, kGearTable, kStorageAccess, kDropList }) {
 		CHECK(PartGuard::LossOf(type) == PartGuard::Loss::kMustHave);
 	}
 	for (const auto type : { kQuestStage, kActorDied, kWorkshopItem, kTakenPieces, kSpawned }) {

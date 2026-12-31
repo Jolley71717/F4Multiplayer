@@ -85,24 +85,38 @@ namespace ServerParts
 		return storage.Fresh(a_container) ? std::optional{ storage.Held(a_container, a_item) } : std::nullopt;
 	}
 
-	// Changes by nobody, numbered from a_first on, go to every game: the marks of those that are the pile's before them.
+	// Changes numbered from a_first on by the server itself go to every game, the marks of those that are the pile's before them; to one
+	// whose player may not use the container with nothing in them (hidesChange).
 	void ServerRun::sendNumbered(std::size_t a_first)
 	{
 		if (a_first >= containerChanges.size()) {
 			return;
 		}
-		std::vector<std::vector<std::uint8_t>> packets;
-		const auto                             marks = pile.Marks(static_cast<std::uint32_t>(a_first));
-		Protocol::ForEachChunk(marks, Protocol::MAX_PILE_MARKS, [&](auto a_begin, auto a_end, bool) { packets.push_back(Protocol::Encode(Protocol::PileMarks{ { a_begin, a_end } })); });
-		for (auto i = a_first; i < containerChanges.size(); ++i) {
-			packets.push_back(Protocol::Encode(containerChanges[i]));
-		}
+		const auto changes = std::span{ std::as_const(containerChanges) }.subspan(a_first);
+		const auto marks = pile.Marks(static_cast<std::uint32_t>(a_first));
+		const auto packed = [](const std::vector<Protocol::PileMark>& a_marks, std::span<const Protocol::IndexedContainerChange> a_changes) {
+			std::vector<std::vector<std::uint8_t>> packets;
+			Protocol::ForEachChunk(a_marks, Protocol::MAX_PILE_MARKS, [&](auto a_begin, auto a_end, bool) { packets.push_back(Protocol::Encode(Protocol::PileMarks{ { a_begin, a_end } })); });
+			for (const auto& change : a_changes) {
+				packets.push_back(Protocol::Encode(change));
+			}
+			return packets;
+		};
+		const auto whole = packed(marks, changes);
 		for (auto& [key, other] : players) {
-			if (other.welcomed && !other.worldStateOwed && other.waitingHello.empty()) {
-				tellGearIn(other, std::span{ containerChanges }.subspan(a_first));
-				for (const auto& packet : packets) {
-					send(key, packet, true);
-				}
+			if (!other.welcomed || other.worldStateOwed || !other.waitingHello.empty()) {
+				continue;
+			}
+			const bool hides = std::ranges::any_of(changes, [&](const auto& a_change) { return hidesChange(other, a_change); });
+			auto       theirs = hides ? std::vector(changes.begin(), changes.end()) : std::vector<Protocol::IndexedContainerChange>{};
+			auto       theirMarks = hides ? marks : std::vector<Protocol::PileMark>{};
+			for (auto& change : theirs) {
+				change = containerChangeFor(change, other);
+			}
+			hideMarks(other, theirMarks);
+			tellGearIn(other, hides ? std::span<const Protocol::IndexedContainerChange>{ theirs } : changes);
+			for (const auto& packet : hides ? packed(theirMarks, theirs) : whole) {
+				send(key, packet, true);
 			}
 		}
 	}
@@ -344,7 +358,7 @@ namespace ServerParts
 	}
 
 	// ... among numbered changes: before each way one goes to a player (its echo, sendNumbered, a world state, what it was found short
-	// of). Everybody hears every change, so everybody may be told; a container only some may use would be asked about here.
+	// of): the changes as that player is told them, so nothing is said of what a blank one was.
 	void ServerRun::tellGearIn(Player& a_player, std::span<const Protocol::IndexedContainerChange> a_changes)
 	{
 		if (!gearOn()) {
@@ -379,7 +393,11 @@ namespace ServerParts
 		}
 		listGear(a_player, listing->stacks);
 		bool changed = false;
-		const auto listed = storage.List(a_player.id, a_player.local, *listing, containerChanges, &changed);
+		const auto keptBy = storage.KeeperOf(listing->container);
+		const auto listed = storage.List(a_player.id, a_player.local, *listing, containerChanges, &changed, [&](std::uint32_t a_index) {
+			const auto mark = pile.MarkOf(a_index);
+			return mark && mark->kind == Protocol::PileKind::kBack && mark->playerId == a_player.id;
+		});
 		const bool claimed = listed == StorageBook::Listed::kClaimed;
 		switch (listed) {
 		case StorageBook::Listed::kNotHost:
@@ -397,6 +415,11 @@ namespace ServerParts
 			touched();
 			storageGivenBack.erase(listing->container);  // kept again: a move at it is checked by the book
 			sendStorageOwners({ { listing->container, a_player.id, storage.Since(listing->container) } }, 0);
+			const auto keeper = std::ranges::find_if(identities, [&](const auto& a_entry) { return keptBy && *keptBy != a_player.id && a_entry.second == *keptBy; });
+			if (keeper != identities.end() && storageAccess.HandOver(listing->container, keeper->first, a_player.helloId)) {
+				tellAccess(a_player, listing->container);  // the host's word on it is this host's now
+			}
+			accessChanged();
 		}
 		if (claimed) {
 			// What friends put in it before (ordinary loot then) comes back out of the true copy, after the games know who keeps
@@ -462,6 +485,7 @@ namespace ServerParts
 		}
 		touched();
 		sendStorageOwners({ { a_container, 0, static_cast<std::uint32_t>(containerChanges.size()) } }, 0);
+		accessChanged();
 		log(std::format("server: storage {:08X} given back by the host's game: nobody keeps it from change {} on ({} views closed)", a_container,
 			containerChanges.size(), closed->size()));
 	}
@@ -542,12 +566,13 @@ namespace ServerParts
 		}
 		// Their game hasn't settled its moves since their world last loaded: no view until it has (see takeContainerChange).
 		// (Nor one whose shares are being handed out: the view would show what is on its way to somebody.)
-		const bool open = options.rules.sharedStorage && a_player.storageSettled && !a_player.leavingAt && !pileStopping && !pileReleasing.contains(view->container);
+		const bool may = mayUse(a_player, view->container);
+		const bool open = may && options.rules.sharedStorage && a_player.storageSettled && !a_player.leavingAt && !pileStopping && !pileReleasing.contains(view->container);
 		if (open) {
 			settleGifts();
 		}
 		const auto shown = open ? storage.Open(a_player.id, view->container, static_cast<std::uint32_t>(containerChanges.size())) :
-		                                             StorageBook::Viewed{ storage.KeeperOf(view->container) ? StorageBook::Viewed::Kind::kClosed : StorageBook::Viewed::Kind::kNotStorage };
+		                         StorageBook::Viewed{ storage.KeeperOf(view->container) ? StorageBook::Viewed::Kind::kClosed : StorageBook::Viewed::Kind::kNotStorage };
 		switch (shown.kind) {
 		case StorageBook::Viewed::Kind::kShown:
 			// Before the contents: their own stash goes into the pile as those are shown, without what the host's copy has already.
@@ -567,7 +592,8 @@ namespace ServerParts
 			break;
 		case StorageBook::Viewed::Kind::kClosed:
 		case StorageBook::Viewed::Kind::kNotStorage:
-			send(a_player.key, Protocol::Encode(Protocol::StorageRefusal{ view->container, 0, 0, Protocol::STORAGE_NOT_NUMBERED, Protocol::StorageReason::kClosed }), true);
+			send(a_player.key,
+				Protocol::Encode(Protocol::StorageRefusal{ view->container, 0, 0, Protocol::STORAGE_NOT_NUMBERED, may ? Protocol::StorageReason::kClosed : Protocol::StorageReason::kNoAccess }), true);
 			break;
 		case StorageBook::Viewed::Kind::kOwn:
 			break;
@@ -807,10 +833,10 @@ namespace ServerParts
 		std::map<Protocol::StashReason, std::vector<Protocol::StorageStack>> refused;
 		const auto keeper = storage.KeeperOf(report->container);
 		// (Past their event budget it is refused, never dropped: the stash left their copy already.)
-		if (!allowEvent(a_player) || !pileOn() || a_player.local || !keeper || *keeper == a_player.id || !a_player.storageSettled || a_player.leavingAt || pileStopping ||
+		if (!allowEvent(a_player) || !pileOn() || !mayUse(a_player, report->container) || a_player.local || !keeper || *keeper == a_player.id || !a_player.storageSettled || a_player.leavingAt || pileStopping ||
 			pileReleasing.contains(report->container) || !storage.Fresh(report->container) || !pile.Knows(report->container) ||
 			!std::ranges::contains(storage.Viewers(report->container), a_player.id)) {
-			refused[Protocol::StashReason::kClosed] = report->stacks;
+			refused[mayUse(a_player, report->container) ? Protocol::StashReason::kClosed : Protocol::StashReason::kNoAccess] = report->stacks;
 		} else {
 			const auto first = containerChanges.size();
 			for (const auto& stack : report->stacks) {
@@ -898,6 +924,29 @@ namespace ServerParts
 		touched();
 	}
 
+	// Shares out of the true copy, each one numbered change; sendNumbered tells the games. The host's own is a change of theirs, a friend's
+	// one by nobody, handed over once the host's game has done it (handlePileDone). What can't go now stays for the next look.
+	void ServerRun::sharesOut(const std::vector<StoragePile::Book::Share>& a_shares)
+	{
+		const auto host = std::ranges::find_if(players, [](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.local; });
+		const bool hostHere = host != players.end() && !host->second.worldStateOwed && host->second.waitingHello.empty();
+		for (const auto& share : a_shares) {
+			// (With the rule off nobody lists the container, nor one given back since the host loaded a save in which it isn't
+			// theirs: what the host's world lacks of it, it says. Room for a friend's is kept: StoragePile::Book::Reserved.)
+			const bool theirOwn = hostHere && share.player == host->second.id;
+			if (!hostHere || (theirOwn ? logFull() : changesUsed() >= maxWorldEntries) ||
+				(options.rules.KeepsStorage() && !storage.Fresh(share.container) && !pileReleasing.contains(share.container))) {
+				continue;
+			}
+			const Protocol::ContainerChange change{ share.container, share.item, -static_cast<std::int32_t>((std::min<std::int64_t>)(share.count, Protocol::MAX_ITEM_COUNT)) };
+			const auto                      index = numberByNobody(change);
+			if (theirOwn) {
+				containerChanges[index].playerId = share.player;
+			}
+			pile.Out(index, share.player, change, heldNow(change.container, change.item));
+		}
+	}
+
 	// Every tick: shares go out of the pile, to a friend who leaves, to everyone here when the rule is off or the host stops the
 	// session, and to everyone, here or away, from a container the host's game gives back. Each goes in two numbered changes: out of the
 	// true copy here, and over to its owner once the host's game has done that (handlePileDone). Who left is let go once theirs is
@@ -915,6 +964,7 @@ namespace ServerParts
 				}
 			}
 		}
+		handOutShut(a_now);
 		const bool leaving = std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.leavingAt && !a_entry.second.goodbyeSaid; });
 		if (!leaving && pileReleasing.empty()) {
 			// (A stop closes every link at once and drops what is still on its way: each friend's game says its goodbye back first.)
@@ -928,29 +978,14 @@ namespace ServerParts
 				return;
 			}
 		}
-		const auto host = std::ranges::find_if(players, [](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.local; });
-		const bool hostHere = host != players.end() && !host->second.worldStateOwed && host->second.waitingHello.empty();
 		const auto first = containerChanges.size();
-		const auto out = [&](const std::vector<StoragePile::Book::Share>& a_shares) {
-			for (const auto& share : a_shares) {
-				// (With the rule off nobody lists the container, nor one given back since the host loaded a save in which it isn't
-				// theirs: what the host's world lacks of it, it says.)
-				if (!hostHere || changesUsed() >= maxWorldEntries ||
-					(options.rules.KeepsStorage() && !storage.Fresh(share.container) && !pileReleasing.contains(share.container))) {
-					continue;
-				}
-				const Protocol::ContainerChange change{ share.container, share.item, -static_cast<std::int32_t>((std::min<std::int64_t>)(share.count, Protocol::MAX_ITEM_COUNT)) };
-				const auto                      index = numberByNobody(change);
-				pile.Out(index, share.player, change, heldNow(change.container, change.item));
-			}
-		};
 		for (auto& [key, player] : players) {
 			if (player.welcomed && !player.local && player.storageSettled && !player.worldStateOwed && player.waitingHello.empty() && (player.leavingAt || !pileOn())) {
-				out(pile.SharesOf(player.id));
+				sharesOut(pile.SharesOf(player.id));
 			}
 		}
 		for (const auto& [container, since] : pileReleasing) {
-			out(pile.SharesOf(0, container));
+			sharesOut(pile.SharesOf(0, container));
 		}
 		sendNumbered(first);
 

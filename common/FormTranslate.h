@@ -1106,6 +1106,13 @@ namespace FormTranslate
 		case MessageType::kViewStorage:
 			Apply<StorageView>(a_packet, ctx, DecodeStorageView, [&](StorageView& m) { return ctx.Key(m.container); }, plain);
 			break;
+		case MessageType::kSetStorageAccess:
+			// The container, or not at all; the players are no forms.
+			Apply<SetStorageAccess>(a_packet, ctx, DecodeSetStorageAccess, [&](SetStorageAccess& m) { return ctx.Key(m.container); }, plain);
+			break;
+		case MessageType::kStorageAccess:
+			Apply<StorageAccessRight>(a_packet, ctx, DecodeStorageAccessRight, [&](StorageAccessRight& m) { return ctx.Key(m.container); }, plain);
+			break;
 		case MessageType::kReleaseStorage:
 			Apply<StorageRelease>(a_packet, ctx, DecodeStorageRelease, [&](StorageRelease& m) { return ctx.Key(m.container); }, plain);
 			break;

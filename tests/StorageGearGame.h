@@ -7,6 +7,7 @@
 #include "ServerFixture.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -53,6 +54,14 @@ namespace GearTest
 		return options;
 	}
 
+	// Ammo, among the guns: an item its form ID names in every game.
+	constexpr std::uint32_t AMMO = 0x0001'F276;
+	inline GearEntry Ammo() { return { .base = AMMO, .mods = {}, .name = {}, .percent = 100 }; }
+
+	// What only the host puts into the chest: no packet to a player who may not use it ever has either.
+	constexpr std::uint32_t SECRET = 0x0061'7A51;       // a mod: Gun(SECRET)
+	constexpr std::uint32_t SECRET_ITEM = 0x0061'7A52;  // an item of its own
+
 	// One base; a mod makes them different guns.
 	inline GearEntry Gun(std::uint32_t a_mod)
 	{
@@ -93,7 +102,11 @@ namespace GearTest
 		std::uint32_t                       id = 0;
 		std::uint64_t                       session = 0;
 		std::vector<GearEntry>              named;    // own number - 1 is the place
-		std::map<std::uint32_t, GearEntry>  known;    // what the session's numbers stand for, as told
+		std::map<std::uint32_t, GearEntry>  known;  // what the session's numbers stand for, as told
+		// Who may use the chest, as told, and how many packets named a thing in it while its player might not.
+		std::map<std::uint32_t, Protocol::StorageAccessRight> rights;
+		bool                                accessCounts = true;  // false: shared storage is off, and the rules do nothing
+		std::size_t                         leaks = 0;
 		Guns                                carried;
 		Guns                                stash;    // a friend's: their own copy of that chest
 		Guns                                chest;    // the host's: the true copy
@@ -144,6 +157,7 @@ namespace GearTest
 			f.fake->Take(peer);
 			named.clear();
 			known.clear();
+			rights.clear();
 			changes.clear();
 			refused.clear();
 			marks.clear();
@@ -172,8 +186,19 @@ namespace GearTest
 			named.insert(named.end(), a_guns.begin(), a_guns.end());
 		}
 
+		// What an item in a message is, by the session's number or its own form ID; null: not one of these, or one it wasn't told of.
+		[[nodiscard]] const GearEntry* Stands(std::uint32_t a_item) const
+		{
+			static const auto ammo = Ammo();
+			const auto        it = known.find(a_item);
+			return a_item == AMMO ? &ammo : it != known.end() ? &it->second : nullptr;
+		}
+
 		[[nodiscard]] std::uint32_t Own(const GearEntry& a_gun) const
 		{
+			if (a_gun == Ammo()) {
+				return AMMO;
+			}
 			for (std::size_t i = 0; i < named.size(); ++i) {
 				if (named[i] == a_gun) {
 					return OwnGearItem(static_cast<std::uint32_t>(i + 1));
@@ -189,7 +214,7 @@ namespace GearTest
 			std::vector<Protocol::StorageStack> stacks;
 			for (const auto& [gun, count] : chest.held) {
 				if (count > 0) {
-					if (std::ranges::find(named, gun) == named.end()) {
+					if (gun != Ammo() && std::ranges::find(named, gun) == named.end()) {
 						Name({ gun });
 					}
 					stacks.push_back({ Own(gun), count });
@@ -226,6 +251,9 @@ namespace GearTest
 			Protocol::StashReport report{ CHEST, {} };
 			for (auto& [gun, count] : stash.held) {
 				if (count > 0) {
+					if (gun != Ammo() && std::ranges::find(named, gun) == named.end()) {
+						Name({ gun });
+					}
 					report.stacks.push_back({ Own(gun), count });
 					onWay.push_back({ gun, std::exchange(count, 0) });
 				}
@@ -295,6 +323,14 @@ namespace GearTest
 		{
 			REQUIRE(f.fake->Settle());
 			for (auto& packet : f.fake->Take(peer)) {
+				if (!Host() && accessCounts && rights.contains(CHEST) && !rights.at(CHEST).mayUse && !Harmless(packet)) {
+					++leaks;
+				}
+				if (Protocol::PeekType(packet) == MT::kStorageAccess) {
+					const auto right = Protocol::DecodeStorageAccessRight(packet);
+					REQUIRE(right);
+					rights[right->container] = *right;
+				}
 				if (const auto type = Protocol::PeekType(packet); type == MT::kGearTable) {
 					const auto numbers = Protocol::DecodeGearNumbers(packet);
 					REQUIRE(numbers);
@@ -354,17 +390,64 @@ namespace GearTest
 			}
 		}
 
+		// The check on every packet sent to one who may not use the chest: it names nothing that is in it but their own.
+		[[nodiscard]] bool Harmless(const std::vector<std::uint8_t>& a_packet)
+		{
+			const auto own = [&](const IndexedContainerChange& a_change) {
+				return a_change.change.container != CHEST || a_change.playerId == id || ownMarks.contains(a_change.index);
+			};
+			for (const auto secret : { SECRET, SECRET_ITEM }) {  // whatever message it is, a new one too
+				const std::array bytes{ static_cast<std::uint8_t>(secret), static_cast<std::uint8_t>(secret >> 8), static_cast<std::uint8_t>(secret >> 16), static_cast<std::uint8_t>(secret >> 24) };
+				if (!std::ranges::search(a_packet, bytes).empty()) {
+					return false;
+				}
+			}
+			switch (*Protocol::PeekType(a_packet)) {
+			case MT::kStorageContents:
+			case MT::kStorageEarlier:
+				return Protocol::DecodeStorageListing(a_packet)->container != CHEST;
+			case MT::kContainerChanged:
+				return own(*Protocol::DecodeIndexedContainerChange(a_packet));
+			case MT::kWorldState:
+				return std::ranges::all_of(Protocol::DecodeWorldState(a_packet)->containerChanges, own);
+			case MT::kPileMarks:
+				for (const auto& mark : Protocol::DecodePileMarks(a_packet)->entries) {
+					if (mark.playerId != id) {
+						return false;
+					}
+					ownMarks.insert(mark.index);
+				}
+				return true;
+			case MT::kDropPlaced:
+				{
+					const auto drop = Protocol::DecodeDroppedItem(a_packet);
+					return drop->holder != CHEST || drop->ownerId == id;
+				}
+			case MT::kDropList:
+				return std::ranges::all_of(Protocol::DecodeDropList(a_packet)->drops, [&](const auto& a_drop) { return a_drop.holder != CHEST || a_drop.ownerId == id; });
+			case MT::kStorageAccess:
+				{
+					const auto right = Protocol::DecodeStorageAccessRight(a_packet);
+					return right->owner || right->chosen.empty();
+				}
+			default:
+				return true;
+			}
+		}
+
 	private:
+		std::set<std::uint32_t> ownMarks;  // changes of the pile's that are about their own share
+
 		// The host's game does what others did at its chest, and says what it was short of.
 		void Changed(const IndexedContainerChange& a_change)
 		{
 			changes.push_back(a_change);
 			next = (std::max)(next, a_change.index + 1);
-			if (!Protocol::IsGearNumber(a_change.change.item)) {
+			if (!Protocol::IsGearNumber(a_change.change.item) && a_change.change.item != AMMO) {
 				return;
 			}
-			const auto gun = known.find(a_change.change.item);
-			if (gun == known.end()) {
+			const auto gun = Stands(a_change.change.item);
+			if (!gun) {
 				++unknown;
 				return;
 			}
@@ -375,13 +458,20 @@ namespace GearTest
 				lacks.insert(a_change.index);
 			}
 			if (const auto mark = marks.find(a_change.index); mark != marks.end()) {
-				Marked(gun->second, mark->second);
+				Marked(*gun, mark->second);
+			}
+			if (const auto mark = marks.find(a_change.index); Host() && a_change.playerId == id && mark != marks.end() && mark->second.kind == Protocol::PileKind::kBack) {
+				// Their own share out of the chest, into their hands: one change does both, after a load again.
+				const auto out = (std::min)(-a_change.change.count, chest.Of(*gun));
+				chest.Add(*gun, -out);
+				carried.Add(*gun, out);
+				return;
 			}
 			if (!Host() || a_change.playerId == id) {
 				return;
 			}
-			const auto count = (std::max)(a_change.change.count, -chest.Of(gun->second));
-			chest.Add(gun->second, count);
+			const auto count = (std::max)(a_change.change.count, -chest.Of(*gun));
+			chest.Add(*gun, count);
 			if (count != a_change.change.count) {
 				Send(Protocol::Encode(Protocol::StorageShort{ a_change.index, count - a_change.change.count }));
 			}
@@ -427,8 +517,8 @@ namespace GearTest
 		void Totals(const Protocol::PileTotals& a_told)
 		{
 			for (const auto& entry : a_told.entries) {
-				if (const auto gun = known.find(entry.item); gun != known.end()) {
-					totals.Add(gun->second, static_cast<std::int32_t>(entry.count));
+				if (const auto gun = Stands(entry.item)) {
+					totals.Add(*gun, static_cast<std::int32_t>(entry.count));
 				} else {
 					++unknown;
 				}
@@ -461,6 +551,13 @@ namespace GearTest
 		{
 			stashRefused.push_back(a_refusal);
 			for (const auto& stack : a_refusal.stacks) {
+				if (stack.item == AMMO) {
+					if (const auto sent = std::ranges::find(onWay, std::pair{ Ammo(), stack.count }); sent != onWay.end()) {
+						onWay.erase(sent);
+						stash.Add(Ammo(), stack.count);
+					}
+					continue;
+				}
 				const auto own = OwnGearNumber(stack.item);
 				if (own == 0 || own > named.size()) {
 					++unknown;
@@ -486,11 +583,13 @@ namespace GearTest
 				return;
 			}
 			if (a_refusal.index != STORAGE_NOT_NUMBERED) {
-				if (const auto gun = known.find(a_refusal.item); gun != known.end()) {
-					carried.Add(gun->second, a_refusal.count);
+				if (const auto gun = Stands(a_refusal.item)) {
+					carried.Add(*gun, a_refusal.count);
 				} else {
 					++unknown;
 				}
+			} else if (a_refusal.item == AMMO) {
+				carried.Add(Ammo(), a_refusal.count);
 			} else if (const auto own = OwnGearNumber(a_refusal.item); own != 0 && own <= named.size()) {
 				carried.Add(named[own - 1], a_refusal.count);
 			}
@@ -540,6 +639,7 @@ namespace GearTest
 				}
 			}
 			CHECK(host.unknown + guest.unknown + other.unknown == 0u);
+			CHECK(guest.leaks + other.leaks == 0u);
 		}
 
 		[[nodiscard]] std::int32_t Total(const GearEntry& a_gun) const
@@ -566,7 +666,7 @@ namespace GearTest
 					const auto listing = Protocol::DecodeStorageListing(*it);
 					REQUIRE(listing);
 					for (const auto& stack : listing->stacks) {
-						if (const auto gun = guest.known.find(stack.item); gun != guest.known.end() && gun->second == a_gun) {
+						if (const auto gun = guest.Stands(stack.item); gun && *gun == a_gun) {
 							count += stack.count;
 						}
 					}
