@@ -3907,14 +3907,32 @@ TEST("radiants: a friend's own cache job stage 11 run with a faction other than 
 	// Its 11 done now, the variable this game's own roll at the last look: warned.
 	CHECK(FactionMisread(true, false, BOS, GUNNERS, GUNNERS));
 	// Or now.
-	CHECK(FactionMisread(true, false, std::nullopt, BOS, GUNNERS));
-	CHECK(FactionMisread(true, false, std::nullopt, BOS, 0));
+	CHECK(FactionMisread(true, false, GUNNERS, BOS, GUNNERS));
+	CHECK(FactionMisread(true, false, 0u, BOS, 0));
+	// Done already on the first look: it ran before this game followed the run.
+	CHECK(!FactionMisread(true, false, std::nullopt, BOS, GUNNERS));
+	CHECK(!FactionMisread(true, false, std::nullopt, BOS, 0));
 	// The followed value held before and after: not.
 	CHECK(!FactionMisread(true, false, GUNNERS, GUNNERS, GUNNERS));
 	CHECK(!FactionMisread(true, false, 0u, 0, 0));
 	// Seen done already (warned once), or not done: not.
 	CHECK(!FactionMisread(true, true, BOS, BOS, GUNNERS));
 	CHECK(!FactionMisread(false, false, BOS, BOS, GUNNERS));
+
+	// The run sent again with another faction after its 11 ran here: written afresh, and not warned of.
+	const Run   run{ 2, 7 };
+	FactionBook book;
+	book.Heard(0x0401B170, run, 0, {});
+	auto want = book.Find(0x0401B170, run);
+	REQUIRE(want != nullptr);
+	want->checked = true;
+	want->seen = 0u;
+	want->readDone = true;
+	book.Heard(0x0401B170, run, GUNNERS, {});
+	want = book.Find(0x0401B170, run);
+	REQUIRE(want != nullptr);
+	CHECK(!want->checked);
+	CHECK(!FactionMisread(true, want->readDone, want->seen, 0, GUNNERS));
 }
 
 TEST("radiants: a friend's cache job stages held for the faction are kept by run, and a later stage of the run sent again under a new number waits behind them")

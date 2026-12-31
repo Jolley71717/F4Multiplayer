@@ -736,12 +736,13 @@ namespace RadiantRules
 
 	// Whether a friend's game warns that its stage reading the faction (FactionStageOf) ran with something other than
 	// what it follows (a_target): the stage is done now (a_done) and wasn't at the last look (a_wasDone), and the
-	// variable held otherwise then (a_before: none on the first look) or does now (a_here). Its own script sets it as its
+	// variable held otherwise then (a_before) or does now (a_here). Never on the first look (a_before none): a stage done by
+	// then ran before this game followed the run (in a save loaded inside it, or as our own run). Its own script sets it as its
 	// player comes to the cache, without waiting for the hold: while its own 0 still places its enemies it may read a
 	// roll of this game's own (a known limit, docs/DESIGN.md).
 	inline bool FactionMisread(bool a_done, bool a_wasDone, std::optional<std::uint32_t> a_before, std::uint32_t a_here, std::uint32_t a_target)
 	{
-		return a_done && !a_wasDone && ((a_before && *a_before != a_target) || a_here != a_target);
+		return a_done && !a_wasDone && a_before && (*a_before != a_target || a_here != a_target);
 	}
 
 	// A stage done here is reported as the run's owner's (a_ours: the run is this game's) only while this game doesn't
@@ -2596,12 +2597,16 @@ namespace RadiantRules
 
 		// A friend's start of a quest that carries its faction (SendsFaction) heard, with the faction it names (0: none, which
 		// is kept too: written as None). Kept for that run alone: another run's of the quest (the one this game follows) is
-		// never touched. The same faction heard again keeps its time; another is checked and written afresh.
+		// never touched. The same faction heard again keeps its time; another is checked and written afresh, but what this
+		// game's own stage was last seen at stays (FactionMisread): one that ran before is no news.
 		void Heard(std::uint32_t a_quest, const Run& a_run, std::uint32_t a_faction, Time a_now)
 		{
 			if (const auto want = Find(a_quest, a_run)) {
 				if (want->faction != a_faction) {
-					*want = Want{ a_quest, a_run, a_faction, a_now };
+					Want afresh{ a_quest, a_run, a_faction, a_now };
+					afresh.seen = want->seen;
+					afresh.readDone = want->readDone;
+					*want = afresh;
 				}
 				return;
 			}

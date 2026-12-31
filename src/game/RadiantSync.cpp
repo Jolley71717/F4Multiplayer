@@ -2292,9 +2292,11 @@ namespace RadiantSync
 			const auto                                here = EnemyFactionHere(a_quest);
 			RE::BSTSmartPointer<RE::BSScript::Object> script;
 			const auto                                variable = EnemyFactionVariable(a_quest, script);
-			const auto                                faction = a_want.target != 0 ? RE::TESForm::GetFormByID<RE::TESFaction>(a_want.target) : nullptr;
+			// Its script object is looked up only to be written: not at every look while it stands there.
+			const bool                                stands = variable && here == a_want.target;
+			const auto                                faction = !stands && a_want.target != 0 ? RE::TESForm::GetFormByID<RE::TESFaction>(a_want.target) : nullptr;
 			const auto                                object = faction ? Papyrus::BoundObject(faction, "Faction", true, false) : nullptr;
-			const auto                                write = RadiantRules::FactionWriteOf(here, a_want.target, variable != nullptr, object != nullptr);
+			const auto                                write = RadiantRules::FactionWriteOf(here, a_want.target, variable != nullptr, stands || object != nullptr);
 			if (write.unwritable) {
 				a_want.unwritable = true;
 				REX::WARN("RadiantSync: {:08X} '{}': player {}'s enemy faction {:08X} can't be written here (no {}.{}): its stages read none", a_want.quest, QuestName(a_quest),
