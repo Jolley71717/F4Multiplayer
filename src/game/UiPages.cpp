@@ -26,6 +26,7 @@
 #include "game/Party.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "game/Storage.h"
 #include "ChatRules.h"
 #include "game/Chat.h"
 #include "game/Together.h"
@@ -174,6 +175,8 @@ namespace UiPages
 		bool mainShowing = false;  // the main page is the one showing
 		bool buildersShowing = false;  // the page of who may build is the one showing, in the panel (Host controls)
 		std::uint32_t buildersDrawn = 0;  // Session::BuildersSerial as it was drawn
+		std::optional<StorageAccessPage::Page> accessShowing;  // the page of who may use a container is the one showing, in the panel, as drawn
+		std::vector<std::uint32_t>             accessPlayers;  // ... and the players it was drawn with
 		int listeningFor = -1;     // the Keybinds row waiting for its key
 		bool voiceShowing = false;  // the Voice page of Settings is the one showing, in the panel (its mic test lasts as long)
 		Clock::time_point nextVoiceDraw{};
@@ -192,6 +195,7 @@ namespace UiPages
 			auto page = std::exchange(nextPage, {});
 			mainShowing = false;  // ShowMainPage says so after this
 			buildersShowing = false;  // ShowBuilders says so after this
+			accessShowing.reset();    // ShowStorageAccess says so after this
 			listeningFor = -1;    // ShowKeybinds says so after this
 			voiceShowing = false; // ShowGroup says so after this
 			modsShowing = false;  // ShowMods says so after this
@@ -452,6 +456,9 @@ namespace UiPages
 			}
 			for (const auto& [id, n] : Trades::Waits()) {
 				now += "\n" + TakeBackRow(id, n);
+			}
+			if (const auto access = Storage::AccessPage()) {
+				now += std::format("\n{} {}", access->name, static_cast<int>(access->rule));
 			}
 			// A friend's question for our log, and ours on its way, each have a row.
 			const auto question = FriendReports::Waiting();
@@ -1242,6 +1249,78 @@ namespace UiPages
 			Show(body, std::move(rows));
 		}
 
+		// Who may use the container our player opened last (Storage::AccessPage): each choice of the rule, the one in force marked, and
+		// with "friends I choose" each player here. The server's word is what shows, so the page waits a moment for it after a press.
+		std::vector<std::uint32_t> PlayersHere()
+		{
+			std::vector<std::uint32_t> ids;
+			for (const auto& player : RemotePlayers::List()) {
+				ids.push_back(player.id);
+			}
+			return ids;
+		}
+
+		const char* AccessName(Protocol::AccessRule a_rule)
+		{
+			return a_rule == Protocol::AccessRule::kOwnerOnly ? "menu.build_host" : a_rule == Protocol::AccessRule::kChosen ? "menu.build_chosen" : "menu.build_everyone";
+		}
+
+		std::string AccessRow(const StorageAccessPage::Page& a_page)
+		{
+			return Text::Format("menu.container_access", { { "container", a_page.name }, { "state", Text::Get(AccessName(a_page.rule)) } });
+		}
+
+		void ShowStorageAccess(std::size_t a_page);
+
+		void SetStorageAccess(const Protocol::SetStorageAccess& a_set, std::size_t a_page)
+		{
+			static constexpr auto ANSWER_WAIT = 250ms;
+			if (!Storage::SetAccess(a_set)) {
+				ShowMain();
+				return;
+			}
+			pendingHost = PendingHost{ [a_page] {
+										  nextPage.keepRow = true;
+										  ShowStorageAccess(a_page);
+									  },
+				{}, Clock::now() + ANSWER_WAIT, Session::HostControlsSerial() };
+		}
+
+		void ShowStorageAccess(std::size_t a_page)
+		{
+			const auto now = Storage::AccessPage();
+			if (!now) {
+				ShowMain();  // the session is over, or it isn't theirs to say any more
+				return;
+			}
+			auto                body = AccessRow(*now) + "\n" + Text::Get("menu.container_access_what");
+			std::vector<Button> entries;
+			for (const auto rule : { Protocol::AccessRule::kEveryone, Protocol::AccessRule::kChosen, Protocol::AccessRule::kOwnerOnly }) {
+				auto label = Text::Get(AccessName(rule));
+				if (now->rule == rule) {
+					label = Text::Format("menu.option_now", { { "option", label } });
+				}
+				entries.push_back({ std::move(label), [id = now->container, rule, a_page] { SetStorageAccess({ .container = id, .rule = rule, .changes = {} }, a_page); } });
+			}
+			if (now->rule == Protocol::AccessRule::kChosen) {
+				const auto players = RemotePlayers::List();
+				for (const auto& player : players) {
+					const bool chosen = now->Chosen(player.id);
+					entries.push_back({ Text::Format(chosen ? "menu.container_access_on" : "menu.container_access_off", { { "player", player.name } }), [id = now->container, who = player.id, chosen, a_page] {
+										   SetStorageAccess({ .container = id, .rule = Protocol::AccessRule::kChosen, .changes = { { .playerId = who, .chosen = !chosen } } }, a_page);
+									   } });
+				}
+				if (players.empty()) {
+					body += "\n" + Text::Get("menu.hc_nobody");
+				}
+			}
+			ShowPaged(body, std::move(entries), a_page, ShowStorageAccess, { Text::Get("menu.back"), ShowMain });
+			if (inPanel) {
+				accessShowing = now;
+				accessPlayers = PlayersHere();
+			}
+		}
+
 		// The main page in the panel stays true: redrawn when what it says changes (the second it's seen, not at once).
 		std::size_t       mainPage = 0;
 		std::string       mainStatus;
@@ -1302,6 +1381,9 @@ namespace UiPages
 										   ShowMain();
 									   } });
 				}
+			}
+			if (const auto access = Storage::AccessPage()) {
+				entries.push_back({ AccessRow(*access), [] { ShowStorageAccess(0); }, Text::Get("menu.container_access_what") });
 			}
 			entries.push_back({ Text::Get("menu.settings"), [] { ShowSettings(0); } });
 			if (inPanel) {
@@ -2218,6 +2300,10 @@ namespace UiPages
 			if (inPanel && buildersShowing && !pendingHost && Session::BuildersSerial() != buildersDrawn) {
 				nextPage.keepRow = true;
 				ShowBuilders(0);  // someone joined or left, or our server's word came late
+			}
+			if (inPanel && accessShowing && !pendingHost && (Storage::AccessPage() != accessShowing || PlayersHere() != accessPlayers)) {
+				nextPage.keepRow = true;
+				ShowStorageAccess(0);  // someone joined or left, or the server's word came late
 			}
 			if (inPanel && mainShowing && !pendingJoin && !pendingHost && Clock::now() >= nextMainCheck) {
 				nextMainCheck = Clock::now() + 1s;

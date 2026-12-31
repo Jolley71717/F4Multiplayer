@@ -2,6 +2,8 @@
 # storage-gear-switch.sh <step>: the host's F1 menu switch for weapons and armor in shared storage (plans/storage-gear-switch.plan).
 #   before  the switch off: a gun in each game's own copy of the box, and neither sees the other's
 #   on      the host presses the row: both games' halves come on, and the friend's gun goes in as they open the box
+#   mine    the host opens the box, and lets nobody else use it by the menu's page: the friend's gun goes back to them
+#   all     everyone again by the same page: the friend's gun goes in as they look
 #   off     the host presses it again: the row says Off, and everything goes on as it was
 #   home    after the session was hosted again: the friend's gun is theirs, the host's stays and isn't shown to them
 #   clean   the box emptied
@@ -29,6 +31,10 @@ switch_() {   # switch_ <On|Off>: the host's row in Session options
 	[ -n "$(row)" ] || void "the host's menu has no such row: $(labels)"
 	[[ $(row) == *": $1"* ]] || press "$ROW"; say "GEAR: $STEP: the host's row: $(row)"; [[ $(row) == *": $1"* ]] || bad "the row does not say $1"; dc host "mpmenu close" >/dev/null; sleep 1
 }
+access() {   # access <choice>: the host's page of who may use the box they opened last
+	dc host "mpmenu close" >/dev/null; sleep 1; dc host "mpmenu panel" >/dev/null; sleep 1.5; press '^Who can use' || void "no page for the box in the host's menu: $(labels)"
+	press "$1" || void "no such choice: $(labels)"; sleep 1; say "GEAR: $STEP: the host's page: $(labels)"; dc host "mpmenu close" >/dev/null; sleep 1
+}
 state() { say "GEAR: $STEP: box $(n_box host)/$(n_box vm), host $(n_has host), friend $(n_has vm)"; }
 
 case $STEP in
@@ -40,6 +46,13 @@ before)
 on)
 	switch_ On; wait_for 15 eval '_half host on && _half vm on' || bad "a game's half did not come on: $(dc host 'storage gear') $(dc vm 'storage gear')"; sleep "$SETTLE"
 	opened vm; state; _holds host 2 && _holds vm 2 || bad "the friend's gun is not in the host's box, or not shown"; shut vm; sleep 2; _holds host 2 && _holds vm 0 || bad "after the menu closed: box $(n_box host)/$(n_box vm)" ;;
+mine)
+	opened host; shut host; access '^Only me'; wait_for 15 eval "dc vm 'storage rule $BOX' | grep -q access=shut" || bad "the friend may still use it: $(dc vm "storage rule $BOX")"
+	wait_for 40 _holds host 1 || { state; bad "the friend's gun did not leave the host's box"; }
+	opened vm; state; _holds host 1 && _holds vm 1 || bad "the friend sees the host's gun, or theirs is gone"; shut vm ;;
+all)
+	opened host; shut host; access '^Everyone'; wait_for 15 eval "dc vm 'storage rule $BOX' | grep -qv access=shut" || bad "the friend still may not use it"
+	opened vm; state; _holds host 2 && _holds vm 2 || bad "not both guns in the one box"; shut vm ;;
 off)
 	switch_ Off; sleep 5; _half host on && _half vm on || bad "it went off while the session runs"
 	opened vm; state; _holds host 2 && _holds vm 2 || bad "something changed"; shut vm ;;
@@ -48,6 +61,6 @@ home)
 	wait_for 40 eval '_holds host 1 && _holds vm 1' || { state; bad "the friend's gun did not come home"; }
 	opened vm; state; _holds vm 1 && _holds host 1 || bad "the host's gun is shown, or one is gone"; shut vm ;;
 clean) for w in host vm; do dc $w "console $BOX.removeitem $GUN 9999" >/dev/null; done; sleep 2; state ;;
-*) echo "usage: storage-gear-switch.sh before|on|off|home|clean"; exit 2 ;;
+*) echo "usage: storage-gear-switch.sh before|on|mine|all|off|home|clean"; exit 2 ;;
 esac
 exit 0

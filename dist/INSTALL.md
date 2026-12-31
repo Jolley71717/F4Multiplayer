@@ -298,6 +298,9 @@ host: choose *Stop hosting*, then *Host a session* again.
     subtitle, and you don't get the tape or anything it starts.
   - A DJ line that a friend's game leads shows no subtitle yet.
   - A song or line that one player's game doesn't have (from a mod, say) is silent there until the next.
+  - Who may use a container: open it, close it, and press F1. *Who can use ...* on the main page lets everyone, only the
+    guests you choose, or nobody else use it, at once. A guest who may not gets back what they still have in it. It is
+    kept with the session. A workbench has no such page: *Who can build* is for that.
 - `bSharedStorageGear` (true): with `bSharedStorage`, weapons and armor are in those containers for everyone too, each
   with its mods, name and condition. Your own in your copy of a container go in as you first open it, and are yours
   again when you leave the session, as far as nobody took them. Turned on in the menu while hosting, it counts at

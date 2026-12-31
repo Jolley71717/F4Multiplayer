@@ -1,7 +1,8 @@
-# storage-gear-switch.plan: the host's switch for weapons and armor in shared storage, turned in the F1 menu alone.
+# storage-gear-switch.plan: the host's switch for weapons and armor in shared storage, and who may use a container: the F1 menu alone.
 #
 # CLAIM    On, it counts at once, the friend's own gun goes into the host's container with nothing typed. Off, it counts from the next
 #          hosting: the friend has that gun back, and the host's gun stays in the box and isn't shown to them.
+# ACCESS   "Only me" for the box the host opened last: the friend may not use it, and has their gun back. "Everyone": as before.
 # SCENE    A new session hosted with the switch off: its file has no weapons or armor, as one of 0.46.0. The mailbox by the street in
 #          Sanctuary (00086214), the host's; one gun of the host's in it, and one in the friend's own copy.
 # CHECK    The guns in the box and in the pockets, read from each game, after each turn of the switch. No gun more, none less.
@@ -24,6 +25,14 @@ expect exit 0 -- scene: a gun each in their own copy of the box, neither sees th
 step on
 run repro/storage-gear-switch.sh on
 expect exit 0 -- check: on in the menu, both games' halves on, the friend's gun goes in as they look
+
+step mine
+run repro/storage-gear-switch.sh mine
+expect exit 0 -- check: only me, by the menu: the friend is out, their gun is theirs again, the host's isn't shown to them
+
+step all
+run repro/storage-gear-switch.sh all
+expect exit 0 -- check: everyone again, by the menu: one box with both guns
 
 step off
 run repro/storage-gear-switch.sh off
