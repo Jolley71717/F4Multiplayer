@@ -31,16 +31,18 @@ namespace SpawnPlaces
 	{
 		std::size_t game = 0;     // one game shares at once
 		std::size_t session = 0;  // all of them together
+		double      perSecond = 2.0;  // once a game has used up a burst of all its places
 	};
 
 	// The settlers' places are the session's, whoever runs the settlements, first come. A game may share all its group's places at once
-	// (a settlement or a hangar loading in), then PER_SECOND more: each is a copy placed in every other game.
+	// (a settlement or a hangar loading in), then so many a second: each is a copy placed in every other game. A fight's
+	// 96 hold a wave of 40 to 80 enemies a mod's script places at once, two games' waves fit in the session, and a second
+	// wave right after the first is shared at 8 a second.
 	inline constexpr std::array<Limit, GROUPS> LIMITS{ {
-		{ Protocol::MAX_SPAWNS_PER_PLAYER, 128 },
+		{ Protocol::MAX_SPAWNS_PER_PLAYER, 192, 8.0 },
 		{ Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER, Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER },
 		{ Protocol::MAX_FRAME_SPAWNS_PER_PLAYER, 128 },
 	} };
-	inline constexpr double PER_SECOND = 2.0;
 
 	[[nodiscard]] constexpr const Limit& LimitOf(Group a_group) { return LIMITS[IndexOf(a_group)]; }
 

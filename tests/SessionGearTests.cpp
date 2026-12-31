@@ -343,7 +343,7 @@ namespace
 	};
 }
 
-TEST("session gear: a session saved with gear on goes on with it off, and every gun is there once, by the number it had")
+TEST("session gear: a session saved with gear on goes on with every gun there once, by the number it had, and with it off none is lost")
 {
 	TempSessionFile file;
 	auto            on = Options();
@@ -373,7 +373,7 @@ TEST("session gear: a session saved with gear on goes on with it off, and every 
 		known = w.guest.known;
 	}
 	REQUIRE(known.size() == 2u);
-	for (const auto& options : { off, on, off }) {
+	for (const auto& options : { on, on, off }) {
 		const auto saved = SessionFile::Load(file.path);
 		REQUIRE(saved);
 		CHECK((saved->gear == std::vector<GearEntry>{ Gun(BARREL), Gun(SIGHT) }));
@@ -383,6 +383,11 @@ TEST("session gear: a session saved with gear on goes on with it off, and every 
 		w.guest.Name({ Gun(SIGHT), Gun(BARREL) });
 		w.guest.View();
 		w.Hear();
+		if (!options.rules.storageGear) {
+			CHECK(w.Total(Gun(BARREL)) == 2);
+			CHECK(w.Total(Gun(SIGHT)) == 1);
+			continue;  // (what a friend is shown then, and gets back: StorageGearPlayTests, "gear switch")
+		}
 		CHECK(w.guest.known == known);  // told anew, and the same guns
 		w.guest.Move(Gun(BARREL), 1);
 		w.guest.Move(Gun(SIGHT), -1);

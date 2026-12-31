@@ -118,6 +118,10 @@ namespace ServerParts
 				if (takenPieces.Clear()) {
 					broadcast(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kTakenPieces), true, a_player.key);
 				}
+				// ... and what its quests' aliases hold.
+				if (aliasPieces.Clear()) {
+					broadcast(Protocol::Encode(Protocol::AliasPiece{}), true, a_player.key);
+				}
 				// ... and its settlements: the others' caravan menus list their own again.
 				if (hostSettlements.Clear()) {
 					broadcast(Protocol::Encode(Protocol::HostSettlements{}, Protocol::MessageType::kHostSettlements), true, a_player.key);
@@ -549,6 +553,11 @@ namespace ServerParts
 		if (options.rules.sharedWorkshop || !raidBook.Raids().empty()) {
 			send(a_player.key, Protocol::Encode(runnersAndRaids()), true);
 		}
+		if (options.rules.sharedWorkshop) {
+			for (const auto& cleared : clearedPieces.Messages()) {
+				send(a_player.key, Protocol::Encode(cleared, Protocol::MessageType::kClearedPieces), true);
+			}
+		}
 		// Whose game keeps each storage container, ahead of the world state: their game judges its changes there by it.
 		if (options.rules.KeepsStorage()) {
 			sendStorageOwners(storage.Owners(), a_player.key);
@@ -707,6 +716,10 @@ namespace ServerParts
 			// ... and which of its pieces have a settler (a friend's workshop card warns of the others alone).
 			for (const auto& list : takenPieces.All()) {
 				send(a_player.key, Protocol::Encode(list, Protocol::MessageType::kTakenPieces), true);
+			}
+			// ... and which built pieces its shared quests' aliases hold (a friend's game puts its copies in).
+			for (const auto& piece : aliasPieces.All()) {
+				send(a_player.key, Protocol::Encode(piece), true);
 			}
 			// ... and every settlement it owns, with its Local Leader rank (a friend's caravan menu lists those there).
 			if (!hostSettlements.Owned().empty()) {

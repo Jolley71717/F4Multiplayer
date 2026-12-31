@@ -78,6 +78,16 @@ namespace TalkOwner
 		std::map<std::uint32_t, Talk> talks;
 	};
 
+	// The id a conversation is claimed under: the speaker's in the session, which is another than its reference's in this game
+	// for an NPC made at run time (a recruited settler, a robot companion: each game's copy has its own). a_session gives the
+	// session's id for a reference (0: none), a_known says whether the session has a game that runs it. 0: no claim.
+	template <class Session, class Known>
+	[[nodiscard]] std::uint32_t Named(std::uint32_t a_speaker, Session&& a_session, Known&& a_known)
+	{
+		const std::uint32_t id = a_speaker ? a_session(a_speaker) : 0;
+		return id && a_known(id) ? id : 0;
+	}
+
 	struct Verdict
 	{
 		bool          ours = true;  // the conversation is ours: go on, and say we talk to it

@@ -705,6 +705,18 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportClearedPieces:
+		case MessageType::kClearedPieces:
+			// The workbench, or not at all; a piece the other side can't name is left out, and with none left there is no news.
+			Apply<ClearedPieces>(a_packet, ctx, DecodeClearedPieces, [&](ClearedPieces& m) {
+				if (!ctx.Key(m.bench)) {
+					return false;
+				}
+				ctx.Ids(m.pieces);
+				std::ranges::sort(m.pieces);
+				return !m.pieces.empty();
+			}, typed);
+			break;
 		case MessageType::kReportSettlementOwner:
 		case MessageType::kSettlementOwner:
 			Apply<SettlementOwner>(a_packet, ctx, DecodeSettlementOwner, [&](SettlementOwner& m) { return ctx.Key(m.workshop); }, typed);
@@ -770,6 +782,10 @@ namespace FormTranslate
 				ctx.Ids(m.starts);
 				return true;
 			}, typed);
+			break;
+		case MessageType::kAliasPiece:
+			// (the piece is one made at run time, by its builder's own number for it)
+			Apply<AliasPiece>(a_packet, ctx, DecodeAliasPiece, [&](AliasPiece& m) { return m.quest == 0 || ctx.Key(m.quest); }, plain);
 			break;
 		case MessageType::kReportStoryPicks:
 		case MessageType::kStoryPicks:

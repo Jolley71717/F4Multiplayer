@@ -29,6 +29,23 @@ namespace StorageGate
 		bool kept = false;     // the container is one of the pile's
 	};
 
+	// A game's half of weapons and armor in the pile, as the session's rules ask it. on: it counts them in the containers, tells their
+	// moves and reads them before and after. open: those put into a container of the pile go in, otherwise they are gifts there. With
+	// the rule off in a session that has some, the host's game alone goes on counting, until each friend has theirs back.
+	struct GearHalf
+	{
+		bool on = false;
+		bool open = false;
+
+		[[nodiscard]] static GearHalf Of(const Protocol::SessionRules& a_rules, bool a_hosting)
+		{
+			const bool open = a_rules.KeepsStorage() && a_rules.storageGear;
+			return { open || (a_rules.KeepsStorage() && a_hosting && a_rules.gearKept), open };
+		}
+
+		bool operator==(const GearHalf&) const = default;
+	};
+
 	enum class Answer : std::uint8_t
 	{
 		kRun,       // the engine's move, as if we weren't there
@@ -84,6 +101,8 @@ namespace StorageGate
 		void ForgetKept() { kept.clear(); }
 
 		[[nodiscard]] bool AnyKept() const { return !kept.empty(); }
+		[[nodiscard]] const std::set<std::uint32_t>& Kept() const { return kept; }
+		[[nodiscard]] bool IsKept(std::uint32_t a_container) const { return kept.contains(a_container); }
 
 		[[nodiscard]] Facts Of(std::uint32_t a_container, bool a_sharing, bool a_gear) const
 		{

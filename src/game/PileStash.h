@@ -9,7 +9,6 @@
 #include <iterator>
 #include <map>
 #include <optional>
-#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -84,7 +83,7 @@ namespace StorageView
 				}
 				marks[mark.index] = mark;
 				if (mark.kind == Protocol::PileKind::kBack) {
-					backs.insert(mark.index);
+					backs[mark.index] = mark.playerId;
 				}
 			}
 		}
@@ -99,6 +98,12 @@ namespace StorageView
 
 		// Whether a change (it may have waited here since it was numbered) takes a share out of the pile.
 		[[nodiscard]] bool IsBack(std::uint32_t a_index) const { return backs.contains(a_index); }
+		// Whose share that is (0: it takes none out).
+		[[nodiscard]] std::uint32_t BackOf(std::uint32_t a_index) const
+		{
+			const auto it = backs.find(a_index);
+			return it != backs.end() ? it->second : 0;
+		}
 		[[nodiscard]] bool HasBacks() const { return !backs.empty(); }
 
 		// ---- our stash on its way in -------------------------------------------------------------------------------
@@ -319,7 +324,7 @@ namespace StorageView
 		};
 
 		std::map<std::uint32_t, Protocol::PileMark> marks;
-		std::set<std::uint32_t>                     backs;  // every kBack marked, also once in our world: the session's log bounds them
+		std::map<std::uint32_t, std::uint32_t>      backs;  // every kBack marked, and whose share it is, also once in our world: the session's log bounds them
 		std::deque<OnWay>                           onWay;
 		Balances                                    balances;
 		std::map<Key, std::int64_t>                 told;          // the session's counts, until their last packet

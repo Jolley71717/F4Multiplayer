@@ -28,7 +28,7 @@
 // ours), with no conversation of ours open, is stopped here (the game that runs its NPCs plays it), the menu it opened is
 // closed, and its NPCs are not claimed. A conversation of ours is one our player started: the dialogue menu opened with
 // our player's activation of its speaker just before (Talk). A scene with one of our NPCs in it, or one our player's talk
-// is part of, stays.
+// is part of, stays, and so does the scene that talk leads to once its menu has closed (Chain).
 //
 // A talk with a thing has no NPC to tell whose it is. Vault 81's intercom (V81_00_Intro's first talk): the host talks at it,
 // and the friend beside them is caught up on 15, whose script starts the talk. The friend's game opened its own copy, menu and
@@ -61,6 +61,7 @@ namespace ForeignScene
 		bool          playerTalk = false;   // it has our player choose lines: the scene's flag, or the menu is open
 		bool          friendBegan = false;  // a friend's stage of its quest was set here just before it began, and our player began nothing (Starts)
 		bool          endsQuest = false;    // it stops its quest as it ends
+		bool          chained = false;      // it goes on from a talk of ours that has just closed (Chain)
 	};
 
 	// How long an activation of an NPC counts as what opened its dialogue menu.
@@ -94,6 +95,76 @@ namespace ForeignScene
 
 	private:
 		bool ours = false;
+	};
+
+	// How long after our talk a scene still goes on from it: the line's own script starts it as the menu closes, a moment later
+	// where scripts are slow.
+	inline constexpr auto CHAINED_WITHIN = std::chrono::seconds(5);
+
+	// The scenes our player's talk leads to. A talk is ours only while its menu is open (Talk), but the quest can go on in another
+	// scene with the same speaker after it: the clinic's treatment starts its closing scene from the line chosen. While our game runs
+	// the speaker, that scene has an NPC of ours in it. A friend's copy of a recruited settler stays the host's to run all through
+	// the talk, so the scene was taken for the host's and stopped GRACE after it began (seen in a game).
+	// So a scene of the quest our talk was in, first seen while that talk was open or within CHAINED_WITHIN of it, with the talk's
+	// speaker in it, is ours, and so is one that goes on from that one. Not one that another player's talk may have begun: a friend's
+	// stage of the quest was set here moments before it (Starts), or a friend is in a conversation with the speaker. A player who did
+	// not talk to the speaker has no talk for a scene to go on from, however many others did.
+	class Chain
+	{
+	public:
+		// What else is known of the scene of the last Follow.
+		struct Facts
+		{
+			bool speakerIn = false;    // the talk's speaker (Speaker) is in it
+			bool friendStage = false;  // a friend's stage of its quest was set here moments before it began (Starts::Began)
+			bool friendTalks = false;  // a friend is in a conversation with the speaker
+		};
+
+		// Every look. a_scene: the scene our player is in, of a_quest (0: none). a_talking: a conversation of ours is open (Talk).
+		// a_pressed: its speaker, as our player's activation names it (0: not seen at this look).
+		void Follow(std::uint32_t a_scene, std::uint32_t a_quest, bool a_talking, std::uint32_t a_pressed, Clock::time_point a_now)
+		{
+			if (a_talking && !talking) {
+				speaker = 0;
+				quest = 0;
+			}
+			talking = a_talking;
+			if (talking) {
+				speaker = a_pressed != 0 ? a_pressed : speaker;
+				quest = quest != 0 ? quest : a_quest;  // the one it began in
+			}
+			if (a_scene != scene) {
+				scene = a_scene;
+				ours = false;
+				follows = scene != 0 && speaker != 0 && quest != 0 && a_quest == quest && (talking || a_now - last < CHAINED_WITHIN);
+			}
+			if (talking || ours) {
+				last = a_now;
+			}
+		}
+
+		// Whether the scene of the last Follow goes on from our talk. Its people can come into it a look later, so it is asked at
+		// every look until it is; from then on it is ours until it is over.
+		bool Ours(const Facts& a_facts)
+		{
+			ours = ours || (follows && a_facts.speakerIn && !a_facts.friendStage && !a_facts.friendTalks);
+			return ours;
+		}
+
+		// Our last talk's speaker, by this game's own id (0: none).
+		[[nodiscard]] std::uint32_t Speaker() const { return speaker; }
+
+		// A load, or the session's end.
+		void Clear() { *this = {}; }
+
+	private:
+		std::uint32_t     speaker = 0;  // the talk's
+		std::uint32_t     quest = 0;
+		std::uint32_t     scene = 0;  // the one our player is in
+		Clock::time_point last{};     // when the talk, or a scene that goes on from it, was last there
+		bool              talking = false;
+		bool              follows = false;  // the scene came in time, of the talk's quest
+		bool              ours = false;
 	};
 
 	// A stage or a press counts as what began a scene this long: the script that starts it can wait first, and a game with many
@@ -174,7 +245,7 @@ namespace ForeignScene
 	// Whether the scene is another game's to play (the facts alone, no wait).
 	constexpr bool IsForeign(const Facts& a_facts)
 	{
-		return a_facts.scene != 0 && !a_facts.talking && a_facts.shared && !a_facts.ourNpcs && (a_facts.foreignNpcs || IsFriendsTalk(a_facts));
+		return a_facts.scene != 0 && !a_facts.talking && !a_facts.chained && a_facts.shared && !a_facts.ourNpcs && (a_facts.foreignNpcs || IsFriendsTalk(a_facts));
 	}
 
 	// Why a talk of a shared quest that came moments after a friend's stage of it is left alone all the same, for the log: once

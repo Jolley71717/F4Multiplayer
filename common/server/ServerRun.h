@@ -240,6 +240,8 @@ namespace ServerParts
 		TakenPieces::Book                                     takenPieces;    // the pieces there that have a settler (0.43.0; the same)
 		SettlerJobs::Book                                     settlerJobs;    // the settlers there, loaded or not, and their jobs (the same)
 		SettlementRunners::Book                               settlementRunners;  // whose game runs each settlement (those friends run are saved; what each player owns their game says again)
+		ClearedJunk::Book                                     clearedPieces;      // what those friends had scrapped there before the session (not saved: their games say again)
+		bool                                                  clearedFullLogged = false;
 		RaidBook::Book                                        raidBook;  // the players' raids on settlements, and who died in them (dead for the raiders alone; saved)
 		SettlerTransfers::Heard                               hostSettlements;  // the host's settlements and Local Leader rank, as its game said (the same)
 		RadioBook::PipBoys                                    pipBoys;        // whose Pip-Boy radio is on, and where (not saved)
@@ -392,6 +394,7 @@ namespace ServerParts
 		std::unordered_set<std::uint64_t>                     countedThisRun;  // Hello::identity of the games sent a world state this run
 		std::vector<Protocol::QuestStage>                     questStages;  // in order, no repeats
 		StoryBook                                             stories;      // the host's plan of quest mods' stories (0.35.0)
+		AliasPieces::Book                                     aliasPieces;  // the built pieces its quests' aliases hold in the host's game; not in the session file
 		std::set<std::uint32_t>                               storyPicksTold;    // quests whose picks everyone here was told since the plan is whole
 		std::set<std::uint64_t>                               storyStagesTold;  // a plan's stages told as it became whole: once, however often a plan comes
 		std::vector<Protocol::QuestStage>                     storyStagesKept;  // read from the session file, of quests only a plan shares: until one does
@@ -766,6 +769,8 @@ namespace ServerParts
 		void sendNumbered(std::size_t a_first);
 		void pileDebt(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item, std::int32_t a_count, std::int64_t a_unpaid);
 		bool gearOn();
+		bool gearOpen();
+		void openGear();
 		void handleNameGear(Player& a_player, std::span<const std::uint8_t> a_data);
 		[[nodiscard]] bool listGear(Player& a_player, Protocol::StorageListing& a_listing);
 		std::uint32_t sessionGear(const Player& a_player, std::uint32_t a_item);
@@ -848,6 +853,7 @@ namespace ServerParts
 		void handleTakenPieces(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleHostSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleOwnSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleClearedPieces(Player& a_player, std::span<const std::uint8_t> a_data);
 		void decideRunners();
 		[[nodiscard]] Protocol::SettlementRunners runnersAndRaids() const;
 		void sayRaids(const Player& a_player, const std::vector<Protocol::SettlementRaid>& a_raids);
@@ -896,6 +902,7 @@ namespace ServerParts
 		void handleQuestDone(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleQuestReward(Player& a_player, std::span<const std::uint8_t> a_data);
 		void takeUpStoryStages();
+		void handleAliasPiece(Player& a_player, std::span<const std::uint8_t> a_data);
 		void turnStories();
 		void handleStoryPlan(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleStoryOffer(Player& a_player, std::span<const std::uint8_t> a_data);

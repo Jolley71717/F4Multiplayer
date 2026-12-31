@@ -53,6 +53,7 @@
 #include "VersionCheck.h"
 #include "WorkshopStore.h"
 #include "ChatRules.h"
+#include "ClearedJunk.h"
 #include "GameCheck.h"
 #include "GearTable.h"
 #include "GroupBook.h"
@@ -157,6 +158,7 @@ namespace CountedProtocol
 	COUNTED(DecodeHostInfoRequest)
 	COUNTED(DecodeHostSettlements)
 	COUNTED(DecodeOwnSettlements)
+	COUNTED(DecodeClearedPieces)
 	COUNTED(DecodeKillMove)
 	COUNTED(DecodeLine)
 	COUNTED(DecodeLoadOrderRequest)

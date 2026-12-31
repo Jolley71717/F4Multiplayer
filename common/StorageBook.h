@@ -147,7 +147,7 @@ namespace StorageBook
 				const auto& change = a_log[i];
 				if (change.change.container == a_listing.container && (change.playerId != a_player || (a_out && a_out(change.index))) &&
 					change.change.item != Protocol::CONTAINER_EMPTIED) {
-					Move(entry, change.change);
+					Move(entry, change.change, true);  // (it was let in: a full listing made before it doesn't put it out)
 				}
 			}
 			return claimed ? Listed::kClaimed : Listed::kTaken;
@@ -757,11 +757,11 @@ namespace StorageBook
 			std::vector<std::uint32_t>              viewers;  // friends whose menu is open on it
 		};
 
-		// False when a take found less than it took (what is there is taken).
-		static bool Move(Entry& a_entry, const Protocol::ContainerChange& a_change)
+		// False when a take found less than it took (what is there is taken). a_in: past the most kinds too.
+		static bool Move(Entry& a_entry, const Protocol::ContainerChange& a_change, bool a_in = false)
 		{
 			if (a_change.count > 0) {
-				if (a_entry.held.contains(a_change.item) || a_entry.held.size() < Protocol::MAX_STORAGE_STACKS) {
+				if (a_in || a_entry.held.contains(a_change.item) || a_entry.held.size() < Protocol::MAX_STORAGE_STACKS) {
 					a_entry.held[a_change.item] += a_change.count;
 				}
 				return true;

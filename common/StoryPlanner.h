@@ -421,7 +421,23 @@ namespace StoryPlanner
 					s.flags |= Protocol::StoryStage::kUnreadable;
 					note(std::format("{} stage {} can't be read in full, so it is shared as a plain one, and its moves are left out for a friend who catches up: {}", name, stage, verdict.why));
 				}
-				if (over || s.flags != 0 || s.waits != 0) {
+				if (verdict.breaks) {
+					s.hostsBench = true;
+					std::string unsent;
+					for (const auto& [objective, done] : verdict.objectives) {
+						if (objective <= 0xFFFF && s.objectives.size() < Protocol::MAX_STORY_OBJECTIVES) {
+							s.objectives.push_back({ static_cast<std::uint16_t>(objective), done });
+						} else {
+							unsent += std::format(" {}", objective);
+						}
+					}
+					for (const auto objective : verdict.untold) {
+						unsent += objective < 0 ? std::string{ " ?" } : std::format(" {}", objective);
+					}
+					note(std::format("{} stage {} damages a workbench's own pieces ({}): only the host's game runs it{}", name, stage, *verdict.breaks,
+						unsent.empty() ? "" : ", and the others aren't told of the objectives" + unsent));
+				}
+				if (over || s.flags != 0 || s.waits != 0 || s.hostsBench) {
 					if (out.stages.size() < Protocol::MAX_STORY_STAGES) {
 						out.stages.push_back(std::move(s));
 					} else {
@@ -445,7 +461,8 @@ namespace StoryPlanner
 					}
 					const auto care = std::ranges::find(out.stages, static_cast<std::uint16_t>(goal.stage), &Protocol::StoryStage::stage);
 					// what a rules file says of the stage comes before what the walk found of it
-					if (care != out.stages.end() && (care->flags & (goal.rule == QuestClassifier::GoalRule::kHarmless ? ~std::uint8_t{ 0 } : Protocol::StoryStage::kOwnChoice))) {
+					if (care != out.stages.end() && ((care->flags & (goal.rule == QuestClassifier::GoalRule::kHarmless ? ~std::uint8_t{ 0 } : Protocol::StoryStage::kOwnChoice)) ||
+																				 (care->hostsBench && goal.rule == QuestClassifier::GoalRule::kHarmless))) {
 						continue;
 					}
 					if (out.goals.size() == Protocol::MAX_STORY_GOALS) {

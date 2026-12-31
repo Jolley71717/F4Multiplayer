@@ -1,0 +1,63 @@
+# storage-gear.plan: weapons and armor in shared storage, and who may use a container of it.
+#
+# CLAIM    A gun in a shared container is one gun for both players, the very same one; nobody its owner shut out gets anything out of it,
+#          by the menu, the quick list or a companion, and no NPC in a fight arms itself from it.
+# SCENE    Both joined at the mailbox by the street in Sanctuary (00086214), the host's own settlement, shared storage and its weapons
+#          and armor on (dev: rules set storageGear on), the box emptied before each step.
+# CHECK    The guns in the box, on the host and on the friend, each read from its own game, and the gun's mods, condition and name.
+# CONTROL  The raider who took none out of the box takes the same gun off the ground, or the step says VOID. With the rule off the box is
+#          as the game's own.
+# BACK     Raiders and guns gone, the box open to everybody. Nothing is saved on the host.
+# NOT HERE A link lost between the names and the move, a load, a full table (tests/GearAtTheWireTests.cpp, tests/StorageGearPlayTests.cpp).
+#
+# A custom name is compared only when a gun of the friend's was renamed by hand at a workbench first, with OWN=1.
+
+title  Weapons and armor in shared storage, and a container shut to a friend
+pr     1496
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '(server: .*(storage|dev:)|Storage(Guard)?: )'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+run repro/storage-gear.sh setup
+expect exit 0 -- scene: weapons and armor on in both games, the box empty
+
+step friend
+run repro/storage-gear.sh friend
+expect exit 0 -- check: the friend's gun is taken by the host as the very same gun
+
+step takeall
+run repro/storage-gear.sh takeall
+expect exit 0 -- check: Take all takes the lot once, for the friend and the host, and nothing at a box shut to the friend
+
+step quick
+run repro/storage-gear.sh quick
+expect exit 0 -- check: the same from the quick list
+
+step npc
+run repro/storage-gear.sh npc
+expect exit 0 -- check: a raider in a fight leaves the box's gun and takes the loose one
+
+step companion
+run repro/companion-loot.sh friend
+expect exit 0 -- check: the friend's companion loots the open box
+run repro/companion-loot.sh shut
+expect exit 0 -- check: a shut one: told once, nothing moved, not tried again
+run repro/companion-loot.sh clean
+expect exit 0
+
+step off
+run repro/storage-gear.sh off
+expect exit 0 -- check: with shared storage off the box is as the game's own
+
+step cleanup
+run repro/storage-gear.sh clean
+expect exit 0
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'

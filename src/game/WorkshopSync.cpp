@@ -56,6 +56,7 @@
 #include "game/WorkshopApply.h"
 #include "game/WorkshopAudit.h"
 #include "game/WorkshopCells.h"
+#include "game/WorkshopCleared.h"
 #include "game/WorkshopDamage.h"
 #include "game/WorkshopGraveyard.h"
 #include "game/WorkshopInbox.h"
@@ -82,6 +83,7 @@
 #include "game/StageRules.h"
 #include "game/Storage.h"
 #include "game/Story.h"
+#include "game/StoryAliases.h"
 #include "game/HookChain.h"
 #include "MainThread.h"
 #include "Text.h"
@@ -1772,6 +1774,7 @@ namespace WorkshopSync
 
 		void DeleteNow(RE::TESObjectREFR* a_ref, const char* a_why, std::uint32_t a_heir)
 		{
+			StoryAliases::CopyGoes(a_ref->GetFormID());
 			CopyPartsEngine partsEngine;
 			if (const auto parts = CopyParts::TakeAway(partsEngine, *a_ref); parts > 0) {
 				copyPartsGone += static_cast<std::uint32_t>(parts);
@@ -1832,6 +1835,7 @@ namespace WorkshopSync
 		// scrap, deletes it even if we were elsewhere.
 		void Remove(Copy& a_copy, const char* a_why)
 		{
+			StoryAliases::CopyGoes(a_copy.id);  // before it waits, too: no quest holds one on its way out
 			const bool known = static_cast<bool>(a_copy.ref.get());
 			const auto ref = Live(a_copy);
 			if (!ref) {
@@ -2985,9 +2989,35 @@ namespace WorkshopSync
 			return cell && cell->IsAttached() ? cell : nullptr;  // it may have gone since the look
 		}
 
+		bool ClearableKind(RE::TESObjectREFR& a_ref)
+		{
+			const auto base = a_ref.GetObjectReference();  // (as WhyNotScrapped asks it of one that is gone)
+			return base && (base->GetFormID() >> 24) != 0xFF && !base->Is(RE::ENUM_FORM_ID::kMISC) && Buildable(base) && CanScrap(a_ref);
+		}
+
+		bool InBenchArea(const RE::TESObjectREFR& a_bench, const RE::TESObjectREFR& a_ref)
+		{
+			return SpaceOf(a_bench.GetParentCell()) != 0 && SpaceOf(a_bench.GetParentCell()) == SpaceOf(a_ref.GetParentCell()) &&
+			       a_bench.data.location.GetDistance(a_ref.data.location) <= BUILD_REACH && InBuildArea(a_bench, a_ref.data.location);
+		}
+
+		// What WorkshopCleared asks of the workshop.
+		WorkshopCleared::Workshop ClearedWorkshop()
+		{
+			return { .us = ourId,
+				.runnerOf = &RunnerOf,
+				.isWorkbench = [](RE::TESObjectREFR& a_ref) { return IsWorkbenchAnchor(&a_ref); },
+				.scrappable = &ClearableKind,
+				.scripted = [](RE::TESObjectREFR& a_ref) { return HasScripts(&a_ref); },
+				.holdsItems = [](RE::TESObjectREFR& a_ref) { return HoldsItems(&a_ref); },
+				.inArea = &InBenchArea };
+		}
+
 		// The game, as SavedScraps::Walk asks it.
 		struct WalkEngine
 		{
+			bool host = false;  // the host's game walks
+
 			// The cell's references (their IDs), taken under its lock: the cell's own list changes as
 			// references come and go. Not ones made at runtime: ours, a copy, something dropped.
 			std::optional<SavedScraps::Snapshot> Refs(const SavedScraps::Cell& a_cell)
@@ -3018,6 +3048,9 @@ namespace WorkshopSync
 					return std::nullopt;
 				}
 				if (!ref->IsDisabled()) {
+					if (!a_benchesOnly) {
+						WorkshopCleared::SawStanding(ClearedWorkshop(), a_id);
+					}
 					return IsBench(ref.get()) ? SavedScraps::Seen::kBench : SavedScraps::Seen::kStanding;
 				}
 				if (a_benchesOnly || !ref->IsDeleted()) {
@@ -3043,7 +3076,19 @@ namespace WorkshopSync
 			{
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
 				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
-				return ref && bench && ReportRef(ref, bench, Protocol::WorkshopOp::kScrapped);
+				if (!ref || !bench) {
+					return false;
+				}
+				// What the host had scrapped before the session goes from every world. At a settlement a friend's game runs, what
+				// that friend had scrapped is only hidden from the others, and told by that game (false: not in the ledger, so the next
+				// walk finds it again, should the settlement's runner change).
+				if (const auto runner = RunnerOf(a_bench); runner != 0 || !host) {
+					if (runner != 0 && runner == ourId) {
+						WorkshopCleared::SawScrapped(a_bench, a_ref);
+					}
+					return false;
+				}
+				return ReportRef(ref, bench, Protocol::WorkshopOp::kScrapped);
 			}
 		};
 
@@ -3524,9 +3569,9 @@ namespace WorkshopSync
 
 		// Walks some of the queued cells (a few hundred references a frame) and reports some of what was
 		// found, at the walk's own pace.
-		void WalkAndSend(Clock::time_point a_now)
+		void WalkAndSend(Clock::time_point a_now, bool a_host)
 		{
-			WalkEngine engine;
+			WalkEngine engine{ .host = a_host };
 			if (const auto round = walk.WalkSome(engine); round && (round->counts.deleted > 0 || round->counts.benches > 0)) {
 				REX::INFO("WorkshopSync: walked {} references: {} switched off, {} of them deleted; {} new workbenches; {} scraps to report, {} in no build area seen",
 					round->counts.refs, round->counts.disabled, round->counts.deleted, round->counts.benches, round->toSend, round->waiting);
@@ -5201,7 +5246,7 @@ namespace WorkshopSync
 		bool PickBlockedHook(RE::TESObjectREFR& a_ref)
 		{
 			// A piece put away for the session is not to be picked (hidden: nothing to aim at).
-			const bool away = putAway.Has(a_ref.GetFormID());
+			const bool away = putAway.Has(a_ref.GetFormID()) || WorkshopCleared::Hides(a_ref.GetFormID());
 			const bool blocked = originalIsBlocked(a_ref) || away;
 			const bool admit = blocked && !away && AdmitsCopy(a_ref);
 			if (const auto hit = PickHitOf(a_ref.GetFormID())) {
@@ -9620,6 +9665,7 @@ namespace WorkshopSync
 		void ResetShared()
 		{
 			PutAwayShowAll("leaving the session");
+			WorkshopCleared::Leave();
 			SettlersShowAll("leaving the session");
 			putAwayNoted = false;
 			// The link failed (leaving for good goes on to LeaveShared). What we asked may have been lost on the way, or the
@@ -9704,6 +9750,7 @@ namespace WorkshopSync
 		void ForgetShared()
 		{
 			PutAwayShowAll("the world is gone");
+			WorkshopCleared::ForgetWorld();
 			SettlersForgetWorld();
 			putAwayNoted = false;
 			keptOwnPieces.clear();
@@ -13455,6 +13502,7 @@ namespace WorkshopSync
 			return;
 		}
 		for (const auto bench : changed) {
+			WorkshopCleared::OnRunner(bench);
 			const auto runner = RunnerOf(bench);
 			REX::INFO("WorkshopSync: the settlement of workbench {:08X} is run by {}", bench, runner == 0 ? "nobody but the host" : runner == ourId ? "our game" : "a friend's game");
 			const auto walked = builtWalk.ForgetAt(bench);
@@ -14443,6 +14491,10 @@ namespace WorkshopSync
 		++frameNumber;  // what the grids name is read again (GridNamed)
 		SweepGraveyard(now);
 		SampleEditors(now);
+		if (WorkshopCleared::TakeLookAgain(ClearedWorkshop())) {
+			lookAgain = true;
+			nextCellLook = {};
+		}
 		if (now >= nextCellLook) {
 			nextCellLook = now + CELL_LOOK_INTERVAL;
 			std::vector<WorkshopCells::Where> attachedNow;
@@ -14455,9 +14507,10 @@ namespace WorkshopSync
 				std::scoped_lock a{ auditLock };
 				cellAges.Update(attachedNow, auditClock);  // how long each has been, for the audit (AuditEngine)
 			}
-			// The host's world is the session's: a friend's save may have scrapped other things, and those
-			// stay theirs.
-			if (a_host) {
+			// The host's world is the session's: a friend's save may have scrapped other things, and those stay theirs, but for
+			// a settlement the friend's own game runs (WalkEngine::Report).
+			const bool walksScraps = a_host || RunsAny();
+			if (walksScraps) {
 				QueueWalks(fresh);
 			}
 			// What our player built before the session: the host's always, a guest's only if the host's rules share it
@@ -14470,6 +14523,13 @@ namespace WorkshopSync
 			const bool again = std::exchange(lookAgain, false);
 			if (again) {
 				builtWorld = 0;  // ...and the worldspace's persistent cell
+				if (walksScraps) {
+					for (const auto cell : attachedCells) {
+						if (std::ranges::find(freshIds, cell) == freshIds.end()) {
+							walk.QueueCell(cell);
+						}
+					}
+				}
 			}
 			const auto toLook = builtWalk.CellsToLook(shares, freshIds, attachedCells, again);
 			if (shares) {
@@ -14502,8 +14562,11 @@ namespace WorkshopSync
 		// since that save, and goes (SavedCopies::SessionMayClaim), but never before the cell look has let in what waits for its
 		// cell, nor while a report still waits near it (SavedCopies::Claimable): what our player kept in it would go to their pockets.
 		LookAtSavedCopies(now, SavedCopies::SessionMayClaim(inbox.Queued(), now - Clock::time_point{ Clock::duration{ claimInputAt.load() } }), true);
-		if (a_host) {
-			WalkAndSend(now);
+		if (a_host || RunsAny()) {
+			WalkAndSend(now, a_host);
+		}
+		if (const auto clearedNews = WorkshopCleared::Next()) {
+			PushShared(Protocol::Encode(*clearedNews));
 		}
 		CompareFrame(now, a_host);
 		if (shares) {
@@ -14517,6 +14580,7 @@ namespace WorkshopSync
 		DoorFrame(now);
 		RackFrame(now);
 		PutAwayFrame(now);
+		WorkshopCleared::Frame(ClearedWorkshop());
 		SettlersAwayFrame(now);
 		PowerFrame(now);
 		BuiltUseFrame(now);
@@ -15406,10 +15470,22 @@ namespace WorkshopSync
 
 	std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltContainerKey(RE::TESObjectREFR& a_ref)
 	{
-		MainThread::Assert("WorkshopSync::BuiltContainerKey");
-		const auto id = a_ref.GetFormID();
 		const auto base = a_ref.GetObjectReference();
-		if (!Protocol::IsBuiltHolderRef(id) || a_ref.IsDeleted() || !base || !base->Is(RE::ENUM_FORM_ID::kCONT) || IsWorkbenchAnchor(&a_ref)) {
+		return base && base->Is(RE::ENUM_FORM_ID::kCONT) ? BuiltPieceKey(a_ref) : std::nullopt;
+	}
+
+	std::uint32_t CopyOfPiece(std::uint32_t a_builder, std::uint32_t a_ref)
+	{
+		MainThread::Assert("WorkshopSync::CopyOfPiece");
+		const auto it = copies.find({ a_builder, a_ref });
+		return it != copies.end() ? it->second.id : 0;
+	}
+
+	std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltPieceKey(RE::TESObjectREFR& a_ref)
+	{
+		MainThread::Assert("WorkshopSync::BuiltPieceKey");
+		const auto id = a_ref.GetFormID();
+		if (!Protocol::IsBuiltHolderRef(id) || a_ref.IsDeleted() || IsWorkbenchAnchor(&a_ref)) {
 			return std::nullopt;
 		}
 		for (const auto& [key, copy] : copies) {
@@ -15442,7 +15518,40 @@ namespace WorkshopSync
 	std::string DescribePutAway()
 	{
 		MainThread::Assert("WorkshopSync::DescribePutAway");
-		return DescribePutAwayState();
+		return DescribePutAwayState() + "; " + WorkshopCleared::Describe();
+	}
+
+	std::string DescribeClearable(RE::TESObjectREFR* a_bench, float a_radius)
+	{
+		MainThread::Assert("WorkshopSync::DescribeClearable");
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto tes = RE::TES::GetSingleton();
+		if (!a_bench || !IsWorkbenchAnchor(a_bench) || !player || !tes) {
+			return "error: no such workbench, or not in game";
+		}
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> around;
+		tes->ForEachReferenceInRange(player->data.location, a_radius, [&](RE::TESObjectREFR* a_ref) {
+			if (a_ref && Protocol::IsShareableRef(a_ref->GetFormID()) && !a_ref->IsDisabled() && !a_ref->IsDeleted()) {
+				around.emplace_back(a_ref);
+			}
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+		std::map<std::string_view, std::size_t> byWhat;
+		std::string                             ids;
+		std::size_t                             listed = 0;
+		for (const auto& ref : around) {
+			const std::string_view what = WorkshopCleared::WhatOf(ClearedWorkshop(), *a_bench, *ref);
+			++byWhat[what];
+			if (what == "hidden" && listed < 40) {
+				++listed;
+				ids += std::format(" {:08X}", ref->GetFormID());
+			}
+		}
+		std::string out = std::format("clearable: {} looked at", around.size());
+		for (const auto& [what, count] : byWhat) {
+			out += std::format(" {}={}", what, count);
+		}
+		return out + " |" + ids;
 	}
 
 	std::string PutAwayByHand(RE::TESObjectREFR* a_ref, std::string_view a_mode)
@@ -15462,7 +15571,7 @@ namespace WorkshopSync
 			return "error: usage: wsputaway [<refHex> [cull|collision|both|off]]";
 		}
 		const auto root = a_ref->Get3D();
-		const bool away = putAway.Has(a_ref->GetFormID());
+		const bool away = putAway.Has(a_ref->GetFormID()) || WorkshopCleared::Hides(a_ref->GetFormID());
 		return std::format("{:08X}: 3D={} culled={} away={} at ({:.1f}, {:.1f}, {:.1f}) mode={}", a_ref->GetFormID(), root != nullptr, root && root->GetAppCulled(), away, a_ref->data.location.x, a_ref->data.location.y,
 			a_ref->data.location.z, a_mode);
 	}

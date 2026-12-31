@@ -142,6 +142,33 @@ TEST("talk owner: statuses through the server: the friend's game hears who talks
 	CHECK(TalkOwner::Decide(bobsBook, bob, NPC, false, T(300)).ours);
 }
 
+// A recruited doctor was made at run time: every game's copy has an id of its own, and the session one for all.
+TEST("talk owner: an NPC made at run time is claimed by its session id, so a second friend is refused it")
+{
+	constexpr std::uint32_t DOCTOR = 0xFF800012;      // in the session
+	constexpr std::uint32_t BOBS_COPY = 0xFF0001A4;   // the same doctor in each friend's game
+	constexpr std::uint32_t CARAS_COPY = 0xFF002B07;
+	const auto session = [](std::uint32_t a_copy) {
+		return [=](std::uint32_t a_ref) { return a_ref == a_copy ? DOCTOR : Protocol::IsShareableRef(a_ref) ? a_ref : 0u; };
+	};
+	const auto known = [](std::uint32_t a_id) { return a_id == DOCTOR || a_id == NPC; };
+
+	const auto bobs = TalkOwner::Named(BOBS_COPY, session(BOBS_COPY), known);
+	const auto caras = TalkOwner::Named(CARAS_COPY, session(CARAS_COPY), known);
+	CHECK(bobs == DOCTOR);
+	CHECK(caras == DOCTOR);
+	TalkOwner::Book carasBook;  // what Cara's game heard of Bob's status
+	carasBook.Heard(2, bobs, T(0));
+	const auto verdict = TalkOwner::Decide(carasBook, 3, caras, false, T(500));
+	CHECK(!verdict.ours);
+	CHECK(verdict.owner == 2);
+
+	CHECK(TalkOwner::Named(NPC, session(BOBS_COPY), known) == NPC);          // a plugin's NPC has one id everywhere
+	CHECK(TalkOwner::Named(CARAS_COPY, session(BOBS_COPY), known) == 0);     // made at run time and not shared: no claim
+	CHECK(TalkOwner::Named(OTHER_NPC, session(BOBS_COPY), known) == 0);      // nobody runs it for the session
+	CHECK(TalkOwner::Named(0, session(BOBS_COPY), known) == 0);
+}
+
 TEST("talk owner: a scene of ours that only holds the NPC is no hold on it while a friend talks to it")
 {
 	TalkOwner::Book book;

@@ -207,7 +207,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a
 	options.friendlyFire = true;
 	options.sharedStory = true;
 	options.rules.sharedStorage = true;
-	options.storagePile = options.storageGear = (setup & WITH_PILE) != 0 && options.hostIdentity != 0;
+	options.storagePile = options.rules.storageGear = (setup & WITH_PILE) != 0 && options.hostIdentity != 0;
 	TestServer::Fixture f{ options };
 	f.HoldClock();  // time is the input's alone
 	f.fake->SetLocal(1);

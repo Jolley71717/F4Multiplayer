@@ -58,7 +58,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Who enemies go after | Synced | Any player. |
 | Kills | Synced | Dead for everyone. The kill message names who did it. |
 | Leveled enemies and legendaries | Synced | Built the same in every game, at the level the host picks (`sNpcLevel`, the group's average by default). |
-| Random encounters and ambushes | Partly | Shared, fights and calm meetings alike (traders, travellers). Only the player whose game runs it can talk in it; the others see and hear it. Up to 32 such NPCs per player, 128 per session, are shared at once. |
+| Random encounters and ambushes | Partly | Shared, fights and calm meetings alike (traders, travellers). Only the player whose game runs it can talk in it; the others see and hear it. Up to 96 such NPCs per player, 192 per session, are shared at once, the nearest first. |
 | Enemy idle and work animations | Partly | An NPC run by a friend's game walks, fights, sits on chairs and lies in beds, but doesn't play its idle or work animations (hands up, cowering, hammering) in your game, or greet you. Talking to it works. |
 | An enemy whose player opens a menu | Partly | Its copies stand still for a few seconds, then a friend's game nearby takes it over. |
 | Creatures' kill moves on players | Synced | When a creature's blow would put a player down anyway, its kill move can play on them, and everyone sees it. They go down as it ends, and friends can help them up. The host can turn it off (`bCreatureKillMoves`). |
@@ -92,7 +92,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Quests from other mods | Partly | In beta. Shared with the shared story while the host's *Quest mods' stories* is on (the default). Everyone needs the same version of the mod, and a quest whose files differ stays that player's own, which the mod says on screen. Tried in the game with some of America Rising 2's missions. Vault-Tec Workshop's quests are shared the same way but not tried yet. |
 | Quests left out even with *More quests* | Your own | Quests whose targets each game picks, repeatable quests, quests that teleport you or deal with your own gear or rank, survival mode's and your dog's. |
 | Radiant jobs | Partly | Shared with the shared story (and everyone's own `bSharedRadiants` on): the Minutemen's settlement requests and Preston's defense jobs (the host's), the Brotherhood's, the Institute's and the Railroad's repeatable jobs (those with someone to escort, rescue or kill included), Diamond City's wanted posters, Far Harbor's settlement requests. Everyone gets the same job for the same place. |
-| Radiant jobs not shared yet | Not yet | The Castle's defense, the Minutemen's refugees, the Railroad's High Ground, and Nuka-World's cache jobs and settlement raids. |
+| Radiant jobs not shared yet | Not yet | The Castle's defense, the Minutemen's refugees, the Railroad's High Ground, and Nuka-World's settlement raids. |
 | Quest rewards | Synced | When one of you turns a shared quest in, everyone gets the reward once. Not yet: rewards that a scene or a terminal hands out. |
 | Companion quests | Partly | Curie's Emergent Behavior, MacCready's Long Road Ahead, Cait's, Nick's Long Time Coming and Danse's Blind Betrayal are shared. Each companion's recruiting and affinity are their owner's, and Dogmeat's and X6-88's quests are each player's own. |
 | Memories (Kellogg's, DiMA's) | Your own | The player in the memory lounger plays it; friends are never pulled in. |
@@ -112,7 +112,9 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Locks | Synced | A lock one of you picks, or opens with a key or a terminal, is open for everyone. |
 | Terminals | Partly | What you read on a terminal is your own. What it opens or unlocks is shared. |
 | Loot in containers and on bodies | Synced | Ammo, aid, food, junk and caps: what one of you takes is gone for the others. A chest and a body start with the same loot in every game (from 0.27.0; not an NPC spawned at run time, nor a chest already rolled in your save before the session). |
-| Weapons and armor in containers and on bodies | Your own | Each game keeps its own. A friend's looted gun stays on your copy of the body. |
+| Weapons and armor in homes' and settlements' containers | New, not seen in a game yet | One copy, the host's, each with its mods, name and condition (`bSharedStorageGear`, with `bSharedStorage`). Your own go in as you first look, and what is left of them comes back as you leave. |
+| Who may use a container | New, not seen in a game yet | The host says it in the F1 menu for the container they opened last: everyone, friends they choose, or only them. What a friend still has in it goes back to them. |
+| Weapons and armor in other containers and on bodies | Your own | Each game keeps its own. A friend's looted gun stays on your copy of the body. |
 | The weapon a dying NPC drops | Synced | It goes back into the body in every game (from 0.27.0), so it is on the body for each of you, not on the ground in one game only, and the body holds the same rounds as before. |
 | Keys, notes, holotapes, bobbleheads, magazines | Your own | Each of you collects your own. |
 | Items lying about | Synced | Picked up by one of you, gone for all. |
@@ -210,7 +212,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Far Harbor, Nuka-World, Automatron | Synced | Their NPCs, loot, doors and traps are shared as in the Commonwealth. The map and compass show friends in the land you're in. Everyone needs the add-on. |
 | Their quests | Partly | Their side quests are shared like the base game's. Far Harbor's and Nuka-World's own stories need the host's *More quests*. |
 | DiMA's memories | Your own | |
-| Nuka-World raider jobs | Partly | The jobs to kill or collar a rival boss or a troublemaker are shared as radiant jobs are, between players the raiders follow. The cache jobs and settlement raids stay each player's own. |
+| Nuka-World raider jobs | Partly | The jobs to kill or collar a rival boss or a troublemaker are shared as radiant jobs are, between players the raiders follow. So are the jobs to steal or defend a supply cache, which are not tried in the game yet; a faction the job turns hostile turns on its owner alone. Settlement raids stay each player's own. |
 | The add-ons' settlement attacks | Synced | Far Harbor's, Automatron's and Nuka-World's attacks on the host's settlements and outposts are the host's, as other attacks. |
 | Automatron's Mechanist lair doors | Synced | A door one player's robot opens is open for everyone, also for a player who comes or joins later. One robot is enough. While you are sealed in for the boss fight, your doors stay shut. |
 | The lair's track system doors and elevator | Not yet | They work in each game on their own. |

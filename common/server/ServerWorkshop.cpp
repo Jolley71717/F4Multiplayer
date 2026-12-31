@@ -809,6 +809,26 @@ namespace ServerParts
 		broadcast(Protocol::Encode(runnersAndRaids()), true, 0);
 	}
 
+	// What the runner of a settlement had scrapped there of the settlement's own things, before the session: from their game alone.
+	void ServerRun::handleClearedPieces(Player& a_player, std::span<const std::uint8_t> a_data)
+	{
+		if (!allowEvent(a_player) || !a_player.welcomed || !options.rules.sharedWorkshop) {
+			return;
+		}
+		const auto report = Protocol::DecodeClearedPieces(a_data);
+		// (The host's own settlements have no runner named: what the host scrapped goes from every world, as ever.)
+		if (!report || settlementRunners.Of(report->bench) != a_player.id || a_player.local) {
+			return;
+		}
+		if (const auto news = clearedPieces.Take(*report)) {
+			broadcast(Protocol::Encode(*news, Protocol::MessageType::kClearedPieces), true, a_player.key);
+		}
+		if (clearedPieces.Full() && !std::exchange(clearedFullLogged, true)) {
+			log(std::format("server: player {}'s settlement at workbench {:08X} has more scrapped of its own things than are kept ({} there, {} in all): the rest stand for the others",
+				a_player.id, report->bench, ClearedJunk::MAX_AT, ClearedJunk::MAX_ALL));
+		}
+	}
+
 	// Who runs each settlement now, and what follows from a change: what everybody but the new one had built there leaves the
 	// session (it stands on in their own worlds, where it is put away, and each of their games forgets it as it hears of the
 	// change), then everyone is told, and the new one's game tells of theirs.
@@ -835,6 +855,7 @@ namespace ServerParts
 			if (change.from != 0) {
 				log(std::format("server: player {}'s game runs the settlement of workbench {:08X} now, no longer player {}'s", change.to, change.bench, change.from));
 			}
+			clearedPieces.ForgetAt(change.bench);  // the former runner's world is no longer what stands there
 			if (settlementRunners.TakesOut(change)) {
 				takeOutPieces(change.to, change.bench);
 			}

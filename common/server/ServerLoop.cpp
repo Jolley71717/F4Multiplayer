@@ -164,6 +164,9 @@ namespace ServerParts
 		case MessageType::kReportOwnSettlements:
 			handleOwnSettlements(a_player, a_data);
 			break;
+		case MessageType::kReportClearedPieces:
+			handleClearedPieces(a_player, a_data);
+			break;
 		case MessageType::kReportTimeScale:
 			handleTimeScale(a_player, a_data);
 			break;
@@ -245,6 +248,9 @@ namespace ServerParts
 			break;
 		case MessageType::kReportStoryMove:
 			handleStoryMove(a_player, a_data);
+			break;
+		case MessageType::kAliasPiece:
+			handleAliasPiece(a_player, a_data);
 			break;
 		case MessageType::kReportStoryPicks:
 			handleStoryPicks(a_player, a_data);

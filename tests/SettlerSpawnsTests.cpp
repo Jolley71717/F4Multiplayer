@@ -280,7 +280,7 @@ TEST("settler spawns: our book holds a settlement's settlers beside a fight's sp
 	CHECK(fight.Count(Group::kSettler) == 1);
 
 	// A friend's game's book has room for the server's spawns and the host's settlers beside them.
-	CHECK(SpawnBook::Theirs::MAX == 128 + S + 128);  // and the frames made during play
+	CHECK(SpawnBook::Theirs::MAX == 192 + S + 128);  // and the frames made during play
 }
 
 // ---- the wire ----------------------------------------------------------------------------------------------------

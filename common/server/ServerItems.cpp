@@ -393,6 +393,10 @@ namespace ServerParts
 	// piece held is in its builder's world: the engine's scrap puts it in their workbench.)
 	void ServerRun::builtGone(const WorkshopStore::Key& a_key)
 	{
+		// No alias of a shared quest holds it any more either: who joins isn't told of a piece that is gone.
+		for (const auto& none : aliasPieces.Gone(a_key)) {
+			broadcast(Protocol::Encode(none), true, 0);
+		}
 		if (logFull() || builtHolders.erase(a_key) == 0) {
 			return;
 		}

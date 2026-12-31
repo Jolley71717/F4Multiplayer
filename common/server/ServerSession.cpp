@@ -202,6 +202,7 @@ namespace ServerParts
 				if (auto table = GearTable::Table::From(saved->gear); table && table->Size() != 0) {
 					gear = std::move(*table);
 					gearKept = true;
+					options.rules.gearKept = true;  // the host's game goes on counting them, with the rule off too
 				}
 				storageAccess.Restore(saved->access);
 				const auto hosting = identities.find(options.hostIdentity);
@@ -567,12 +568,14 @@ namespace ServerParts
 		pile.Clear();
 		gear = {};
 		gearAdded.clear();
-		gearKept = false;
+		gearKept = options.rules.gearKept = false;
 		giftStaysLogged = false;
 		giftsWait = false;
 		gearFullLogged = false;
 		storageAccess.Clear();
 		settlementRunners.Clear();
+		clearedPieces.Clear();
+		clearedFullLogged = false;
 		raidBook.Clear();
 		storageShutDue = true;
 		pileDone = 0;

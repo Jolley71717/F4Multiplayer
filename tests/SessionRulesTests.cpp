@@ -23,6 +23,7 @@ namespace
 		Protocol::SessionRules rules;
 		rules.quests = Protocol::QuestRule::kStory;
 		rules.sharedStorage = true;  // a game that hosts; a dedicated server has none (Protocol's own default)
+		rules.storageGear = true;    // the same (0.48.0)
 		return rules;
 	}
 }
@@ -429,4 +430,28 @@ TEST("session rules: per-player loot is told to a joiner after the rules for bei
 	CHECK(HostRules::Summary(rules) == "Host's rules: no revives, a lethal hit kills, each player finds their own loot");
 	const std::vector<RulesSummary::Part> down{ { "rules.revive_off", {} } };
 	CHECK(RulesSummary::DownParts(rules) == down);
+}
+
+TEST("session rules: weapons and armor in shared storage are on unless the host turned them off, go on as the session runs and never off")
+{
+	Config::Settings settings;
+	CHECK(HostRules::FromSettings(settings).storageGear);  // an older file, without the key
+	Config::Read("bSharedStorageGear = false\n", settings, [](bool, const std::string&) {});
+	CHECK(!HostRules::FromSettings(settings).storageGear);
+	CHECK(HostRules::Describe(HostRules::FromSettings(settings)).contains("storageGear=false"));
+
+	Protocol::SessionRules off, on;
+	on.storageGear = true;
+	CHECK(off.WithLive(on).storageGear);
+	CHECK(on.WithLive(off).storageGear);
+	CHECK(!off.WithLive(off).storageGear);
+	auto kept = off;
+	kept.gearKept = true;  // the server's word: no host's game says it, or takes it away
+	CHECK(kept.WithLive(off).gearKept);
+	CHECK(!off.WithLive(kept).gearKept);
+	for (const auto& rules : { off, on, kept }) {
+		const auto told = Protocol::DecodeSessionRules(Protocol::Encode(Protocol::SessionRulesChanged{ rules, false }));
+		REQUIRE(told);
+		CHECK(told->rules == rules);
+	}
 }

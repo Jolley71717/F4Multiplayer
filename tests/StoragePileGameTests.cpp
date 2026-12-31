@@ -1977,3 +1977,152 @@ TEST("storage pile: a friend who looks sees an NPC's take at once, not only as t
 	CHECK(s.host.storage.State().Stats().listed == listed);
 	CHECK(s.guest.In(CHEST, STIMPAK) == 3);
 }
+
+namespace
+{
+	// The chest is the friend's by the session's rules, and the host's player, who put 3 tapes in, may use it until the friend says no.
+	struct FriendsChest
+	{
+		TempSessionFile           file;
+		std::optional<Game::Save> host;
+		std::optional<Game::Save> guest;
+
+		FriendsChest()
+		{
+			{
+				Session s{ With() };
+				s.host.carried[TAPE] = 3;
+				s.host.Put(s.f, CHEST, TAPE, 3);
+				s.Settle();
+				REQUIRE(s.Total(TAPE) == 3);
+				host = s.host.SaveGame(s.f);
+				guest = s.guest.SaveGame(s.f);
+			}
+			auto saved = SessionFile::Load(file.path);
+			REQUIRE(saved);
+			saved->access = { { CHEST, FRIEND_ID, SessionFile::AccessMode::kChosen, { HOST_ID } } };
+			REQUIRE(SessionFile::Save(file.path, *saved));
+		}
+
+		[[nodiscard]] Server::Options With() const
+		{
+			auto options = Options();
+			options.sessionFile = file.path.string();
+			return options;
+		}
+
+		static void Shut(Session& a_s)
+		{
+			const auto shut = Protocol::SetStorageAccess{ CHEST, Protocol::AccessRule::kChosen, { { a_s.host.localId, false } } };
+			a_s.f.fake->Deliver(FRIEND_PEER, Protocol::Encode(shut));
+		}
+	};
+}
+
+TEST("storage pile: the host's player loses access to a friend's container: their share is in their hands, and out of the chest, once")
+{
+	FriendsChest c;
+	Session      s{ c.With(), c.host, c.guest };
+	REQUIRE(s.host.In(CHEST, TAPE) == 3);
+	REQUIRE(s.host.Carried(TAPE) == 0);
+	FriendsChest::Shut(s);
+	s.Settle(8);
+	CHECK(s.host.In(CHEST, TAPE) == 0);
+	CHECK(s.host.Carried(TAPE) == 3);
+	CHECK(s.Total(TAPE) == 3);
+	// A save from before it has them in the chest again: out once more, and no more than once. One from after it changes nothing.
+	const auto after = s.host.SaveGame(s.f);
+	s.host.LoadGame(s.f, *c.host);
+	s.Settle(8);
+	CHECK(s.host.In(CHEST, TAPE) == 0);
+	CHECK(s.host.Carried(TAPE) == 3);
+	s.host.LoadGame(s.f, after);
+	s.Settle(8);
+	CHECK(s.host.In(CHEST, TAPE) == 0);
+	CHECK(s.host.Carried(TAPE) == 3);
+}
+
+TEST("storage pile: the host's share comes back as an NPC took of it, and as a take just like it is on its way: what the chest held, once")
+{
+	for (const bool npc : { false, true }) {
+		FriendsChest c;
+		Session      s{ c.With(), c.host, c.guest };
+		FriendsChest::Shut(s);
+		Sync(s.f, FRIEND_PEER);  // numbered, and the host's game hasn't read it
+		if (npc) {
+			s.host.npcs.insert(SETTLER);
+			s.host.NpcTakes(s.f, SETTLER, CHEST, TAPE, 1);
+		} else {
+			s.host.Take(s.f, CHEST, TAPE, 3);
+		}
+		s.Settle(8);
+		CHECK(s.host.In(CHEST, TAPE) == 0);
+		CHECK(s.host.Carried(TAPE) == (npc ? 2 : 3));
+	}
+}
+
+TEST("storage pile: the host's share waits in the chest while their inventory can't be changed, also in a save, and is theirs after")
+{
+	FriendsChest              c;
+	std::optional<Game::Save> waiting;
+	{
+		Session s{ c.With(), c.host, c.guest };
+		s.host.playerHere = false;
+		FriendsChest::Shut(s);
+		s.Settle(8);
+		CHECK(s.host.In(CHEST, TAPE) == 3);
+		CHECK(s.host.Carried(TAPE) == 0);
+		waiting = s.host.SaveGame(s.f);
+		s.host.playerHere = true;
+		s.Settle(8);
+		CHECK(s.host.In(CHEST, TAPE) == 0);
+		CHECK(s.host.Carried(TAPE) == 3);
+		s.host.LoadGame(s.f, *waiting);
+		s.Settle(8);
+		CHECK(s.host.In(CHEST, TAPE) == 0);
+		CHECK(s.host.Carried(TAPE) == 3);
+	}
+	Session s{ c.With(), waiting, c.guest };
+	s.Settle(8);
+	CHECK(s.host.In(CHEST, TAPE) == 0);
+	CHECK(s.host.Carried(TAPE) == 3);
+}
+
+TEST("storage pile: what of the host's share doesn't get into their hands stays in the chest, and comes later")
+{
+	for (const std::int64_t some : { 0, 2 }) {  // (none of it, or a part)
+		FriendsChest c;
+		Session      s{ c.With(), c.host, c.guest };
+		const auto   stimpaks = s.host.In(CHEST, STIMPAK);
+		REQUIRE(stimpaks > some);
+		s.host.refuseHands = 1;  // refused in between: PlayerHere said yes
+		s.host.refuseBut = some;
+		FriendsChest::Shut(s);
+		s.Settle(8);
+		CHECK(s.host.refuseHands == 0);
+		CHECK(s.Total(TAPE) == 3);
+		CHECK(s.Total(STIMPAK) == stimpaks);
+		(void)s.host.loot.Retry(CHEST, s.host);
+		CHECK(s.host.In(CHEST, TAPE) == 0);
+		CHECK(s.host.Carried(TAPE) == 3);
+		CHECK(s.host.In(CHEST, STIMPAK) == 0);  // what was refused, whichever came first
+		CHECK(s.host.Carried(STIMPAK) == stimpaks);
+		CHECK(s.host.storage.State().Stats().shorts == 0u);
+	}
+}
+
+TEST("storage pile: the record of the host's shares that wait reads as it was written, and one that is cut short or too long doesn't")
+{
+	const std::vector<std::uint32_t> waiting{ 3, 70'000, 0xFFFF'FFFE };
+	const auto                       bytes = ShareRecord::Encode(waiting);
+	CHECK(ShareRecord::Decode(bytes) == waiting);
+	CHECK(ShareRecord::Encode({}).empty());
+	for (std::size_t length = 0; length < bytes.size(); ++length) {
+		CHECK(!ShareRecord::Decode(std::span{ bytes }.first(length)));
+	}
+	auto more = bytes;
+	more.push_back(0);
+	CHECK(!ShareRecord::Decode(more));
+	CHECK(!ShareRecord::Decode(ShareRecord::Encode(std::vector<std::uint32_t>(ShareRecord::MAX_WAITING + 1))));
+	CHECK(ShareRecord::MAX_WAITING == LootSync::Loot::MAX_PENDING);
+}

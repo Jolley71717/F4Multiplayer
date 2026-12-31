@@ -4,6 +4,12 @@ Multiplayer mod for Fallout 4, built as an F4SE plugin using [CommonLibF4](https
 
 **Status:** alpha. Four players (or more, if the host allows it) share one world, over Steam, or by a typed address on a LAN or VPN. Each player keeps their own save. Friends see each other with their own face, gear and name. NPC AI is shared between games, and enemies can fight any player. Deaths, loot, pickups, doors, locks and side quests are synced, and so is the main story unless the host gives each player their own. See [INSTALL](dist/INSTALL.md) to play and [DESIGN](docs/DESIGN.md) for how it works.
 
+## Want to help?
+
+You don't have to be a programmer. Play it with a friend and [tell me what broke](https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml), or fix a line in your own [language](dist/lang).
+
+If you do write code, start with a [good first issue](https://github.com/Jolley71717/F4Multiplayer/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), or pick something bigger from [help wanted](https://github.com/Jolley71717/F4Multiplayer/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22). Each one has notes on where to look. Leave a comment so nobody else starts on the same thing. [CONTRIBUTING](CONTRIBUTING.md) shows how to build it, and your name stays on your work.
+
 ## How it's made
 
 AI writes most of the code. Claude Code, Anthropic's coding agent, does the programming, and I run it the way I'd run any software project after more than 10 years as a software engineer. I decide what gets built, review the work and play it.
