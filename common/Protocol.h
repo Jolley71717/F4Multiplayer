@@ -4520,6 +4520,20 @@ namespace Protocol
 		return a_text.substr(0, length);
 	}
 
+	// Takes the control characters out of a_text, as every string read off the wire has lost them (Reader::Str).
+	inline void DropControls(std::string& a_text)
+	{
+		std::erase_if(a_text, [](const unsigned char c) { return c < 0x20 || c == 0x7F; });
+	}
+
+	// a_text as another game reads it once we have sent it (Writer::Str cuts it, then Reader::Str drops its control characters).
+	[[nodiscard]] inline std::string AsRead(std::string_view a_text, std::size_t a_maxLength)
+	{
+		std::string out{ Utf8Prefix(a_text, a_maxLength) };
+		DropControls(out);
+		return out;
+	}
+
 	class Writer
 	{
 	public:
@@ -4613,7 +4627,7 @@ namespace Protocol
 			offset += length;
 			// Every string on the wire is text someone reads (a name, a reason, a line): control
 			// characters are dropped here, before any of it reaches a HUD, a log or a status line.
-			std::erase_if(out, [](const unsigned char c) { return c < 0x20 || c == 0x7F; });
+			DropControls(out);
 			return out;
 		}
 
@@ -4627,7 +4641,7 @@ namespace Protocol
 			}
 			std::string out(reinterpret_cast<const char*>(data.data() + offset), length);
 			offset += length;
-			std::erase_if(out, [](const unsigned char c) { return c < 0x20 || c == 0x7F; });
+			DropControls(out);
 			return out;
 		}
 
