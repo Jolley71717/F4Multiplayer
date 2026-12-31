@@ -286,6 +286,9 @@ host: choose *Stop hosting*, then *Host a session* again.
     what is left of theirs. On again, everyone's things go into the host's as they next look into it. A session that has used this setting can't be opened by an
     older version of the mod.
   A session on the dedicated server (`F4MPServer.exe`) has no host's game to keep the copy, so it never shares storage.
+  - Who may use a container: open it, close it, and press F1. *Who can use ...* on the main page lets everyone, only the
+    guests you choose, or nobody else use it, at once. A guest who may not gets back what they still have in it. It is
+    kept with the session. A workbench has no such page: *Who can build* is for that.
 - `bSharedRadio` (true; the menu's *Everyone hears the same radio*): a station plays the same song and the same DJ line, at the
   same place, for every player who listens to it, on the Pip-Boy or on a radio near them. Someone who tunes in later hears
   the song from where it is. One listener's game leads: the host's if the host listens, else whoever has listened longest.
@@ -298,9 +301,6 @@ host: choose *Stop hosting*, then *Host a session* again.
     subtitle, and you don't get the tape or anything it starts.
   - A DJ line that a friend's game leads shows no subtitle yet.
   - A song or line that one player's game doesn't have (from a mod, say) is silent there until the next.
-  - Who may use a container: open it, close it, and press F1. *Who can use ...* on the main page lets everyone, only the
-    guests you choose, or nobody else use it, at once. A guest who may not gets back what they still have in it. It is
-    kept with the session. A workbench has no such page: *Who can build* is for that.
 - `bSharedStorageGear` (true): with `bSharedStorage`, weapons and armor are in those containers for everyone too, each
   with its mods, name and condition. Your own in your copy of a container go in as you first open it, and are yours
   again when you leave the session, as far as nobody took them. Turned on in the menu while hosting, it counts at
