@@ -9,7 +9,9 @@
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
 #include "game/SuitBook.h"
+#include "game/RetryBudget.h"
 #include "game/WorkshopSync.h"
+#include "game/WorldSync.h"
 
 #include <algorithm>
 #include <chrono>
@@ -58,6 +60,25 @@ namespace ParkedSuits
 		bool                                                 toldSuits = false;    // the server was told which placed frames are ours, as they are now
 		std::uint32_t                                        usesSent = 0;
 		std::uint32_t                                        kitsSent = 0, kitsHeard = 0, hides = 0, shown = 0;
+
+		// Frames NPCs walked off in, which no player ever used. The host's game: each one it saw an NPC in, when last, and where it was
+		// told to stand. Everyone else's: where the host's game says each stands, until ours does.
+		struct NpcFrame
+		{
+			Clock::time_point                  inAt{};
+			std::optional<FrameUseBook::Place> told;
+		};
+		struct LeftThere
+		{
+			std::uint32_t       base = 0;
+			FrameUseBook::Place at;
+			bool                done = false;
+			bool                refused = false;  // logged once
+		};
+		std::unordered_map<std::uint32_t, NpcFrame>  npcFrames;
+		std::unordered_map<std::uint32_t, LeftThere> leftThere;
+		RetryBudget::Budget                          leftBrings{ std::chrono::seconds(10) };
+		std::uint32_t                                leftSent = 0, leftHeard = 0, leftMoved = 0;
 
 		// The change our save keeps of what a reference holds (AddChange, vfunc 0x68, as +500BA0, ID 2200919, calls it).
 		constexpr std::uint32_t INVENTORY_CHANGED = 0x20;
@@ -245,6 +266,65 @@ namespace ParkedSuits
 			hidden.clear();
 		}
 
+		// The host's game: where each frame it saw an NPC in stands, once nobody is in it, and again when it has moved.
+		void SendLeft()
+		{
+			const auto now = Clock::now();
+			for (auto& [id, seen] : npcFrames) {
+				const auto frame = FrameOf(id);
+				if (!frame || frame->IsDisabled() || NpcSync::InFrame(frame)) {
+					seen.inAt = frame ? now : seen.inAt;
+					continue;
+				}
+				if (now - seen.inAt < PIECES_BACK || !frame->Get3D() || NpcSync::Owner(id) != NpcSync::LocalPlayer()) {
+					continue;
+				}
+				const auto facts = DoubleOf(frame);
+				if (facts.ours.mine || facts.usedHere || facts.ours.wornHere || facts.ours.lastUsed || facts.lent || facts.ours.quest) {
+					continue;
+				}
+				const auto&               at = facts.ours.at;
+				const FrameUseBook::Place place{ at.cell, at.worldspace, at.x, at.y, at.z, facts.ours.heading };
+				const auto                before = seen.told.value_or(FrameUseBook::Place{});
+				if (!place.IsFinite() || !FrameShare::Moved(seen.told.has_value(), { before.cell, before.worldspace, before.x, before.y, before.z }, before.heading, at, place.heading)) {
+					continue;
+				}
+				seen.told = place;
+				++leftSent;
+				outgoing.push_back(Protocol::Encode(Protocol::FrameKit{ .spawnId = id, .base = frame->GetObjectReference()->GetFormID(), .left = place }, Protocol::MessageType::kReportFrameKit));
+				REX::INFO("ParkedSuits: an NPC left frame {:08X} at ({:.0f},{:.0f},{:.0f}) in {:08X}, and no player of ours ever used it; the others are told", id, at.x, at.y, at.z, at.cell ? at.cell : at.worldspace);
+			}
+		}
+
+		// Everyone else's: our own untouched frame goes to where the host's game says an NPC left it, once that spot is in our sight.
+		void FollowLeft()
+		{
+			for (auto& [id, left] : leftThere) {
+				const auto frame = left.done ? nullptr : FrameOf(id);
+				if (!frame || frame->GetObjectReference()->GetFormID() != left.base) {
+					continue;
+				}
+				const RemoteEdits::Spot spot{ left.at.cell, left.at.worldspace, left.at.x, left.at.y, left.at.z };
+				const auto              facts = DoubleOf(frame);
+				if (!FrameShare::Moved(true, facts.ours.at, facts.ours.heading, spot, left.at.heading)) {
+					left.done = true;
+					leftBrings.Forget(id);
+					continue;
+				}
+				if (!FrameShare::FollowsNpc(facts, WorldSync::ContainerMenuOn(id))) {
+					if (!std::exchange(left.refused, true)) {
+						REX::INFO("ParkedSuits: an NPC left frame {:08X} at ({:.0f},{:.0f},{:.0f}) in the host's game; ours stays where it is for now ({})", id, spot.x, spot.y, spot.z, DescribeFrame(frame));
+					}
+					continue;
+				}
+				if (!NpcSync::InSight(spot) || !RetryBudget::Go(leftBrings.Ask(id, Clock::now()))) {
+					continue;
+				}
+				const auto move = NpcSync::MoveOwnFrame(frame, spot, left.at.heading, false, "which an NPC walked off in");
+				leftMoved += move == NpcSync::OwnFrameMove::kNudged || move == NpcSync::OwnFrameMove::kBrought ? 1 : 0;
+			}
+		}
+
 		// Made anew from the copies that stand now: whatever is not on it is shown.
 		void HideDoubles()
 		{
@@ -328,7 +408,19 @@ namespace ParkedSuits
 			nextRead = now + FrameKit::READ_INTERVAL;
 			SendKits();
 		}
+		if (NpcSync::Hosting()) {
+			SendLeft();
+		} else {
+			FollowLeft();
+		}
 		HideDoubles();
+	}
+
+	void OnNpcIn(std::uint32_t a_frame)
+	{
+		if (npcFrames.size() < MAX_HEARD || npcFrames.contains(a_frame)) {
+			npcFrames[a_frame].inAt = Clock::now();
+		}
 	}
 
 	bool KeepsSpot(std::uint32_t a_id, const RemoteEdits::Spot& a_spot)
@@ -361,6 +453,21 @@ namespace ParkedSuits
 
 	void OnFrameKit(const Protocol::FrameKit& a_kit)
 	{
+		if (a_kit.left) {
+			++leftHeard;
+			if (NpcSync::Hosting()) {
+				OnNpcIn(a_kit.spawnId);  // ours to say again, from where it stands now
+			} else if (leftThere.size() < MAX_HEARD || leftThere.contains(a_kit.spawnId)) {
+				leftThere[a_kit.spawnId] = { .base = a_kit.base, .at = *a_kit.left };
+				leftBrings.Forget(a_kit.spawnId);
+			}
+			return;
+		}
+		leftThere.erase(a_kit.spawnId);  // a player's now
+		npcFrames.erase(a_kit.spawnId);
+		if (a_kit.leftOver) {
+			return;
+		}
 		if (!heard.contains(a_kit.spawnId) && heard.size() >= MAX_HEARD) {
 			return;
 		}
@@ -387,6 +494,13 @@ namespace ParkedSuits
 	void OnGameLoaded()
 	{
 		hidden.clear();  // on 3D of the world before
+		for (auto& [id, seen] : npcFrames) {
+			seen.told.reset();
+		}
+		for (auto& [id, left] : leftThere) {
+			left.done = left.refused = false;
+		}
+		leftBrings.Clear();
 		sent.clear();
 		sentWorn.clear();
 		notByPlace.clear();
@@ -398,6 +512,9 @@ namespace ParkedSuits
 	void Reset()
 	{
 		ShowAll();
+		npcFrames.clear();
+		leftThere.clear();
+		leftBrings.Clear();
 		heard.clear();
 		sent.clear();
 		sentWorn.clear();
@@ -475,6 +592,6 @@ namespace ParkedSuits
 	std::string Describe()
 	{
 		std::scoped_lock l{ bookLock };
-		return std::format("suits: own={} usesSent={} told={} kitsSent={} kitsHeard={} hides={} hiddenNow={} shownAgain={}", book.All().size(), usesSent, toldSuits, kitsSent, kitsHeard, hides, hidden.size(), shown);
+		return std::format("suits: own={} usesSent={} told={} kitsSent={} kitsHeard={} hides={} hiddenNow={} shownAgain={} npcLeftSent={} npcLeftHeard={} npcLeftMoved={}", book.All().size(), usesSent, toldSuits, kitsSent, kitsHeard, hides, hidden.size(), shown, leftSent, leftHeard, leftMoved);
 	}
 }

@@ -134,3 +134,35 @@ TEST("frame use: the book comes back from the session file as it was written")
 	CHECK(back.All() == all);
 	CHECK(back.LastWas(FRAME, HOST));
 }
+
+TEST("frame use: where an NPC left a frame is known until a player uses it, and never again after")
+{
+	using FrameUseBook::Left;
+	Book       book;
+	const Left there{ 0x0001A2B3, 0x0019DED9, { 0, 0x3C, 100.0f, 200.0f, 300.0f, 1.0f } };
+	auto       further = there;
+	further.at.x = 900.0f;
+	CHECK(book.LeftByNpc(there));
+	CHECK(!book.LeftByNpc(there));  // no news
+	CHECK(book.LeftByNpc(further));
+	REQUIRE(book.AllLeft().size() == 1);
+	CHECK(book.AllLeft()[0] == further);
+	CHECK(book.Taken(there.frame));
+	CHECK(!book.Taken(there.frame));
+	CHECK(book.AllLeft().empty());
+	CHECK(!book.LeftByNpc(there));
+	// One whose user has no identity to be known by is a player's all the same.
+	Book nameless;
+	(void)nameless.Taken(there.frame);
+	(void)nameless.Told({ there.frame, there.base, true, 0 }, 0, FrameUseBook::Runner::kNobody, 5);
+	CHECK(!nameless.LeftByNpc(there));
+	// Out of the session file: a frame in both lists is a player's.
+	Book back;
+	back.Restore({ { there.frame, there.base, 11, 5 } }, { there, { 0x0001A2B4, 0x0019DED9, there.at } });
+	REQUIRE(back.AllLeft().size() == 1);
+	CHECK(back.AllLeft()[0].frame == 0x0001A2B4);
+	auto nowhere = there;
+	nowhere.frame = 0x0001A2B5;
+	nowhere.at.y = std::numeric_limits<float>::quiet_NaN();
+	CHECK(!back.LeftByNpc(nowhere));
+}

@@ -288,6 +288,21 @@ namespace FrameShare
 		return a_double.ours.found && !a_double.ours.off && !Untouched(a_double) && RemoteEdits::Within(RemoteEdits::Distance(a_double.ours.at, a_spot), SAME_SPOT);
 	}
 
+	// ---- One an NPC walked off in ---------------------------------------------------------------------------------
+
+	// The host's game saw an NPC (a raider) get out of a frame no player ever used, and says where (Protocol::FrameKit::left).
+	// Ours goes there too, by that word alone: no state another game sends ever moves ours, and the word names the spot itself, so
+	// one that comes late, or never, or was taken back, moves nothing to where a player's suit stands. Not one anybody here
+	// ever touched, and not while our player has its transfer menu open. Whose property it is, and what switches it on,
+	// doesn't matter here: it is not hidden, only moved.
+	constexpr bool FollowsNpc(const Double& a_double, bool a_menuOpen)
+	{
+		auto facts = a_double;
+		facts.ours.owned = false;
+		facts.parented = false;
+		return !a_menuOpen && Untouched(facts);
+	}
+
 	// ---- Where a frame stands ----------------------------------------------------------------------------------
 
 	// Nearer than this to where it is to stand, loaded in the same cell or world, a frame is moved in place; farther, or

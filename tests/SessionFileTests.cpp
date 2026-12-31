@@ -1105,4 +1105,16 @@ TEST("session file: who last used each placed suit survives the file as layout 6
 	auto twice = in;
 	twice.frameUses[1].frame = twice.frameUses[0].frame;
 	CHECK(!SessionFile::Decode(SessionFile::Encode(twice)));
+
+	// Where an NPC left one is kept too, also with no suit of a player's beside it.
+	SessionFile::Snapshot left;
+	left.framesLeft = { { 0x0001A2B5, 0x0004B001, { 0, 0x3C, -55701.0f, 68383.0f, 6828.0f, 1.5f } } };
+	CHECK(!left.Empty());
+	const auto kept = SessionFile::Encode(left);
+	CHECK(layoutOf(kept) == SessionFile::FRAME_USES);
+	const auto read = SessionFile::Decode(kept);
+	REQUIRE(read);
+	CHECK(read->framesLeft == left.framesLeft);
+	left.framesLeft.push_back(left.framesLeft[0]);
+	CHECK(!SessionFile::Decode(SessionFile::Encode(left)));
 }

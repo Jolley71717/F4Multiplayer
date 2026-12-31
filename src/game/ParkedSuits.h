@@ -31,6 +31,10 @@ namespace ParkedSuits
 	// a copy there (Spawns::PlacedSuit). False: not told as a suit of theirs (yet), or no frame at all. Ours is moved for neither.
 	bool TakesState(const Protocol::ActorState& a_state, std::uint32_t a_owner);
 
+	// The host's game: an NPC it runs is in this frame a plugin placed. Once they are out of it, the others are told where they left
+	// it, unless a player ever used it (Protocol::FrameKit::left).
+	void OnNpcIn(std::uint32_t a_frame);
+
 	// Whether our own frame of that id stands at a_spot and is not to be hidden: no copy goes into it (FrameShare::KeepsSpot).
 	[[nodiscard]] bool KeepsSpot(std::uint32_t a_id, const RemoteEdits::Spot& a_spot);
 

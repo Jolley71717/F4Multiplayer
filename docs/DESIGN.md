@@ -1788,8 +1788,15 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   friend's pieces drawn on it. Now:
   - The server keeps who used each placed frame last (`kFrameUsed`: told live as a player gets in, gets out or puts a piece
     on it, and as a list from their save when they join or load). That player's game runs it. It is kept with the session.
-  - Our own reference of a placed frame is never moved or filled by another game's word, whoever's it is there and whether
-    the word that it is a suit has come or not. A late or lost word leaves the friend's suit undrawn for that while.
+  - Our own reference of a placed frame is never moved by where another game says its own stands (its state), nor filled,
+    whoever's it is there and whether the word that it is a suit has come or not. A late or lost word leaves the friend's suit
+    undrawn for that while.
+  - One word moves ours: an NPC of the host's world walked off in a frame no player ever used, and got out of it. The host's
+    game says so from what it saw (`ParkedSuits::OnNpcIn`), with the spot (`FrameKit::left`), never because a frame isn't known
+    to be anyone's. The server keeps it with the session (layout 63) and tells whoever joins. Any player's use of the frame, now
+    or by their save, before or after, takes it back for good (`FrameUseBook::Book::Taken`). Ours goes there once the spot is in
+    sight, unless anybody here ever touched it, a quest holds it, someone is in it or its transfer menu is open
+    (`FrameShare::FollowsNpc`); it is asked again after a load.
   - The game that runs one its player calls theirs tells what it holds in the pieces' message (`kReportFrameKit`, under the
     frame's own id, with its base), and says it is worn, without pieces, as they get in. That message makes it their
     suit everywhere else: a copy of it stands where their game has it (`Spawns::PlacedSuit`), as one of a frame their game
@@ -1800,7 +1807,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
     (+500BA0, ID 2200919; +522E30, ID 2201336), not as it first fills a frame from its base (+512240, ID 2201116).
     A press on it goes to the copy. Any other frame of ours at that spot stays, and the copy is not placed there.
   - A friend borrows such a suit as they do one a game made (below), under the placed frame's own id.
-  `net status`: `suits: own= usesSent= told= kitsSent= kitsHeard= hides= hiddenNow= shownAgain=`.
+  `net status`: `suits: own= usesSent= told= kitsSent= kitsHeard= hides= hiddenNow= shownAgain= npcLeftSent= npcLeftHeard= npcLeftMoved=`.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and
   tested; the server's side in `Server.cpp`). Their press of E on its copy asks the owner's game for it (`kBorrowFrame`;
   the server keeps one loan per frame and per borrower and relays the ask as `kLoanAsked`), which says yes while its

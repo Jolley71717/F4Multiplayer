@@ -649,6 +649,10 @@ namespace ServerParts
 				send(a_player.key, Protocol::Encode(kit, Protocol::MessageType::kFrameKit), true);
 			}
 		}
+		// ... and where NPCs left frames no player ever used. The host's game hears them too: it saw them, before a restart maybe.
+		for (const auto& one : frameUses.AllLeft()) {
+			send(a_player.key, Protocol::Encode(Protocol::FrameKit{ .spawnId = one.frame, .base = one.base, .left = one.at }, Protocol::MessageType::kFrameKit), true);
+		}
 		// ... and the frames of those lent out now: the newcomer hides its copy of each while its borrower wears it.
 		for (const auto& [ref, loan] : loans) {
 			if (loan.granted) {

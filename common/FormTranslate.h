@@ -273,6 +273,9 @@ namespace FormTranslate
 			if (a_msg.base != 0 && !a_ctx.Key(a_msg.base)) {
 				return false;  // or a frame placed from a base of one
 			}
+			if (a_msg.left && !a_ctx.Place(a_msg.left->cell, a_msg.left->worldspace)) {
+				return false;  // or left in a place the other side lacks
+			}
 			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
 				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
 			});

@@ -657,3 +657,24 @@ TEST("frame share: our copy of a friend's frame lent to us is never ours to shar
 	CHECK(!FrameShare::SharesMade(live, true, true));
 	CHECK(!StandsFor(live, false));
 }
+
+TEST("frame share: ours goes where an NPC left theirs only while nobody here ever touched it and its menu is shut")
+{
+	using FrameShare::Double;
+	using FrameShare::FollowsNpc;
+	const Double untouched{ .ours = Standing(), .changed = false };
+	CHECK(FollowsNpc(untouched, false));
+	CHECK(!FollowsNpc(untouched, true));
+	// Raiders own theirs, and a frame another reference switches on is moved all the same: neither says a player had it.
+	auto one = untouched;
+	one.ours.owned = true;
+	one.parented = true;
+	CHECK(FollowsNpc(one, false));
+	for (const auto touch : { +[](Double& a) { a.usedHere = true; }, +[](Double& a) { a.changed = true; }, +[](Double& a) { a.lent = true; }, +[](Double& a) { a.ours.mine = true; },
+			 +[](Double& a) { a.ours.quest = true; }, +[](Double& a) { a.ours.inUse = true; }, +[](Double& a) { a.ours.wornHere = true; }, +[](Double& a) { a.ours.off = true; },
+			 +[](Double& a) { a.ours.lastUsed = true; } }) {
+		auto touched = untouched;
+		touch(touched);
+		CHECK(!FollowsNpc(touched, false));
+	}
+}

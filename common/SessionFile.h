@@ -292,6 +292,8 @@ namespace SessionFile
 		std::uint32_t                                       wentBackBeyond = 0;
 		// Who last used each placed power armor frame, by frame (common/FrameUseBook.h). Layout 63.
 		std::vector<FrameUseBook::Record>                   frameUses;
+		// ... and where an NPC left one no player ever used, in the same layout.
+		std::vector<FrameUseBook::Left>                     framesLeft;
 		std::vector<Protocol::QuestStage>                   questStages;
 		std::optional<Protocol::WorldTime>                  worldTime;
 		std::vector<std::pair<std::uint32_t, std::uint8_t>> markers;
@@ -346,7 +348,7 @@ namespace SessionFile
 		[[nodiscard]] bool Empty() const
 		{
 			return deadActors.empty() && containerChanges.empty() && pickedUp.empty() && refStates.empty() && questStages.empty() && !worldTime && markers.empty() && workshopItems.empty() && drops.empty() && traps.empty() &&
-			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && frameUses.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
+			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && frameUses.empty() && framesLeft.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
 			       rollLives.empty() && builtContents.empty() && questAliasDeaths.empty() && storyPicks.empty() && storyPrints.empty() && storyAside.empty();
 		}
 	};
@@ -386,7 +388,7 @@ namespace SessionFile
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }),
 			a_snapshot.waitingNumber != 0 || !a_snapshot.waiting.empty() || !a_snapshot.waitingOwed.empty(),
 			a_snapshot.wentBack != 0 || std::ranges::any_of(a_snapshot.refStates, [](const Protocol::RefState& a_state) { return a_state.mark != Protocol::RefState::kPlain; }),
-			a_snapshot.HasPile(), !a_snapshot.frameUses.empty());
+			a_snapshot.HasPile(), !a_snapshot.frameUses.empty() || !a_snapshot.framesLeft.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -444,6 +446,19 @@ namespace SessionFile
 				put(use.base);
 				put(use.identity);
 				put(use.usedAt);
+			}
+			const auto left = (std::min)(a_snapshot.framesLeft.size(), FrameUseBook::MAX);
+			put(static_cast<std::uint32_t>(left));
+			for (std::size_t i = 0; i < left; ++i) {
+				const auto& one = a_snapshot.framesLeft[i];
+				put(one.frame);
+				put(one.base);
+				put(one.at.cell);
+				put(one.at.worldspace);
+				put(one.at.x);
+				put(one.at.y);
+				put(one.at.z);
+				put(one.at.heading);
 			}
 		}
 
@@ -703,6 +718,17 @@ namespace SessionFile
 					return std::nullopt;  // none such is written: a damaged file's
 				}
 				snapshot.frameUses.push_back(use);
+			}
+			if (!take(count) || count > FrameUseBook::MAX) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < count; ++i) {
+				FrameUseBook::Left one;
+				if (!take(one.frame) || !take(one.base) || !take(one.at.cell) || !take(one.at.worldspace) || !take(one.at.x) || !take(one.at.y) || !take(one.at.z) || !take(one.at.heading) ||
+					one.frame == 0 || one.base == 0 || !one.at.IsFinite() || (i > 0 && one.frame <= snapshot.framesLeft.back().frame)) {
+					return std::nullopt;
+				}
+				snapshot.framesLeft.push_back(one);
 			}
 		}
 		while (offset < a_data.size()) {

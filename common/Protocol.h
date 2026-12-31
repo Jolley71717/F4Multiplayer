@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "FrameUseBook.h"
 #include "VersionCheck.h"
 
 // Wire protocol shared by the game plugin, the server and test tools.
@@ -3885,6 +3886,11 @@ namespace Protocol
 		std::uint32_t         base = 0;
 		// Its player is in it and its pieces are on them: whose suit it is, with the kit left unsaid (empty).
 		bool                  worn = false;
+		// Nobody's suit: an NPC got out of it there (a raider walked off in it) and no player ever used it (FrameUseBook::Left).
+		// The host's game's word alone, from what it saw; the others' own untouched frame goes there. The kit is empty.
+		std::optional<FrameUseBook::Place> left;
+		// ... and that word is over: a player used the frame. The server's to say.
+		bool                  leftOver = false;
 
 		bool operator==(const FrameKit&) const = default;
 	};
@@ -11676,7 +11682,14 @@ namespace Protocol
 		}
 		if (a_msg.base != 0) {
 			w.U32(a_msg.base);
-			w.U8(a_msg.worn ? 1 : 0);
+			w.U8(a_msg.leftOver ? 3 : a_msg.left ? 2 : a_msg.worn ? 1 : 0);
+			if (a_msg.left && !a_msg.leftOver) {
+				w.U32(a_msg.left->cell);
+				w.U32(a_msg.left->worldspace);
+				for (const float one : { a_msg.left->x, a_msg.left->y, a_msg.left->z, a_msg.left->heading }) {
+					w.F32(one);
+				}
+			}
 		}
 		return w.Data();
 	}
@@ -11704,11 +11717,25 @@ namespace Protocol
 		}
 		if (r.Ok() && !r.AtEnd()) {
 			msg.base = r.U32();
-			const auto worn = r.U8();
-			if (IsSpawnRef(msg.spawnId) || msg.base == 0 || worn > 1 || (worn == 1 && count != 0)) {
+			const auto what = r.U8();
+			if (IsSpawnRef(msg.spawnId) || msg.base == 0 || what > 3 || (what != 0 && count != 0)) {
 				return std::nullopt;
 			}
-			msg.worn = worn == 1;
+			msg.worn = what == 1;
+			msg.leftOver = what == 3;
+			if (what == 2) {
+				FrameUseBook::Place at;
+				at.cell = r.U32();
+				at.worldspace = r.U32();
+				at.x = r.F32();
+				at.y = r.F32();
+				at.z = r.F32();
+				at.heading = r.F32();
+				if (!r.Ok() || !at.IsFinite()) {
+					return std::nullopt;
+				}
+				msg.left = at;
+			}
 		}
 		if (!r.Ok()) {
 			return std::nullopt;

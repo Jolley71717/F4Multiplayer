@@ -245,3 +245,78 @@ TEST("placed suits: a lender who loads a save ends the loan")
 	REQUIRE(back.size() == 1);
 	CHECK(back[0].ended);
 }
+
+namespace
+{
+	constexpr FrameUseBook::Place THERE{ 0, 0x3C, -55000.0f, 68000.0f, 6800.0f, 1.0f };
+
+	auto NpcLeft(const FrameUseBook::Place& a_at = THERE)
+	{
+		return Protocol::Encode(Protocol::FrameKit{ .spawnId = FRAME, .base = BASE, .left = a_at }, MT::kReportFrameKit);
+	}
+
+	std::vector<Protocol::FrameKit> Kits(const Packets& a_packets)
+	{
+		return Decoded(a_packets, MT::kFrameKit, [](auto a_data) { return Protocol::DecodeFrameKit(a_data); });
+	}
+}
+
+TEST("placed suits: where a raider left a frame goes from the host's game to everyone, and to a friend who joins later")
+{
+	Session s;
+	s.Say(HOST, Offer());
+	REQUIRE(RunnerIn(Received(s.f, HOST)) == s.host);
+	Clear(s.f, { HOST, BOB, CAROL });
+	s.Say(HOST, NpcLeft());
+	const auto got = Kits(Received(s.f, BOB));
+	REQUIRE(got.size() == 1);
+	REQUIRE(got[0].left);
+	CHECK(*got[0].left == THERE);
+	CHECK(Kits(Received(s.f, HOST)).empty());
+	constexpr PeerId DAVE = 4;
+	(void)JoinAs(s.f, DAVE, "Dave", 404);
+	const auto late = Kits(Received(s.f, DAVE));
+	REQUIRE(late.size() == 1);
+	REQUIRE(late[0].left);
+	CHECK(*late[0].left == THERE);
+}
+
+TEST("placed suits: a player's use takes a raider's word back for good, whether it comes after or before")
+{
+	Session s;
+	s.Say(HOST, Offer());
+	s.Say(HOST, NpcLeft());
+	Clear(s.f, { HOST, BOB, CAROL });
+	s.Say(BOB, Now());
+	const auto got = Kits(Received(s.f, CAROL));
+	REQUIRE(got.size() == 1);
+	CHECK(got[0].leftOver);
+	CHECK(!got[0].left);
+	CHECK(Kits(Received(s.f, HOST)).size() == 1);
+	Clear(s.f, { HOST, BOB, CAROL });
+	s.Say(HOST, NpcLeft());
+	CHECK(Kits(Received(s.f, CAROL)).empty());
+
+	// A friend's old save that knows the suit is a use too, though the host's game goes on running the frame or not.
+	Session t;
+	t.Say(HOST, NoSuits());
+	t.Say(BOB, Saved(LONG_AGO));
+	t.Say(BOB, Protocol::EncodeRelease({ FRAME }));
+	t.Say(HOST, Offer());
+	Clear(t.f, { HOST, BOB, CAROL });
+	t.Say(HOST, NpcLeft());
+	CHECK(Kits(Received(t.f, CAROL)).empty());
+}
+
+TEST("placed suits: only the host's game says where a raider left a frame, only of one it runs, and only the server takes it back")
+{
+	Session s;
+	s.Say(HOST, NpcLeft());  // it runs none yet
+	CHECK(Kits(Received(s.f, BOB)).empty());
+	s.Say(HOST, Offer());
+	Clear(s.f, { HOST, BOB, CAROL });
+	s.Say(BOB, NpcLeft());
+	CHECK(Kits(Received(s.f, CAROL)).empty());
+	s.Say(HOST, Protocol::Encode(Protocol::FrameKit{ .spawnId = FRAME, .base = BASE, .leftOver = true }, MT::kReportFrameKit));
+	CHECK(Kits(Received(s.f, CAROL)).empty());
+}

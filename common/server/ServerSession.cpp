@@ -41,7 +41,7 @@ namespace ServerParts
 						builders.insert(identity);
 					}
 				}
-				frameUses.Restore(saved->frameUses);
+				frameUses.Restore(saved->frameUses, saved->framesLeft);
 				deadActors.insert(saved->deadActors.begin(), saved->deadActors.end());
 				for (const auto id : saved->healable) {
 					if (deadActors.contains(id)) {
@@ -298,6 +298,7 @@ namespace ServerParts
 		snapshot.wentBack = wentBack;
 		snapshot.wentBackBeyond = wentBackBeyond;
 		snapshot.frameUses = frameUses.All();
+		snapshot.framesLeft = frameUses.AllLeft();
 		for (const auto& [id, trap] : traps) {
 			snapshot.traps.push_back(trap);
 		}

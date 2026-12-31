@@ -4900,11 +4900,16 @@ hold it as their own suit, standing where that player left it. The last player k
 (`FrameUseBook::Book::Told`, `ServerRun::useFrames`); that game says it is its player's suit (`ParkedSuits`' kits, reliable)
 and where it stands (NPC states, which may be lost or overtake the kit). The others show a copy there (`Spawns::PlacedSuit`)
 and leave their own reference where it is, not drawn only while the copy stands on it and nobody there ever touched it
-(`FrameShare::Hides`). No word of another game ever moves our own reference.
+(`FrameShare::Hides`). No state of another game ever moves our own reference. One word does: the host's game saw an NPC walk
+off in a frame no player ever used and says where it left it (`ParkedSuits::SendLeft`, reliable, the spot in the word itself).
+The server keeps that until a player uses the frame, before or after (`FrameUseBook::Book::LeftByNpc`, `Taken`), and every
+other game's own untouched reference goes there (`ParkedSuits::FollowLeft`).
 
-What must hold: our own reference never moves by a friend's word, touched here or not (`NeverMoved`), our own suit is always drawn (`OwnSuitDrawn`), a
-reference not drawn has a copy in its place (`HiddenHasCopy`), and in the end every game shows the runner's suit where it
-stands (`EndsRight`).
+What must hold: our own reference never moves by a friend's state alone, touched here or not (`NeverMoved`); a player's suit
+never moves by an NPC's word, nor does ours go to where a player left theirs by it (`SuitNeverMoved`); our own suit is always
+drawn (`OwnSuitDrawn`); a reference not drawn has a copy in its place (`HiddenHasCopy`). In the end every game shows the
+runner's suit where it stands (`EndsRight`), and a frame nobody ever used stands where the NPC left it (`NpcEndsRight`, in
+`PlacedSuit_Npc.cfg`).
 
 `PlacedSuit_Follows.cfg` is the client as first written: a state heard before the word that the frame is a suit moved our own
 reference to the friend's. Now no state moves it, so a late or lost word only leaves the friend's suit undrawn for that

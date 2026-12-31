@@ -463,6 +463,16 @@ TEST("form translate: the pieces on a frame a plugin placed go under the session
 	REQUIRE(worn);
 	CHECK((*worn == FrameKit{ .spawnId = SESSION_SHARED, .base = SESSION_SHARED, .worn = true }));
 	CHECK(!After(Encode(FrameKit{ .spawnId = SHARED, .base = MINE }, MT::kReportFrameKit), MISSING, Way::kToSession));
+	// So does the place an NPC left it in, and one in a place the other side lacks is not told.
+	FrameKit left{ .spawnId = SHARED, .base = SHARED, .left = FrameUseBook::Place{ 0, SHARED, 1.0f, 2.0f, 3.0f, 0.5f } };
+	const auto walked = After(Encode(left, MT::kReportFrameKit), MISSING, Way::kToSession);
+	REQUIRE(walked);
+	const auto spot = DecodeFrameKit(*walked);
+	REQUIRE(spot);
+	REQUIRE(spot->left);
+	CHECK((*spot->left == FrameUseBook::Place{ 0, SESSION_SHARED, 1.0f, 2.0f, 3.0f, 0.5f }));
+	left.left->worldspace = MINE;
+	CHECK(!After(Encode(left, MT::kReportFrameKit), MISSING, Way::kToSession));
 	CHECK(!After(Encode(FrameKit{ 3, THEIRS, {} }, MT::kFrameKit), MISSING, Way::kToLocal));
 }
 

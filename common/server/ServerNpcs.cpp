@@ -799,7 +799,16 @@ namespace ServerParts
 		}
 		kit->playerId = a_player.id;
 		forgetFrameKits();
-		if (!runsFrame(kit->spawnId, a_player.id)) {
+		if (kit->leftOver || !runsFrame(kit->spawnId, a_player.id)) {
+			return;
+		}
+		// An NPC left it there: the host's world's word, and only for a frame no player ever used (FrameUseBook::Left).
+		if (kit->left) {
+			if (a_player.local && frameUses.LeftByNpc({ kit->spawnId, kit->base, *kit->left })) {
+				frameKits.erase(kit->spawnId);
+				touched();
+				broadcast(Protocol::Encode(*kit, Protocol::MessageType::kFrameKit), true, a_player.key);
+			}
 			return;
 		}
 		// A player's game tells of its player's suits only: more than this is no game of ours.
@@ -870,6 +879,11 @@ namespace ServerParts
 		std::vector<Protocol::ActorOwner> changed;
 		std::vector<Protocol::ActorOwner> current;
 		for (const auto& use : a_uses) {
+			// Before anything says whose it is now: no game's own frame goes where an NPC left it once a player had it.
+			if (frameUses.Taken(use.frame)) {
+				touched();
+				broadcast(Protocol::Encode(Protocol::FrameKit{ .spawnId = use.frame, .base = use.base, .leftOver = true }, Protocol::MessageType::kFrameKit), true, 0);
+			}
 			const auto it = actorOwners.find(use.frame);
 			const auto loan = loans.find(use.frame);
 			// The one who borrowed it is no user of it: it is the lender's, with the lender's pieces.

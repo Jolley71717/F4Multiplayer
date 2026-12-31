@@ -1925,6 +1925,9 @@ namespace NpcSync
 					const auto frame = Equipment::PowerArmorFrameOf(actor);
 					const auto base = frame ? frame->GetObjectReference() : nullptr;
 					report.frame = base && Protocol::IsShareableRef(base->GetFormID()) ? base->GetFormID() : 0;
+					if (hosting && frame && FrameRef(frame->GetFormID())) {
+						ParkedSuits::OnNpcIn(frame->GetFormID());
+					}
 				}
 				if (const auto last = sentGear.find(id); last != sentGear.end() && last->second == report) {
 					continue;
@@ -4647,7 +4650,12 @@ namespace NpcSync
 		return InView(a_spot, RE::PlayerCharacter::GetSingleton());
 	}
 
-	OwnFrameMove MoveOwnFrame(RE::TESObjectREFR* a_frame, const RemoteEdits::Spot& a_at, float a_heading, bool a_ontoPlayer)
+	bool Hosting()
+	{
+		return hosting;
+	}
+
+	OwnFrameMove MoveOwnFrame(RE::TESObjectREFR* a_frame, const RemoteEdits::Spot& a_at, float a_heading, bool a_ontoPlayer, const char* a_why)
 	{
 		if (!a_frame || a_frame->IsDeleted()) {
 			return OwnFrameMove::kLeft;
@@ -4657,7 +4665,7 @@ namespace NpcSync
 		}
 		const auto ours = FrameOursOf(a_frame);
 		if (!ours.found || !ours.frame || ours.off || ours.inUse) {
-			REX::INFO("NpcSync: our frame {:08X}, given back, is left where it stands (found={} frame={} off={} inUse={})", a_frame->GetFormID(), ours.found, ours.frame, ours.off, ours.inUse);
+			REX::INFO("NpcSync: our frame {:08X}, {}, is left where it stands (found={} frame={} off={} inUse={})", a_frame->GetFormID(), a_why, ours.found, ours.frame, ours.off, ours.inUse);
 			return OwnFrameMove::kLeft;
 		}
 		const auto id = a_frame->GetFormID();
@@ -4668,7 +4676,7 @@ namespace NpcSync
 		if (nudge) {
 			PlaceFrame(a_frame, { a_at.x, a_at.y, a_at.z }, a_heading);
 			++framesNudged;
-			REX::INFO("NpcSync: our frame {:08X}, given back, is moved to ({:.0f},{:.0f},{:.0f}) in {:08X}, {:.0f} units from where it stood; it is kept in cell {:08X}", id, a_at.x, a_at.y, a_at.z,
+			REX::INFO("NpcSync: our frame {:08X}, {}, is moved to ({:.0f},{:.0f},{:.0f}) in {:08X}, {:.0f} units from where it stood; it is kept in cell {:08X}", id, a_why, a_at.x, a_at.y, a_at.z,
 				a_at.cell ? a_at.cell : a_at.worldspace, distance, CellIdOf(a_frame));
 			return OwnFrameMove::kNudged;
 		}
@@ -4677,13 +4685,13 @@ namespace NpcSync
 			return OwnFrameMove::kNoAnchor;  // the spot's cell not loaded yet, say: FrameLoans asks again, up to ANCHOR_WAIT
 		}
 		if (!anchor) {
-			REX::WARN("NpcSync: our frame {:08X}, given back, finds nothing loaded in the cell of ({:.0f},{:.0f},{:.0f}) to be moved onto; moved onto our player, it is kept in our player's cell", id, a_at.x, a_at.y, a_at.z);
+			REX::WARN("NpcSync: our frame {:08X}, {}, finds nothing loaded in the cell of ({:.0f},{:.0f},{:.0f}) to be moved onto; moved onto our player, it is kept in our player's cell", id, a_why, a_at.x, a_at.y, a_at.z);
 		}
 		BringFrame(id, a_at, a_heading, anchor.value_or(0));
 		++framesBrought;
 		// Where it is kept is read once the console's moves land (FrameLoans, FrameLoan::Landed), not now: it still stands
 		// where it stood until they run.
-		REX::INFO("NpcSync: our frame {:08X}, given back, is brought to ({:.0f},{:.0f},{:.0f}) in {:08X} (onto {:08X}), {:.0f} units from where it stood", id, a_at.x, a_at.y, a_at.z, a_at.cell ? a_at.cell : a_at.worldspace,
+		REX::INFO("NpcSync: our frame {:08X}, {}, is brought to ({:.0f},{:.0f},{:.0f}) in {:08X} (onto {:08X}), {:.0f} units from where it stood", id, a_why, a_at.x, a_at.y, a_at.z, a_at.cell ? a_at.cell : a_at.worldspace,
 			anchor.value_or(0), distance);
 		return OwnFrameMove::kBrought;
 	}

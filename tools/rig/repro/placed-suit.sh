@@ -10,6 +10,8 @@
 #            drawn, and no copy is left
 #   borrow   (after joining again) the friend walks to the copy, E: lent by the host, walked in, given back, the host's pieces as before
 #   mine     the friend gets into their OWN frame: theirs from now on, the host's stays where it is, drawn, with its pieces
+#   raider   (a plan of its own) a raider of the host's world gets into the frame, walks off after the host and gets out: the friend's own
+#            untouched frame stands there too, one frame alone, also after the area is loaded again
 # REPRO: NO all as said (exit 0). YES something else, named (exit 1). VOID the scene was not reached (exit 2).
 cd "$(dirname "$0")" || exit 2
 REPRO_OUT=${REPRO_OUT:-${PLAN_OUT:+$PLAN_OUT/placed-suit}}
@@ -114,5 +116,29 @@ mine)
 	[ "$(pieces host $R)" = "$h0" ] || bad "the host's own suit held '$h0' and holds '$(pieces host $R)'"
 	[ "$(field "$(look host)" drawn)" = true ] || bad "the host's own suit is not drawn"
 	finish "two suits of the same id: each player's own stands where they left it" ;;
+raider)   # raider: an NPC of the host's world walks off in the frame; the friend's own, untouched, stands where it was left, also after a reload
+	rmark host raider; rmark vm raider
+	r=$(dc host "spawnenemies 001AE38D 1 200" | grep -oE 'FF[0-9A-F]{6}' | head -1); [ -n "$r" ] || verdict VOID "no raider was made"
+	sleep 5; dc host "console $r.cf \"Actor.SwitchToPowerArmor\" $R" >/dev/null
+	_in() { [ "$(field "$(dc host "refinfo $R")" disabled)" = true ]; }
+	wait_for 40 _in || verdict VOID "the raider $r did not get into $R ($(dc host "refinfo $R" | cut -c1-200))"
+	say "raider $r (set-up, dev spawnenemies) is in the frame in the host's game"; sleep 5
+	a=$(pos_of host); rwalk host $((X + 1500)) "$Y" 150; say "the host walked: $WALKED; the raider goes after them"; sleep 12
+	dc host "console $r.cf \"Actor.SwitchToPowerArmor\" None" >/dev/null
+	_out() { ! _in; }
+	wait_for 40 _out || verdict VOID "the raider did not get out"
+	sleep 4; H=$(spot host $R); say "the host's frame stands at $H, $(dist_xy "$H" "$X $Y") units from its first spot"
+	near "$H" "$X $Y" 150 && verdict VOID "the raider did not walk off in it"
+	_there() { near "$(spot vm $R)" "$(spot host $R)" 40; }
+	if ! wait_for 40 _there; then rwalk vm ${H% *} ${H#* } 400; wait_for 20 _there || bad "the friend's frame stands at $(spot vm $R), the host's at $(spot host $R)"; fi
+	say_both raider
+	one() { local f n; f=$(dc vm "paframes 5000"); say "$1: the friend's frames near: $f"; n=$(grep -o ' at [0-9]* owner=' <<<"$f" | wc -l); [ "$n" = 1 ] || bad "$1: the friend has $n frames there, not 1"; }
+	one "left"
+	dc vm "console cow Commonwealth 0 0" >/dev/null; sleep 20; wait_ingame vm 60 || verdict VOID "the friend's game did not come back"
+	dc vm "console cow Commonwealth -14 16" >/dev/null; sleep 20; wait_ingame vm 60 || verdict VOID "the friend's game did not come back"
+	dc vm "console player.setpos x $((${H% *} + 300))" >/dev/null; dc vm "console player.setpos y ${H#* }" >/dev/null; sleep 10
+	_there || bad "after a reload of the area the friend's frame stands at $(spot vm $R), the host's at $(spot host $R)"
+	one "reloaded"; changed vm && bad "the friend's frame is marked changed (0x20)"
+	finish "one frame where the raider left it, in both games, also after a reload" ;;
 *) verdict VOID "no such part '$PART'" ;;
 esac

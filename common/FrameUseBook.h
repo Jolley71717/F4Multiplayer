@@ -1,10 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // Who last used each power armor frame a plugin placed: the server's book. Such a frame is one reference with the same id in
@@ -27,6 +29,30 @@ namespace FrameUseBook
 		std::uint64_t usedAt = 0;    // UTC seconds; 0: not known
 
 		bool operator==(const Record&) const = default;
+	};
+
+	// Where a frame stands, as the game that left it there has it.
+	struct Place
+	{
+		std::uint32_t cell = 0;
+		std::uint32_t worldspace = 0;
+		float         x = 0.0f, y = 0.0f, z = 0.0f;
+		float         heading = 0.0f;
+
+		[[nodiscard]] bool IsFinite() const { return std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(heading); }
+
+		bool operator==(const Place&) const = default;
+	};
+
+	// A frame the host's game saw an NPC get out of (a raider walked off in it), which no player ever used: nobody's suit, and
+	// every other game's own untouched one goes there too.
+	struct Left
+	{
+		std::uint32_t frame = 0;
+		std::uint32_t base = 0;
+		Place         at;
+
+		bool operator==(const Left&) const = default;
 	};
 
 	// One frame a player's game tells of.
@@ -88,6 +114,41 @@ namespace FrameUseBook
 			return a_identity != 0 && it != records.end() && it->second.identity == a_identity;
 		}
 
+		// An NPC left the frame there (the host's game's word). False when a player ever used it, or the word is no news.
+		[[nodiscard]] bool LeftByNpc(const Left& a_left)
+		{
+			if (a_left.frame == 0 || a_left.base == 0 || !a_left.at.IsFinite() || used.contains(a_left.frame) || records.contains(a_left.frame)) {
+				return false;
+			}
+			const auto it = left.find(a_left.frame);
+			if (it != left.end() ? it->second == a_left : left.size() >= MAX) {
+				return false;
+			}
+			left[a_left.frame] = a_left;
+			return true;
+		}
+
+		// A player used the frame, or their save says they did, whoever has it now: no NPC's word counts for it any more. True
+		// when there was one, which is over.
+		[[nodiscard]] bool Taken(std::uint32_t a_frame)
+		{
+			if (used.size() < 4 * MAX) {
+				used.insert(a_frame);
+			}
+			return left.erase(a_frame) != 0;
+		}
+
+		[[nodiscard]] std::vector<Left> AllLeft() const
+		{
+			std::vector<Left> all;
+			all.reserve(left.size());
+			for (const auto& [id, one] : left) {
+				all.push_back(one);
+			}
+			std::ranges::sort(all, {}, &Left::frame);
+			return all;
+		}
+
 		// For the session file: by frame, so the same book is always written the same.
 		[[nodiscard]] std::vector<Record> All() const
 		{
@@ -100,15 +161,23 @@ namespace FrameUseBook
 			return all;
 		}
 
-		void Restore(const std::vector<Record>& a_records)
+		void Restore(const std::vector<Record>& a_records, const std::vector<Left>& a_left = {})
 		{
-			records.clear();
+			Clear();
 			for (const auto& record : a_records) {
 				Note(record);
 			}
+			for (const auto& one : a_left) {
+				(void)LeftByNpc(one);
+			}
 		}
 
-		void Clear() { records.clear(); }
+		void Clear()
+		{
+			records.clear();
+			left.clear();
+			used.clear();
+		}
 
 		[[nodiscard]] std::size_t Size() const { return records.size(); }
 
@@ -132,5 +201,7 @@ namespace FrameUseBook
 		}
 
 		std::unordered_map<std::uint32_t, Record> records;
+		std::unordered_map<std::uint32_t, Left>   left;  // never one of records'
+		std::unordered_set<std::uint32_t>         used;  // by a player this session, also one the records forgot or could not name
 	};
 }
