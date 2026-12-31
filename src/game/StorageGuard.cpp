@@ -409,11 +409,11 @@ namespace StorageGuard
 					}
 				}
 			}
-			const auto told = GearMoves::Of(note, Storage::Gear(), [&](const auto& a_entry) { return Gifts::Touches(note.container, GearStacks::GiftClassOf(a_entry)); });
-			out.moves.insert(out.moves.end(), told.moves.begin(), told.moves.end());
-			if (told.again) {
-				unknown.fetch_add(static_cast<std::uint32_t>(told.unknown));
-				REX::WARN("StorageGuard: our player moved {} kinds of weapon or armor at {:08X} of which it isn't known which one it was: not told, and the container is looked at again", told.unknown,
+			const auto found = GearMoves::Of(note, Storage::Gear(), [&](const auto& a_entry) { return Gifts::Touches(note.container, GearStacks::GiftClassOf(a_entry)); });
+			out.moves.insert(out.moves.end(), found.moves.begin(), found.moves.end());
+			if (found.again) {
+				unknown.fetch_add(static_cast<std::uint32_t>(found.unknown));
+				REX::WARN("StorageGuard: our player moved {} kinds of weapon or armor at {:08X} of which it isn't known which one it was: not told, and the container is looked at again", found.unknown,
 					note.container);
 				out.again.insert(note.container);
 			}
@@ -425,16 +425,16 @@ namespace StorageGuard
 			return out;
 		}
 		const auto gift = [](std::uint32_t a_container, const auto& a_entry) { return Gifts::Touches(a_container, GearStacks::GiftClassOf(a_entry)); };
-		for (const auto& [container, told] : looked.Take(others, made, [](std::uint32_t a_container) { return Gifts::AllStacks(a_container, 0); }, a_by, Storage::Gear(), gift)) {
-			out.moves.insert(out.moves.end(), told.moves.begin(), told.moves.end());
-			npcKnown += told.npcKnown;
-			npcUnknown += told.npcUnknown;
-			unknown.fetch_add(static_cast<std::uint32_t>(told.unknown));
-			if (told.npcUnknown != 0 || told.unknown != 0) {
+		for (const auto& [container, found] : looked.Take(others, made, [](std::uint32_t a_container) { return Gifts::AllStacks(a_container, 0); }, a_by, Storage::Gear(), gift)) {
+			out.moves.insert(out.moves.end(), found.moves.begin(), found.moves.end());
+			npcKnown += found.npcKnown;
+			npcUnknown += found.npcUnknown;
+			unknown.fetch_add(static_cast<std::uint32_t>(found.unknown));
+			if (found.npcUnknown != 0 || found.unknown != 0) {
 				REX::WARN("StorageGuard: at {:08X} NPCs took {} and our player or companion moved {} weapons or armor of which it isn't known which they were: not told, no share is paid back for them, and the container is listed again",
-					container, told.npcUnknown, told.unknown);
+					container, found.npcUnknown, found.unknown);
 			}
-			if (told.again) {
+			if (found.again) {
 				out.again.insert(container);
 			}
 		}
