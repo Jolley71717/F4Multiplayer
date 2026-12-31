@@ -29,6 +29,7 @@
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
 #include "game/ParkedSuits.h"
+#include "game/Perf.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/PutAway.h"
@@ -1961,6 +1962,7 @@ namespace Spawns
 			if (look.at != Clock::time_point{} && a_now - look.at < PAIR_LOOK) {
 				return look.oursThere && a_copy.local == 0;
 			}
+			PERF_SCOPE("SpawnPairs");  // the look at each friend's spawn once a second, apart: a wave's come in one frame
 			look.at = a_now;
 			const auto candidate = CandidateFor(a_id, a_copy, a_us);
 			look.oursThere = candidate.oursThere;
@@ -3626,6 +3628,7 @@ namespace Spawns
 
 	void Frame()
 	{
+		PERF_SCOPE("Spawns");  // inside NpcSync's part
 		// Our encounters first: runs booked for a stop are stopped here, outside the actor scan that found them, and runs
 		// whose quest no longer runs are over.
 		if (WorldSync::InWorld() && LocalPlayer() != 0) {
