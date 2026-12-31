@@ -22,7 +22,8 @@
 # Set-up, by console and the dev channel, said so: Sanctuary made both games' own; in the friend's world, out of the session, a
 # generator, a recruitment beacon wired to it and on, two recruits and a brahmin (WorkshopParentScript.CreateActor, what the beacon
 # calls), a robot (the base the robot workbench makes, never recruited) and a machinegun turret; the host's turret at the same spot.
-# The recounts (ObjectReference.RecalculateResources), the updates and the settlers up to the cap are the console's too.
+# The recounts (ObjectReference.RecalculateResources), the updates and the settlers up to the cap are the console's too, and before each
+# update the friend's days since the last attack there are set to 0 (setav WorkshopRatingLastAttackDaysSince), so no raid comes.
 # Real: the friend's leaves and joins, the quick save and load, the container's menu and its keys.
 # The host saves nothing. The friend's saves are put back by the plan's runner.
 #
@@ -175,9 +176,13 @@ population() {
 	end "the same figures three times (population $POP, defense $SAFETY)"
 }
 
-_updating() { [ "$(field "$(dc vm "scriptvars $BENCH WorkshopScript bDailyUpdateInProgress")" bDailyUpdateInProgress)" = "$1" ]; }
+# The scripts' one lock for a daily update, the quest WorkshopParent's: another settlement's update can show in it too
+_updating() { [ "$(field "$(dc vm "scriptvars 0002058E WorkshopParentScript DailyUpdateInProgress")" DailyUpdateInProgress)" = "$1" ]; }
 RAN=0
-update() {   # one real daily update of the friend's own settlement, waited for
+# update: one real daily update of the friend's own settlement, waited for. An update also counts a day since the last attack and
+# rolls for a raid from the seventh on, which would change the defense and the settlers: the days are set to 0 before each
+update() {
+	dc vm "console $BENCH.setav WorkshopRatingLastAttackDaysSince 0" >/dev/null
 	dc vm "console $BENCH.cf \"WorkshopScript.DailyUpdate\" 1" >/dev/null
 	wait_for 6 _updating true && RAN=$((RAN + 1)); wait_for 60 _updating false; sleep 3
 }
@@ -189,7 +194,7 @@ daily() {
 	say "the control: update $tries brought a settler ($first of the friend's own, now $now; $RAN updates seen running)"
 	wait_for "$SETTLED" all_away || bad "the newcomer was not put away"
 	there=$((pop + now - first))   # as many as there are, whatever the figure says: with the fault it never rises
-	figures "after that update"; is "the population rose by the newcomers, put away as they are" "$POP" "$there"
+	figures "after that update"; is "the population rose by the newcomers, put away as they are (a brahmin that came with one would count here too, but none comes while the set-up's is counted)" "$POP" "$there"
 	cha=$(dc vm "av 00000014 $CHARISMA"); cha=${cha%%.*}
 	is_int "$cha" && [ "$cha" -ge 1 ] && [ "$cha" -le 30 ] || verdict VOID "the friend's charisma is not known ($cha)"
 	cap=$((10 + cha)); say "the cap: $cap (10 and a charisma of $cha); settlers made by console up to it"
