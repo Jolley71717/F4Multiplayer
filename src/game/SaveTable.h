@@ -90,7 +90,9 @@ namespace SaveTable
 	bool Give(const Row& a_row, std::uint32_t a_version, const Bytes& a_bytes, std::size_t a_length, const ToOurs& a_toOurs, Log&& a_log)
 	{
 		bool read = false;
-		if (a_version < a_row.oldest || a_version > a_row.newest || a_length < a_row.shortest || a_length > a_row.longest) {
+		if (a_length == 0) {
+			a_log(Say::kWarn, std::format("loading {} ({}): it could not be written when the game was saved, left out", a_row.name, TagName(a_row.tag)));
+		} else if (a_version < a_row.oldest || a_version > a_row.newest || a_length < a_row.shortest || a_length > a_row.longest) {
 			a_log(Say::kWarn, std::format("loading {} ({}): version {} with {} bytes can't be read, left out", a_row.name, TagName(a_row.tag), a_version, a_length));
 		} else if (a_bytes.size() != a_length) {
 			a_log(Say::kWarn, std::format("loading {} ({}): the save ends inside it, left out", a_row.name, TagName(a_row.tag)));
@@ -105,12 +107,29 @@ namespace SaveTable
 
 	// a_file: F4SE's SerializationInterface, or a test's. a_keep: told each record of a kept row the save holds (its tag,
 	// version and bytes).
+	// A kept row that throws leaves a record with no bytes. Without one the load would take the save, which the other kept rows
+	// say was made with the mod, for one with nothing to say of it: a missing CONT reads as "no session", and its container
+	// changes would be made twice. No row writes an empty record otherwise.
 	template <class File, class Log, class Keep>
 	void Save(std::span<const Row> a_rows, const File& a_file, Log&& a_log, Keep&& a_keep)
 	{
 		for (const auto& row : a_rows) {
+			Saved      saved;
+			const bool made = Try(row, "saving", a_log, [&] { saved = row.save(); });
+			if (!made && row.kept) {
+				Try(row, "saving", a_log, [&] {
+					if (!a_file.OpenRecord(row.tag, row.newest)) {
+						a_log(Say::kError, std::format("saving {} ({}): F4SE did not take it", row.name, TagName(row.tag)));
+					}
+				});
+				if (row.unread) {
+					Try(row, "keeping", a_log, [&] { a_keep(row.tag, row.newest, Bytes{}); });  // as a load of it would
+				}
+			}
+			if (!made) {
+				continue;
+			}
 			Try(row, "saving", a_log, [&] {
-				const auto saved = row.save();
 				if (saved.bytes.empty()) {
 					return;
 				}
@@ -119,13 +138,13 @@ namespace SaveTable
 					// Written all the same: it is what there is, and another version of the mod may read it.
 					a_log(Say::kError, std::format("saving {} ({}): version {} with {} bytes is more than a load reads", row.name, TagName(row.tag), version, saved.bytes.size()));
 				}
-				if (row.kept) {
-					a_keep(row.tag, version, saved.bytes);
-				}
 				if (!a_file.OpenRecord(row.tag, version) || !a_file.WriteRecordData(saved.bytes.data(), static_cast<std::uint32_t>(saved.bytes.size()))) {
 					a_log(Say::kError, std::format("saving {} ({}): F4SE did not take it", row.name, TagName(row.tag)));
 				}
 			});
+			if (row.kept && !saved.bytes.empty()) {  // after the save's own: a throw here costs it nothing
+				Try(row, "keeping", a_log, [&] { a_keep(row.tag, saved.version != 0 ? saved.version : row.newest, saved.bytes); });
+			}
 		}
 	}
 

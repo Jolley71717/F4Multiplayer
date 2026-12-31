@@ -221,9 +221,20 @@ TEST("save table: a part that throws is said, and the others are saved and loade
 	oneThrows = true;
 	File file;
 	SaveTable::Save(ROWS, file, Log, Keep);
-	REQUIRE(file.records.size() == 1);
-	CHECK(file.records[0].tag == TWO);
+	// The first is a kept row: a record with no bytes says that it had something to say.
+	REQUIRE(file.records.size() == 2);
+	CHECK(file.records[0].tag == ONE && file.records[0].bytes.empty());
+	CHECK(file.records[1].tag == TWO);
 	CHECK(Said("error saving the first (ONE_): no room"));
+	REQUIRE(kept.size() == 1);
+	CHECK(kept[0].tag == ONE && kept[0].bytes.empty());
+
+	Fresh();
+	SaveTable::Load(ROWS, file, Log, Keep);
+	CHECK(one.empty());
+	CHECK(oneUnread == 1);
+	CHECK(two == (Bytes{ 8, 9 }));
+	CHECK(Said("warn loading the first (ONE_): it could not be written"));
 
 	Fresh();
 	oneThrows = true;
@@ -233,6 +244,17 @@ TEST("save table: a part that throws is said, and the others are saved and loade
 	CHECK(two == (Bytes{ 8, 9 }));
 	CHECK(Said("error loading the first (ONE_): bad bytes"));
 	CHECK(oneUnread == 1);
+}
+
+TEST("save table: a throw as a record is kept outside the save costs the save nothing")
+{
+	Fresh({ 1, 2, 3 }, { 8, 9 });
+	File file;
+	SaveTable::Save(ROWS, file, Log, [](std::uint32_t, std::uint32_t, const Bytes&) { throw std::runtime_error("no room"); });
+	REQUIRE(file.records.size() == 2);
+	CHECK(file.records[0].bytes == (Bytes{ 1, 2, 3 }));
+	CHECK(file.records[1].bytes == (Bytes{ 8, 9 }));
+	CHECK(Said("error keeping the first (ONE_): no room"));
 }
 
 TEST("save table: a save that takes no record, and one no load would read, are errors in the log")
