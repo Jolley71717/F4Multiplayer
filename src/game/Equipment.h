@@ -395,6 +395,12 @@ namespace Equipment
 	void RedrawFramePieces(RE::TESObjectREFR* a_frame);
 	// The bases of the power armor pieces a frame holds, one entry for each piece (FrameKit::Holds). Main thread.
 	[[nodiscard]] std::vector<std::uint32_t> FramePieceBases(RE::TESObjectREFR* a_frame);
+	// A friend's pieces drawn on a frame of our world in place of its own (SuitBook.h). Its inventory is neither read nor
+	// changed. How many parts went on. The engine draws the frame's own again whenever it draws it (its 3D loading, a piece
+	// put on), and DrawOwnPieces has it do so now. FrameLook: the mods whose models the frame lists as drawn. Main thread.
+	std::size_t                              DrawFramePieces(RE::TESObjectREFR* a_frame, const std::vector<Protocol::LentItem>& a_kit);
+	void                                     DrawOwnPieces(RE::TESObjectREFR* a_frame);
+	[[nodiscard]] std::vector<std::uint32_t> FrameLook(RE::TESObjectREFR* a_frame);
 	// Each frame: the watched climb's states logged as they change, and the frame's 3D dropped once the actor is switched
 	// in (as SwitchIntoPowerArmor does). Nothing when no climb is watched.
 	void ClimbFrame();

@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <chrono>
+#include <functional>
 
 #include "game/Equipment.h"
 #include "game/NetSim.h"
@@ -75,6 +76,8 @@ namespace RemotePlayers
 		bool                               placeless = false;  // somewhere our game lacks (NoteUnplaced)
 	};
 	[[nodiscard]] Driver DriverOf(std::uint32_t a_id);
+	// Every friend's stand-in there is, with its player: those in use, and those that still stand while they wait to be taken away.
+	void EachStandIn(const std::function<void(std::uint32_t a_id, RE::Actor& a_actor)>& a_each);
 	// The form ID of a player's stand-in, or 0 when they have none right now.
 	std::uint32_t ActorIdOf(std::uint32_t a_id);
 

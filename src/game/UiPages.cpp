@@ -11,6 +11,7 @@
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/GameKeys.h"
+#include "game/Gifts.h"
 #include "game/UiKeyNames.h"
 #include "AddressAllowList.h"
 #include "game/UiAddressEntry.h"
@@ -1292,6 +1293,12 @@ namespace UiPages
 				for (const auto& [id, n] : Trades::Waits()) {
 					entries.push_back({ TakeBackRow(id, n), [id] {
 										   Trades::TakeBack(id);
+										   ShowMain();
+									   } });
+				}
+				if (const auto own = Gifts::Own(); own != 0) {
+					entries.push_back({ Text::Format("menu.gifts_home", { { "n", own } }), [] {
+										   Gifts::TakeHome();
 										   ShowMain();
 									   } });
 				}

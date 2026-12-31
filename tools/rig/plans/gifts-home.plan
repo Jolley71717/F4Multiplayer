@@ -1,0 +1,41 @@
+# gifts-home.plan: what a friend gave through a container is told of when they play alone, and taken home with one button.
+#
+# CLAIM    Alone, the container says that a gun of the session lies in it and holds none. In the session one button brings it home, once.
+# SCENE    The mailbox by the street in Sanctuary (00086214), emptied. The friend puts a 10mm pistol in it.
+# CHECK    The guns with the host, with the friend and lying in the session add up to one at every step, read from the games themselves.
+# BREAK    Before this change nothing said where the gun was, and only its own container gave it back.
+# NOT HERE More than one gift, a full pack, and gifts in a friend's settlement piece (tests/GiftTests.cpp, tests/GiftNotesTests.cpp).
+
+title  What you gave: told of when alone, and taken home with a button
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '(server: .*gift|Gifts?: )'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+run repro/gifts-home.sh setup
+expect exit 0
+
+step alone
+run repro/gifts-home.sh alone
+expect exit 0 -- check: alone, the container says one lies there, and holds none
+
+step home
+need vm 'net status' 'status=joined' rejoin
+run repro/gifts-home.sh home
+expect exit 0 -- check: the button brings it home, one in all
+
+step both
+run repro/gifts-home.sh both
+expect exit 0 -- check: the button and the host's A at once, one in all
+
+step cleanup
+run repro/gifts-home.sh clean
+expect exit 0
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'

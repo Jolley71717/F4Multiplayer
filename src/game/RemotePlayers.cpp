@@ -4318,6 +4318,24 @@ namespace RemotePlayers
 		return it != players.end() ? Driver{ .drawn = it->second.vehicleDrawn, .figure = RE::NiPointer<RE::Actor>{ GetActor(it->second) }, .able = it->second.able, .loading = it->second.loading.Now(Clock::now()).has_value(), .placeless = it->second.place.beyond } : Driver{};
 	}
 
+	void EachStandIn(const std::function<void(std::uint32_t, RE::Actor&)>& a_each)
+	{
+		for (const auto& [id, player] : players) {
+			if (const RE::NiPointer<RE::Actor> actor{ GetActor(player) }) {
+				a_each(id, *actor);
+			}
+		}
+		for (const auto& grave : graveyard) {
+			if (!grave.puppet || grave.disabledAt) {
+				continue;
+			}
+			const auto ref = grave.actor.get();
+			if (const auto actor = ref && !ref->IsDeleted() ? ref->As<RE::Actor>() : nullptr) {
+				a_each(grave.player, *actor);
+			}
+		}
+	}
+
 	std::uint32_t ActorIdOf(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);

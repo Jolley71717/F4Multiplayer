@@ -186,6 +186,82 @@ namespace DownRules
 		kNotEssential = 2,
 	};
 
+	// A mark on the player's own base form that downed mode did not set: another co-op mod's, left in the save, or the
+	// console's. The engine takes the form's flag for the character's where the reference has no setting of its own
+	// (Actor::CalculateEssentialProtected, 1.11.240 +C5B2B0, ID 2229621). A quest's alias never writes there: the engine asks
+	// the aliases apart from it (+28F5F0, ID 2190570), and downed mode works beside one. Left alone, a mark here kept downed
+	// mode's own flag off: a lethal hit was a down with no word, no help and no end.
+	struct BaseMarks
+	{
+		bool essential = false;
+		bool protectedFlag = false;
+		bool essentialOurs = false;  // downed mode turned the essential flag on
+
+		[[nodiscard]] constexpr bool Others() const { return (essential && !essentialOurs) || protectedFlag; }
+	};
+	// With friends here it is taken off, and ours stands in for it until they are gone. Alone everything stays as it is, and
+	// so it does while a script keeps the player essential on their own reference (Self::keptEssential).
+	constexpr bool TakesMark(bool a_enabled, bool a_keptEssential, const BaseMarks& a_marks)
+	{
+		return a_enabled && !a_keptEssential && a_marks.Others();
+	}
+	// Our flag stood on the bit a mark we hold was on, and the bit is off: somebody turned it off meanwhile (the console, that
+	// mod itself). The mark is no more, and is not given back.
+	constexpr bool Cured(const BaseMarks& a_marks) { return a_marks.essentialOurs && !a_marks.essential; }
+	// The engine's own recovery from a down turned off by somebody else (Actor.SetNoBleedoutRecovery): no get-up would come.
+	constexpr bool TakesNoRecovery(bool a_enabled, bool a_keptEssential, bool a_noRecovery, bool a_ours)
+	{
+		return a_enabled && !a_keptEssential && a_noRecovery && !a_ours;
+	}
+
+	// The marks taken off, until they are given back: for a save, before a load, and once the friends are gone.
+	struct MarksHeld
+	{
+		bool          essential = false;
+		bool          protectedFlag = false;
+		bool          noRecovery = false;  // the recovery turned off (TakesNoRecovery): a script may have meant it, so alone it is off again
+		std::uint32_t taken = 0;
+
+		[[nodiscard]] constexpr bool Any() const { return essential || protectedFlag || noRecovery; }
+
+		// Whether to turn the recovery on now.
+		constexpr bool TakeNoRecovery(bool a_enabled, bool a_keptEssential, bool a_noRecovery, bool a_ours)
+		{
+			const bool takes = TakesNoRecovery(a_enabled, a_keptEssential, a_noRecovery, a_ours);
+			noRecovery = noRecovery || takes;
+			return takes;
+		}
+
+		// Before our own flag is asked for. What to turn off now.
+		struct Off
+		{
+			bool essential = false;
+			bool protectedFlag = false;
+			bool noRecovery = false;
+		};
+		constexpr Off Take(bool a_enabled, bool a_keptEssential, const BaseMarks& a_marks)
+		{
+			Drop(a_marks);
+			if (!TakesMark(a_enabled, a_keptEssential, a_marks)) {
+				return {};
+			}
+			const Off off{ a_marks.essential && !a_marks.essentialOurs, a_marks.protectedFlag };
+			essential = essential || off.essential;
+			protectedFlag = protectedFlag || off.protectedFlag;
+			++taken;
+			return off;
+		}
+		// Cured meanwhile: not ours to give back.
+		constexpr void Drop(const BaseMarks& a_marks) { essential = essential && !Cured(a_marks); }
+		// What to turn on again. Held no more.
+		constexpr Off GiveBack()
+		{
+			const Off on{ essential, protectedFlag, noRecovery };
+			essential = protectedFlag = noRecovery = false;
+			return on;
+		}
+	};
+
 	// A "not essential" a script left on our player, taken away while downed mode wants them essential (back to none: the
 	// base form decides again, which outside a session is not essential, as the game had it before the script's pair of
 	// calls). DiMA's memories (Far Harbor, MQ04Script.EnterVR) set the player essential going in and not essential coming
