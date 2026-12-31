@@ -1,7 +1,7 @@
 {
  "release": "0.45.1",
  "known_issues": [],
- "updated": "2026-12-30T22:33:49+00:00",
+ "updated": "2026-12-31T00:39:11+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1591,6 +1591,14 @@
    "desc": "A player reported that a friend's heavily sculpted face looked warped. A face with more sculpt sliders than we can send was cut down differently each time, so it kept being sent again. The next release always cuts it the same way. A normal join worked in testing, but we have no face over the limit to try."
   },
   {
+   "id": "6e8un",
+   "title": "Sheffield: recruited by one player, a second one stays in Diamond City for the friend and he keeps asking",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "6ekw",
    "title": "Quest scan: list every mover whose script also starts a quest, to check StageRules::SKIPPED_STARTS is complete",
    "kind": "feature",
@@ -2206,8 +2214,9 @@
    "title": "Weapons and armor shared in a chest don't show in the quick list when you look at it, only after opening it",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": "Reported on Nexus"
+   "stage": 5,
+   "note": "Reported on Nexus",
+   "pr": 1432
   },
   {
    "id": "8zfby",
@@ -3109,6 +3118,14 @@
    "stage": 7,
    "note": "",
    "pr": 1292
+  },
+  {
+   "id": "clqdd",
+   "title": "After a failed quest, loading back does not bring the quest back (host and friends)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "cmm4",
@@ -5633,14 +5650,6 @@
    "note": ""
   },
   {
-   "id": "mb4o7",
-   "title": "Fuzz the split server (PR 1428, 2d659df60f) before it merges",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "mbfil",
    "title": "Stand-in keeps the plain default look: a new unseen spell after 'moved on' starts with rebuilt=true and skips the rebuild",
    "kind": "bug",
@@ -6611,6 +6620,14 @@
    "pr": 835
   },
   {
+   "id": "qj6ab",
+   "title": "0.45.0 crashes at Dogmeat's Let's Go (a player on Nexus): the petting animation meets the save check's bad handle",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "qk3t",
    "title": "Enemy turrets: one player sees turrets firing at the host, who takes no damage",
    "kind": "bug",
@@ -6791,6 +6808,14 @@
    "pr": 168,
    "partial": "0.9.0",
    "desc": "Players asked that tutorial hints not pop up in a session and that menus not freeze things for friends. 0.9.0 turns tutorial hints off during a session (bHideTutorials) and they come back afterward. The next release handles one effect of a menu pausing your game: after five seconds in a menu, the enemies your game runs are handed to a friend nearby so they no longer freeze on the friend's screen. A menu that doesn't pause is tracked separately."
+  },
+  {
+   "id": "r8uhl",
+   "title": "Institutionalized stands still when two players split the four introductions",
+   "kind": "bug",
+   "priority": 0,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "r9kz",
@@ -7138,8 +7163,9 @@
    "title": "Server: Server::Run is one function of 9,090 lines with some 230 lambdas",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1428
   },
   {
    "id": "sokb",
@@ -7582,8 +7608,9 @@
    "title": "A companion who loots an ordinary shared chest or corpse: friends still find it all there (ammo, aid, junk doubled)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1433
   },
   {
    "id": "us64l",
@@ -7756,15 +7783,6 @@
    "stage": 7,
    "note": "",
    "pr": 1431
-  },
-  {
-   "id": "vg0bo",
-   "title": "A weapon's or consumable's effect on an NPC another game runs (the Mesmetron's frenzy, the Cryolator's freeze, the Syringer's syringes, a legendary Freezing or Staggering weapon, a pulse grenade) holds only in the shooter's game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.29.8",
-   "pr": 869
   },
   {
    "id": "vh0tu",
@@ -8509,6 +8527,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Found by the TLA+ model; needs a rig repro"
+  },
+  {
+   "id": "yil9z",
+   "title": "A friend's shots turn a player's companion angry until dismissed",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "yju0",
