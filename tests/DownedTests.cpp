@@ -3935,7 +3935,8 @@ TEST("downed: another's essential or protected mark is taken off while friends a
 	CHECK(!BaseMarks{}.Others());
 	CHECK(foreign.Others());
 	CHECK(BaseMarks{ .protectedFlag = true }.Others());
-	CHECK(!BaseMarks{ .essential = true, .essentialOurs = true }.Others());  // our own
+	const BaseMarks ours{ .essential = true, .essentialOurs = true };
+	CHECK(!ours.Others());
 	CHECK(DownRules::TakesMark(true, false, foreign));
 	CHECK(!DownRules::TakesMark(false, false, foreign));  // alone, or with revive off: left as it is
 	CHECK(!DownRules::TakesMark(true, true, foreign));    // a script keeps them essential on their reference (DiMA's memories)
