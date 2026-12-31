@@ -115,6 +115,7 @@ namespace Dialogue
 		constexpr auto      SCENE_LOOK = std::chrono::milliseconds(100);
 		std::uint32_t       foreignStopped = 0;  // scenes stopped here
 		ForeignScene::Talk  talk;
+		ForeignScene::Chain chain;  // the scenes it leads to
 		std::uint32_t       activatedRef = 0;  // what our player activated last, and when
 		Clock::time_point   activatedAt{};
 
@@ -219,6 +220,7 @@ namespace Dialogue
 			facts.talking = talk.Update(facts.menu, activated);
 			const auto scene = PlayerScene();
 			const auto quest = scene ? scene->parentQuest : nullptr;
+			chain.Follow(scene ? scene->GetFormID() : 0, quest ? quest->GetFormID() : 0, facts.talking, activated ? activatedRef : 0, Clock::now());
 			sceneBegan = starts.Look(scene ? scene->GetFormID() : 0, quest ? quest->GetFormID() : 0, PressedOf(quest), Clock::now());
 			facts.friendBegan = sceneBegan.ByFriend();
 			if (!scene) {
@@ -237,6 +239,7 @@ namespace Dialogue
 				return facts;
 			}
 			const auto me = NpcSync::LocalPlayer();
+			ForeignScene::Chain::Facts chained{ .friendStage = sceneBegan.friendStage };
 			for (const auto& handle : lists->highActorHandles) {
 				const auto ptr = handle.get();
 				const auto actor = ptr.get();
@@ -246,6 +249,10 @@ namespace Dialogue
 				facts.anyNpc = true;
 				const auto id = actor->GetFormID();
 				const auto session = NpcSync::SessionId(id);
+				if (id == chain.Speaker()) {
+					chained.speakerIn = true;
+					chained.friendTalks = session && NpcSync::FriendTalksTo(session);
+				}
 				if (!session) {
 					continue;  // not one the session shares (a friend's stand-in, a creature of ours)
 				}
@@ -256,6 +263,7 @@ namespace Dialogue
 					facts.foreignNpcs = true;
 				}
 			}
+			facts.chained = chain.Ours(chained);
 			return facts;
 		}
 
@@ -627,6 +635,7 @@ namespace Dialogue
 	void ForgetStages()
 	{
 		starts.Clear();
+		chain.Clear();
 	}
 
 	bool ForeignTalk()

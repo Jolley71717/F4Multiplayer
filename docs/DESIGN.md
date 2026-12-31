@@ -6309,6 +6309,13 @@ game's and none of ours in a shared quest's scene, is not ours: `Dialogue::Holds
 scene stopped, reset, menu hidden last) and the scene stopped; the scene may open the menu once more as it stops, and the retry
 (every 5 s, 3 times) ends that one too. A conversation our E opened, a scene with an NPC our game runs (Codsworth's greeting
 when our game runs him), an unshared quest's scene and the session's own scene are left alone.
+A talk of ours is over as its menu closes, but its quest can go on in another scene with the same speaker: a clinic's treatment
+starts its closing scene (0005FD41) from the line chosen. A friend's copy of a recruited settler is the host's to run all through
+the talk (NpcSync names NPCs by the session's id, and the talk's speaker has a runtime id there), so that scene was the host's by
+the rule above and was stopped 1.5 s in. So a scene that goes on from our talk is ours too (`ForeignScene::Chain`): of the quest the
+talk was in, first seen while its menu was open or within 5 s after it, with the talk's speaker in it; and so on from that one.
+Not one that a friend's talk may have begun: a friend's stage of the quest was set here within 30 s before it, or a friend's status
+says they talk to the speaker. A player who did not talk to the speaker has nothing for a scene to go on from.
 A talk with a thing has no NPC to go by. At Vault 81's intercom a friend beside the host was caught up on V81_00_Intro 15, whose
 script starts the talk: their game opened its own copy, menu and camera, and every later stage waited for it, the one that opens
 the vault's door among them (the rig, 2026-12-26, on 0.40.3). So a scene with player dialogue (the scene's flag, or its menu) in
