@@ -47,6 +47,7 @@ namespace EngineIds
 		kSyncAnimMark,
 		kEngineTrace,
 		kPatrolSleep,
+		kExitAnimation,
 		kCount,
 	};
 
@@ -70,6 +71,7 @@ namespace EngineIds
 		Part{ Feature::kItemRolls, "ItemRollHook", "every game rolls its own leveled items", { "game/ItemRollHook.cpp", "game/ItemRoll.h" } },
 		Part{ Feature::kExitMusic, "ExitMusic", "the game can crash as it quits, as it does without the mod", { "game/ExitMusic.cpp" } },
 		Part{ Feature::kExitTexture, "ExitTexture", "the game can crash as it quits, as it does without the mod", { "game/ExitTexture.cpp" } },
+		Part{ Feature::kExitAnimation, "ExitAnimation", "the game can crash as it closes, as it does without the mod", { "game/ExitAnimation.cpp" } },
 		Part{ Feature::kHavokGuard, "HavokGuard", "the game's own endless loop in its physics can still happen", { "game/HavokGuard.cpp", "game/HavokNan.h" } },
 		Part{ Feature::kFormTypeGuard, "FormTypeGuard", "the game's rare crash while an area loads can still happen", { "game/FormTypeGuard.cpp", "game/FormTypeLookup.h" } },
 		Part{ Feature::kInertShots, "InertShots", "friends' missiles and shells are not shown in flight", { "game/InertShots.cpp", "game/InertShot.h", "game/InertImpact.h" } },
