@@ -723,9 +723,9 @@ namespace ServerParts
 				reward.kind == Protocol::RewardKind::kLine ? "line" : "stage", reward.source));
 		}
 		// ... and what those NPCs are wearing, as their owners reported it.
-		for (const auto& [ref, gear] : npcEquipment) {
+		for (const auto& [ref, worn] : npcEquipment) {
 			if (const auto owner = actorOwners.find(ref); owner != actorOwners.end()) {
-				auto told = gear;
+				auto told = worn;
 				told.playerId = owner->second.playerId;
 				npcBuilds.Tell(told);
 				send(a_player.key, Protocol::Encode(told, Protocol::MessageType::kNpcEquipment), true);
