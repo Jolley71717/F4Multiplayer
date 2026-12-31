@@ -47,6 +47,13 @@
 // thrown away for it: the item is still in its giver's inventory then. Its offer waits and is saved as a gift's is, for the
 // same reason. A receiver who left, died or loaded before taking it finds it waiting; every record settles it as any drop.
 //
+// A gift that lies in a container of the one pile of shared storage (common/StoragePile.h) is taken in: it is one of that
+// container's own things from then on, by a numbered change, and here it is in the pile (IntoPile): lying nowhere, nobody's to
+// take, and remembered as a taken one is. A world that turns out to hold it still (its giver's save from before giving it, or
+// a save of somebody who took it while it lay) wants it back (Wanted): the server takes one out of the pile for it, once it
+// knows what the container holds, and the item is that player's (OutOfPile). Until then it waits, and a later save of theirs
+// calls it off. Modelled in specs/tla/GiftIntake.tla.
+//
 // Kept free of the server's loop so it can be tested; saved with the session (SessionFile).
 class DropStore
 {
@@ -57,6 +64,7 @@ public:
 		std::size_t taken = Protocol::MAX_DROP_RECORD;      // takes remembered (for a taker's reload); the oldest go first
 		std::size_t perOwner = 1024;                        // items one player's game may have lying at once (256 up to 0.30, which
 		                                                    // a player reached, and their oldest drops then vanished)
+		std::size_t piled = 8192;                           // gifts in the pile (SessionFile::MAX_GIFT_MARKS); they count among those remembered too
 	};
 
 	enum class Outcome : std::uint8_t
@@ -91,6 +99,16 @@ public:
 		std::vector<Protocol::DropGone>    unoffered;  // their offers their world still has: gone (for them alone to hear)
 		std::size_t                        dupRisk = 0;  // their world holds one someone else holds too
 		bool                               changed = false;  // the book changed (to be saved)
+	};
+
+	// A gift in the pile: the item it is there, and the numbered change that put it in.
+	struct Piled
+	{
+		Protocol::DroppedItem                  drop;
+		std::uint32_t                          container = 0;
+		std::uint32_t                          item = 0;
+		std::uint32_t                          index = 0;
+		std::map<std::uint32_t, std::uint64_t> wanted;  // player -> the character whose world holds it still (not saved: their next record says it again)
 	};
 
 	DropStore() = default;
@@ -130,6 +148,11 @@ public:
 		for (const auto& [id, drop] : taken) {
 			if (drop.ownerId == a_owner && drop.nonce == a_item.nonce) {
 				return { Outcome::kRepeat, std::nullopt };  // taken already: nothing to answer
+			}
+		}
+		for (const auto& [id, entry] : piled) {
+			if (entry.drop.ownerId == a_owner && entry.drop.nonce == a_item.nonce) {
+				return { Outcome::kRepeat, std::nullopt };
 			}
 		}
 		// At a cap, the oldest loose drop lying there makes way, gone for everyone: the owner's own at their cap, anyone's
@@ -292,8 +315,92 @@ public:
 			}
 			++it;
 		}
+		// In the pile: out of it again for a world that holds it (Wanted), unless that player's later save has given it after all.
+		for (auto& [id, entry] : piled) {
+			if (holds(entry.drop)) {
+				entry.wanted[a_player] = character;
+			} else if (const auto want = entry.wanted.find(a_player); want != entry.wanted.end() && SameCharacter(want->second, character)) {
+				entry.wanted.erase(want);
+			}
+		}
 		out.changed = !out.withdrawn.empty() || !out.tradesWithdrawn.empty() || !out.returned.empty() || !out.confirmed.empty();
 		return out;
+	}
+
+	// ---- the one pile -----------------------------------------------------------------------------------------------------
+
+	// The gifts that lie in containers every game has: a_do is called with each, and must not change the book.
+	template <class Do>
+	void ForEachGift(Do a_do) const
+	{
+		for (const auto& [id, drop] : lying) {
+			if (drop.holder != 0 && drop.holderBuilder == 0 && drop.receiverId == 0) {
+				a_do(drop);
+			}
+		}
+	}
+
+	[[nodiscard]] bool PileHasRoom() const { return piled.size() < limits.piled; }
+
+	// A gift lying there is in the pile now, as a_item by change a_index. False: it doesn't lie there, or there are too many.
+	bool IntoPile(std::uint32_t a_dropId, std::uint32_t a_item, std::uint32_t a_index)
+	{
+		const auto it = lying.find(a_dropId);
+		if (it == lying.end() || it->second.holder == 0 || !PileHasRoom()) {
+			return false;
+		}
+		auto drop = std::move(it->second);
+		lying.erase(it);
+		const auto container = drop.holder;
+		RestorePiled(std::move(drop), container, a_item, a_index);
+		return true;
+	}
+
+	// ... as the session file has it.
+	void RestorePiled(Protocol::DroppedItem a_drop, std::uint32_t a_container, std::uint32_t a_item, std::uint32_t a_index)
+	{
+		const auto id = a_drop.dropId;
+		nextId = (std::max)(nextId, id + 1);
+		MakeRoom();
+		piled[id] = { std::move(a_drop), a_container, a_item, a_index, {} };
+	}
+
+	[[nodiscard]] const std::map<std::uint32_t, Piled>& InPile() const { return piled; }
+
+	// A gift in the pile that somebody's world holds: one is to come out for it (of several, for the first).
+	struct Wanted
+	{
+		std::uint32_t dropId = 0;
+		std::uint32_t container = 0;
+		std::uint32_t item = 0;
+		std::int32_t  count = 0;
+		std::uint32_t player = 0;
+	};
+	[[nodiscard]] std::vector<Wanted> WantedBack() const
+	{
+		std::vector<Wanted> out;
+		for (const auto& [id, entry] : piled) {
+			if (!entry.wanted.empty()) {
+				out.push_back({ id, entry.container, entry.item, entry.drop.count, entry.wanted.begin()->first });
+			}
+		}
+		return out;
+	}
+
+	// It is out of the pile, and a_player's. How many others' worlds hold it too.
+	std::size_t OutOfPile(std::uint32_t a_dropId, std::uint32_t a_player)
+	{
+		const auto it = piled.find(a_dropId);
+		if (it == piled.end() || !it->second.wanted.contains(a_player)) {
+			return 0;
+		}
+		auto       drop = std::move(it->second.drop);
+		const auto others = it->second.wanted.size() - 1;
+		drop.takerId = a_player;
+		drop.takerCharacter = it->second.wanted.at(a_player);
+		piled.erase(it);
+		Remember(std::move(drop));
+		return others;
 	}
 
 	// How far above its container's place a gift that falls loose lies (Loosen): the container's place is its foot, on the
@@ -373,12 +480,12 @@ public:
 		return out;
 	}
 
-	// Everything kept, for the session file: what lies there, what was taken (takerId set), and the gifts' and trades' offers
-	// (takerId Protocol::DROP_OFFERED).
+	// Everything kept, for the session file: what lies there, what was taken (takerId set), the gifts' and trades' offers
+	// (takerId Protocol::DROP_OFFERED), and the gifts in the pile (as if they lay there: the file's marks tell them apart).
 	[[nodiscard]] std::vector<Protocol::DroppedItem> All() const
 	{
 		std::vector<Protocol::DroppedItem> out;
-		out.reserve(lying.size() + taken.size());
+		out.reserve(lying.size() + offers.size() + piled.size() + taken.size());
 		for (const auto& [id, drop] : lying) {
 			out.push_back(drop);
 		}
@@ -388,6 +495,9 @@ public:
 				offer.takerId = Protocol::DROP_OFFERED;
 				out.push_back(std::move(offer));
 			}
+		}
+		for (const auto& [id, entry] : piled) {
+			out.push_back(entry.drop);
 		}
 		for (const auto& [id, drop] : taken) {
 			out.push_back(drop);
@@ -461,6 +571,7 @@ public:
 		offers.clear();
 		lying.clear();
 		taken.clear();
+		piled.clear();
 		characters.clear();
 		nextId = 1;
 	}
@@ -481,16 +592,29 @@ private:
 
 	void Remember(Protocol::DroppedItem a_drop)
 	{
-		while (!taken.empty() && taken.size() >= limits.taken) {
-			taken.erase(taken.begin());  // the oldest: its taker's reload no longer brings it back
-		}
+		MakeRoom();
 		taken[a_drop.dropId] = std::move(a_drop);
+	}
+
+	// Room for one more to remember: the oldest goes, taken (its taker's reload no longer brings it back) or in the pile (it stays
+	// there, and an old save of its giver's no longer has it taken out). A game's own record is no longer than this, so what it
+	// forgot giving isn't taken for something its world never gave.
+	void MakeRoom()
+	{
+		while (taken.size() + piled.size() >= limits.taken && !(taken.empty() && piled.empty())) {
+			if (piled.empty() || (!taken.empty() && taken.begin()->first < piled.begin()->first)) {
+				taken.erase(taken.begin());
+			} else {
+				piled.erase(piled.begin());
+			}
+		}
 	}
 
 	Limits        limits;
 	Book          offers;  // not confirmed by their dropper yet: lying nowhere
 	Book          lying;
 	Book          taken;
+	std::map<std::uint32_t, Piled> piled;
 	std::uint32_t nextId = 1;
 	std::map<std::uint32_t, std::uint64_t> characters;  // each player's world now (SetCharacter); not saved: every game says it after its welcome
 };

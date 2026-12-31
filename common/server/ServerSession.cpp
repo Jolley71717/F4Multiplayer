@@ -157,8 +157,18 @@ namespace ServerParts
 						log(std::format("server: {} waiting request(s) in the saved session can't be read or done; left out", dropped));
 					}
 				}
+				// The gifts in the pile are among the drops, as if they lay there: their marks tell them apart. A mark whose gift is
+				// gone or was taken says nothing any more.
+				std::unordered_map<std::uint32_t, SessionFile::GiftMark> piled;
+				for (const auto& mark : saved->giftMarks) {
+					piled[mark.dropId] = mark;
+				}
 				for (const auto& drop : saved->drops) {
-					drops.Restore(drop);
+					if (const auto mark = drop.takerId == 0 ? piled.find(drop.dropId) : piled.end(); mark != piled.end()) {
+						drops.RestorePiled(drop, mark->second.container, mark->second.item, mark->second.index);
+					} else {
+						drops.Restore(drop);
+					}
 				}
 				// A gift whose container the session no longer has (a file an older build wrote after its piece was scrapped) lies
 				// loose where it stood, as it would have the moment the piece went (giftsHolderGone).
@@ -191,7 +201,6 @@ namespace ServerParts
 					gear = std::move(*table);
 					gearKept = true;
 				}
-				giftMarks = saved->giftMarks;
 				storageAccess = saved->access;
 				for (const auto& destruction : saved->destructions) {
 					destructions[destruction.refId] = destruction;
@@ -350,7 +359,9 @@ namespace ServerParts
 			}
 		}
 		snapshot.gear = gear.Entries();
-		snapshot.giftMarks = giftMarks;
+		for (const auto& [id, gift] : drops.InPile()) {
+			snapshot.giftMarks.push_back({ id, gift.container, gift.item, gift.index });
+		}
 		snapshot.access = storageAccess;
 		for (const auto& [id, destruction] : destructions) {
 			snapshot.destructions.push_back(destruction);
@@ -543,7 +554,7 @@ namespace ServerParts
 		gear = {};
 		gearAdded.clear();
 		gearKept = false;
-		giftMarks.clear();
+		giftStaysLogged = false;
 		storageAccess.clear();
 		pileDone = 0;
 		pileWaiting.clear();

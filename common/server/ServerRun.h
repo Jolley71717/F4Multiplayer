@@ -329,8 +329,8 @@ namespace ServerParts
 		};
 		GearTable::Table                                      gear;
 		bool                                                  gearKept = false;  // the session file had numbers
-		// The gifts taken into the pile, and who may use its containers: kept with the session, and used by nothing yet.
-		std::vector<SessionFile::GiftMark>                    giftMarks;
+		bool                                                  giftStaysLogged = false;  // the first gift the pile couldn't take in is logged
+		// Who may use its containers: kept with the session, and used by nothing yet.
 		std::vector<SessionFile::Access>                      storageAccess;
 		std::unordered_map<std::uint32_t, GearAdded>          gearAdded;
 		static constexpr std::size_t                          MAX_GEAR_ADDED = Protocol::MAX_GEAR_NUMBERS / 4;
@@ -723,6 +723,9 @@ namespace ServerParts
 		void listGear(const Player& a_player, std::vector<Protocol::StorageStack>& a_stacks);
 		std::uint32_t sessionGear(const Player& a_player, std::uint32_t a_item);
 		bool canHold(std::uint32_t a_player, std::uint32_t a_item);
+		bool canHoldGear(std::uint32_t a_player, const Protocol::GearEntry& a_entry);
+		std::uint32_t giftGear(const Protocol::DroppedItem& a_gift);
+		void settleGifts();
 		void tellGear(Player& a_player, const std::set<std::uint32_t>& a_items);
 		void tellGearIn(Player& a_player, std::span<const Protocol::IndexedContainerChange> a_changes);
 		// ... and among what a message lists (stacks, totals).

@@ -439,6 +439,17 @@ TEST("session gear: a server keeps the gifts' marks and who may use what for the
 	auto            in = Before();
 	AddMarks(in);
 	AddAccess(in);
+	for (const auto& mark : in.giftMarks) {
+		Protocol::DroppedItem gift;
+		gift.dropId = mark.dropId;
+		gift.ownerId = 2;
+		gift.nonce = mark.dropId;
+		gift.base = mark.item;
+		gift.count = 1;
+		gift.holder = mark.container;
+		gift.worldspace = 0x3C;
+		in.drops.push_back(gift);
+	}
 	REQUIRE(SessionFile::Save(file.path, in));
 	auto options = Options(false);
 	options.sessionFile = file.path.string();
@@ -451,5 +462,6 @@ TEST("session gear: a server keeps the gifts' marks and who may use what for the
 	REQUIRE(saved);
 	CHECK(saved->containerChanges.size() == 3u);
 	CHECK(saved->giftMarks == in.giftMarks);
+	CHECK(saved->drops == in.drops);
 	CHECK(saved->access == in.access);
 }

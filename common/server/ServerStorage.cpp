@@ -186,17 +186,147 @@ namespace ServerParts
 	// copy without one of them would be another gun. Nothing is held against a game whose plugins aren't known (numberingOf).
 	bool ServerRun::canHold(std::uint32_t a_player, std::uint32_t a_item)
 	{
-		const auto entry = gearOn() ? gear.Find(a_item) : nullptr;
-		if (!entry && (a_item >> 24) == 0xFF) {
+		if (const auto entry = gearOn() ? gear.Find(a_item) : nullptr) {
+			return canHoldGear(a_player, *entry);
+		}
+		if ((a_item >> 24) == 0xFF) {
 			return false;  // made in one game alone: no other has it
 		}
+		const auto player = playerById(a_player);
+		const auto numbering = player ? numberingOf(*player) : nullptr;
+		return !numbering || numbering->ToLocal(a_item).has_value();
+	}
+
+	bool ServerRun::canHoldGear(std::uint32_t a_player, const Protocol::GearEntry& a_entry)
+	{
 		const auto player = playerById(a_player);
 		const auto numbering = player ? numberingOf(*player) : nullptr;
 		if (!numbering) {
 			return true;
 		}
 		const auto has = [&](std::uint32_t a_form) { return numbering->ToLocal(a_form).has_value(); };
-		return entry ? has(entry->base) && std::ranges::all_of(entry->mods, has, &Protocol::ItemMod::mod) : has(a_item);
+		return has(a_entry.base) && std::ranges::all_of(a_entry.mods, has, &Protocol::ItemMod::mod);
+	}
+
+	// ---- gifts in the pile's containers (common/DropStore.h) ----
+
+	// What a gift is in the pile: the session's number for it, if its container is one of the pile's and it can go in now. 0: it stays
+	// a gift, anyone's to take. Only while the host's game has listed the container: what a friend sees there is that listing, and a
+	// host that isn't here couldn't say whether it has the gift's mods.
+	std::uint32_t ServerRun::giftGear(const Protocol::DroppedItem& a_gift)
+	{
+		const auto container = a_gift.holder;
+		const auto keeper = storage.KeeperOf(container);
+		if (!keeper || !storage.Fresh(container) || !pile.Knows(container) || pileReleasing.contains(container)) {
+			return 0;
+		}
+		const auto  entry = GearTable::EntryOf(a_gift);
+		const auto  stays = [&](std::string_view a_why) {
+			if (!std::exchange(giftStaysLogged, true)) {
+				log(std::format("server: gift {} ({:08X}) in shared storage {:08X} stays a gift: {}", a_gift.dropId, a_gift.base, container, a_why));
+			}
+			return 0u;
+		};
+		if (!canHoldGear(*keeper, entry)) {
+			return stays("the host's game lacks a mod it is made of");
+		}
+		if (logFull()) {
+			return stays("the session's container table is full");
+		}
+		if (!drops.PileHasRoom()) {
+			return stays("there are too many in the pile");
+		}
+		const auto number = gear.Number(entry);  // (one that isn't used after all stays in the table: numbers are never given back)
+		if (number == 0) {
+			return stays("the table of weapons and armor is full");
+		}
+		return storage.HasPlace(container, number) ? number : stays("the container has no place for another kind of item");
+	}
+
+	// Gifts and the pile are put right with each other: those that lie in its containers go in, and one in it that a loaded world holds
+	// comes out for that world, of what is nobody's there and never of a player's share. Each is a change by nobody.
+	//
+	// The changes and what the book of drops says of the gifts are in the session file before any game hears of them. Told first, the
+	// host's game could save its chest with a gun that a server stopped right then still has lying as a gift: two of it. If the file
+	// can't be written everything is as before, and the next occasion tries again.
+	void ServerRun::settleGifts()
+	{
+		if (!gearOn() || !pileKept()) {
+			return;
+		}
+		auto back = drops.WantedBack();
+		std::erase_if(back, [&](const DropStore::Wanted& a_want) { return !storage.Fresh(a_want.container) || !pile.Knows(a_want.container); });
+		std::vector<std::pair<Protocol::DroppedItem, std::uint32_t>> in;
+		if (pileOn() && !pileStopping) {
+			drops.ForEachGift([&](const Protocol::DroppedItem& a_gift) {
+				if (const auto item = giftGear(a_gift); item != 0) {
+					in.push_back({ a_gift, item });
+				}
+			});
+		}
+		if (back.empty() && in.empty()) {
+			return;
+		}
+		const auto first = containerChanges.size();
+		const auto dropsBefore = drops;
+		const auto storageBefore = storage;
+		const auto pileBefore = pile;
+		const auto number = [&](std::uint32_t a_container, std::uint32_t a_item, std::int32_t a_count) {
+			const Protocol::ContainerChange change{ a_container, a_item, a_count };
+			const auto                      index = numberByNobody(change);
+			pile.Fitted(change, heldNow(a_container, a_item));
+			return index;
+		};
+		std::vector<std::string> said;
+		std::vector<std::uint32_t> gone;
+		for (const auto& want : back) {
+			if (logFull()) {
+				break;  // it waits
+			}
+			const auto nobodys = StoragePile::Of(pile.SharesAt(want.container, want.item), StoragePile::NOBODY);
+			const auto count = static_cast<std::int32_t>(std::clamp<std::int64_t>(nobodys, 0, want.count));
+			if (count != 0) {
+				number(want.container, want.item, -count);
+			}
+			const auto others = drops.OutOfPile(want.dropId, want.player);
+			said.push_back(std::format("server: player {}'s world holds gift {} still, which was in shared storage {:08X}: {} of {} come out of it{}", want.player, want.dropId, want.container, count,
+				want.count, count != want.count || others != 0 ? std::format("; {} are in two worlds now", want.count - count + static_cast<std::int64_t>(others) * want.count) : std::string{}));
+		}
+		for (const auto& [gift, item] : in) {
+			if (logFull() || !drops.PileHasRoom() || !storage.HasPlace(gift.holder, item)) {
+				continue;  // those before it took the last room
+			}
+			drops.IntoPile(gift.dropId, item, number(gift.holder, item, gift.count));
+			gone.push_back(gift.dropId);
+			said.push_back(std::format("server: gift {} ({:08X} x{}) is one of shared storage {:08X}'s own things now", gift.dropId, gift.base, gift.count, gift.holder));
+		}
+		if (said.empty()) {
+			return;
+		}
+		touched();
+		bool written = false;
+		saveRequested = false;  // (this is that save)
+		try {
+			written = saveSession();
+		} catch (const std::exception& e) {
+			saveRequested = true;
+			log(std::format("server: the session could not be saved: {}", e.what()));
+		}
+		if (!written) {
+			containerChanges.erase(containerChanges.begin() + static_cast<std::ptrdiff_t>(first), containerChanges.end());
+			drops = dropsBefore;
+			storage = storageBefore;
+			pile = pileBefore;
+			touched();
+			return;
+		}
+		for (const auto id : gone) {
+			broadcast(Protocol::Encode(Protocol::DropGone{ id, 0 }), true, 0);  // no player has it: each game's copy goes, and nothing else
+		}
+		sendNumbered(first);
+		for (const auto& line : said) {
+			log(line);
+		}
 	}
 
 	// What the numbers among a_items stand for, those this connection wasn't told yet: before the message that has them.
@@ -294,6 +424,7 @@ namespace ServerParts
 			pile.Listed(listing->container, storage.HeldAll(listing->container), a_player.id, (listing->flags & Protocol::StorageListing::kHostUsed) != 0);
 			touched();
 		}
+		settleGifts();  // (what lies in it goes in before anybody is shown what it holds)
 		const auto viewers = storage.Viewers(listing->container);
 		if (!viewers.empty()) {
 			const auto contents = storage.ContentsOf(listing->container, static_cast<std::uint32_t>(containerChanges.size()));
@@ -412,6 +543,9 @@ namespace ServerParts
 		// Their game hasn't settled its moves since their world last loaded: no view until it has (see takeContainerChange).
 		// (Nor one whose shares are being handed out: the view would show what is on its way to somebody.)
 		const bool open = options.rules.sharedStorage && a_player.storageSettled && !a_player.leavingAt && !pileStopping && !pileReleasing.contains(view->container);
+		if (open) {
+			settleGifts();
+		}
 		const auto shown = open ? storage.Open(a_player.id, view->container, static_cast<std::uint32_t>(containerChanges.size())) :
 		                                             StorageBook::Viewed{ storage.KeeperOf(view->container) ? StorageBook::Viewed::Kind::kClosed : StorageBook::Viewed::Kind::kNotStorage };
 		switch (shown.kind) {

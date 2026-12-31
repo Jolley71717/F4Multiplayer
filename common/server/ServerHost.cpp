@@ -251,6 +251,7 @@ namespace ServerParts
 		if (begins) {
 			storageBegins();
 		}
+		settleGifts();  // (those that lay in shared containers while the rule was off)
 		if (before.npcLevel != rules.npcLevel || before.legendary != rules.legendary) {
 			updateSessionLevel(0);  // for the enemies rolled from now on
 		}
@@ -361,6 +362,7 @@ namespace ServerParts
 		if (begins) {
 			storageBegins();
 		}
+		settleGifts();
 		log(std::format("server: dev: {} {} for the session as it runs; every game told", a_rule, a_on ? "on" : "off"));
 	}
 

@@ -596,6 +596,7 @@ namespace ServerParts
 					// next record's list has it.
 					announceDrop(drop, drop.receiverId != 0 ? a_player.key : 0);
 				}
+				settleGifts();
 			} else {
 				tlaClaim("giveback", "none");
 			}
@@ -612,6 +613,7 @@ namespace ServerParts
 				for (const auto& drop : laidDrops(*laid)) {  // loose, if its container went while it was offered
 					announceDrop(drop, 0);
 				}
+				settleGifts();  // (after it was told as a gift, also one the pile takes in: its giver's game waits for that word)
 			} else {
 				tlaClaim("placed", "none");
 			}
@@ -682,6 +684,7 @@ namespace ServerParts
 		if (out.dupRisk != 0) {
 			log(std::format("server: player {}'s world holds {} items someone else holds too (a save from before they dropped them)", a_player.id, out.dupRisk));
 		}
+		settleGifts();  // what now lies in the pile's containers, and what their world holds of the pile
 		// What lies there: after their welcome, and then no more often than DROP_LIST_INTERVAL (see there).
 		if (a_player.dropListAt && a_now - *a_player.dropListAt < DROP_LIST_INTERVAL) {
 			return;

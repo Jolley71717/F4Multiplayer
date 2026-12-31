@@ -45,6 +45,12 @@ namespace GearTable
 		return static_cast<std::int16_t>(std::lround(std::clamp(a_health, 0.0f, 1.0f) * 100.0f));
 	}
 
+	// What an item a player gave away is here: a gift that lies in a container of the pile goes into it as this.
+	[[nodiscard]] inline Entry EntryOf(const Protocol::DroppedItem& a_item)
+	{
+		return { .base = a_item.base, .mods = a_item.mods, .templateIndex = a_item.templateIndex, .name = a_item.name, .percent = Percent(a_item.health) };
+	}
+
 	[[nodiscard]] constexpr bool IsNumber(std::uint32_t a_id)
 	{
 		return Protocol::IsGearNumber(a_id);
