@@ -319,6 +319,7 @@ workshop.shared.bench_unopened = L'hôte n'a pas encore ouvert l'atelier de cett
 workshop.shared.host_built = {player} a construit ici en ton absence. Pièces : {n}
 workshop.shared.host_open_bench = Un ami a essayé de construire dans votre colonie : ouvrez son atelier une fois pour qu'il le puisse
 workshop.shared.figures = Colonie de l'hôte : habitants {people}, nourriture {food}, eau {water}, énergie {power} (utilisée {used}), défense {safety}, lits {beds}, bonheur {happiness}
+workshop.shared.figures_friend = Colonie de {name} : habitants {people}, nourriture {food}, eau {water}, énergie {power} (utilisée {used}), défense {safety}, lits {beds}, bonheur {happiness}
 workshop.shared.edit_off = L'hôte ne laisse pas ses amis démonter ni ranger ses pièces ici
 workshop.shared.no_right = L'hôte ne vous laisse pas construire ici
 workshop.shared.no_right_kept = L'hôte ne vous laisse pas construire ici : l'élément reste le vôtre
