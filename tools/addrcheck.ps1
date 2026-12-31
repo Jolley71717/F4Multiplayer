@@ -645,6 +645,28 @@ if ($null -ne $moveTable -and $null -ne $inputStep) {
 	Report ($slots[0] -eq (Resolve 2234920) -and $slots[1] -eq (Resolve 2234885) -and $slots[2] -eq (Resolve 2234884)) 'the movement handler''s vtable has its ShouldHandleEvent, stick and button in slots 1, 4 and 8'
 	Report (HexMatches (BytesAt ($inputStep + 0x111) 10) 'F7 81 30 01 00 00 00 00 1E 00') 'the player''s input step tests the life state before any handler has the input'
 }
+
+# The game's own line for a down (Downed.cpp's GameLineHook): the change of life state calls ShowHUDMessage at +3A8, with
+# sBleedingOutMessage's text (the setting's value, +8).
+$lifeChange = Resolve 2230031
+$showMessage = Resolve 2222440
+$bleedLine = Resolve 209834
+if ($null -ne $lifeChange -and $null -ne $showMessage -and $null -ne $bleedLine) {
+	$call = BytesAt ($lifeChange + 0x3A8) 5
+	$load = BytesAt ($lifeChange + 0x398) 7
+	Report ($call[0] -eq 0xE8 -and ($lifeChange + 0x3AD + [BitConverter]::ToInt32([byte[]]$call, 1)) -eq $showMessage -and (HexMatches ($load[0..2]) '48 8B 0D') -and
+		($lifeChange + 0x39F + [BitConverter]::ToInt32([byte[]]$load, 3)) -eq ($bleedLine + 8)) 'the change of life state shows sBleedingOutMessage at +3A8'
+}
+
+# The HUD's notices while down (Downed.cpp's ShownHook): HUDMessages asks whether it is shown in slot 7, which reads
+# whether there is something to show (+F1) and the player's IsDead (slot 0xC0); slot 8 is the mode's answer (+E4).
+$shown = Resolve 2220249
+$notices = Resolve 724321
+$inMode = Resolve 2220250
+if ($null -ne $shown -and $null -ne $notices -and $null -ne $inMode) {
+	Report ((([BitConverter]::ToUInt64([byte[]](BytesAt ($notices + 0x38) 8), 0) - $imageBase) -eq $shown) -and (([BitConverter]::ToUInt64([byte[]](BytesAt ($notices + 0x40) 8), 0) - $imageBase) -eq $inMode)) 'the HUD''s notices have "shown" in slot 7 and the mode''s answer in slot 8'
+	Report ((HexMatches (BytesAt ($shown + 0x04) 7) '80 B9 F1 00 00 00 00') -and (HexMatches (BytesAt ($shown + 0x3C) 6) 'FF 90 00 06 00 00') -and (HexMatches (BytesAt $inMode 7) '0F B6 81 E4 00 00 00')) 'the HUD''s "shown" reads +F1, the mode (+E4) and IsDead'
+}
 # The player camera's push of a state onto its return stack (Downed.cpp's PushHook, DownRules::Camera::Pushed): the
 # return stack's push (+102BCC0) and the ten calls to it Downed::Install hooks, each in the camera's code pushing its
 # current state (+28) on its return stack (+68). The plugin checks each call itself at load and hooks those that match.

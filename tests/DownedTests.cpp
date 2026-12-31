@@ -4155,3 +4155,28 @@ TEST("downed: only a magic effect that asks for an essential actor is told no ab
 	CHECK(!DownRules::AsksForEssential(5, 0.0f));
 	CHECK(!DownRules::AsksForEssential(7, 1.0f));  // no comparison the game has
 }
+
+TEST("downed: the HUD's notices are seen in a down of ours, and otherwise as the engine has it (#1424)")
+{
+	using DownRules::NoticesShown;
+	constexpr std::int32_t ALIVE = 0;
+	// Down, the engine hides them (its IsDead says dead).
+	CHECK(NoticesShown(false, true, DownRules::LIFE_ESSENTIAL_DOWN, true, true));
+	CHECK(!NoticesShown(false, true, DownRules::LIFE_ESSENTIAL_DOWN, false, true));  // no notice is up
+	CHECK(!NoticesShown(false, true, DownRules::LIFE_ESSENTIAL_DOWN, true, false));  // a mode of the HUD without notices
+	CHECK(!NoticesShown(false, false, DownRules::LIFE_ESSENTIAL_DOWN, true, true));  // a down that isn't ours (alone, a script's)
+	// Dead, or up: the engine's word.
+	CHECK(!NoticesShown(false, true, DownRules::LIFE_DYING, true, true));
+	CHECK(!NoticesShown(false, true, DownRules::LIFE_DEAD, true, true));
+	CHECK(!NoticesShown(false, true, ALIVE, true, true));
+	CHECK(NoticesShown(true, false, ALIVE, true, true));
+}
+
+TEST("downed: the game's own line is left out in a down of ours only (#1424)")
+{
+	using DownRules::SkipsGameLine;
+	CHECK(SkipsGameLine(true, DownRules::LIFE_ESSENTIAL_DOWN));
+	CHECK(!SkipsGameLine(false, DownRules::LIFE_ESSENTIAL_DOWN));  // alone, or a script's
+	CHECK(!SkipsGameLine(true, DownRules::LIFE_DYING));
+	CHECK(!SkipsGameLine(true, 0));
+}

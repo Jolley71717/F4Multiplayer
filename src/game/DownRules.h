@@ -110,6 +110,22 @@ namespace DownRules
 		return !IsDownState(a_lifeState) && (a_isDead || a_lifeState == LIFE_DYING || a_lifeState == LIFE_DEAD);
 	}
 
+	// Whether the HUD's notices are shown (GitHub #1424). The engine shows no part of the HUD while the player is dead, by
+	// the same IsDead, so a player down saw none of the notices meant for them. a_engine is its own answer; ours stands in
+	// for it only in a down of ours, and asks for the rest of what the engine does: a notice is up (a_wanted) and the HUD's
+	// mode has room for notices (a_mode). Dead for real, they stay hidden.
+	constexpr bool NoticesShown(bool a_engine, bool a_ours, std::int32_t a_lifeState, bool a_wanted, bool a_mode)
+	{
+		return a_engine || (a_ours && a_lifeState == LIFE_ESSENTIAL_DOWN && a_wanted && a_mode);
+	}
+
+	// Whether the game's own line for a player going down (sBleedingOutMessage, "You can't continue fighting.") is left out:
+	// in a down of ours, which has its own notices. Down alone or by a script's hand, it is the only word there is.
+	constexpr bool SkipsGameLine(bool a_ours, std::int32_t a_lifeState)
+	{
+		return a_ours && a_lifeState == LIFE_ESSENTIAL_DOWN;
+	}
+
 	// A friend's stand-in that is dead, switched off, or down is broken. It is essential (its reference's own override,
 	// Puppets) and kept at full health every update, but one hit bigger than its whole health (a grenade, a shotgun at
 	// close range) still puts it down here; with its AI off nothing stood it up again, so it sat on the ground aiming its

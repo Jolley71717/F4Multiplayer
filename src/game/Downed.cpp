@@ -870,6 +870,113 @@ namespace Downed
 			}
 		}
 
+		// The HUD's notices while down (GitHub #1424). Each part of the HUD fades in and out by its own "shown" (slot 7, which its
+		// update +9BC550, ID 2220241, and each change of the HUD's mode, +9BC640, ID 2220242, ask): something to show (+F1), the
+		// HUD's mode one of its own (+E4), and the player not dead by IsDead(false) (+C73DF0, ID 2229903), which says dead of a
+		// player in an essential down too. So a downed player's notices were taken and played, faded out, and never seen. (Not
+		// the mode: the bleed-out camera's, VATSPlayback, is among the notices' own, +123F50, ID 2177666.) The notices' part
+		// (HUDMessages) alone is shown in a down of ours; the health bar and the rest stay as the engine has them.
+		constexpr REL::ID          NOTICES_SHOWN{ 2220249 };  // +9BC7D0
+		constexpr std::size_t      SHOWN_SLOT = 0x07;
+		using ShownFn = bool (*)(RE::HUDComponentBase*);
+		ShownFn                    originalShown = nullptr;
+		std::atomic<std::uint32_t> noticesKept{ 0 };  // "shown" where the engine said hidden, this down
+		std::vector<std::string>   helpNotices;       // this down's "You're down!" and what follows it (NotifyDown)
+
+		// Whether a down of the player's now is ours. Essential by us counts too: the down begins in the engine, before our frame
+		// knows of it (holdsSaves).
+		bool DownIsOurs()
+		{
+			return essential.load(std::memory_order_relaxed) || holdsSaves.load(std::memory_order_acquire);
+		}
+
+		bool ShownHook(RE::HUDComponentBase* a_notices)
+		{
+			const bool shown = originalShown(a_notices);
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (shown || !player) {
+				return shown;
+			}
+			const bool kept = DownRules::NoticesShown(false, DownIsOurs(), LifeState(player), a_notices->unkF1, a_notices->hudModes.canBeVisible);
+			noticesKept.fetch_add(kept ? 1 : 0, std::memory_order_relaxed);
+			return kept;
+		}
+
+		void InstallNotices()
+		{
+			if (originalShown) {
+				return;
+			}
+			const auto slot = RE::VTABLE::HUDMessages[0].address() + sizeof(void*) * SHOWN_SLOT;
+			const auto found = HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), NOTICES_SHOWN.address());
+			if (!HookChain::Note(found, "Downed: the HUD's notices")) {
+				REX::WARN("Downed: the HUD's notices are not 1.11.240's (another plugin's patch?); none are seen while down");
+				return;
+			}
+			originalShown = reinterpret_cast<ShownFn>(found.target);  // set before the patch, so the hook never finds none
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&ShownHook));
+		}
+
+		// The game's own line as the player goes down, sBleedingOutMessage ("You can't continue fighting."). The change of life
+		// state (+C83990, ID 2230031) gives it to the HUD (+A37270, ID 2222440) at +C83D38, for the player alone and the only
+		// place that reads the setting (+2F22730, ID 209834). It was as unseen as ours, and shows now that the notices do.
+		// The life state is already the new one there: +C83ADC writes it before the player's part.
+		using ShowMessageFn = void (*)(const char*, const char*, bool, bool);
+		constexpr REL::ID        LIFE_STATE_CHANGE{ 2230031 };
+		constexpr std::ptrdiff_t GAME_LINE_CALL = 0x3A8;
+		constexpr REL::ID        SHOW_MESSAGE{ 2222440 };
+		ShowMessageFn            originalGameLine = nullptr;
+
+		void GameLineHook(const char* a_text, const char* a_sound, bool a_throttle, bool a_warning)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (player && DownRules::SkipsGameLine(DownIsOurs(), LifeState(player))) {
+				REX::INFO("Downed: the game's own line for a down is left out");
+				return;
+			}
+			originalGameLine(a_text, a_sound, a_throttle, a_warning);
+		}
+
+		void InstallGameLine()
+		{
+			if (originalGameLine) {
+				return;
+			}
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("Downed: no room for the hook of the game's line for a down ({} bytes free); it shows beside ours", trampoline.free_size());
+				return;
+			}
+			const auto at = HookChain::Site(LIFE_STATE_CHANGE.id(), GAME_LINE_CALL, SHOW_MESSAGE.address());
+			const auto found = HookChain::AtCall(at, SHOW_MESSAGE.address());
+			if (!HookChain::Note(found, "Downed: the game's line for a down")) {
+				REX::WARN("Downed: the game's line for a down is not given where 1.11.240 does (another plugin's patch?); it shows beside ours");
+				return;
+			}
+			originalGameLine = reinterpret_cast<ShowMessageFn>(found.target);  // set before the patch, so the hook never finds none
+			trampoline.write_call<5>(at, &GameLineHook);
+		}
+
+		// A notice that is true only while the player waits for help. In turn: a friend who helps at once leaves one to end.
+		void NotifyDown(std::string a_text)
+		{
+			Hud::NotifyInTurn(a_text);
+			helpNotices.push_back(std::move(a_text));
+		}
+
+		// No longer waiting for help: those still on the HUD, or waiting for it, go.
+		void WithdrawDownNotices()
+		{
+			if (helpNotices.empty()) {
+				return;
+			}
+			for (const auto& text : helpNotices) {
+				Hud::Withdraw(text);
+			}
+			helpNotices.clear();
+			REX::INFO("Downed: the down's notices are over (hooked {}, kept shown {} time(s))", originalShown != nullptr, noticesKept.exchange(0, std::memory_order_relaxed));
+		}
+
 		void Apply(RE::PlayerCharacter* a_player, const DownRules::Step& a_step)
 		{
 			if (a_step.keptUp) {
@@ -906,16 +1013,16 @@ namespace Downed
 				if (!a_step.wentDown) {
 					REX::INFO("Downed: somebody in the session can help after all");
 				}
-				Hud::Notify(Text::Format(self.MayCrawl() ? "down.went_down_crawl" : "down.went_down", { { "key", GiveUpKey() } }));
+				NotifyDown(Text::Format(self.MayCrawl() ? "down.went_down_crawl" : "down.went_down", { { "key", GiveUpKey() } }));
 				// A death loads the newest save, which in a session can be many minutes old: said before it happens.
 				const auto seconds = a_step.wentDown ? std::chrono::duration_cast<std::chrono::seconds>(self.GetRules().bleedOut).count() : self.BleedOutSecondsLeft(Clock::now());
-				Hud::Notify(Text::Format(AutoSaveRules::DeathWarning({ .wentDown = true }), { { "n", seconds } }));
+				NotifyDown(Text::Format(AutoSaveRules::DeathWarning({ .wentDown = true }), { { "n", seconds } }));
 			}
 			if (a_step.tellEverybody) {
 				Hud::Notify(Text::Get("down.everybody"));
 			}
 			if (a_step.secondsLeft >= 0) {
-				Hud::Notify(Text::Format("down.seconds_left", { { "n", a_step.secondsLeft } }));
+				NotifyDown(Text::Format("down.seconds_left", { { "n", a_step.secondsLeft } }));
 			}
 			if (a_step.putDown) {
 				PutDown(a_player);
@@ -1423,6 +1530,7 @@ namespace Downed
 		InstallSeatKept();
 		InstallLook();
 		InstallInput();
+		InstallNotices();
 		if (pushSites.load() != 0) {
 			return true;
 		}
@@ -1458,6 +1566,7 @@ namespace Downed
 			++hooked;
 		}
 		pushSites = hooked;
+		InstallGameLine();  // after the camera's push, which needs the trampoline's room more
 		REX::INFO("Downed: the camera's push (+{:X}) keeps where a transition goes, not the transition, at {} of its {} calls", CAMERA_PUSH.offset(), hooked, PUSH_SITES.size());
 		return hooked != 0;
 	}
@@ -1553,6 +1662,9 @@ namespace Downed
 			}
 		}
 		Apply(player, step);
+		if (!self.WaitsForHelp()) {
+			WithdrawDownNotices();
+		}
 		if (!enabled && !essential && self.Now() == DownRules::Self::Phase::kUp) {
 			GiveMarksBack(player);
 		}
