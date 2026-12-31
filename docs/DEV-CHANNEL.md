@@ -328,6 +328,14 @@ The commands it uses:
   end, `walkto stop` stops it. Progress is logged once a second (`Pad: walkto`). A reference is a form id given as
   `0x...`, eight hex digits, or with a hex letter in it. `tools/rig/walkto.sh <host|vm> <target...>` runs one and
   waits for its end. Speed 1 runs; the stick never sets a position or a velocity, the game's own movement does.
+- `travelto <refHex> [radius] [timeoutS] | stop`: the player walks to a reference by itself, however far, on the
+  engine's own pathing (src/game/TripPlan.h): AI-driven on the friend bot's Travel package, so it goes around walls and
+  water where `walkto` stops at them. It fights what fights it on the way (one enemy for a minute at most, then it walks on), waits in a menu, a conversation or a load,
+  lets go for saves and for the person playing as the friend bot does, and ends arrived (within the radius, 200 by
+  default, or standing still within 400 of it), stuck (three packages with no step taken), in no cell (the engine took the player out of the world, with no
+  load on, for 10 s) or timed out (600 s by default, up to 3600). Standing still and out of the world, the log says what the player is doing. The reference must be in the player's own cell or worldspace; for another, travel to the load
+  door and use it. Not while the friend bot is on. `tools/rig/travelto.sh <host|vm> <refHex>` runs one and waits for its
+  end, and a plan's `travelto` step uses that.
 - `friendbot on [playerId] | off | wait | follow | mode follow|travel | status`: the friend bot, test tooling for the
   rig and for one person playing a quest as two players (src/game/FriendBotPlan.h, FriendBot.cpp). In a friend's
   game it drives our player after another player's stand-in (the given player, else the other player with the lowest
