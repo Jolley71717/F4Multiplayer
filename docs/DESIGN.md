@@ -7634,6 +7634,14 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`bhkCharacterController::fallStartHeight` follows the player down). Refused in dialogue (`DialogueMenu`), a scene (`GetCurrentScene`; not one a
   friend's stage started here, `QuestSync::SessionScene`: the friend is playing it and their stages end it),
   furniture (sit/sleep state) and Survival (`GetDifficultyLevel`), where it could strand a quest.
+- Out of the world (src/game/PlayerOutOfWorld.h, tested): each frame the game asks whether the cell at a moving reference's
+  position is still its own (+2D19B0, ID 2192054) and moves it over if not (+514F80, ID 2201149). With no cell at that position
+  the reference loses its 3D and its cell. The position isn't checked first, and a player in no cell is never asked about
+  again, so they are nowhere while the game goes on. Seen once in a long walk; its cause is not known. In a session the plugin
+  remembers our player's last good spot, and after 2 s in no place, with no load, travel, menu or death on, it logs what it
+  can read of them, puts their position back and, unless they still have a loaded cell there, loads the spot's place as a teleport does. A second try 10 s after
+  the first has ended, then no more. From a position that is no number it doesn't wait: the game moved such a player to the
+  worldspace's cell 0, 0 and hung. A travel or a loaded save forgets the spot.
 - Compass (src/game/Compass.cpp): each friend in our cell or worldspace gets a shape in their color
   (blue circle, orange square, pink diamond, purple triangle by player ID), drawn with the Flash
   drawing API into `HUDMenu`'s `root.BottomCenterGroup_mc.CompassWidget_mc` from inside the HUD's

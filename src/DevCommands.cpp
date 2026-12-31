@@ -51,6 +51,7 @@
 #include "game/MenuMessages.h"
 #include "game/MenuBadges.h"
 #include "game/PlacingPreview.h"
+#include "game/PlayerOutOfWorld.h"
 #include "game/VehicleModels.h"
 #include "game/FriendMap.h"
 #include "game/MenuIcons.h"
@@ -6774,6 +6775,7 @@ namespace DevCommands
 			Entry{ "scriptvars", ScriptVars },
 			Entry{ "scripts", ScriptsCommand },
 			Entry{ "setpos", SetPos },
+			Entry{ "breakpos", PlayerOutOfWorld::BreakPosition },
 			Entry{ "paclimb", PaClimb },
 			Entry{ "puppet", Puppet },
 			Entry{ "puppetvoice", PuppetVoice },
