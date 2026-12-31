@@ -35,6 +35,7 @@ namespace
 		OffList{ "Achievements", LEFT | SAVED, "our own game's: it counts our quests, session or not" },
 		OffList{ "BenchWatch", LEFT | SAVED | LOADED, DEVELOPER },
 		OffList{ "BugReport", LEFT | SAVED | LOADED, DEVELOPER },
+		OffList{ "CombatReactions", LEFT | SAVED | LOADED, "its Frame empties the list of friends' companions out of a session, and fills it afresh in one" },
 		OffList{ "Companions", SAVED, OURS },
 		OffList{ "Compass", LEFT | SAVED | LOADED, DRAWN },
 		OffList{ "Conversations", SAVED | LOADED, "lines and their sounds, seconds long: a held one is let go after LineHold::HOLD_FOR" },
