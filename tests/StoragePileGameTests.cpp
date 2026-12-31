@@ -25,6 +25,7 @@ namespace
 	constexpr PeerId        FRIEND_PEER = 2;
 	constexpr PeerId        OTHER_PEER = 3;
 	constexpr std::uint32_t CHEST = 0x0001'2345;
+	constexpr std::uint32_t LOOSE = 0x0001'2346;  // a container nobody keeps
 	constexpr std::uint32_t STIMPAK = 0x0002'3736;
 	constexpr std::uint32_t WATER = 0x0004'835D;
 	constexpr std::uint32_t TAPE = 0x0004'8360;
@@ -1401,6 +1402,127 @@ TEST("storage pile: a save with an older record, or none, has no count of its ow
 	s.Settle();
 	CHECK(s.host.In(CHEST, WATER) == 2);
 	CHECK(s.Total(WATER) == 5);
+}
+
+namespace
+{
+	// A settle the server can't do, as it needs two changes and there is room for one, with a move the session never numbered. The
+	// friend's waters are in the chest (2, and 1 found later), and the tape they found in between; another player took one water.
+	// first: the save from before either was found. between: from before the water was. Either has the move unanswered.
+	struct Undone
+	{
+		Session                   s;
+		Game                      other{ OTHER_PEER, OTHER_ID };
+		std::optional<Game::Save> first;
+		std::optional<Game::Save> between;
+
+		// a_move: waters the friend puts into the chest (< 0: takes out) as nobody hears of it. a_logEnd: the log's limit, that the
+		// host's other moves fill but for one change (0: what limits is the friend's own share of it).
+		Undone(const Server::Options& a_options, std::int64_t a_move, std::size_t a_logEnd) :
+			s(a_options)
+		{
+			Ready(other);
+			other.Join(s.f, "Other");
+			Settle(3);
+			s.Share();
+			s.guest.OpenMenu(s.f, CHEST);
+			Settle(2);
+			if (a_move < 0) {
+				s.guest.Take(s.f, CHEST, WATER, -a_move, false);
+			} else {
+				s.guest.Put(s.f, CHEST, WATER, a_move, false);
+			}
+			s.guest.FlushLoot();
+			s.guest.outbox.clear();
+			s.guest.CloseMenu(s.f);
+			REQUIRE(s.guest.storage.State().InFlight() == 1);
+			first = s.guest.SaveGame(s.f);
+			Finds(TAPE);
+			between = s.guest.SaveGame(s.f);
+			Finds(WATER);
+			CHECK(s.host.In(CHEST, WATER) == 3);
+			CHECK(s.host.In(CHEST, TAPE) == 1);
+			other.OpenMenu(s.f, CHEST);
+			Settle(2);
+			other.Take(s.f, CHEST, WATER, 1);
+			Settle(2);
+			other.CloseMenu(s.f);
+			if (a_logEnd != 0) {
+				constexpr std::size_t waysBack = 4;  // the log keeps two changes for each of the friend's two shares
+				s.host.holders[LOOSE][STIMPAK] = 1000;
+				for (auto used = Numbered(); used + waysBack + 1 < a_logEnd; ++used) {
+					s.host.Take(s.f, LOOSE, STIMPAK, 1);
+				}
+				Settle(2);
+				REQUIRE(Numbered() + waysBack + 1 == a_logEnd);
+			}
+			CHECK(s.host.In(CHEST, WATER) == 2);
+			CHECK(Waters() == 6 - a_move);  // the one found, too; and the move is in the friend's world alone
+		}
+
+		void Settle(int a_rounds = 4) { SettleAll(s.f, { &s.host, &s.guest, &other }, a_rounds); }
+
+		void Finds(std::uint32_t a_item)
+		{
+			s.guest.holders[CHEST][a_item] += 1;
+			s.guest.OpenMenu(s.f, CHEST);
+			Settle(2);
+			s.guest.CloseMenu(s.f);
+			Settle(1);
+		}
+
+		[[nodiscard]] std::size_t  Numbered() const { return s.host.loot.Numbers().Numbers().Next(); }
+		[[nodiscard]] std::int64_t Waters() const { return s.Total(WATER) + other.Carried(WATER) + Own(other, WATER); }
+
+		// The first save's settle can't be done; the other's, which needs one change, can.
+		void LoadBoth()
+		{
+			const auto numbered = Numbered();
+			s.guest.LoadGame(s.f, *first);
+			Settle();
+			CHECK(s.guest.Noticed(Notice::kSettleCut) == 1);
+			CHECK(s.f.Logged("can't all be put right (2 changes"));
+			CHECK(Numbered() == numbered);
+			CHECK(s.host.In(CHEST, WATER) == 2);
+			CHECK(s.guest.Carried(WATER) == 3);  // the move is undone in their world
+			CHECK(s.guest.storage.State().InFlight() == 0);
+			s.guest.LoadGame(s.f, *between);
+			Settle();
+			CHECK(s.guest.Noticed(Notice::kSettleCut) == 1);
+		}
+	};
+}
+
+TEST("storage pile: a settle the session's log has no room for: the take sent late with it is undone too, and once a settle fits there is every item once")
+{
+	auto options = Options();
+	options.maxWorldEntries = 60;
+	Undone u{ options, -2, 60 };
+	u.LoadBoth();
+	CHECK(u.other.Carried(WATER) == 1);
+	CHECK(u.Waters() == 5);  // neither save has found the sixth
+	CHECK(u.s.Total(TAPE) == 1);
+}
+
+TEST("storage pile: a settle past the friend's own share of the log: the take sent late with it is undone too, and once a settle fits there is every item once")
+{
+	auto options = Options();
+	options.maxContainerChangesPerPlayer = 1;
+	Undone u{ options, -2, 0 };
+	u.LoadBoth();
+	CHECK(u.other.Carried(WATER) == 1);
+	CHECK(u.Waters() == 5);
+	CHECK(u.s.Total(TAPE) == 1);
+}
+
+TEST("storage pile: a put sent late with a settle that isn't done is back with the friend, once, and nothing is short after the next settle")
+{
+	auto options = Options();
+	options.maxContainerChangesPerPlayer = 1;
+	Undone u{ options, 3, 0 };
+	u.LoadBoth();
+	CHECK(u.Waters() == 5);
+	CHECK(u.s.Total(TAPE) == 1);
 }
 
 TEST("storage pile: two friends' stashes in one pile, moved about by everybody: every item is somebody's, once")
