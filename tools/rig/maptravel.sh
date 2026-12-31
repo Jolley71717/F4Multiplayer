@@ -38,7 +38,9 @@ pos() { dc "$who" "$1" | grep -oE ' [xy]=[-0-9.]+' | head -2 | cut -d= -f2 | pas
 
 target=$(pos "refinfo $mark"); [ -n "$target" ] || { say "no such marker $mark"; exit 1; }
 pad stick l 0 0 300; sleep 1.2   # the press a pad starts with is lost
-menu_up PipboyMenu || { pad button b 120; await 8 menu_up PipboyMenu || { say "the Pip-Boy did not open"; exit 1; }; sleep 2; }
+for i in 1 2 3; do menu_up PipboyMenu && break; pad button b 120; await 6 menu_up PipboyMenu; done   # a press with the weapon coming up is not taken
+menu_up PipboyMenu || { say "the Pip-Boy did not open"; exit 1; }
+sleep 2
 for i in 1 2 3 4 5 6; do on_map && break; pad trigger r 1 150; sleep 1.6; done
 on_map || { say "no world map in the Pip-Boy"; leave; exit 1; }
 fit=$(dc "$who" friendmap | grep -oE ' w(scale|offset)=[-0-9.]+' | cut -d= -f2 | paste -sd' ')
@@ -80,4 +82,4 @@ await 90 gone || { say "still loading"; exit 1; }
 sleep 3
 there=$(pos pos); d=$(awk -v a="$there" -v b="$target" 'BEGIN { split(a, p, " "); split(b, q, " "); printf "%.0f", sqrt((p[1] - q[1]) ^ 2 + (p[2] - q[2]) ^ 2) }')
 say "at $there, $d from the marker"
-[ "$d" -le 5000 ]
+[ "$d" -le 8000 ]   # the spot beside a big place can be 5500 from its marker

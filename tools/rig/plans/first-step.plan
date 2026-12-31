@@ -1,0 +1,148 @@
+# first-step.plan: 'The First Step' from Preston's offer to his thanks, played by two games.
+#
+# CLAIM    Preston's first settlement quest goes through for both players: the offer, the settlers' plea, the raiders' leaders, the
+#          settlers' answer and Preston's thanks, with the settlement owned and the reward given in both games.
+# HAPPENED Each stage is asked for in the host's game before the step goes on, and the friend's game must agree with it.
+# ELSE     The run's places are picked by the game. The plan is written for Tenpines Bluff and the Corvega plant, and stops if it gets others.
+# SET-UP   By command: Sanctuary's quest at the point where the settlers have arrived (0005DEE4 stages 1 and 100, as Concord's end sets
+#          them), Preston beside the host, a rifle for each player, god mode. The rest is walked, travelled, shot and answered with the pad.
+# SKIPPED  Four stretches, all by the Pip-Boy's map: Sanctuary to Tenpines Bluff, on to the plant, back to Tenpines Bluff, back to
+#          Sanctuary. All were put on the map by the quest or by having been there. Nothing of the story happens on the way.
+# The friend stands off while the host talks to the settlers: they speak to whoever comes first.
+title  The First Step, from the offer to the thanks, in two games
+cell   SanctuaryExt
+restore latest
+newsession -- the quest must be untouched
+timeline both '0011B36E'
+
+step session
+need vm 'net status' 'status=joined' rejoin
+dc host god on
+dc vm god on
+need host 'stages 0011B36E' 'stage=0 '
+need vm 'stages 0011B36E' 'stage=0 '
+dc host console player.additem DF42E 1 -- set-up: a rifle and rounds for each
+dc host console player.additem 1F673 900
+dc vm console player.additem DF42E 1
+dc vm console player.additem 1F673 900
+dc host queststart 0005DEE4
+wait 2
+dc host console setstage 0005DEE4 1
+wait 8
+dc host console setstage 0005DEE4 100
+wait 2
+dc host console 0001A4D7.moveto player
+wait 8
+
+step offer
+walkto host 0001A4D7 0.8 110 30
+aim host 0001A4D7 9
+press host 0001A4D7 pad button a 250 -- Preston
+talk host pick '^i lived here$' 60
+talk host pick '^200 years ago$' 60
+talk host pick '^not sure$' 60
+talk host pick '^yes$' 60
+talk host over 90
+need host 'stages 0011B36E' 'stage=50 ' -- the quest is given
+agree 0011B36E 40 -- in both games
+need host 'aliases 0011B36E' 'SettlementMapMarker [^|]*here=0009B1B1' -- it picked Tenpines Bluff
+need host 'aliases 0011B36E' 'RaiderMapMarker [^|]*here=00024F92' -- and the Corvega plant
+dc host console player.equipitem DF42E
+dc vm console player.equipitem DF42E
+wait 5
+
+step plea
+run maptravel.sh host 0009B1B1 Tenpines
+expect exit 0 -- the host is at Tenpines Bluff
+run maptravel.sh vm 0009B1B1 Tenpines
+expect exit 0 -- and so is the friend
+set SETTLER host 'aliases 0011B36E' 'SettlementSpokesman [^|]*here=([0-9A-F]{8})'
+travelto host $SETTLER 200 240
+talk host pick '^take it easy$' 90
+talk host pick '^minutemen are back$' 60
+talk host pick 'take care of them$' 60
+talk host over 90
+need host 'stages 0011B36E' 'done\([0-9]+\)=.*100' -- taken on
+agree 0011B36E 40 -- in both games
+
+step raiders
+run maptravel.sh host 00024F92 Corvega
+expect exit 0 -- the host is at the plant
+run maptravel.sh vm 00024F92 Corvega
+expect exit 0 -- and so is the friend
+travelto host 00057280 150 900 -- the plant's front door, past the raiders outside
+travelto vm 00057280 250 900
+walkto host 00057280 0.8 100 30
+aim host 00057280 9
+press host 00057280 pad button a 250
+wait 12
+walkto vm 00057280 0.8 100 30
+aim vm 00057280 9
+press vm 00057280 pad button a 250
+wait 12
+travelto host 0007BD14 300 1500 -- up to the leaders, fighting through the plant
+until host 'stages 0011B36E' 'stage=200 ' 40
+travelto host 0007BD14 150 20 soft
+dc host turnto 0007BD14 150 aim
+dc host pad trigger r 1 150
+wait 1
+travelto host 0020A24B 150 20 soft
+dc host turnto 0020A24B 150 aim
+dc host pad trigger r 1 150
+wait 1
+enduntil
+need host 'stages 0011B36E' 'stage=200 ' -- both leaders are dead
+agree 0011B36E 40 -- and the friend's quest says so
+
+step answer
+travelto host 00057B0E 150 600 -- out again by the front door: nobody fast travels from indoors
+walkto host 00057B0E 0.8 100 30
+aim host 00057B0E 9
+press host 00057B0E pad button a 250
+walkto vm 00057B0E 0.8 100 60
+aim vm 00057B0E 9
+press vm 00057B0E pad button a 250
+wait 12
+run maptravel.sh host 0009B1B1 Tenpines
+expect exit 0 -- the host is back at Tenpines Bluff
+run maptravel.sh vm 0009B1B1 Tenpines
+expect exit 0 -- and so is the friend
+travelto host $SETTLER 200 240
+walkto host $SETTLER 0.8 110 30
+aim host $SETTLER 9
+press host $SETTLER pad button a 250
+wait 12 -- the settler's word comes a few seconds after the press
+talk host over 90
+need host 'stages 0011B36E' 'stage=450 ' -- the settlement joins
+agree 0011B36E 40 -- in both games
+dc host scriptvars 0009B1AC WorkshopScript OwnedByPlayer
+expect reply 'OwnedByPlayer=true' -- the host's settlement
+dc vm scriptvars 0009B1AC WorkshopScript OwnedByPlayer
+expect reply 'OwnedByPlayer=true' -- and the friend's
+dc vm count 14 F
+expect reply '^[1-9]' -- the friend has caps too
+
+step thanks
+run maptravel.sh host 00072A48 Sanctuary
+expect exit 0 -- the host is back in Sanctuary
+run maptravel.sh vm 00072A48 Sanctuary
+expect exit 0 -- and so is the friend
+travelto host 0001A4D7 200 400
+walkto host 0001A4D7 0.8 110 30
+aim host 0001A4D7 9
+press host 0001A4D7 pad button a 250
+until host 'stages 0011B36E' 'done\([0-9]+\)=.*500' 40
+wait 2
+enduntil
+talk host pick '.' 90 -- what Preston says next can be answered
+talk host pick '.' 60
+talk host over 120
+agree 0011B36E 40 -- the quest is over in both games
+need host 'stages 0011B36E' 'done\([0-9]+\)=.*500'
+dc host count 14 1025AC
+expect reply '^1' -- the host's flare gun
+dc vm count 14 1025AC
+expect reply '^1' -- the friend's
+
+final
+expect both none 'ended a conversation that held our player'
