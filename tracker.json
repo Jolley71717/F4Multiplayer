@@ -1,7 +1,7 @@
 {
- "release": "0.46.0",
+ "release": "0.47.0",
  "known_issues": [],
- "updated": "2026-12-31T17:08:32+00:00",
+ "updated": "2026-12-31T19:12:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -139,8 +139,8 @@
    "title": "Power armor: plates vanish for the friend when the host gets out",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.47.0",
    "pr": 1473
   },
   {
@@ -208,8 +208,8 @@
    "title": "Power armor: a guest who joins takes over a placed suit the host used after them",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.47.0",
    "pr": 1473
   },
   {
@@ -294,7 +294,7 @@
    "title": "Show a friend the piece a player is placing in workshop mode",
    "kind": "feature",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "Requested in live play on 0.30.0",
    "pr": 1247
   },
@@ -303,8 +303,8 @@
    "title": "A container's menu stays open after a friend scraps it, and an item stored there is lost",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Half fixed: the menu now closes when the container goes (merged). The guard that keeps an item from being lost is in a new fix.",
+   "stage": 7,
+   "note": "Shipped in 0.47.0",
    "pr": 1474
   },
   {
@@ -1236,7 +1236,7 @@
    "title": "Radio: the hold on the host's own broadcast does not keep, it is stopped again 2-3 times a second",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Following a friend's radio, the host's own muted broadcast kept restarting and was stopped again; not known if it can be heard",
    "pr": 1326
   },
@@ -1718,7 +1718,7 @@
    "title": "Shared workshop: a friend can build at the host's settlement while the host is away from it",
    "kind": "feature",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "Players asked for it too; planned after the security patch",
    "pr": 1242
   },
@@ -1818,7 +1818,7 @@
    "title": "Constitution: a player on board when the friend launches the ship never gets the landed ship",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1334
   },
@@ -1896,7 +1896,7 @@
    "title": "A friend's job our game refuses to start is lost for good, without a word to the player",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1324
   },
@@ -2236,7 +2236,7 @@
    "title": "Unit test: the quest classifier's installed-game test fails on a PC without every add-on",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1249
   },
@@ -2349,7 +2349,7 @@
    "title": "Host's settings change as the session runs (friendly fire, combat, being down, radio, most players)",
    "kind": "feature",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1246
   },
@@ -3007,8 +3007,8 @@
    "title": "Power armor: a friend's frame is invisible until the host gets in",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.47.0",
    "pr": 1473
   },
   {
@@ -3419,7 +3419,7 @@
    "title": "Settlement power switches only work for the host: a friend can't turn a generator's circuit or an electric door on or off with a switch",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Merged, in 0.34.0",
    "pr": 1014
   },
@@ -3616,8 +3616,8 @@
    "title": "Settlement brahmin the host's game makes at run time (linked to the workbench, not commandable) are never shared while calm",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Found in a review",
+   "stage": 7,
+   "note": "Shipped in 0.47.0",
    "pr": 1483
   },
   {
@@ -4052,7 +4052,7 @@
    "title": "When every player is downed at once, end it straight away like a death",
    "kind": "feature",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "Requested in live play on 0.30.0",
    "pr": 1239
   },
@@ -4654,7 +4654,7 @@
    "title": "Trade with a friend directly, as with a container, without dropping items or going to a settlement (GH #818)",
    "kind": "feature",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1245
   },
@@ -4792,8 +4792,8 @@
    "title": "A friend's own save can keep gaining settlers at a host's settlement: the ones we hide aren't counted",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.47.0",
    "pr": 1484
   },
   {
@@ -4809,7 +4809,7 @@
    "title": "Fallout: answer a friend's ping (On my way)",
    "kind": "feature",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1251
   },
@@ -4898,7 +4898,7 @@
    "title": "Nuka-World Gauntlet, Colter: only one player gets the Thirst Zapper, his shield goes down only in that game, he fights only that player, no health bar for the others",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1266
   },
@@ -5445,7 +5445,7 @@
    "title": "Automatron: the Mechanist's lair doors open only in the game of the player whose robot opens them; the friend is locked out",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1179
   },
@@ -5761,7 +5761,7 @@
    "title": "Institute: each game makes its own synths when a scientist dies, so both sets show once they fight",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1325
   },
@@ -6748,7 +6748,7 @@
    "title": "Build F4Multiplayer from our own commonlibf4 fork and keep it in sync",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1372
   },
@@ -6998,6 +6998,14 @@
    "stage": 7,
    "note": "",
    "pr": 1364
+  },
+  {
+   "id": "s939y",
+   "title": "The host's companion can take very long to loot a container it was ordered to",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "saow",
@@ -7353,8 +7361,8 @@
    "title": "A friend's settler that dropped an item loses that item when it is put away at the host's settlement",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.47.0",
    "pr": 1478
   },
   {
@@ -8517,7 +8525,7 @@
    "title": "Robot workbench: every part a player only looks at is sent to friends as a build",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1333
   },
@@ -8747,7 +8755,7 @@
    "title": "Feature: one button that collects both players' logs into a zip (GitHub #624)",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "queued",
    "pr": 1237
   },
