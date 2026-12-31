@@ -274,8 +274,9 @@ TEST("put away settlers: our own runtime settler at the host's settlement goes; 
 	companion.companion = true;
 	CHECK(!PutAway::SettlerEligible(companion));
 	auto brahmin = Recruit();
-	brahmin.commandable = false;  // a brahmin, a turret: no settler (the host's game shares none of them either)
+	brahmin.commandable = false;  // neither a settler nor an animal of the settlement's: a pack brahmin, one a vendor leads
 	CHECK(!PutAway::SettlerEligible(brahmin));
+	CHECK(!PutAway::SettlerAwaits(brahmin));
 	auto rack = Recruit();
 	rack.rack = true;  // an armor rack: an actor workshop mode builds
 	CHECK(!PutAway::SettlerEligible(rack));
@@ -316,6 +317,42 @@ TEST("put away: one that dropped something, or switches others with it, is never
 		CHECK(!PutAway::SettlerEligible(switches));
 		CHECK(!PutAway::SettlerAwaits(switches));  // never put away: shared as any NPC
 	}
+}
+
+TEST("put away animals: our own brahmin at the host's settlement goes as a settler does, under the same guards")
+{
+	auto brahmin = Recruit();
+	brahmin.commandable = false;
+	brahmin.animal = true;
+	CHECK(PutAway::SettlerEligible(brahmin));
+	CHECK(PutAway::SettlerAwaits(brahmin));
+	const auto stays = [&](auto a_change) {
+		auto one = brahmin;
+		a_change(one);
+		return !PutAway::SettlerEligible(one);
+	};
+	CHECK(stays([](SettlerFacts& a_one) { a_one.runtime = false; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.theirs = true; }));  // our copy of the host's
+	CHECK(stays([](SettlerFacts& a_one) { a_one.hostOwns = false; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.alive = false; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.companion = true; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.persistent = false; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.attached = false; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.dropped = true; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.switches = true; }));
+}
+
+TEST("put away animals: one put away stays so as it turns hostile and calm again")
+{
+	Settlers  away;
+	FakeFlags flags;
+	PutAwayLanded(away, flags, 0xFF000009, SANCTUARY);
+	for (const bool fights : { true, false, true, false }) {
+		away.Begin();
+		CHECK(away.Judge(0xFF000009, SANCTUARY, flags.Disabled(0xFF000009), PutAway::SettlerBusy(false, fights, true)) == SettlerDo::kNone);
+		CHECK(away.End(std::vector{ SANCTUARY }, { SANCTUARY }).empty());
+	}
+	CHECK(away.Has(0xFF000009));
 }
 
 TEST("put away turrets: our own goes only where the host's copy of it stands, and never one with power or made now")

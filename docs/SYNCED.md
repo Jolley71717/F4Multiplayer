@@ -145,7 +145,7 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | Pieces with a settler | New, not seen in a game yet | The host's stores, crops, beds and guard posts no longer look unoccupied to a friend when a settler has them. The host's game must have had the settlement loaded. |
 | Settlement goals (beds, food, water, defense) | Synced | Every player reads the same percent. For the Minutemen's jobs that ask for food, water or power: at the host's settlements, with the shared workshop on. |
 | Supply lines and sending settlers | Synced | With the host's Local Leader. |
-| Settlers the host recruited | Partly | Friends see them while the host's game has them loaded (up to 128). |
+| Settlers and animals the host's settlements gained | Partly | Friends see them while the host's game has them loaded (up to 128 together). |
 | The settlement's figures | Partly | The workshop bar shows the host's food, water, power, defense, beds and happiness. The Pip-Boy's workshop list still shows your own. |
 | Workbench materials | Synced | One pile at the settlements the host owns (`bSharedStorage`). The host can turn it off as you play, and each player then has their own. |
 | Attacks | Synced | The host's alone (`bSharedAttacks`): one attack, fought together. A friend there while the host is away sees no attackers, and it ends off-screen. |

@@ -9843,8 +9843,7 @@ friend's own, not a host rule: no protocol or session file change. The log says 
 each settlement and "shown again" when they come back; the dev command `wsputaway` says the state and, with a reference and
 `cull`, `collision`, `both` or `off`, hides or shows one by hand. Rig: `sharedws-putaway`.
 
-Our own settlers made at run time, robots and turrets are put away as actors, below (a plugin's settler is every game's). Not covered: our own
-brahmin; a loose object
+Our own settlers made at run time, robots, turrets and animals are put away as actors, below (a plugin's settler is every game's). Not covered: a loose object
 resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); the stage 2 rule (one owner per
 settlement, a friend-owned settlement shown to everyone) is not here.
 
@@ -10138,7 +10137,7 @@ rule is in force and ours is the host's own game (`Serves`); the actor is linked
 keyword) to a settlement's workbench our player owns; that workbench is a plugin's reference (one made at run time names
 nothing a friend's game has); the actor is alive, is not our player's companion (the companion handling's), carries the command keyword by the engine's
 answer for the live actor (what our own workshop mode offers Command on, the roster's test: a turret, whatever its base record
-says, a brahmin or any other creature the workshop holds as its own has none), and is not a robot by its live race's keyword
+says, a brahmin or any other creature the workshop holds as its own has none) or is one of the settlement's animals (below), and is not a robot by its live race's keyword
 (Automatron's: pieces workshop mode builds, shared as the pieces are). Spawns asks for every runtime actor in high process it would otherwise
 not share, after the quest-alias, encounter and radiant rules have had their say.
 
@@ -10210,6 +10209,24 @@ settler and the VM hears of it as one, places a living copy where the host's set
 the host's game runs and offers Command on the copy, that the VM's save loaded alone holds no copy, that the VM has it again after a rejoin, and that the
 copy goes when the host's settler is removed.
 
+**A settlement's animals.** A brahmin of the settlement's was in no friend's game unless it fought. The daily update may bring one
+with a recruit (at a settlement with none, up to 20 in 100: `WorkshopParentScript.CreateActor` with `bBrahmin`, which places
+WorkshopBrahmin, 00114A65); one can be bought of the travelling vendor; Wasteland Workshop's animals come out of a cage and Far Harbor's
+are bought. Each becomes the workshop's own through `AddActorToWorkshop`, linked to the workbench by the workshop item keyword as a
+settler is, and gets no command keyword (read in the scripts, not seen). So `SettlerSpawns::Animal` tells them by that link and by what
+they are: a live race that allows no PC dialogue, not the vertibird's, no turret, robot or armor rack, and not linked to a living
+actor. The last leaves a supply line's pack brahmin to its own rule (`LedCreatures`), and one the vendor still leads until the sale
+takes that link off: it is asked anew at each look. One shared while it was led stays the plain spawn it was.
+- *Shared* as a settler: the same kind, naming its workbench, in the settlers' places. Not named in the roster, so nobody is
+  offered Command on it. No protocol change.
+- *Hostile or calm* is not asked, on either side: an untamed one turns from one to the other. Shared, it keeps its id; a
+  friend's own, put away, stays so.
+- *What it is worth* to a settlement is each world's own. We link the copy in a friend's game to no workbench, so it should add
+  nothing to the friend's own figures: how the scripts count an animal was not read, and the play compares the figures.
+- *A friend's own* there goes as the friend's own settlers do (next section).
+
+Not run in a game.
+
 ### Our own runtime settlers at the host's settlements are put away too (src/game/PutAway.h `Settlers`, WorkshopSync.cpp)
 
 **What went wrong.** The section above shares the host's runtime settlers, but each friend's game still made its own at the
@@ -10243,7 +10260,7 @@ class done right already: the job is shared by its run and the friend's own refu
 friend's game in a session whose host is there and whose shared workshop is the rule), every actor our game made at run time
 (0xFF......) that is linked as a workshop's own to a workbench the host's game named as its own (`hostSettlements`),
 alive, with the command keyword on the live actor (a settler: what the host's game shares one by, `SettlerSpawns::BenchToName`;
-a brahmin or any other creature has none; robots and turrets: below), no armor rack, not our player's companion, and no copy of a
+a brahmin or any other animal has none; animals, robots and turrets: below), no armor rack, not our player's companion, and no copy of a
 friend's spawn or piece and no stand-in (`PutAway::SettlerOfHost`); and of those, only a persistent reference in an
 attached cell (`PutAway::SettlerEligible`: below, why). A plugin's settler is the same in every game (NpcSync runs it) and
 stays. They are looked for twice a second in each host workbench's linked children and among the actors in high process
@@ -10318,7 +10335,7 @@ put away as they are made, so the host's Defenders' copies are the Castle's only
 that are persistent. MinRecruit09's refugees made settlers at the friend's own 400 are put away by the same rule if any outlived
 the follow.
 
-**Our own robots and turrets there.** They go the same way: disabled for the session, with the same book, guards and return.
+**Our own robots, turrets and animals there.** They go the same way: disabled for the session, with the same book, guards and return.
 - *A robot* (its live race's keyword; Automatron's workbench makes them) goes as a recruit does, whether or not the host has
   one like it. Two stand: one that is or ever was our player's companion (HasBeenCompanionFaction: theirs to fetch at any time,
   and shared as a companion made at run time), and one made in this session. No event tells of the latter, so the workbench's own
@@ -10329,14 +10346,15 @@ the follow.
   that is to go gives its spot up (`PutAway::Yields`). One with power (wires, a grid, or a need of it) stays: the engine's
   Disable leaves its links and its grid as they are, and nobody has seen what becomes of the wire.
 
+- *An animal* of the settlement's (`SettlerSpawns::Animal`: the test the host's game shares its own by) goes as a recruit does.
+
 **What a disable takes with it.** `TESObjectREFR::Disable` (+515FC0, ID 2201151; read in 1.11.240, not run) deletes every
 item on the reference's dropped-item list (extra 0x39), so a settler of the friend's that had dropped its weapon lost it from
 the friend's own world for good. It switches the reference's enable-state children (extra 0x37) too. One with either is never put
 away (`PutAway::Harmless`): settler, robot or turret. One that dropped something is still kept from the session. An item dropped
 in the moment between our call and the queued disable is not covered.
 
-**Limits.** A friend's own brahmin there still stand: the host's own are not shared while they are calm, so putting the friend's
-away would leave none. A supply line's brahmin is linked to its provisioner and to no workbench, so no look finds it, and it stays
+**Limits.** A supply line's brahmin is linked to its provisioner and to no workbench, so no look finds it, and it stays
 when its provisioner is put away. A robot put away can't be recruited or taken to the robot workbench until the session ends. A robot not
 in the workbench's list at the first look stands. That first look comes when putting away becomes active: with
 `bPutAwayOwnSettlements` turned on in the middle of a session, a robot made earlier in it counts as from before it and is put away.
@@ -10358,7 +10376,7 @@ that the hook sees a script's Disable and that the event comes before every unlo
 
 **Dev and the rig.** `wsputaway` adds `settlersAway settlersPutAway settlersAgain settlersShown settlersWaits settlersSaved
 settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady settlersScriptWatched settlersDropped
-settlersSwitches robotsPutAway turretsPutAway` (the last two are part of `settlersPutAway`); the log says
+settlersSwitches robotsPutAway turretsPutAway animalsPutAway` (the last three are part of `settlersPutAway`); the log says
 `our settler <ref> '<name>' (base ..) at workbench <bench> is put away for the session` (the first 16), the count per workbench
 as it changes, how many were let go and why, and each cell that detaches with any of them. Rig recipes (not run; first,
 the VM's `settlersReady=true`):
@@ -10384,6 +10402,10 @@ the VM's `settlersReady=true`):
    host's copy. The VM saves, leaves and loads that save alone: the robot stands and can be talked to and sent to a job, the turret
    stands and shoots. The settlement's defense in the VM's own world is the same before the session and after that load.
 7. A recruit of the VM's that dropped its weapon before the session: `settlersDropped=1`, it stands, and the weapon still lies there.
+8. A brahmin made at Sanctuary in each game (`cqf WorkshopParent "WorkshopParentScript.CreateActor" 000250FE 1`): `wsinfo` says each is
+   persistent; the host's log shares it as `our animal of workbench 000250FE (calm)`; in the VM's game `animalsPutAway=1` and one brahmin
+   stands, the host's copy; the VM's figures at the workbench are the same before and after the copy comes. The VM saves, leaves and
+   loads that save alone: its own brahmin stands, and no copy.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
 

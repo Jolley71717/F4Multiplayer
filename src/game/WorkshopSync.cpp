@@ -27,6 +27,7 @@
 #include "game/PlacedByPlayer.h"
 #include "game/PlacingRules.h"
 #include "game/PutAway.h"
+#include "game/QuestActors.h"
 #include "game/RefSet.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -1489,7 +1490,7 @@ namespace WorkshopSync
 		std::unordered_set<std::uint32_t> settlersDroppedSeen;    // ...with dropped items a disable would delete (the same)
 		std::unordered_set<std::uint32_t> settlersSwitchesSeen;   // ...with others switched on and off with them (the same)
 		PutAway::RobotsBefore             robotsBefore;           // our robots there from before the session. Main thread
-		std::uint64_t                     robotsPutAway = 0, turretsPutAway = 0;  // of settlersPutAway
+		std::uint64_t                     robotsPutAway = 0, turretsPutAway = 0, animalsPutAway = 0;  // of settlersPutAway
 		std::unordered_map<std::uint32_t, Clock::time_point> settlersGameDisabling;  // the game's Disable calls lately (the lock)
 
 		// Gives a copy the keyword that keeps workshop mode from picking it. Saved with the copy, so one left in a save
@@ -12225,7 +12226,27 @@ namespace WorkshopSync
 			return AwaitsPutAway(a_actor);
 		}
 
-		const char* KindName(const PutAway::SettlerFacts& a_facts) { return a_facts.turret ? "turret" : a_facts.robot ? "robot" : "settler"; }
+		// One of a settlement's animals (SettlerSpawns::Animal), if it is linked to a workbench. For the host's sharing and a
+		// friend's putting away alike.
+		bool IsSettlementAnimal(const RE::Actor& a_actor)
+		{
+			const auto race = a_actor.race;
+			if (!race || (static_cast<std::uint32_t>(race->data.flags) & QuestActors::RACE_ALLOWS_DIALOGUE) != 0) {
+				return false;
+			}
+			SettlerSpawns::AnimalFacts facts{ .creature = true, .vertibird = race->GetFormID() == QuestActors::VERTIBIRD_RACE };
+			facts.piece = IsRobot(a_actor) || IsRackBase(a_actor.GetObjectReference()) || IsTurretBase(BaseIdOf(a_actor));
+			if (const auto links = a_actor.extraList ? a_actor.extraList->GetByType<RE::ExtraLinkedRef>() : nullptr) {
+				for (const auto& link : links->linkedRefs) {
+					const auto target = LinkedTargets::Target(link);
+					const auto leader = target ? target->As<RE::Actor>() : nullptr;
+					facts.led = facts.led || (leader && leader != &a_actor && !leader->IsDead(false) && !leader->IsDeleted());
+				}
+			}
+			return SettlerSpawns::Animal(facts);
+		}
+
+		const char* KindName(const PutAway::SettlerFacts& a_facts) { return a_facts.turret ? "turret" : a_facts.robot ? "robot" : a_facts.animal ? "animal" : "settler"; }
 
 		// The facts of one of our actors for PutAway::SettlerEligible, linked to a_bench. a_lookForCover: whether a turret's
 		// cover is looked for, a walk over the references near it (never inside another such walk: TurretYields).
@@ -12250,6 +12271,7 @@ namespace WorkshopSync
 				facts.wasCompanion = WasCompanion(a_actor);
 				facts.madeNow = !robotsBefore.Has(a_bench, id, a_actor.GetHandle().get_handle());
 			}
+			facts.animal = IsSettlementAnimal(a_actor);
 			facts.turret = !facts.robot && IsTurretBase(BaseIdOf(a_actor));
 			if (facts.turret && facts.hostOwns) {
 				facts.madeNow = IsPendingPiece(id) || keptOwnPieces.contains(id);
@@ -12456,6 +12478,7 @@ namespace WorkshopSync
 						DisableOurSettler(*actor);
 						robotsPutAway += facts.robot ? 1 : 0;
 						turretsPutAway += facts.turret ? 1 : 0;
+						animalsPutAway += facts.animal ? 1 : 0;
 						if (++settlersPutAway <= 16) {
 							REX::INFO("WorkshopSync: our {} {:08X} '{}' (base {:08X}) at workbench {:08X} is put away for the session: the host's settlement stands here, with the host's settlers",
 								KindName(facts), id, NpcNaming::LogName(actor), BaseIdOf(*actor), bench);
@@ -12720,11 +12743,11 @@ namespace WorkshopSync
 		// The dev command (wsputaway): what is put away, and a piece hidden or shown by hand for the experiment.
 		std::string DescribePutAwayState()
 		{
-			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={} settlersScriptWatched={} settlersDropped={} settlersSwitches={} robotsPutAway={} turretsPutAway={}",
+			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={} settlersScriptWatched={} settlersDropped={} settlersSwitches={} robotsPutAway={} turretsPutAway={} animalsPutAway={}",
 				PutAwayActive(), Config::Get().putAwayOwnSettlements, Config::Get().putAwayWalkThrough, putAway.Size(), putAwayShown, putAwayDone, keptOwnPieces.size(),
 				hostSettlements.Owned().size(), settlersAway.Size(), settlersPutAway, settlersAgain, settlersShownAgain, settlersWaits, settlersSaved,
 				settlersGameDisabled, settlersLeftGames, settlersDetached, settlersGuarded, settlersTemporarySeen.size(), settlersAwayReady, scriptDisablesWatched,
-				settlersDroppedSeen.size(), settlersSwitchesSeen.size(), robotsPutAway, turretsPutAway);
+				settlersDroppedSeen.size(), settlersSwitchesSeen.size(), robotsPutAway, turretsPutAway, animalsPutAway);
 		}
 
 		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Theirs): a
@@ -13716,9 +13739,10 @@ namespace WorkshopSync
 		facts.companion = NpcSync::IsOurCompanion(&a_actor);
 		// What our own workshop mode offers Command on, as the engine answers it for the live actor (the roster's test,
 		// OurSettlers): a turret, whatever its base record (a templated one carries neither keyword there), or a brahmin has
-		// no command keyword.
+		// no command keyword. The settlement's animals are shared all the same, and offered Command by nobody.
 		const auto keyword = CommandKeyword();
 		facts.commandable = keyword && static_cast<const RE::IKeywordFormBase&>(a_actor).HasKeyword(keyword);
+		facts.animal = !facts.commandable && IsSettlementAnimal(a_actor);
 		// A robot (Automatron's, built at the robot workbench): commandable, but a built piece. Its live race says so (a
 		// templated record's own race need not).
 		const auto race = a_actor.race;
