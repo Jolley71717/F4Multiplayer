@@ -756,9 +756,16 @@ LOAD_BEGINS=12   # seconds a console load gets to begin, before it is sent again
 # talk_step <who> pick <regex> <seconds> <label>: waits till the conversation takes an answer, presses the pad's button of the one
 # answer that matches, and checks the talk went on. <who> over <seconds>: waits till it has ended.
 # A conversation that never takes an answer, or a press it does not take, is a FAIL. An answer that isn't offered is the plan's (RIG)
+# The game shows the answers only while the speaker's face is in view (no answer is taken before): a speaker who walks on, or the idle
+# camera, hides them. Then the player ends the idle camera with the look stick and turns to the speaker, as somebody with a mouse would
 _talk_read() { local f n; f=$(win "$1"); n=$(wc -l < "$f"); dc "$1" "gfx DialogueMenu root.Menu_mc.FadeHolder_mc 5" >/dev/null; sleep 1; f=$(win "$1"); tail -n +$((n + 1)) "$f" | talk_wheel; }
+_talk_face() {  # _talk_face <who> <the dialogue reply>
+	local sp; sp=$(sed -nE 's/.* speaker=([0-9A-F]{8}).*/\1/p' <<<"$2")
+	dc "$1" controls | grep -q 'camera=1$' && { dc "$1" 'pad stick r 0.6 0 150' >/dev/null; sleep 0.5; }
+	[ -n "$sp" ] && [ "$sp" != 00000000 ] && { dc "$1" "turnto $sp 250 3" >/dev/null; echo "  $1 turns to $sp: the answers were not shown"; sleep 0.5; }
+}
 talk_step() {
-	local who=$1 what=$2 re=$3 s=$4 lab=$5 t got wheel one rc b
+	local who=$1 what=$2 re=$3 s=$4 lab=$5 t got wheel one rc b hid=0
 	if [ "$what" = over ]; then
 		s=${3:-60}; t=$((SECONDS + s)); echo "  wait up to $s s for $who's conversation to end"
 		while got=$(dc "$who" dialogue); do
@@ -770,6 +777,8 @@ talk_step() {
 	s=${s:-60}; t=$((SECONDS + s)); echo "  $who picks /$re/"
 	until got=$(dc "$who" dialogue); [[ $got == *allowInput=true* ]]; do
 		[ $SECONDS -lt $t ] || { fail_mod "$who: $(_label "talk pick $re" "$lab")" "no answer was asked for in $s s: ${got:0:200}"; stop_step "a conversation never took an answer"; return; }
+		[[ $got == *dialogueMenu=true* && $got == *" shown=false"* ]] && hid=$((hid + 1)) || hid=0
+		[ $hid -gt 0 ] && [ $((hid % 3)) = 0 ] && _talk_face "$who" "$got"
 		sleep 1
 	done
 	wheel=$(_talk_read "$who"); [ -n "$wheel" ] || { sleep 1; wheel=$(_talk_read "$who"); }

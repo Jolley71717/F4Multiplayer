@@ -1,5 +1,3 @@
-| `talk <who> pick <regex> [seconds]` | a real answer in a conversation, with the pad. Waits up to that long (60) until the dialogue menu takes one, reads the answers off the menu, presses the button of the one whose text matches (in any case) and checks that the talk went on. Not offered, or two that match, is RIG and says what was offered. Never asked, or a press not taken, is a FAIL |
-| `talk <who> over [seconds]` | waits until that player is out of the conversation |
 # Rig test plans
 
 A pull request's rig test, written once so it runs again on the rig with nobody at the keyboard:
@@ -74,6 +72,8 @@ At the step's end, each game's new lines are also checked for `[E]` lines, asser
 | `run <script> [args...]` | a script under `tools/rig`; its output goes to the run folder, and its exit code is what `expect exit` reads |
 | `walk <who> <x> <y> [speed] [radius] [timeout] [soft]` | real movement with `walkto.sh`. If it gets stuck, it takes a 500-unit side step and tries again, twice. Never arriving stops the step (RIG); with `soft` it is a WARN and the step goes on from where the player stopped |
 | `walkrel <who> <from> <distance> <bearing> [radius] [soft]` | the same, to a point that far from `<from>`'s player. Bearing 0 is +y, 90 is +x |
+| `talk <who> pick <regex> [seconds]` | a real answer in a conversation, with the pad. Waits up to that long (60) until the dialogue menu takes one, reads the answers off the menu, presses the button of the one whose text matches (in any case) and checks that the talk went on. Answers the game hides because the speaker is out of view are brought back by turning to them. Not offered, or two that match, is RIG and says what was offered. Never asked, or a press not taken, is a FAIL |
+| `talk <who> over [seconds]` | waits until that player is out of the conversation |
 | `bot start <name> [--flag value ...]` | one more player in the host's session, played by F4MPBot. See "A bot in the session" |
 | `bot stop <name>` | that bot leaves |
 | `wait <seconds>` | waits |
