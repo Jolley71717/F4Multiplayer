@@ -4651,6 +4651,13 @@ for any drop (offered to the giver alone, laid down on their kPlaced, the first 
 welcome and load making the session agree). Each game shows the gifts lying in a container while its player has that
 container's menu open or looks at it with its quick list up, and only then.
 
+**Home, and alone.** The session menu's "Take home what you gave" (`Client::TakeHome`) claims every gift of our player's own
+that still lies somewhere, wherever it lies, as a take from its container is claimed: each comes on the server's grant alone,
+so one a friend takes first is the friend's, and no more than `MAX_CLAIMS` wait at once. No game's save holds a gift, so a
+player alone finds those chests without them. What lies where is noted beside the settings (`F4Multiplayer.gifts`,
+src/game/GiftNotes.h, by the character's world and the session), and a chest opened or looked at outside a session says once
+that weapons and armor of the session lie in it. The file is only read to say so: no item is ever made or taken from it.
+
 - **Where, and what.** A gift's place is a container (`LootScope::Holder::kContainer`, a session reference, or a
   container a player built: below): not a settlement's workbench (each player's own), a merchant's chest or a
   companion, an actor or a power armor frame. Nor is a put given where the container's own script acts on what is put

@@ -923,7 +923,7 @@ namespace Session
 					Spawns::OnWelcome();  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
-					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
+					Gifts::OnWelcome(msg->playerId, msg->sessionId, msg->rules.containerGifts);
 					Trades::OnWelcome(msg->playerId);
 					Equipment::OnSessionStart();
 					Story::SetShared(msg->sharedStory);
@@ -3403,6 +3403,8 @@ namespace Session
 		{
 			if (welcomed && InGame()) {
 				Gifts::Frame();
+			} else if (!welcomed && InGame()) {
+				Gifts::AloneFrame();
 			}
 			for (auto& packet : Gifts::TakeOutgoing()) {
 				if (welcomed) {

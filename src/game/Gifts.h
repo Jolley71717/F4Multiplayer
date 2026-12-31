@@ -19,8 +19,16 @@ namespace Gifts
 {
 	// ---- the session (Session.cpp) ------------------------------------------------------------------------
 
-	// We were welcomed as a_playerId; a_rule: the host's bContainerGifts.
-	void OnWelcome(std::uint32_t a_playerId, bool a_rule);
+	// We were welcomed as a_playerId in a_sessionId; a_rule: the host's bContainerGifts.
+	void OnWelcome(std::uint32_t a_playerId, std::uint64_t a_sessionId, bool a_rule);
+
+	// What our player gave and nobody has taken yet, and all of it asked back at once, wherever it lies (the menu's button).
+	[[nodiscard]] std::size_t Own();
+	void                      TakeHome();
+
+	// Every frame in the world outside a session: a container that holds gifts in our player's session says so when they
+	// look into it (GiftNotes.h), as its menu does.
+	void AloneFrame();
 
 	// The server's messages about gifts (a drop with a holder; a loose drop's are Drops'). OnPlaced: false when the drop is
 	// Drops' to handle (a loose one, a gift whose container went among them, unless our take of it waits: Claiming). OnGone:
