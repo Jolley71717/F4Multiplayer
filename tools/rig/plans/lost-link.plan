@@ -22,6 +22,7 @@ run repro/settle-trace.sh enter host
 expect exit 0 -- the host opens the workshop once, as the mod asks before a friend may build there
 run repro/settle-trace.sh leave host
 expect exit 0
+walkrel host host 300 90 -- out of the way: the friend's E at the workbench would land on them
 run repro/settle-trace.sh enter vm
 expect exit 0 -- the friend is in workshop mode by a real E
 
