@@ -866,7 +866,7 @@ namespace LootTest
 		bool CanMake(std::uint32_t a_item) override { return !unmade.contains(a_item); }
 		void ShowGear(const Protocol::ContainerChange& a_change) override
 		{
-			storage.ShowGear(a_change);
+			storage.ShowGear(a_change, StorageGate::GearHalf::Of(rules, host).open && gear);
 			++applied;
 		}
 		std::int64_t GearShown(std::uint32_t a_holder, std::uint32_t a_item) override { return storage.Showing(a_holder, a_item); }

@@ -400,7 +400,7 @@ TEST("gear in play: what a friend's game can't make isn't shown, and their own o
 	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
 	CHECK(s.guest.In(CHEST, odd) == 1);  // theirs
 	// Another player takes the session's one.
-	s.guest.storage.ShowGear({ CHEST, odd, -1 });
+	s.guest.storage.ShowGear({ CHEST, odd, -1 }, true);
 	CHECK(s.guest.In(CHEST, odd) == 1);
 	s.Close();
 	CHECK(s.guest.In(CHEST, odd) == 1);
@@ -1670,6 +1670,62 @@ TEST("gear switch: hosted again with it off each friend has their guns back, the
 		s.Close();
 		CHECK(Both::In(s.host, Gun(GUN)) == 3);
 		CHECK(s.All(Gun(GUN)) == 3);
+		CHECK(s.All(Legendary()) == 1);
+	}
+}
+
+// The host's half goes on telling its player's moves there, but for one that is a gift: at a settlement's workbench none is, elsewhere
+// with the host's bContainerGifts off (Gifts::GiftPlace).
+TEST("gear switch: hosted again with it off, a gun the host puts in isn't shown in a friend's open view, at a workbench as in a chest: there is one")
+{
+	for (const bool bench : { false, true }) {
+		TempSessionFile                   file;
+		std::pair<Game::Save, Game::Save> saves;
+		const auto                        places = [&](Both& a_s) {
+			for (auto* game : { &a_s.host, &a_s.guest }) {
+				game->holderFacts[CHEST].workshop = bench;
+			}
+		};
+		{
+			Evening e{ file, true };
+			auto&   s = e.s;
+			places(s);
+			s.host.holders[CHEST] = { { AMMO, 40 }, { s.host.Number(Gun(GUN)), 1 } };
+			s.host.carried = { { s.host.Number(Gun(GUN)), 1 }, { s.host.Number(Legendary()), 1 } };
+			s.Start();
+			s.Open();
+			REQUIRE(Both::In(s.guest, Gun(GUN)) == 1);
+			s.Close();
+			saves = e.Saves();
+		}
+		Evening e{ file, false };
+		auto&   s = e.s;
+		places(s);
+		e.From(saves);
+		s.Start();
+		REQUIRE(s.host.gear);
+		REQUIRE(!s.guest.gear);
+		s.Open();
+		REQUIRE(s.guest.In(CHEST, AMMO) == 40);
+		for (const auto& gun : { Gun(GUN), Legendary() }) {  // one the session has a number for, and one it is named now
+			s.host.Put(s.f, CHEST, s.host.Number(gun), 1);
+			s.Settle();
+			CHECK(Both::In(s.guest, gun) == 0);
+			s.guest.Take(s.f, CHEST, s.guest.Number(gun), 1);
+			s.Settle();
+			CHECK(s.guest.Carried(s.guest.Number(gun)) == 0);
+		}
+		// The change is done all the same: what comes after it arrives, and a gun taken out again is none too few.
+		s.host.carried[AMMO] = 5;
+		s.host.Put(s.f, CHEST, AMMO, 5);
+		s.host.Take(s.f, CHEST, s.host.Number(Gun(GUN)), 1);
+		s.Settle();
+		CHECK(s.guest.In(CHEST, AMMO) == 45);
+		CHECK(Both::In(s.guest, Gun(GUN)) == 0);
+		s.Close();
+		CHECK(Both::In(s.host, Gun(GUN)) == 1);
+		CHECK(Both::In(s.host, Legendary()) == 1);
+		CHECK(s.All(Gun(GUN)) == 2);
 		CHECK(s.All(Legendary()) == 1);
 	}
 }

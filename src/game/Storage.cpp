@@ -1660,7 +1660,7 @@ namespace Storage
 		}
 	}
 
-	void ShowGear(const Protocol::ContainerChange& a_change) { client.ShowGear(a_change); }
+	void ShowGear(const Protocol::ContainerChange& a_change) { client.ShowGear(a_change, gearOpen); }
 
 	std::int64_t GearShown(std::uint32_t a_container, std::uint32_t a_item) { return client.Showing(a_container, a_item); }
 
