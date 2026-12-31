@@ -3,9 +3,11 @@
 #include "game/FriendBotPlan.h"
 #include "game/PadPlan.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,6 +38,9 @@ namespace TripPlan
 	inline constexpr float STILL_MOVE = 64.0f;
 	inline constexpr auto  STILL = std::chrono::seconds(8);
 	inline constexpr int   STILL_TRIES = 3;
+	// One enemy is fought this long on a trip, all its fights together. One that still stands then (it can't be hurt, or our
+	// shots don't reach it) is passed over from there on, so a trip never spends all its time on it.
+	inline constexpr auto FIGHT_LONGEST = std::chrono::seconds(60);
 
 	struct Command
 	{
@@ -206,7 +211,15 @@ namespace TripPlan
 				return Ended("the target is in another place now");
 			}
 
-			if (me.target) {
+			auto& fought = foughtFor[me.target.value_or(0)];
+			if (me.target && fighting && fought < FIGHT_LONGEST) {
+				fought += (std::min<Clock::duration>)(a_now - lastTargetAt, std::chrono::seconds(1));
+				if (fought >= FIGHT_LONGEST) {
+					fighting = false;
+					return Go(a_facts, std::format("{:08X} still stands after {} s of fighting: passed over", *me.target, FIGHT_LONGEST.count()));
+				}
+			}
+			if (me.target && fought < FIGHT_LONGEST) {
 				lastTargetAt = a_now;
 				const bool begun = !fighting;
 				fighting = true;
@@ -277,6 +290,7 @@ namespace TripPlan
 		float                               walked = 0.0f;
 		std::uint32_t                       packages = 0;
 		std::uint32_t                       fights = 0;
+		std::map<std::uint32_t, Clock::duration> foughtFor;  // each enemy's, up to FIGHT_LONGEST
 		std::string                         pause;
 		std::string                         last;
 	};

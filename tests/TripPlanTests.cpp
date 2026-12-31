@@ -147,6 +147,28 @@ TEST("travelto: a fight on the way is fought, then the way goes on")
 	CHECK(trip.On());
 }
 
+TEST("travelto: an enemy that still stands after a minute is passed over, and the next one is fought")
+{
+	auto trip = Begun();
+	auto f = Outside(10000.0f);
+	trip.Step(START, f);
+	f.player.target = 0xFF001111;
+	auto now = START;
+	int  frames = 0;
+	auto decision = trip.Step(now, f);
+	while (decision.action == Action::kFight && frames < 5000) {
+		now += 100ms;
+		++frames;
+		decision = trip.Step(now, f);
+	}
+	CHECK(decision.action == Action::kTravel);
+	CHECK(frames == 600);
+	CHECK(decision.log == "FF001111 still stands after 60 s of fighting: passed over");
+	CHECK(trip.Step(now + 100ms, f).action == Action::kNone);  // it walks, with that enemy still there
+	f.player.target = 0xFF002222;
+	CHECK(trip.Step(now + 200ms, f).action == Action::kFight);
+}
+
 TEST("travelto: it ends when time is up, and when the target goes or is somewhere else")
 {
 	auto late = Begun("0001CA7D 200 30");
