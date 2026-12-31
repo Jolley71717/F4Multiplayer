@@ -637,8 +637,9 @@ namespace ServerParts
 		for (const auto* spawn : held) {
 			send(a_player.key, Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true);
 		}
-		// ... and the pieces on the frames among them (0.33.0), after their spawns, so the newcomer's copies show the suits.
-		std::erase_if(frameKits, [&](const auto& a_entry) { return !spawns.contains(a_entry.first); });
+		// ... and the pieces on the frames among them (0.33.0), after their spawns, so the newcomer's copies show the suits,
+		// and on the frames a plugin placed (0.46.0).
+		forgetFrameKits();
 		for (const auto& [ref, kit] : frameKits) {
 			if (kit.playerId != a_player.id) {
 				send(a_player.key, Protocol::Encode(kit, Protocol::MessageType::kFrameKit), true);

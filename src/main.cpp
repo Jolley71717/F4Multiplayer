@@ -85,6 +85,8 @@
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
 #include "game/StashWorld.h"
+#include "game/ParkedSuits.h"
+#include "game/SuitBook.h"
 #include "game/StorageRecord.h"
 #include "game/StoreLinks.h"
 #include "game/StoryHandOver.h"
@@ -314,6 +316,9 @@ namespace
 	// FrameLoan::Encode: 17 bytes, at most 16 tags of 262, a byte and at most 64 forfeited of 262.
 	constexpr std::uint32_t LOAN_MAX_LENGTH = 1u << 15;
 	static_assert(17 + 16 * 262 + 1 + FrameLoan::MAX_FORFEITS * 262 <= LOAN_MAX_LENGTH);
+	// The power armor frames our player used or fitted out (SuitBook.h).
+	constexpr std::uint32_t SUITS_RECORD = 'SUIT';
+	constexpr std::uint32_t SUITS_VERSION = SuitBook::RECORD_VERSION;
 	constexpr std::uint32_t LOOKS_RECORD = 'LOOK';
 	constexpr std::uint32_t LOOKS_VERSION = 1;
 	constexpr std::uint32_t LOOKS_MAX_LENGTH = 2 + 4 * 512;  // LooksSave::Encode: a count and at most BodyMorphs::MAX_SAVED IDs
@@ -426,6 +431,10 @@ namespace
 		if (const auto loan = FrameLoans::SaveRecord(); !loan.empty() && a_intfc->OpenRecord(LOAN_RECORD, LOAN_VERSION)) {
 			a_intfc->WriteRecordData(loan.data(), static_cast<std::uint32_t>(loan.size()));
 		}
+		// The power armor frames that are our player's own (ParkedSuits).
+		if (const auto suits = ParkedSuits::SaveRecord(); !suits.empty() && a_intfc->OpenRecord(SUITS_RECORD, SUITS_VERSION)) {
+			a_intfc->WriteRecordData(suits.data(), static_cast<std::uint32_t>(suits.size()));
+		}
 		// The form IDs LooksMenu may still keep a friend's looks under in this same save (LooksMenu): cleared after its load.
 		if (const auto looks = LooksMenu::SaveRecord(); !looks.empty() && a_intfc->OpenRecord(LOOKS_RECORD, LOOKS_VERSION)) {
 			a_intfc->WriteRecordData(looks.data(), static_cast<std::uint32_t>(looks.size()));
@@ -518,6 +527,11 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					WorkshopSync::LoadCopiesRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
+			} else if (type == SUITS_RECORD && version == SUITS_VERSION && length <= SuitBook::MAX_RECORD) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					ParkedSuits::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
 			} else if (type == GHOST_RECORD && version == GHOST_VERSION && length <= GHOST_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
@@ -569,6 +583,7 @@ namespace
 		Storage::RevertRecord();
 		FrameLoans::RevertRecord();
 		WeaponFire::RevertGhostRecord();
+		ParkedSuits::RevertRecord();
 		WorkshopSync::RevertResourceRecord();
 		WorkshopSync::RevertCopiesRecord();
 		QuestRewards::RevertRecord();
