@@ -1168,7 +1168,9 @@ namespace Spawns
 		KilledHereBook                    aliasHeld;  // by ID and handle: a freed ID goes to the next creature made (UsedIds.h)
 		std::unordered_set<std::uint32_t> aliasWaitNoted;
 		std::uint32_t                     aliasHolds = 0, aliasWaits = 0;
-		// Our living creatures not shared, by id and handle (a freed id goes to the next one made): the alias each would be reported dead under (QuestAliasDeaths::ToReport), read
+		// Our creatures' deaths the session may not have heard, around a lost link.
+		QuestAliasDeaths::Kept keptDeaths;
+		// Our living creatures, noted while not shared yet and kept once they are, by id and handle (a freed id goes to the next one made): the alias each would be reported dead under (QuestAliasDeaths::ToReport), read
 		// at each scan. Whether one is an enemy, which a person's key needs (QuestActors::Keyed), is a question for the living.
 		struct Unshared
 		{
@@ -1178,7 +1180,7 @@ namespace Spawns
 		constexpr std::size_t                       MAX_ALIAS_UNSHARED = 512;
 		std::unordered_map<std::uint32_t, Unshared> aliasUnshared;
 		bool                                        sharesHeld = false;  // the dev channel's sharehold (HoldNewShares)
-		std::uint32_t                               aliasTold = 0;
+		std::uint32_t                               aliasTold = 0, aliasToldLate = 0;
 
 		std::vector<QuestAliasDeaths::Held> AliasHeldOf(const HeldKeys& a_keys)
 		{
@@ -1202,6 +1204,7 @@ namespace Spawns
 				aliasUnshared.clear();  // the living ones are noted again at the next scan
 			}
 			aliasUnshared[a_ref.id] = { a_ref.handle, *key };
+			keptDeaths.Lives(*key);
 		}
 
 		// Whether our living creature, not shared yet, is held back for the session's list (Share): one from a single alias,
@@ -1262,6 +1265,11 @@ namespace Spawns
 				}
 				aliasUnshared.erase(it);
 			}
+			// Told by its spawn's own death, maybe into a link the server had dropped; or, with the link down, to nobody. Only one
+			// noted in the session: out of it our game can't tell which quests the session shares.
+			if (key && !a_fallen.held && !a_fallen.killedForReport && !a_fallen.friends && (!a_fallen.inSession || a_fallen.shared || a_fallen.reported)) {
+				keptDeaths.Died(*key, Clock::now());
+			}
 			if (!QuestAliasDeaths::Reports(a_fallen)) {
 				return;
 			}
@@ -1275,8 +1283,33 @@ namespace Spawns
 			}
 			const auto at = a_actor && a_actor->Get3D() ? a_actor->data.location : RE::NiPoint3{};
 			outgoing.push_back(Protocol::Encode(Protocol::QuestAliasDeath{ .key = *key, .spawnId = ours.UnansweredIdOf(a_local), .x = at.x, .y = at.y, .z = at.z }));
+			keptDeaths.Died(*key, Clock::now());
 			if (++aliasTold <= LOGGED) {
 				REX::INFO("Spawns: {:08X}, our quest {:08X}'s creature from alias {}, died without being shared: told to the server", a_local, key->quest, key->alias);
+			}
+		}
+
+		// Whether our game has a living creature in that alias now.
+		bool AliasAlive(const QuestAliasDeaths::Key& a_key)
+		{
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_key.quest);
+			const auto ref = quest ? quest->GetAliasedRef(a_key.alias).get() : nullptr;
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			return actor && !actor->IsDead(false);
+		}
+
+		// Back in the session, its list heard: the deaths it may not have heard go now. With no place, as our player may have
+		// moved on since (the server judges a place by where they are). A live spawn of a friend's stands over each.
+		void TellKeptDeaths()
+		{
+			if (!aliasDeaths.Current()) {
+				return;
+			}
+			for (const auto& key : keptDeaths.Take(Clock::now(), AliasAlive)) {
+				outgoing.push_back(Protocol::Encode(Protocol::QuestAliasDeath{ .key = key }));
+				if (++aliasToldLate <= LOGGED) {
+					REX::INFO("Spawns: our quest {:08X}'s creature from alias {} died around the lost link: told to the server now", key.quest, key.alias);
+				}
 			}
 		}
 
@@ -3644,6 +3677,7 @@ namespace Spawns
 			TakeHits();
 			RemoveFollowed();
 			SendFrameKits(Clock::now());
+			TellKeptDeaths();
 		}
 		TryKills();
 		// A friend's frame no longer shared takes its kit with it.
@@ -3945,6 +3979,7 @@ namespace Spawns
 		pairLooked.clear();
 		killedHere.Clear();
 		pendingKills.Clear();
+		keptDeaths.Loaded();
 		aliasDeaths.Loaded();  // our world's own deaths went with it; the list comes again with the world state asked for
 		aliasHeld.Clear();
 		aliasWaitNoted.clear();
@@ -4044,6 +4079,7 @@ namespace Spawns
 		keptClear.clear();
 		killedHere.Clear();
 		pendingKills.Clear();
+		keptDeaths.Lost(Clock::now());
 		aliasDeaths.Reset();  // the session's list goes with it; our world's own deaths stay (it goes on)
 		sharesHeld = false;
 		aliasHeld.Clear();
@@ -4089,10 +4125,12 @@ namespace Spawns
 	void OnServerChanged()
 	{
 		encounters.ServerChanged();
+		keptDeaths.Left();
 	}
 
-	void OnWelcome()
+	void OnWelcome(std::uint64_t a_session, std::uint32_t a_wentBack, bool a_hosting)
 	{
+		keptDeaths.Welcomed(a_session, a_wentBack, a_hosting, Clock::now());
 		aliasDeaths.Welcomed();
 	}
 
@@ -4229,9 +4267,9 @@ namespace Spawns
 		       std::format(" kits: kitsSent={} kitsHeard={} kitsFilled={} kitsAlreadyOn={}", kitsSentCount, kitsHeardCount, kitsFilled, kitsAlreadyOn) +
 		       // Quest aliases whose creature died in the session (QuestAliasDeaths.h): the list's size, whether it came since the
 		       // welcome or the load, the aliases whose creature died here, our creatures killed for it, those that waited, and those
-		       // that died unshared and were told to the server.
-		       std::format(" aliasDeaths: aliasDead={} aliasListed={} aliasDiedHere={} aliasHeld={} aliasWaited={} aliasTold={}", aliasDeaths.Size(), aliasDeaths.Current(), aliasDeaths.DiedHereCount(),
-			   aliasHolds, aliasWaits, aliasTold) +
+		       // that died unshared and were told to the server (toldLate: after a lost link).
+		       std::format(" aliasDeaths: aliasDead={} aliasListed={} aliasDiedHere={} aliasHeld={} aliasWaited={} aliasTold={} aliasToldLate={}", aliasDeaths.Size(), aliasDeaths.Current(), aliasDeaths.DiedHereCount(),
+			   aliasHolds, aliasWaits, aliasTold, aliasToldLate) +
 		       Unplaced() + " " + FrameLoans::Describe();
 	}
 }
