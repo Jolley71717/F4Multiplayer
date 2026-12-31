@@ -101,6 +101,8 @@ namespace GiftBook
 		bool                           quest = false;   // it fills a quest alias
 		bool                           equipped = false;
 		bool                           lent = false;    // a copy of a piece a friend lent our player with a frame (FrameLoans): theirs, never given
+
+		bool operator==(const Stack&) const = default;
 	};
 
 	// What tells items of a base apart: two of one class are the same thing.
