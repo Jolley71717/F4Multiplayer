@@ -8011,7 +8011,10 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   it from there, and a joiner's welcome carries it. Shared storage turned on is a welcome's storage part for everyone (the
   owner table and bench links, then the catch-up their game settles against; `Storage::OnRuleChanged` takes our side out of
   the old rule and into the new as a rejoin does); turned off, it closes friends' views (the book is kept, as a run with the
-  rule off keeps it). The ini is left as it is (tests/DevRulesTests.cpp). Who may build at the host's settlements
+  rule off keeps it). `rules set storageGear on` puts weapons and
+  armor in shared storage until that server stops, never off again as it runs (what is a friend's in there could not be told of any
+  more); no game is told, each turns its own half on with `storage gear on` for the session it is in, the host's only once its server
+  has (names sent before that would be left out) (tests/StorageDevTests.cpp). The ini is left as it is (tests/DevRulesTests.cpp). Who may build at the host's settlements
   (`SessionRules::whoBuilds`, 0.37.0: a byte after `creatureKillMoves`, everyone unless the host says otherwise, an unknown
   value read as everyone) changes as the session runs too, by the host's own game alone (kSetBuilders 243: the rule, and the
   friends chosen or no longer chosen, by player id; one it doesn't name stays as they were). The server keeps the chosen

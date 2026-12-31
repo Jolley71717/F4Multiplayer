@@ -23,7 +23,7 @@
 // what each container held when it last looked, and what our player's noted moves did there since: what is missing beyond that is the
 // one. Where more than one could be meant nothing is told of it, it is counted, and the container is listed again.
 //
-// Kept free of the game so it can be tested (tests/StorageGearPlayTests.cpp, tests/PileStacksTests.cpp); StorageGuard is its engine.
+// Kept free of the game so it can be tested (tests/StorageGearPlayTests.cpp, tests/GearAtTheWireTests.cpp); StorageGuard is its engine.
 namespace PileStacks
 {
 	using Stacks = std::vector<GearStacks::Stack>;

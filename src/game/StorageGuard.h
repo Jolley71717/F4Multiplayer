@@ -17,7 +17,7 @@ namespace StorageGuard
 {
 	// Main thread: what the session says (Storage).
 	void SetSharing(bool a_on);
-	void SetGear(bool a_on);  // weapons and armor in the pile; nothing turns it on yet
+	void SetGear(bool a_on);  // weapons and armor in the pile; Storage::SetGear
 	void OnAccess(const Protocol::StorageAccessRight& a_right);
 	void SetKept(std::uint32_t a_container, bool a_kept);
 	void ForgetKept();
@@ -46,7 +46,7 @@ namespace StorageGuard
 	// Main thread, the host's game: a container it keeps was read for a listing (a_changed: a friend's change was made in it), so what
 	// moves there next is told from what it holds now.
 	void Look(std::uint32_t a_container, bool a_changed);
-	void OnLoad();  // another world's containers
+	void OnLoad();  // another world's containers, or weapons and armor only now in the pile
 
 	void Install();  // the quick list's take, what a companion told to loot a container finds there, and the weapons a fighting NPC finds
 

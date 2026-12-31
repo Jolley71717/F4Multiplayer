@@ -85,7 +85,7 @@ namespace Storage
 	// friend's storage among them is undone, as it never went.
 	void Unsent(std::span<const std::uint8_t> a_packet);
 
-	// Whether weapons and armor are in the one pile too. Nothing turns it on yet but tests of the game's code.
+	// Whether weapons and armor are in the one pile too. Nothing turns it on but the dev channel (`storage gear on`), for one session.
 	void               SetGear(bool a_on);
 	[[nodiscard]] bool GearOn();
 	// The host's container has a weapon or armor there is no number for, so it isn't listed: said once for each.

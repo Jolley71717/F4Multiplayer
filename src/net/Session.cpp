@@ -2667,6 +2667,8 @@ namespace Session
 		return {};
 	}
 
+	bool DevGearOn() { return hostedServer && hostedServer->Running() && hostedServer->DevGearOn(); }
+
 	void Leave()
 	{
 		if (hostedServer) {

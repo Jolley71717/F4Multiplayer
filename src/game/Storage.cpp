@@ -15,6 +15,7 @@
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
 #include "game/StashWorld.h"
+#include "game/StorageDev.h"
 #include "game/StorageGuard.h"
 #include "game/StorageRecord.h"
 #include "game/SupplyLines.h"
@@ -30,8 +31,10 @@
 #include <chrono>
 #include <cstring>
 #include <format>
+#include <map>
 #include <mutex>
 #include <set>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -560,6 +563,8 @@ namespace Storage
 		StorageView::Side&  side = client.State();
 		std::atomic<bool>   ruleOn{ false };  // for the menu's entry points, which run on any thread
 		std::atomic<bool>   gearOn{ false };  // weapons and armor in the pile (SetGear)
+		std::uint64_t       gearSession = 0;  // ...for this session only
+		std::map<std::uint32_t, Protocol::StorageAccessRight> rights;  // what the session said of who may use a container (OnAccess)
 		bool                hosting = false;
 		std::optional<std::uint32_t> menuOn;  // the container our menu is open on (main thread)
 		std::uint64_t       live = 0;  // the session we are welcomed into (0: none)
@@ -1135,6 +1140,12 @@ namespace Storage
 
 	void OnWelcome(bool a_rule, bool a_shared, bool a_hosting, std::uint64_t a_session)
 	{
+		// Another session, or a server of ours started again, which takes no names until it is told to.
+		if (gearOn && (a_session != gearSession || (a_hosting && !Session::DevGearOn()))) {
+			SetGear(false);
+			REX::INFO("Storage: weapons and armor are out of shared storage again (another session or server)");
+		}
+		rights.clear();  // told again after this
 		hosting = a_hosting;
 		live = a_session;
 		mirrored.Play(a_session);
@@ -1287,6 +1298,7 @@ namespace Storage
 	void OnAccess(const Protocol::StorageAccessRight& a_right)
 	{
 		StorageGuard::OnAccess(a_right);
+		rights.insert_or_assign(a_right.container, a_right);
 		REX::INFO("Storage: {:08X} {}", a_right.container, a_right.owner ? "is ours to share" : a_right.mayUse ? "is ours to use too" : "isn't ours to use");
 	}
 
@@ -1620,6 +1632,35 @@ namespace Storage
 	}
 
 	bool GearOn() { return gearOn; }
+
+	namespace
+	{
+		// The dev channel's: weapons and armor in the pile from now on, until another session. The server first, or it would leave out
+		// the names our game gives them, and with those every later one.
+		std::string TurnGearOn()
+		{
+			if (gearOn) {
+				return "gear=on";
+			}
+			if (live == 0 || !side.Shared()) {
+				return "error: only in a session with shared storage on";
+			}
+			if (menuOn || bench.menu != BenchMenu::kNone) {
+				return "error: close the container or workbench first";
+			}
+			if (hosting && !Session::DevGearOn()) {
+				return "error: rules set storageGear on comes first (the server says so in the log)";
+			}
+			gearSession = live;
+			SetGear(true);
+			if (hosting) {
+				side.UnlistAll();        // each container is told again, with them
+				StorageGuard::OnLoad();  // and is looked at now, for what an NPC takes before that
+			}
+			REX::INFO("Storage: weapons and armor are in shared storage for this session (the dev channel)");
+			return "gear=on";
+		}
+	}
 
 	void GearUnknown(std::uint32_t a_container)
 	{
@@ -2052,6 +2093,23 @@ namespace Storage
 			devRelated = args.size() < 2 || args[1] == "auto" ? std::nullopt : std::optional{ args[1] == "on" };
 			return std::format("related={}", engine.Related() ? "yes" : "no");
 		}
+		if (args[0] == "gear") {
+			return args.size() > 1 && args[1] == "on" ? TurnGearOn() : args.size() > 1 ? "error: gear on (it ends with the session)" : gearOn ? "gear=on" : "gear=off";
+		}
+		// Who may use a container. The server decides, as for any player: what it says comes back as our right to it.
+		if (args[0] == "rule" && args.size() > 1) {
+			const auto id = ParseHex(args[1]);
+			if (args.size() > 2) {
+				const auto rule = StorageDev::ReadRule(id, std::span{ args }.subspan(2));
+				if (!rule || live == 0) {
+					return "error: storage rule <ref> everyone | owner | chosen [+<player id>] [-<player id>], in a session";
+				}
+				engine.Send(Protocol::Encode(*rule));
+				return "asked";
+			}
+			const auto right = rights.find(id);
+			return std::format("{:08X} {} keeper={} gear={}", id, StorageDev::Describe(right != rights.end() ? &right->second : nullptr), Name(KeeperOf(id)), gearOn ? "on" : "off");
+		}
 		if (args[0] == "close") {
 			client.MenuClosed();
 			return "closed";
@@ -2114,7 +2172,7 @@ namespace Storage
 				CountIn(Player(), object));
 		}
 		if (args.size() < 2) {
-			return "error: storage [status | owners | keeper <ref> | view <ref> | close | bench [item] | build <item> <count> | count <ref> <item> | take <ref> <item> <count> | put <ref> <item> <count>]";
+			return "error: storage [status | owners | keeper <ref> | view <ref> | close | bench [item] | build <item> <count> | count <ref> <item> | take <ref> <item> <count> | put <ref> <item> <count> | gear [on] | rule <ref> [everyone | owner | chosen [+id] [-id]]]";
 		}
 		const auto id = ParseHex(args[1]);
 		const auto ref = Ref(id);

@@ -355,8 +355,18 @@ namespace ServerParts
 			rules.perPlayerLoot = a_on;
 		} else if (a_rule == "sharedStorage") {
 			begins = rules.sharedStorage != a_on && turnStorage(rules, a_on);
+		} else if (a_rule == "storageGear") {
+			if (!a_on || !options.storagePile) {
+				log("server: dev: storageGear stays as it is (it is only ever turned on, and with the one pile)");
+				return;
+			}
+			options.storageGear = true;
+			server.SetDevGearOn();  // names of weapons and armor are taken from here on
+			settleGifts();
+			log("server: dev: storageGear on until this server stops; each game turns its own half on");
+			return;
 		} else {
-			log(std::format("server: dev: no rule '{}' to set (perPlayerLoot, sharedStorage)", a_rule));
+			log(std::format("server: dev: no rule '{}' to set (perPlayerLoot, sharedStorage, storageGear)", a_rule));
 			return;
 		}
 		broadcast(Protocol::Encode(Protocol::SessionRulesChanged{ rules.Clamped(), options.friendlyFire }), true, 0);

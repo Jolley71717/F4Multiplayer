@@ -4,6 +4,8 @@
 #   host    the host orders their companion to loot it: they hold it all, it is told once, and the friend finds the container empty
 #   npc     somebody who is nobody's companion takes the same (console removeallitems): nothing is told, the friend's stays full
 #   friend  the friend's own companion is recruited and ordered to loot it, and the host finds the container empty
+#   shut    shared storage: the container shut to the friend by its owner (dev storage rule), the friend's companion is ordered to loot it:
+#           nothing moves, the friend is told once, and the order isn't tried again (after the step friend)
 #   clean   both dismissed, the container emptied
 # The order is real input. A with the crosshair on the companion puts them in command mode (the activate handler's button event, +DE0E40,
 # ID 2234894). A with the crosshair on a container out of the player's own reach is then the command to loot it (ActivateRef +5144B0,
@@ -142,10 +144,23 @@ npc)
 	box_is vm "$FULL" || bad "the friend's container changed: $(both_in vm $BOX)" ;;
 friend)
 	recruit vm "$FRIENDS"; stock; loots vm "$FRIENDS" ;;
+shut)
+	ours vm "$FRIENDS" || recruit vm "$FRIENDS"
+	stock; dc host "storage rule $BOX owner" >/dev/null; on_end dc host "storage rule $BOX everyone"
+	_shut() { dc vm "storage rule $BOX" | grep -q ' access=shut'; }; wait_for 10 _shut || void "the container was not shut to the friend: $(dc vm "storage rule $BOX")"
+	no() { dc vm 'net status' | grep -oE 'refused=[0-9]+[+][0-9]+ passed=' | grep -oE '[+][0-9]+' | tr -d +; }   # orders refused
+	had=$(both_in vm "$FRIENDS"); n0=$(no); is_int "$n0" || void "net status has no guard: is this the build with it?"
+	step_aside host "$BOX" 500; d=$(far_off vm); is_int "$d" && [ "$d" -ge "$BEYOND" ] && [ "$d" -le 700 ] || rwalk vm "$BOX" "$STAND"
+	command_mode vm "$FRIENDS"; in_sight vm "$FRIENDS" || void "the friend never had the crosshair on the container from out of reach"
+	dc vm 'pad button a 100' >/dev/null; _told() { [ "$(no)" != "$n0" ]; }
+	wait_for 60 _told || void "the companion never got as far as the container (moved: $(grown "$had" "$(both_in vm "$FRIENDS")"))"
+	sleep 20; n1=$(no); say "LOOT: shut: the companion holds $(grown "$had" "$(both_in vm "$FRIENDS")") more; orders refused $n0 -> $n1; the host's container has $(both_in host $BOX)"
+	[ "$(both_in vm "$FRIENDS")" = "$had" ] && box_is host "$FULL" || bad "something was taken"
+	[ "$n1" = $((n0 + 1)) ] || bad "the order was tried $((n1 - n0)) times" ;;
 clean)
 	dismiss host "$HOSTS"; dismiss vm "$FRIENDS"
 	for w in host vm; do dc $w "console $BOX.removeallitems" >/dev/null; done
 	say "LOOT: clean: companionTakes host $(takes host), friend $(takes vm)" ;;
-*) echo "usage: companion-loot.sh setup|host|npc|friend|clean"; exit 2 ;;
+*) echo "usage: companion-loot.sh setup|host|npc|friend|shut|clean"; exit 2 ;;
 esac
 exit 0
