@@ -9928,6 +9928,14 @@ aren't reported. So are their own settlers, robots, turrets and animals there (`
 alike), and each still counts in its own world's figures (`PutAwayCount`), the host's own at a friend's settlement too. While a friend runs a settlement the host's game tells nothing of it as the host's (`HostsBench`: settlements,
 figures, settlers, jobs, power of the settlement's own pieces) and turns down requests there, though its player may own it by now.
 
+**The runner's recruits** (settlers their game made at run time) are shared as the host's are at the host's settlements: calm, from
+the moment their game has them loaded, as a settler spawn that names the workbench (`SettlerBenchToShare`). The server takes one as a
+settler only from the game that runs that settlement (`SettlementRunners::Speaks`); anyone else's is a plain spawn. The copies
+wear what the settler wears, are linked to no workbench, are in no settlement's figures, and their trade window stays shut. The
+128 settlers' places are the session's: the host's and friends' take them first come. They go as their player leaves, or is
+away from the place, though the pieces stand on; so none is about when the runner changes, as nobody stands there then. Anyone else's own recruits there are put away as at the host's settlements (`PutAwayBenches`), the host's included.
+Settlers the plugins place (Sturges) stand as each game's own.
+
 **When the runner changes, and when a friend becomes the first**, everything anybody but the new runner had built there leaves the
 session: it goes from every game but its builder's first (`WorkshopStore::TakeOut`: scraps), in whose own world it stands, then the
 new list goes out, and the new runner's game tells of its own. Every other game forgets its own pieces there as the list reaches it
@@ -9942,7 +9950,7 @@ A session gone back to with an older save of the host's keeps the settlement as 
 **The settlement's own pieces** (its houses, trees and junk): a move or scrap of one by the runner is made in every world wherever the
 runner stood, as the host's is (`SettlementRunners::HasLastWord`).
 
-Not covered: others can't build, wire, scrap or give jobs there; the friend's recruits, the settlement's figures and what the friend
+Not covered: others can't build, wire, scrap or give jobs there; the settlement's figures and what the friend
 scrapped of the settlement's own junk aren't shown; attacks there are the friend's own; the workbench of a settlement the host comes to
 own is listed as shared storage while a friend still runs it, and an attack there is shared as one on the host's
 (`SettlementAttacks` goes by the owner alone). Of two friends who own a place, the other becomes the runner if they come back first after a restart. A piece a

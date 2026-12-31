@@ -11195,7 +11195,7 @@ namespace WorkshopSync
 		{
 			MainThread::Assert("WorkshopSync::HostRunsBench");
 			return a_bench != 0 &&
-			       SettlerRequests::HostRuns(HandsOver(), taught.IsNotOwned(a_bench), taught.IsOwned(a_bench), hostSettlements.Owns(a_bench) || HostsCopyAt(a_bench) || roster.Any(a_bench));
+			       SettlerRequests::HostRuns(HandsOver(), taught.IsNotOwned(a_bench), taught.IsOwned(a_bench), hostSettlements.Owns(a_bench) || HostsCopyAt(a_bench) || roster.Any(a_bench), RunnerOf(a_bench) != 0);
 		}
 
 		// What the give-command's and the caravan pick's hooks read, on whatever thread the engine runs them (workshop mode's
@@ -14066,7 +14066,7 @@ namespace WorkshopSync
 		}
 		// One of the host's pieces standing there as our copy, or the host's game naming its settlers there (SettlerRoster.h:
 		// its game names those of settlements it owns, and the server takes the names from it alone).
-		return SettlerRequests::HostRuns(true, taught.IsNotOwned(a_bench), taught.IsOwned(a_bench), HostsCopyAt(a_bench) || roster.Any(a_bench));
+		return SettlerRequests::HostRuns(true, taught.IsNotOwned(a_bench), taught.IsOwned(a_bench), HostsCopyAt(a_bench) || roster.Any(a_bench), RunnerOf(a_bench) != 0);
 	}
 
 	bool AwaitsPutAway(RE::Actor& a_actor)
@@ -14080,18 +14080,14 @@ namespace WorkshopSync
 
 	std::uint32_t SettlerBenchToShare(RE::Actor& a_actor)
 	{
-		if (!Serves()) {
+		if (!Serves() && !RunsAny()) {
 			return 0;
 		}
 		const auto bench = BenchOf(a_actor);
 		if (!bench) {
 			return 0;
 		}
-		SettlerSpawns::Facts facts;
-		facts.serves = true;
-		facts.bench = bench->GetFormID();
-		facts.benchIsWorkbench = IsWorkbenchAnchor(bench);
-		facts.benchOurs = facts.benchIsWorkbench && HostsBench(bench);
+		auto facts = SettlerSpawns::FactsAt(bench->GetFormID(), IsWorkbenchAnchor(bench), RunnerOf(bench->GetFormID()), ourId, OwnBench(bench), Serves());
 		facts.alive = !a_actor.IsDead(false);
 		facts.companion = NpcSync::IsOurCompanion(&a_actor);
 		// What our own workshop mode offers Command on, as the engine answers it for the live actor (the roster's test,

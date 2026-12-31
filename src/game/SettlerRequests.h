@@ -31,10 +31,11 @@ namespace SettlerRequests
 	// Whether a friend's game knows a settlement to be run by the host's game: the rule hands requests over, no answer said
 	// the workbench isn't the host's, and there is evidence it is (an applied answer for it, one of the host's pieces
 	// standing there as our copy, or the host's game naming its settlers there: SettlerRoster.h). Without evidence nothing
-	// is assumed: the settlement is treated as before the rule.
-	[[nodiscard]] constexpr bool HostRuns(bool a_handsOver, bool a_taughtNotOwned, bool a_taughtOwned, bool a_hostsCopyThere)
+	// is assumed: the settlement is treated as before the rule. Never where a friend's game runs it (a_friendRuns, ours or
+	// another's: SettlementRunners.h), whatever pieces of the host's stand there: the host's game would turn it down.
+	[[nodiscard]] constexpr bool HostRuns(bool a_handsOver, bool a_taughtNotOwned, bool a_taughtOwned, bool a_hostsCopyThere, bool a_friendRuns)
 	{
-		return a_handsOver && !a_taughtNotOwned && (a_taughtOwned || a_hostsCopyThere);
+		return a_handsOver && !a_friendRuns && !a_taughtNotOwned && (a_taughtOwned || a_hostsCopyThere);
 	}
 
 	// ---- The friend's game: the command as it is given -------------------------------------------------------

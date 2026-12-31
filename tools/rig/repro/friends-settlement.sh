@@ -5,6 +5,8 @@
 # Parts, each of which makes what it needs when no part before it did (the set-up below), so any one runs alone:
 #   show    The host alone at the settlement: its frame time. The friend joins: as many copies in the host's game as the friend built,
 #           and the frame time again. The friend leaves: the copies stand, and the frame time once more (the pieces without the player).
+#   recruits  RECRUITS settlers made there by the friend alone. The friend joins: the host's game has a copy of every one, taken as a
+#           settler. The friend leaves: the copies go. The friend comes back: they are there again.
 #   owner   The host becomes the owner with both standing there: nothing changes while anybody is there. Both go away: the host runs it, the
 #           copies are gone from the host's game, and every piece still stands in the friend's own world.
 #   saved   The host's quick save (a real F5) in the session, with the copies in it; then the host out of the session loads it (a real F9):
@@ -12,6 +14,7 @@
 #
 # Set-up, by console and the dev channel, said so: Sanctuary made the friend's own out of the session (WorkshopScript.SetOwnedByPlayer)
 # and PIECES pieces built there by the friend alone (wsreport place + wsfinish, the engine's own finish), in rows by the river.
+# The recruits come of WorkshopParentScript.CreateActor (what a recruitment beacon calls), by console.
 # Real: the friend's joins and leaves, the quick save and load.
 #
 # Exit 0 when all held (REPRO: NO), 1 when something did not (REPRO: YES, each one named), 2 when the scene was not reached (VOID).
@@ -25,12 +28,14 @@ REPRO_YES_EXIT=1
 run_cap "${REPRO_CAP:-5400}"
 BENCH=000250FE
 PIECES=${PIECES:-300}
+RECRUITS=${RECRUITS:-6}
 KINDS=(00118F57 0009F42A)   # a bed and a box
 FRAMES=${FRAMES:-60}        # s, for a frame time
 COMES=${COMES:-120}         # s, for all of the pieces to come
 STATE=${PLAN_OUT:-$REPRO_OUT}/friends-settlement.state
 BUILT=${PLAN_OUT:-$REPRO_OUT}/friends-settlement.pieces
-PART=$1; touch "$STATE" "$BUILT"
+MADE=${PLAN_OUT:-$REPRO_OUT}/friends-settlement.recruits
+PART=$1; touch "$STATE" "$BUILT" "$MADE"
 
 BAD=""
 bad() { BAD="$BAD [$1]"; say "FAIL: $1"; }
@@ -140,5 +145,37 @@ saved() {
 	end "the host's save, loaded alone, has none of the $n copies"
 }
 
+# a field of the spawns' settlers segment (the radiants line has a settlersHeld= of its own)
+settlers_of() { field "$(dc "$1" 'net status' | grep -oE 'settlers: settlersAwaiting=.* piecesKept=[0-9]+' | head -1)" "$2"; }
+copies_of() { field "$(dc "$1" 'net status' | grep -oE 'spawns: ours=.* unrun' | head -1)" copies; }
+shares() { [ "$(settlers_of vm settlersOurs)" -ge "$1" ] 2>/dev/null; }
+hears() { [ "$(settlers_of host settlersTheirs)" -ge "$1" ] 2>/dev/null; }
+hears_none() { [ "$(settlers_of host settlersTheirs)" = 0 ]; }
+places() { [ "$(copies_of host)" -ge "$1" ] 2>/dev/null; }
+recruits() {
+	local i n was
+	set_up; leave
+	rwalk vm ${FRIEND_SPOT:--79900 89350} 100; rwalk host ${HOST_SPOT:--79750 89150} 100
+	i=$(grep -c . "$MADE")
+	say "set-up, the friend alone: $((RECRUITS - i)) settlers made (console WorkshopParentScript.CreateActor)"
+	while [ "$i" -lt "$RECRUITS" ]; do
+		dc vm "console cqf WorkshopParent \"WorkshopParentScript.CreateActor\" $BENCH" >/dev/null; sleep 2
+		i=$((i + 1)); echo "$i" >> "$MADE"
+	done
+	was=$(copies_of host); is_int "$was" || verdict VOID "the host's net status has no copies="
+	join
+	wait_for 30 runs vm ours 1 || verdict VOID "the friend's game does not run its settlement"
+	wait_for 60 shares "$RECRUITS"; n=$(settlers_of vm settlersOurs); is_int "$n" || verdict VOID "the friend's net status has no settlersOurs="
+	[ "$n" -ge "$RECRUITS" ] || verdict VOID "the friend's game shares $n settlers of $RECRUITS made"
+	wait_for 60 hears "$n" || bad "the host's game heard of $(settlers_of host settlersTheirs) settlers, of $n"
+	wait_for 60 places $((was + n)) || bad "the host's game has $(($(copies_of host) - was)) copies of $n settlers"
+	say "the friend's game shares $n settlers, the host's has $(settlers_of host settlersTheirs) as settlers"
+	leave
+	wait_for 60 hears_none || bad "after the friend left the host's game still has $(settlers_of host settlersTheirs) of the settlers"
+	join; wait_for 60 shares "$n" || bad "back, the friend's game shares $(settlers_of vm settlersOurs) settlers, $n before"
+	wait_for 60 hears "$n" || bad "back, the host's game heard of $(settlers_of host settlersTheirs) settlers, of $n"
+	end "the host's game shows all $n of the friend's settlers while the friend is there, and none after"
+}
+
 need_session
-case "$PART" in show | owner | saved) "$PART";; *) verdict VOID "no part '$PART'";; esac
+case "$PART" in show | recruits | owner | saved) "$PART";; *) verdict VOID "no part '$PART'";; esac
