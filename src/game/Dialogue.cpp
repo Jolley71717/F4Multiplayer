@@ -2,6 +2,7 @@
 #include "MainThread.h"
 #include "Runtime.h"
 #include "game/GameStop.h"
+#include "game/HeldReport.h"
 #include "game/Hud.h"
 #include "game/MenuInput.h"
 #include "game/OpenMenus.h"
@@ -57,13 +58,9 @@ namespace Dialogue
 		constexpr std::size_t SET_SCENE_SLOT = 0x5D;
 		constexpr REL::ID     SET_CURRENT_SCENE{ 4484329 };
 
-		// Being in dialogue without the dialogue menu this long is logged, with what holds the player.
-		constexpr auto HELD_REPORT = std::chrono::seconds(10);
-
 		StrandedDialogue::Watch   watch;
 		std::uint32_t             ended = 0;
-		Clock::time_point         heldSince{};
-		bool                      heldReported = false;
+		HeldReport::Watch         held;
 		bool                      wrongManagerReported = false;
 
 		// The reset's address (1.11.240's; old-gen and next-gen not read yet): without it a conversation left without its
@@ -326,30 +323,20 @@ namespace Dialogue
 		void Forget()
 		{
 			watch.Reset();
-			heldSince = {};
-			heldReported = false;
+			held.Reset();
 		}
 
 		// The player kept in dialogue (no weapons, Pip-Boy or workshop) with no dialogue menu to talk in
-		// is logged once, with what keeps them there, whatever the cause. Called while in dialogue.
+		// is logged once, with what keeps them there, whatever the cause but a trade (HeldReport.h). Called while in dialogue.
 		void ReportHeld(RE::MenuTopicManager* a_topics, RE::TESObjectREFR* a_speaker, bool a_menu, bool a_ours, Clock::time_point a_now)
 		{
-			if (a_menu) {
-				heldSince = {};
-				heldReported = false;
+			if (!held.Update(a_menu, OpenMenus::AnyOpen({ OpenMenus::Menu::kBarter, OpenMenus::Menu::kContainer }), a_now)) {
 				return;
 			}
-			if (heldSince == Clock::time_point{}) {
-				heldSince = a_now;
-			}
-			if (heldReported || a_now - heldSince < HELD_REPORT) {
-				return;
-			}
-			heldReported = true;
 			const auto actor = a_speaker ? a_speaker->As<RE::Actor>() : nullptr;
 			const auto scene = PlayerScene();
 			REX::WARN("Dialogue: the player has been in dialogue without the dialogue menu for {} s: menuOpen={} speaker={:08X} disabled={} deleted={} standIn={} ours={} scene={:08X} quest={:08X}",
-				std::chrono::duration_cast<std::chrono::seconds>(HELD_REPORT).count(), a_topics->menuOpen, a_speaker ? a_speaker->GetFormID() : 0,
+				std::chrono::duration_cast<std::chrono::seconds>(HeldReport::AFTER).count(), a_topics->menuOpen, a_speaker ? a_speaker->GetFormID() : 0,
 				a_speaker && a_speaker->IsDisabled(), a_speaker && a_speaker->IsDeleted(), actor && Puppets::IsPuppet(actor), a_ours, scene ? scene->GetFormID() : 0,
 				scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0);
 		}
@@ -743,7 +730,7 @@ namespace Dialogue
 			now);
 		// A loading screen is no part of the wait (it can last longer): it starts over once the screen is gone.
 		if (loading) {
-			heldSince = {};
+			held.Restart();
 			return;
 		}
 		ReportHeld(topics, speaker.get(), menu, watch.Ours(), now);
