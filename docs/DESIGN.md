@@ -4441,8 +4441,8 @@ World traps (src/game/Traps.cpp, rules in src/game/TrapRules.h; protocol 50) are
 mine (a placed grenade projectile, PGRE, whose projectile explodes), a tripwire (script TrapTripwire), a
 tension trigger on a door or a container (TrapTrigTension), a trap proper (TrapBase and its children: a
 grenade bouquet, a gun trap, an IED, a flamethrower, an electric arc, a radiation trap) and a Far Harbor
-bear trap (DLC03:TrapBear). A pressure plate (TrapTrigBase) isn't: it sets itself again. Neither is a
-trap made at runtime (a mine a raider threw, a trap built in a settlement), which no other game has.
+bear trap (DLC03:TrapBear). A pressure plate (TrapTrigPlate) goes off over and over, so it has rules of its own
+(below). Not shared is a trap made at runtime (a mine a raider threw, a trap built in a settlement), which no other game has.
 There is no baseball pitcher in the base game or its DLCs (it is Contraptions Workshop's, a
 workshop-built trap, runtime). Each game watches the traps loaded around its player four times a second
 (found once a second within 12000 units): a scripted trap by its script's state (`Object::currentState`,
@@ -4497,6 +4497,35 @@ the pickup pairing matches the activated reference's base (the mine's projectile
 `disarmed=`, `taken=`, `blasts=` (explosions left to the trap), `countdowns=` (mines a stand-in set counting, given the
 walker's countdown); the dev channel's `traps` lists the watched ones, `traps <ref>` says how one was classified, and
 `traps probe on|off` logs each watched mine's countdown, countdown sound and the actors near it each frame while it counts.
+
+Pressure plates (GitHub #1457; `TrapRules::PlateWatch`, `Traps.cpp` `Plates`). All 73 plates the base game and Nuka-World
+place run `TrapTrigPlate`; no placed trap runs `TrapTrigBase`, which this section used to name. Read from the compiled
+script (the Unofficial Patch's does the same): it counts what is on the plate as things step on and off. From none to some, it goes down
+(`PlateLoweredActual`, the animation `Stage2`). From some to none, it comes up (`Stage1`) and calls `Activate(self, True)`, which
+activates what is linked to it (a grenade bouquet, an IED, an electric arc). **So a plate goes off as the last one steps off it, and
+never under somebody still on it.** A friend's stand-in is a body on our plate as our player is, so each game usually sees each step by
+itself; what was missing is the step a game doesn't see, and the disarm.
+
+- Going off is news, not a state: `TrapState::kSprung` on kReportTrap, passed on live in kTraps and kept by no one. The game
+  whose player or NPC was on the plate reports it; one that saw only a stand-in or copies of friends' NPCs on it doesn't. Who
+  is on it goes by the plate's own size (54 by 40 units, as it is turned) and the living alone; with nobody on it, the nearest within
+  48 units of its edge (`TrapRules::OnPlate`). Plates are looked at each frame, as a
+  run across one is shorter than the traps' four looks a second.
+- One step is one going-off: a report within 1 s after our own plate went off adds nothing, and one that comes first waits
+  0.5 s for the stand-in to take the step here. Only then ours is set off: shown down for 0.3 s, then up, and what it is linked to
+  activated by the script's own call. `ActivateRef` (+5144B0, ID 2201147) with default processing only sends the plate itself no
+  OnActivate (which would press it again) and activates its children (+5650F0, ID 2202689). If somebody stands on ours, it
+  stays down and only what it is linked to goes off; their own step off is a step of its own.
+- Setting itself again needs nothing: each game's script does it. The traps a plate sets off are once-only and on the session's
+  list as before, so a plate stepped on again finds them spent in every game, and a double activation does nothing to them.
+- Disarming (E: the script gives the part and the XP, and disables the plate) is a state: `kDisarmed`, kept by the server, in the session file
+  and sent to joiners. Others' plates are destroyed and disabled without the reward. Before, the press was replayed by the presser's
+  stand-in, which ran the disarm in the friend's game and gave their player the XP. A disarmed plate's `kSprung` is refused.
+- Whoever joins later gets the disarmed plates and the spent traps; a plate somebody stands on goes down in their game as the
+  stand-in arrives on it.
+
+`plates=` reported/set off for friends; `traps` shows a plate as down while somebody is on it. Seen in a game: our own steps each
+reported once, and a plate a bot walked over going off here. Not yet with a second real player, and no disarm.
 
 The Prydwen (src/game/ScriptDoors.h, with Vault 114's gear door; 2026-10-27, a Nexus report on 0.9.2 of a friend who
 didn't see it arrive): the terminal on Fort Hagen's roof (000BF415, after Kellogg) enables a flyover effect
