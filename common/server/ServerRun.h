@@ -14,6 +14,7 @@
 //   ServerNpcs.cpp       Who runs each NPC, its gear, name, seat and rolls, companions, and the power armor frames lent.
 //   ServerItems.cpp      Containers, and items dropped for others.
 //   ServerStorage.cpp    Shared storage: who keeps each container, views of it, and the one pile (StorageBook.h, StoragePile.h).
+//   ServerAccess.cpp     Who may use a container of shared storage (StorageAccess.h), and what the others are told and handed.
 //   ServerWorkshop.cpp   Settlements: building, what waits for the host, power, damage, racks, settlers and attacks.
 //   ServerQuests.cpp     Quests: stages, stories, rewards, quest terminals, and the deaths quests count.
 //   ServerHost.cpp       What the host decides: kicks, bans, the lock, the password, the rules, the console, and bug reports.
@@ -322,6 +323,45 @@ namespace ServerParts
 		StorageBook::Book                                     storage;
 		// The one pile (Options::storagePile): whose share of what those containers hold is how much. Saved with the session.
 		StoragePile::Book                                     pile;
+		// The numbers of the weapons and armor in it (Options::storageGear), and how many each friend's game added in this run, by player
+		// id: a number is never given back, so no friend may use them all up. The host has no limit. The numbers are saved with the session.
+		struct GearAdded
+		{
+			std::size_t classes = 0;
+			bool        fullLogged = false;
+		};
+		GearTable::Table                                      gear;
+		bool                                                  gearKept = false;  // the session file had numbers
+		bool                                                  gearFullLogged = false;  // the whole table is full
+		bool                                                  giftsWait = false;  // gifts and the pile are put right once the session can be saved again
+		bool                                                  giftStaysLogged = false;  // the first gift the pile couldn't take in is logged
+		// Who may use its containers, and when the shares of those who may not are looked for next (handOutShut).
+		StorageAccess::Book                                   storageAccess;
+		Clock::time_point                                     storageShutLook{};
+		// ... and only if something of this isn't as at the last look, or storageShutDue says so.
+		struct ShutSeen
+		{
+			struct Who
+			{
+				ConnectionKey key = 0;
+				std::uint64_t identity = 0;
+				bool          here = false;     // welcomed, and in the world the session has
+				bool          settled = false;  // storageSettled
+
+				bool operator==(const Who&) const = default;
+			};
+			std::uint64_t    shares = 0;  // StoragePile::Book::Changes
+			bool             full = false;     // no room in the log for a change of the host's own
+			bool             noWay = false;    // ... nor for a share's way back, which room is kept for
+			std::vector<Who> players;
+
+			bool operator==(const ShutSeen&) const = default;
+		};
+		ShutSeen                                              storageShutSeen;
+		bool                                                  storageShutDue = true;  // a rule, a keeper, a listing, a settle, the switch, a session read
+		static constexpr auto                                 STORAGE_SHUT_LOOK = std::chrono::milliseconds{ 250 };
+		std::unordered_map<std::uint32_t, GearAdded>          gearAdded;
+		static constexpr std::size_t                          MAX_GEAR_ADDED = Protocol::MAX_GEAR_NUMBERS / 4;
 		std::uint32_t                                         pileDone = 0;  // the host's game has every numbered change before this one in the world it has now (Protocol::PileDone)
 		std::vector<std::uint32_t>                            pileWaiting;  // but for these takes, which wait there for their container to load
 		std::optional<Clock::time_point>                      pileStopping;  // the host stops the session: everybody is handed their share (HandOut), since then
@@ -545,7 +585,7 @@ namespace ServerParts
 		void sendMarkers(ConnectionKey a_to);
 		void sendWorldState(ConnectionKey a_to, std::uint32_t a_containerFrom);
 		void sendCaughtUp(const Player& a_player);
-		void sendShorts(const Player& a_player, std::uint32_t a_containerFrom);
+		void sendShorts(Player& a_player, std::uint32_t a_containerFrom);
 		void giveWorldState(Player& a_player, std::uint32_t a_containerFrom);
 		void handleWorldOrigin(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handlePickup(Player& a_player, std::span<const std::uint8_t> a_data);
@@ -711,6 +751,32 @@ namespace ServerParts
 		std::optional<std::int64_t> heldNow(std::uint32_t a_container, std::uint32_t a_item);
 		void sendNumbered(std::size_t a_first);
 		void pileDebt(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item, std::int32_t a_count, std::int64_t a_unpaid);
+		bool gearOn();
+		void handleNameGear(Player& a_player, std::span<const std::uint8_t> a_data);
+		[[nodiscard]] bool listGear(Player& a_player, Protocol::StorageListing& a_listing);
+		std::uint32_t sessionGear(const Player& a_player, std::uint32_t a_item);
+		bool canHold(std::uint32_t a_player, std::uint32_t a_item);
+		bool canHoldGear(std::uint32_t a_player, const Protocol::GearEntry& a_entry);
+		std::uint32_t giftGear(const Protocol::DroppedItem& a_gift);
+		void settleGifts();
+		void tellGear(Player& a_player, const std::set<std::uint32_t>& a_items);
+		void tellGearIn(Player& a_player, std::span<const Protocol::IndexedContainerChange> a_changes);
+		// ... and among what a message lists (stacks, totals).
+		template <class Entries>
+		void tellGearOf(Player& a_player, const Entries& a_entries)
+		{
+			if (!gearOn()) {
+				return;
+			}
+			std::set<std::uint32_t> items;
+			for (const auto& entry : a_entries) {
+				if (Protocol::IsGearNumber(entry.item)) {
+					items.insert(entry.item);
+				}
+			}
+			tellGear(a_player, items);
+		}
+		void showContents(Player& a_player, const Protocol::StorageListing& a_contents);
 		void handleReportStorage(Player& a_player, std::span<const std::uint8_t> a_data);
 		void releaseStorage(std::uint32_t a_keeper, std::uint32_t a_container);
 		void handleReleaseStorage(Player& a_player, std::span<const std::uint8_t> a_data);
@@ -720,9 +786,25 @@ namespace ServerParts
 		void handleStorageSettle(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleReportStash(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handlePileDone(Player& a_player, std::span<const std::uint8_t> a_data);
+		void sharesOut(const std::vector<StoragePile::Book::Share>& a_shares);
 		void pileWork(Clock::time_point a_now);
 		bool turnStorage(Protocol::SessionRules& a_rules, bool a_on);
 		void storageBegins();
+
+		// ---- ServerAccess.cpp ----
+		bool mayUse(const Player& a_player, std::uint32_t a_container);
+		bool seesInside(const Player& a_player, std::uint32_t a_container);
+		bool hidesChange(const Player& a_player, const Protocol::IndexedContainerChange& a_change);
+		void hideMarks(const Player& a_player, std::vector<Protocol::PileMark>& a_marks);
+		bool hidesGift(const Player& a_player, const Protocol::DroppedItem& a_drop);
+		bool ownsContainer(const Player& a_player, std::uint32_t a_container);
+		void tellAccess(const Player& a_player, std::uint32_t a_container);
+		void welcomeAccess(Player& a_player);
+		std::set<std::uint32_t> shutFrom(const Player& a_player);
+		void accessChanged();
+		void setStorageAccess(Player& a_player, std::uint32_t a_container, Protocol::AccessRule a_rule, std::span<const Protocol::SetStorageAccess::Change> a_changes);
+		void handleSetStorageAccess(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handOutShut(Clock::time_point a_now);
 
 		// ---- ServerWorkshop.cpp ----
 		bool chosenBuilder(const Player& a_player);

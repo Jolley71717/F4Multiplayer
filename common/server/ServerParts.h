@@ -29,6 +29,7 @@
 #include "RadioBook.h"
 #include "ReportBook.h"
 #include "TogetherBook.h"
+#include "GearTable.h"
 #include "GroupBook.h"
 #include "RewardBook.h"
 #include "WaitingBuilds.h"
@@ -47,6 +48,7 @@
 #include "TakenPieces.h"
 #include "StageAuthority.h"
 #include "StoryBook.h"
+#include "StorageAccess.h"
 #include "StorageBook.h"
 #include "StoragePile.h"
 #include "TokenBucket.h"
@@ -464,6 +466,13 @@ namespace ServerParts
 		// answered closed and their moves at storage another game keeps refused.
 		std::uint32_t              worldAsked = 0;
 		bool                       storageSettled = true;
+		// Weapons and armor in shared storage (Options::storageGear): which of the session's numbers each of their game's own is, and
+		// the session's numbers their game was told (kGearTable). Both last through a load (kRequestWorldState), and start over with a
+		// hello, also one on the same connection: that game restarted, and knows neither.
+		GearTable::Names           gearNames;
+		std::set<std::uint32_t>    gearTold;
+		// The containers of shared storage they may not use, as their game was last told (ServerRun::accessChanged).
+		std::set<std::uint32_t>    shutFrom;
 		// Their player wants to leave, since then (kLeaving), and was told they may (Protocol::Goodbye).
 		std::optional<Clock::time_point> leavingAt;
 		bool                       goodbyeSaid = false;

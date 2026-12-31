@@ -157,8 +157,18 @@ namespace ServerParts
 						log(std::format("server: {} waiting request(s) in the saved session can't be read or done; left out", dropped));
 					}
 				}
+				// The gifts in the pile are among the drops, as if they lay there: their marks tell them apart. A mark whose gift is
+				// gone or was taken says nothing any more.
+				std::unordered_map<std::uint32_t, SessionFile::GiftMark> piled;
+				for (const auto& mark : saved->giftMarks) {
+					piled[mark.dropId] = mark;
+				}
 				for (const auto& drop : saved->drops) {
-					drops.Restore(drop);
+					if (const auto mark = drop.takerId == 0 ? piled.find(drop.dropId) : piled.end(); mark != piled.end()) {
+						drops.RestorePiled(drop, mark->second.container, mark->second.item, mark->second.index);
+					} else {
+						drops.Restore(drop);
+					}
 				}
 				// A gift whose container the session no longer has (a file an older build wrote after its piece was scrapped) lies
 				// loose where it stood, as it would have the moment the piece went (giftsHolderGone).
@@ -186,6 +196,13 @@ namespace ServerParts
 					}
 					options.rules.storageKept = true;  // with the rule off too: shares go home, and loads settle (SessionRules::storageKept)
 				}
+				// Its numbers for weapons and armor stand in the log and the pile, so they stay in use with the option off too (gearOn).
+				if (auto table = GearTable::Table::From(saved->gear); table && table->Size() != 0) {
+					gear = std::move(*table);
+					gearKept = true;
+				}
+				storageAccess.Restore(saved->access);
+				storageShutDue = true;
 				for (const auto& destruction : saved->destructions) {
 					destructions[destruction.refId] = destruction;
 				}
@@ -342,6 +359,11 @@ namespace ServerParts
 				snapshot.pileRecords.push_back(std::move(record));
 			}
 		}
+		snapshot.gear = gear.Entries();
+		for (const auto& [id, gift] : drops.InPile()) {
+			snapshot.giftMarks.push_back({ id, gift.container, gift.item, gift.index });
+		}
+		snapshot.access = storageAccess.All();
 		for (const auto& [id, destruction] : destructions) {
 			snapshot.destructions.push_back(destruction);
 		}
@@ -461,9 +483,13 @@ namespace ServerParts
 		try {
 			if (!options.saveSession || sessionContentHash == 0) {
 				why = "the session is not kept";
-			} else if (const auto change = SessionBack::Compare(check->folder, check->dev, check->character, check->key, snapshotNow(), options.hostIdentity, [] { return std::uint64_t{ 1 }; }, why)) {
-				behind.differs = true;
-				behind.quests = !change->merged.undone.empty();
+			} else {
+				auto now = snapshotNow();
+				SessionFile::LeaveOutRawGear(now);  // as the copy is read: the two logs are compared
+				if (const auto change = SessionBack::Compare(check->folder, check->dev, check->character, check->key, now, options.hostIdentity, [] { return std::uint64_t{ 1 }; }, why)) {
+					behind.differs = true;
+					behind.quests = !change->merged.undone.empty();
+				}
 			}
 		} catch (const std::exception&) {
 			why = "the copy could not be read";  // (what() may have the path)
@@ -529,6 +555,14 @@ namespace ServerParts
 		drops.Clear();
 		storage.Clear();
 		pile.Clear();
+		gear = {};
+		gearAdded.clear();
+		gearKept = false;
+		giftStaysLogged = false;
+		giftsWait = false;
+		gearFullLogged = false;
+		storageAccess.Clear();
+		storageShutDue = true;
 		pileDone = 0;
 		pileWaiting.clear();
 		pileReleasing.clear();

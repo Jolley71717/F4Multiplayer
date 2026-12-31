@@ -1207,6 +1207,11 @@ namespace Session
 					Storage::OnStashRefused(*msg);
 				}
 				break;
+			case MessageType::kStorageAccess:
+				if (const auto msg = Protocol::DecodeStorageAccessRight(a_data)) {
+					Storage::OnAccess(*msg);
+				}
+				break;
 			case MessageType::kGoodbye:
 				if (const auto msg = Protocol::DecodeGoodbye(a_data)) {
 					Storage::OnGoodbye(*msg);
