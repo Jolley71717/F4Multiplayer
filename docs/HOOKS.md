@@ -80,7 +80,8 @@ file, which says what a launch there would (every 1.11 version in `GameVersions:
 Run it before a version is tried in a game.
 
 Without the last variable the same tests (`F4MPTests.exe "engine ids"`) check every version's file and say which IDs it
-lacks and which functions have another length there. Without the files they are skipped.
+lacks and which functions have another length there. Without the files they are skipped, so run them with the files after
+adding an ID: one that 1.10.980 and 1.10.984 have under another number needs a row in `EngineIds::FAMILY_IDS`.
 
 **Next-gen, 1.10.980 and 1.10.984, is only looked at.** The mod loads there, compares the code, writes the result to its
 log and stays off with a box. The functions are there under the same numbers and `EngineIds::FAMILY_IDS` has the other
@@ -122,7 +123,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | CellEffects.cpp:157 | BSTempEffectDebris's constructor +76C390 (ID 2212059) | debris spawn +42D500, shell casing +476060 | 2 | Common |
 | CellEffects.cpp:171 | QueueNodeAttach +C45970 (ID 2229188) | an effect's attach +771440 (ID 2212112) | 1 | |
 | CellEffects.cpp:133 | an explosion's strike +E287D0 (ID 2236666), its reach +E2A960 (ID 2236677) | Explosion's update +E265D0 (ID 2236648), its first step +E2B7A0 (ID 2236681) | 2 | no, one hook each |
-| CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323) | 1 | |
+| CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323), Actor::DoHitMe +CD2CA0 (ID 2231148) | 2 | no, one hook each |
 | ConsoleQueue.cpp:155 | +1036880 (ID 2248538) | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
 | CreatureKills.cpp:36 | whether an actor may be killed +C5B410 (ID 2229623) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | CreatureKills.cpp:259 | InitializeHitData +E36AD0 (ID 2236845) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
@@ -187,7 +188,7 @@ INFO line when the slot already held another plugin's hook.
 | UiMainMenuEntry.cpp:328, 332 | MainMenu and PauseMenu AdvanceMovie and destructor | chained |
 | WeaponFire.cpp:486, 870 | the player's and NPCs' animation event sink ProcessEvent | chained |
 | Downed.cpp (InstallLook) | the bleed-out camera state's Update +101FB70 (ID 2248253), slot 0x0B | chained |
-| Downed.cpp (InstallLook) | the player's input +DDBE50 (ID 2234814), PlayerControls slot 0 | chained, to ActivateWatch's hook too (dev channel) |
+| Downed.cpp (InstallInput) | the player's input +DDBE50 (ID 2234814), PlayerControls slot 0 | chained, to ActivateWatch's hook too (dev channel) |
 | Downed.cpp | the IsEssential condition +5A3090 (ID 2203930), its entry in the script function table | chained |
 | CreatureKills.cpp | the ShouldAttackKill condition +5AA0B0 (ID 2204092), its entry in the script function table; KillActorHandler's call +DFDA90 (ID 2235293) and KillMoveEndHandler's +DFEB20 (ID 2235327), slot 1 of each | chained |
 | Achievements.cpp | Game.AddAchievement's native, through a copy of its vtable (MarshallAndDispatch, slot 0x16) | chained to the slot as read. Now it calls the shared vtable's slot as it is at each call, so a plugin that hooks that slot later still runs for this native too. |

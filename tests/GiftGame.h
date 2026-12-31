@@ -193,6 +193,14 @@ namespace GiftTest
 			SendOut(a_f);
 		}
 
+		// The quick list shows a_holder (Gifts::Glance): no menu, so nothing of shared storage. It ends with Close.
+		bool Look(Fixture& a_f, std::uint32_t a_holder)
+		{
+			const bool viewed = gifts.Glance(a_holder);
+			SendOut(a_f);
+			return viewed;
+		}
+
 		// WorldSync's MenuWatcher: Storage::OnMenuClosed, then Gifts::OnMenuClosed.
 		void Close(Fixture& a_f)
 		{

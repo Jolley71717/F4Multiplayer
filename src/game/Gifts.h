@@ -32,6 +32,12 @@ namespace Gifts
 	// Our take of the gift waits for its answer: the drop is ours to settle, even lying loose (Session keeps it from Drops).
 	[[nodiscard]] bool Claiming(std::uint32_t a_dropId);
 
+	// Once, with the game's data ready: the view closes as its container's cell detaches.
+	void Install();
+
+	// Main thread: we are about to move our player far away: our copies leave the container the quick list shows.
+	void Travelling();
+
 	// Every frame while welcomed and in the game.
 	void Frame();
 
@@ -51,6 +57,10 @@ namespace Gifts
 
 	// Our player moved a_count of a_base between their inventory and a_holder (+: put in, -: taken out).
 	void OnMoved(std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count);
+
+	// Someone or something else took a_count of a_base out of a_holder (the event comes before the item has left, with the
+	// container's inventory locked: only noted here).
+	void OnMovedAway(std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count);
 
 	// Whether this thread is making one of Gifts' own inventory changes (WorldSync's ContainerWatcher leaves them out).
 	[[nodiscard]] bool Applying();

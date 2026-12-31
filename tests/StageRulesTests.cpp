@@ -3496,6 +3496,66 @@ TEST("stage rules: a friend's yes to Father marks this game's player as joined b
 	}
 }
 
+TEST("stage rules: Institutionalized's four introductions count for both players however they split the talks, each once")
+{
+	using namespace StageRules;
+
+	REQUIRE(std::size(INTRODUCTIONS) == 4);  // MQ206QuestScript's IntrosTotal
+	// A game as its scripts keep it: a head's first talk is offered while its stage isn't done; the line marks, counts, then sets
+	// the stage, which every other game gets.
+	struct Game
+	{
+		std::array<bool, 4>         done{};
+		std::array<std::int32_t, 4> greeted{};
+		int                         count = 0;
+		bool                        talking = false;
+		void                        Talk(std::size_t a_head)
+		{
+			greeted[a_head] = 1;
+			++count;
+			done[a_head] = true;
+		}
+		void Poll()
+		{
+			for (std::size_t i = 0; i < 4; ++i) {
+				if (IntroducedByFriend(true, true, false, talking, done[i], greeted[i])) {
+					++count;
+					greeted[i] = 1;
+				}
+			}
+		}
+	};
+	for (unsigned split = 0; split < 16; ++split) {
+		std::array<Game, 2> games;
+		for (std::size_t head = 0; head < 4; ++head) {
+			const auto who = (split >> head) & 1u;
+			games[who].Talk(head);
+			games[1 - who].done[head] = true;
+			games[0].Poll();
+			games[1].Poll();
+		}
+		for (auto& game : games) {
+			game.Poll();
+			CHECK(game.count == 4);
+		}
+	}
+	// Both talk to the same head at once: the friend's stage comes first, and our own line counts it.
+	Game both;
+	both.talking = true;
+	both.done[2] = true;
+	both.Poll();
+	CHECK(both.count == 0);
+	both.Talk(2);
+	both.talking = false;
+	both.Poll();
+	CHECK(both.count == 1);
+
+	CHECK(!IntroducedByFriend(false, true, false, false, true, 0));  // the quest doesn't run
+	CHECK(!IntroducedByFriend(true, false, false, false, true, 0));  // before Father's offer
+	CHECK(!IntroducedByFriend(true, true, true, false, true, 0));    // over
+	CHECK(!IntroducedByFriend(true, true, false, false, false, 0));  // nobody has talked to them
+}
+
 TEST("stage rules: a save past Institutionalized's end with a friend's yes gets what a member gets, unless that way is closed since")
 {
 	using namespace StageRules;

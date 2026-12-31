@@ -80,13 +80,14 @@ bl_raw() {
 bl_collect() { [ -f "$1/run/results.tsv" ] || return 1; bl_raw "$1" > "$1/raw.tsv"; awk -v MODE=collect -v CK="$1/checks.tsv" -v MT="$1/metrics.tsv" -f "$BL_AWK" "$1/raw.tsv"; }
 
 # bl_compare <base dir> <candidate dir>: the diff (baseline.awk compare) to stdout, the GATE line last. Each side's rerun/ (step 5)
-# is read too when both have one.
+# is read too when both have one: it carries a re-measured check for a step that was inconclusive, and with it that metric's
+# values, so MA2/MB2 go in alongside A2/B2 rather than leaving the metrics on the first run's numbers.
 bl_compare() {
-	local a=$1 b=$2 a2="" b2=""
+	local a=$1 b=$2 a2="" b2="" am="" bm=""
 	bl_collect "$a" || { echo "GATE: FAIL 0 regressions, 0 fixed, 0 inconclusive (no run in $a)"; return 1; }
 	bl_collect "$b" || { echo "GATE: FAIL 0 regressions, 0 fixed, 0 inconclusive (no run in $b)"; return 1; }
-	if [ -d "$a/rerun" ] && [ -d "$b/rerun" ] && bl_collect "$a/rerun" && bl_collect "$b/rerun"; then a2="$a/rerun/checks.tsv"; b2="$b/rerun/checks.tsv"; fi
-	awk -v MODE=compare -v A="$a/checks.tsv" -v B="$b/checks.tsv" -v MA="$a/metrics.tsv" -v MB="$b/metrics.tsv" -v A2="$a2" -v B2="$b2" -v TOL="$BL_TOL" -f "$BL_AWK" < /dev/null
+	if [ -d "$a/rerun" ] && [ -d "$b/rerun" ] && bl_collect "$a/rerun" && bl_collect "$b/rerun"; then a2="$a/rerun/checks.tsv"; b2="$b/rerun/checks.tsv"; am="$a/rerun/metrics.tsv"; bm="$b/rerun/metrics.tsv"; fi
+	awk -v MODE=compare -v A="$a/checks.tsv" -v B="$b/checks.tsv" -v MA="$a/metrics.tsv" -v MB="$b/metrics.tsv" -v A2="$a2" -v B2="$b2" -v MA2="$am" -v MB2="$bm" -v TOL="$BL_TOL" -f "$BL_AWK" < /dev/null
 }
 
 # bl_subplan <plan> <step...>: the plan's header and only those steps (a bare `final` is the step "final"), for the rerun

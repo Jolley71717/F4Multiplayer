@@ -824,15 +824,16 @@ TEST("session back: a save loaded while hosting is compared by the server, with 
 	REQUIRE(JoinHost(f, HOST_PEER));
 	const auto check = [&](std::uint64_t a_key) {
 		f.server.CheckBack({ folder.path, false, CHARACTER, a_key });
-		std::optional<std::pair<std::uint64_t, bool>> answer;
+		std::optional<SessionBack::Behind> answer;
 		for (int i = 0; i < 6000 && !answer; ++i) {
 			answer = f.server.TakeBackAnswer();
 			std::this_thread::sleep_for(5ms);
 		}
 		REQUIRE(answer);
-		CHECK(answer->first == a_key);
+		CHECK(answer->key == a_key);
+		CHECK(!answer->quests);  // none of these is a quest's
 		CHECK(!f.server.TakeBackAnswer());  // given once
-		return answer->second;
+		return answer->differs;
 	};
 	AskCopy(f, folder.path, 1, 1);
 	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostInfoRequest{}));
@@ -845,26 +846,84 @@ TEST("session back: a save loaded while hosting is compared by the server, with 
 	CHECK(check(1));
 }
 
-TEST("session back: a load while hosting tells the host how to go back once for each hosted session, and only when it would change something")
+TEST("session back: a save loaded while hosting brings the question each time quests would go back, and once a session for anything else")
 {
-	SessionBack::LoadNotice notice;
-	notice.Hosting();
-	CHECK(!notice.OnLoad(0));  // a save with no copy: hosting again would not ask either
-	CHECK(notice.OnLoad(0xA));
-	CHECK(!notice.OnAnswer(0xA, false));  // nothing differs: no notice, and the next load is looked at
-	CHECK(notice.OnLoad(0xA));
-	CHECK(notice.OnLoad(0xB));  // loaded again before the answer
-	CHECK(!notice.OnAnswer(0xA, true));
-	CHECK(notice.OnAnswer(0xB, true));
-	CHECK(!notice.OnAnswer(0xB, true));
-	CHECK(!notice.OnLoad(0xB));  // reloading after a death: told already
-	CHECK(!notice.OnAnswer(0xB, true));
-	notice.Hosting();
-	CHECK(notice.OnLoad(0xB));
-	CHECK(notice.OnAnswer(0xB, true));
+	using Behind = SessionBack::Behind;
+	SessionBack::LoadAsk ask;
+	ask.Hosting();
+	CHECK(!ask.OnLoad(0));  // a save with no copy: hosting again could not ask either
+	CHECK(ask.OnLoad(0xA));
+	CHECK(!ask.OnAnswer(Behind{ 0xA, false, false }));
+	CHECK(ask.OnLoad(0xA));
+	CHECK(ask.OnLoad(0xB));  // loaded again before the answer
+	CHECK(!ask.OnAnswer(Behind{ 0xA, true, true }));
+	CHECK(ask.OnAnswer(Behind{ 0xB, true, false }));
+	CHECK(!ask.OnAnswer(Behind{ 0xB, true, true }));  // answered already
+	CHECK(ask.OnLoad(0xB));
+	CHECK(!ask.OnAnswer(Behind{ 0xB, true, false }));  // reloading after a death: asked already
+	for (int i = 0; i < 2; ++i) {
+		CHECK(ask.OnLoad(0xB));
+		CHECK(ask.OnAnswer(Behind{ 0xB, true, true }));  // a mission failed since: always
+	}
+	ask.Hosting();
+	CHECK(ask.OnLoad(0xB));
+	CHECK(ask.OnAnswer(Behind{ 0xB, true, false }));
 }
 
-TEST("session back: what the notice says works: stopped, the same save loaded again and hosted, the question comes")
+TEST("session back: a yes to it holds for the same save loaded once more, for nothing else, and once")
+{
+	using Clock = SessionBack::LoadAgain::Clock;
+	using Loaded = SessionBack::LoadAgain::Loaded;
+	const auto             now = Clock::now();
+	SessionBack::LoadAgain again;
+	CHECK(again.OnLoaded(false, 7, 0) == Loaded::kNotAsked);
+	CHECK(!again.TakeYes(0));
+
+	again.Ask(7, 0xA, now);
+	CHECK(again.Waiting());
+	again.OnLoadBegins(now + 1s);
+	CHECK(!again.Late(now + 10min));  // a slow load is no late one
+	CHECK(again.OnLoaded(false, 7, 0xA) == Loaded::kSame);
+	CHECK(!again.Waiting());
+	CHECK(again.TakeYes(0xA));
+	CHECK(!again.TakeYes(0xA));
+
+	// Another save, another character's or a new game instead: nothing is agreed to, and the player is told.
+	const auto instead = [&](bool a_new, std::uint64_t a_character, std::uint64_t a_key) {
+		again.Ask(7, 0xA, now);
+		again.OnLoadBegins(now + 1s);
+		return again.OnLoaded(a_new, a_character, a_key) == Loaded::kOther && !again.TakeYes(0xA) && !again.Waiting();
+	};
+	CHECK(instead(false, 7, 0xB));  // a new autosave in its slot
+	CHECK(instead(false, 8, 0xA));
+	CHECK(instead(true, 7, 0xA));
+
+	// Agreed to, but hosting could not ask by then: the next load knows nothing of it.
+	again.Ask(7, 0xA, now);
+	CHECK(again.OnLoaded(false, 7, 0xA) == Loaded::kSame);
+	CHECK(again.OnLoaded(false, 7, 0xA) == Loaded::kNotAsked);
+	CHECK(!again.TakeYes(0xA));
+
+	// The game asks first whether to load it, and the player takes their time: no late one until the box is long gone.
+	again.Ask(7, 0xA, now);
+	again.OnBoxOpen(now + 1s);
+	again.OnBoxOpen(now + 50s);
+	again.OnBoxOpen(now + 100s);
+	CHECK(!again.Late(now + 100s + SessionBack::LoadAgain::LOADS_WITHIN));
+	CHECK(again.Late(now + 101s + SessionBack::LoadAgain::LOADS_WITHIN));
+	again.OnBoxOpen(now + 200s);  // nothing waits any more
+	CHECK(!again.Waiting());
+	CHECK(!again.Late(now + 1h));
+
+	// The load never began.
+	again.Ask(7, 0xA, now);
+	CHECK(!again.Late(now + SessionBack::LoadAgain::LOADS_WITHIN));
+	CHECK(again.Late(now + SessionBack::LoadAgain::LOADS_WITHIN + 1s));
+	CHECK(!again.Late(now + SessionBack::LoadAgain::LOADS_WITHIN + 1s));
+	CHECK(again.OnLoaded(false, 7, 0xA) == Loaded::kNotAsked);
+}
+
+TEST("session back: after a yes the same save, loaded again with hosting stopped, is one hosting can go back with")
 {
 	Kept                      kept;
 	SessionBack::World        world;
@@ -874,10 +933,11 @@ TEST("session back: what the notice says works: stopped, the same save loaded ag
 	world.Loaded(record);
 	world.Started(true);
 	CHECK(world.LoadedKey() == 0xA);
-	CHECK(kept.Look(world.LoadedKey()));  // as the server compares: the notice comes
+	CHECK(kept.Look(world.LoadedKey()));  // as the server compares: the question comes
 	CHECK(world.ToAsk() == 0);            // hosting stopped and started again without a load: no question
 	world.Loaded(record);
-	world.Started(false);  // stopped and loaded again
+	CHECK(world.SavedKey() == 0xA);  // known before the world starts: hosting stops first
+	world.Started(false);
 	CHECK(kept.Look(world.ToAsk()));
 }
 
