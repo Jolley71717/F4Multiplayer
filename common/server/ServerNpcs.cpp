@@ -288,6 +288,13 @@ namespace ServerParts
 				}
 				continue;
 			}
+			// The suit another player here used last, run by their game, is no claim's to take: a press on a frame of the same
+			// reference in the claimer's own world is no use of it (their own may stand under a copy of that suit, and the press
+			// asks for a loan). Getting in is a use, and takes it over (useFrames).
+			if (const auto lender = frameLender(claim.refId); lender != 0 && lender != a_player.id) {
+				current.push_back({ claim.refId, lender });
+				continue;
+			}
 			// The dead can't be claimed, except by the host's game when a cell reset brought them back: the raiders of
 			// a camp cleared days ago. Its game offers one only alive and loaded (NpcSync, never one it has dead:
 			// WorldSync::MayClaim), and the host's world is the session's, so it is alive again for everyone and runs

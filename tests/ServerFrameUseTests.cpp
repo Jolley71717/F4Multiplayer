@@ -203,6 +203,18 @@ TEST("placed suits: a suit is lent by its own id by the one who used it last, an
 	s.Lend();
 }
 
+TEST("placed suits: a press on their own frame of the same reference doesn't take a friend's suit, and the loan it asks for is given")
+{
+	Session s;
+	s.HostsSuit();
+	s.f.Advance(1h);
+	s.Say(BOB, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { FRAME, Protocol::ClaimReason::kInteract } }));
+	CHECK(RunnerIn(Received(s.f, BOB)) == s.host);
+	CHECK(!RunnerIn(Received(s.f, HOST)));
+	Clear(s.f, { HOST, BOB, CAROL });
+	s.Lend();
+}
+
 TEST("placed suits: while a suit is lent nobody takes it over, and the borrower is no user of it")
 {
 	Session s;
