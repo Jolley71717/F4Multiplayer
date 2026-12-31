@@ -1093,12 +1093,12 @@ TEST("session file: who last used each placed suit survives the file as layout 6
 
 	// Beside what layout 62 holds: both are in one file.
 	auto both = in;
-	both.giftMarks = { { 7, 0x0004B003, 0x0004B004, 3 } };
+	both.access = { { 0x0004B003, 11, SessionFile::AccessMode::kChosen, { 22 } } };
 	const auto together = SessionFile::Encode(both);
 	CHECK(layoutOf(together) == SessionFile::FRAME_USES);
 	const auto again = SessionFile::Decode(together);
 	REQUIRE(again);
-	CHECK(again->giftMarks == both.giftMarks);
+	CHECK(again->access == both.access);
 	CHECK(again->frameUses == both.frameUses);
 	CHECK(again->deadActors == both.deadActors);
 
