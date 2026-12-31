@@ -7,9 +7,11 @@
 #include "game/GiftBook.h"
 #include "game/StorageGate.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -21,6 +23,7 @@ namespace
 	using StorageGate::Containers;
 	using StorageGate::Judge;
 	using StorageGate::Note;
+	using StorageGate::OutcomeOf;
 	using StorageGate::Settle;
 	using StorageGate::Told;
 
@@ -132,7 +135,7 @@ TEST("storage gate: the player is told once for each container they try, and aga
 TEST("storage gate: a move settles as the one class that left or came")
 {
 	const auto scoped = Gun(RIFLE, 1, { { SCOPE, 0, 1 } });
-	const auto out = Settle(Of({ Gun(RIFLE, 2), scoped, Gun(PISTOL, 1) }, { Gun(RIFLE, 2), Gun(PISTOL, 1) }, { { RIFLE, -1 }, { AMMO, -30 } }));
+	const auto out = Settle(Of({ Gun(RIFLE, 2), scoped, Gun(PISTOL, 1) }, { Gun(RIFLE, 2), Gun(PISTOL, 1) }, { { RIFLE, -1, true }, { AMMO, -30 } }));
 	REQUIRE(out && out->size() == 1);  // the pistol didn't move, and ammo is no gear
 	CHECK(out->front().base == RIFLE);
 	CHECK(out->front().count == -1);
@@ -140,7 +143,7 @@ TEST("storage gate: a move settles as the one class that left or came")
 	CHECK(out->front().One()->count == -1);
 	CHECK(out->front().One()->entry == GearStacks::EntryOf(scoped));
 
-	const auto in = Settle(Of({}, { Gun(PISTOL, 2) }, { { PISTOL, 1 }, { PISTOL, 1 } }));
+	const auto in = Settle(Of({}, { Gun(PISTOL, 2) }, { { PISTOL, 1, true }, { PISTOL, 1, true } }));
 	REQUIRE(in && in->size() == 1);
 	CHECK(in->front().count == 2);
 	REQUIRE(in->front().One() != nullptr);
@@ -150,7 +153,7 @@ TEST("storage gate: a move settles as the one class that left or came")
 TEST("storage gate: stacks and events that disagree leave a move unknown")
 {
 	// The event says one, the stacks two; an event with no change; a change with no event.
-	for (const auto& note : { Of({ Gun(RIFLE, 2) }, {}, { { RIFLE, -1 } }), Of({ Gun(RIFLE, 2) }, { Gun(RIFLE, 2) }, { { RIFLE, -1 } }), Of({ Gun(RIFLE, 2) }, { Gun(RIFLE, 1) }, {}) }) {
+	for (const auto& note : { Of({ Gun(RIFLE, 2) }, {}, { { RIFLE, -1, true } }), Of({ Gun(RIFLE, 2) }, { Gun(RIFLE, 2) }, { { RIFLE, -1, true } }), Of({ Gun(RIFLE, 2) }, { Gun(RIFLE, 1) }, {}) }) {
 		const auto settled = Settle(note);
 		REQUIRE(settled && settled->size() == 1);
 		CHECK(!settled->front().moved.agrees);
@@ -162,12 +165,12 @@ TEST("storage gate: a gun the session may not have, or two classes at once, is n
 {
 	auto quest = Gun(RIFLE, 1);
 	quest.quest = true;
-	const auto kept = Settle(Of({ quest }, {}, { { RIFLE, -1 } }));
+	const auto kept = Settle(Of({ quest }, {}, { { RIFLE, -1, true } }));
 	REQUIRE(kept && kept->size() == 1);
 	CHECK(kept->front().moved.agrees);
 	CHECK(kept->front().One() == nullptr);
 
-	const auto two = Settle(Of({ Gun(RIFLE, 1), Gun(RIFLE, 1, { { SCOPE, 0, 1 } }) }, {}, { { RIFLE, -2 } }));
+	const auto two = Settle(Of({ Gun(RIFLE, 1), Gun(RIFLE, 1, { { SCOPE, 0, 1 } }) }, {}, { { RIFLE, -2, true } }));
 	REQUIRE(two && two->size() == 1);
 	CHECK(two->front().moved.agrees);
 	CHECK(two->front().One() == nullptr);
@@ -175,10 +178,105 @@ TEST("storage gate: a gun the session may not have, or two classes at once, is n
 
 TEST("storage gate: a container that couldn't be read says nothing of the move")
 {
-	auto note = Of({ Gun(RIFLE, 1) }, {}, { { RIFLE, -1 } });
+	auto note = Of({ Gun(RIFLE, 1) }, {}, { { RIFLE, -1, true } });
 	note.after = std::nullopt;
 	CHECK(!Settle(note));
-	note = Of({ Gun(RIFLE, 1) }, {}, { { RIFLE, -1 } });
+	note = Of({ Gun(RIFLE, 1) }, {}, { { RIFLE, -1, true } });
 	note.before = std::nullopt;
 	CHECK(!Settle(note));
+}
+
+TEST("storage gate: what a trimmed move leaves says the same as all of it")
+{
+	const auto scoped = Gun(RIFLE, 1, { { SCOPE, 0, 1 } });
+	const std::vector<std::pair<Note, std::size_t>> notes{
+		{ Of({ Gun(PISTOL, 1), scoped, Gun(RIFLE, 2) }, { Gun(PISTOL, 1), Gun(RIFLE, 2) }, { { RIFLE, -1, true } }), 1 },          // out of the middle
+		{ Of({ Gun(PISTOL, 1), Gun(RIFLE, 2) }, { Gun(PISTOL, 1), scoped, Gun(RIFLE, 2) }, { { RIFLE, 1, true } }), 1 },          // into it
+		{ Of({ scoped, scoped }, { scoped }, { { RIFLE, -1, true } }), 1 },                                                      // one of two alike
+		{ Of({ Gun(RIFLE, 2) }, { Gun(RIFLE, 1) }, { { RIFLE, -1, true } }), 2 },                                                // a stack that got smaller
+		{ Of({ Gun(PISTOL, 1), Gun(RIFLE, 2) }, { Gun(RIFLE, 2), Gun(PISTOL, 1) }, {}), 4 },                                     // other places alone
+		{ Of({ Gun(RIFLE, 2) }, { Gun(RIFLE, 2) }, { { RIFLE, -1, true } }), 0 },                                                // an event that nothing shows
+	};
+	for (const auto& [note, left] : notes) {
+		auto trimmed = note;
+		StorageGate::Trim(trimmed);
+		CHECK(trimmed.before->size() + trimmed.after->size() == left);
+		const auto whole = Settle(note);
+		const auto small = Settle(trimmed);
+		REQUIRE(whole && small);
+		CHECK(OutcomeOf(whole).moves == OutcomeOf(small).moves);
+		CHECK(OutcomeOf(whole).unknown == OutcomeOf(small).unknown);
+	}
+	Note unread;
+	StorageGate::Trim(unread);
+	CHECK(!Settle(unread));
+}
+
+TEST("storage gate: a move whose gun isn't known is told as nothing, and the container is listed again")
+{
+	// The host's scoped rifle and a friend's plain one lie there. One is gone, and nothing says which.
+	const auto scoped = Gun(RIFLE, 1, { { SCOPE, 0, 1 } });
+	auto       lost = Of({ scoped, Gun(RIFLE, 1) }, {}, { { RIFLE, -1, true } });
+	auto       unread = lost;
+	unread.after = std::nullopt;
+	// Another base went along with the one that was read.
+	auto along = Of({ scoped }, {}, { { RIFLE, -1, true }, { PISTOL, -1, true } });
+	along.base = RIFLE;
+	for (const auto& note : { lost, unread }) {
+		const auto out = OutcomeOf(Settle(note));
+		CHECK(out.moves.empty());
+		CHECK(out.unknown == 1u);
+		CHECK(out.relist);
+	}
+	auto out = OutcomeOf(Settle(along));
+	REQUIRE(out.moves.size() == 1u);  // what was read is known all the same
+	CHECK(out.moves.front().entry == GearStacks::EntryOf(scoped));
+	CHECK(out.moves.front().count == -1);
+	CHECK(out.unknown == 1u);
+	CHECK(out.relist);
+	// It came and went within the move: known to be nothing only for the base that was read.
+	along.events = { { PISTOL, 1, true }, { PISTOL, -1, true }, { RIFLE, -1, true } };
+	CHECK(OutcomeOf(Settle(along)).relist);
+
+	// Known: both of two at once, and a quest's gun, which isn't told.
+	out = OutcomeOf(Settle(Of({ scoped, Gun(RIFLE, 1) }, {}, { { RIFLE, -2, true } })));
+	CHECK(out.moves.size() == 2u);
+	CHECK(!out.relist);
+	auto quest = Gun(RIFLE, 1);
+	quest.quest = true;
+	out = OutcomeOf(Settle(Of({ quest }, {}, { { RIFLE, -1, true } })));
+	CHECK(out.moves.empty());
+	CHECK(!out.relist);
+}
+
+TEST("storage gate: a take all of 300 guns, each move with its own base's stacks alone, is told whole")
+{
+	std::vector<Stack> chest;
+	for (std::uint32_t i = 0; i < 300; ++i) {
+		chest.push_back(Gun(0x0010'0000 + i % 60, 1, { { SCOPE + i, 0, 1 } }));
+	}
+	const auto all = chest;
+	const auto of = [&](std::uint32_t a_base) {
+		std::vector<Stack> out;
+		std::ranges::copy_if(chest, std::back_inserter(out), [&](const Stack& a_stack) { return a_stack.base == a_base; });
+		return out;
+	};
+	std::size_t kept = 0;
+	std::size_t told = 0;
+	while (!chest.empty()) {
+		const auto gun = chest.front();
+		Note       note{ .container = CHEST, .base = gun.base, .before = of(gun.base), .after = {}, .events = { { gun.base, -1, true } } };
+		chest.erase(chest.begin());
+		note.after = of(gun.base);
+		StorageGate::Trim(note);
+		kept += note.before->size() + note.after->size();
+		const auto out = OutcomeOf(Settle(note));
+		CHECK(!out.relist);
+		REQUIRE(out.moves.size() == 1u);
+		CHECK(out.moves.front().entry == GearStacks::EntryOf(gun));
+		CHECK(out.moves.front().count == -1);
+		++told;
+	}
+	CHECK(told == all.size());
+	CHECK(kept == all.size());  // the one that went, for each
 }

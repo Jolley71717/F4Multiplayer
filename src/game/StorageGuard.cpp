@@ -7,9 +7,11 @@
 #include "game/Hud.h"
 #include "game/StorageGate.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <mutex>
 #include <utility>
@@ -28,7 +30,20 @@ namespace StorageGuard
 		constexpr std::size_t QUICK_LIST_TAKE_CALL = 0x63;
 		constexpr std::size_t QUICK_LIST_CONTAINER = 0xD0;
 		constexpr std::size_t CALL_STUB = 14;  // what a write_call<5> takes of the trampoline
-		constexpr std::size_t MAX_NOTES = 256;
+		constexpr std::size_t MAX_NOTES = 16384;  // between two frames: far more than a take all makes, and trimmed they are small
+
+		// A companion our player tells to loot a container does it in one go (+C750B0, ID 2229922), once for an order. Its loop asks
+		// +506030 (ID 2200986) for the next thing to take, with other filters at six places; each time that names one it is moved over and
+		// the loop asks again. The first "nothing there" ends it, and the companion says and does what they do at an empty container. So a
+		// container shut to our player is an empty one to them: nothing moved, and it can't go round again. That function also makes a
+		// container's leveled things and may note a theft as it looks; not called, neither happens. Read from the reference, not run.
+		constexpr REL::ID                    COMPANION_LOOTS{ 2229922 };
+		constexpr REL::ID                    NEXT_TO_TAKE{ 2200986 };
+		constexpr std::array<std::size_t, 6> NEXT_TO_TAKE_CALLS{ 0x19A, 0x1BD, 0x1E9, 0x5EA, 0x616, 0x642 };
+
+		using NextToTakeFn = void* (*)(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_companion, bool a_filter, void* a_keyword, bool a_quiet);
+		NextToTakeFn originalNextToTake = nullptr;
+		std::size_t  nextToTakeHooked = 0;
 
 		using QuickTakeFn = void (*)(void*);
 		QuickTakeFn originalQuickTake = nullptr;
@@ -37,11 +52,13 @@ namespace StorageGuard
 		std::atomic<bool> gear{ false };
 
 		std::mutex                     lock;
-		StorageGate::Containers        containers;  // under lock, as the next two
+		StorageGate::Containers        containers;  // under lock, as the next three
 		StorageGate::Told              told;
 		std::vector<StorageGate::Note> notes;
+		bool                           fullLogged = false;
 
 		std::atomic<std::uint32_t> refused{ 0 };
+		std::atomic<std::uint32_t> companionRefused{ 0 };  // orders
 		std::atomic<std::uint32_t> noted{ 0 };
 		std::atomic<std::uint32_t> unknown{ 0 };  // moves of which nobody can say what they took
 
@@ -68,6 +85,84 @@ namespace StorageGuard
 			}
 			const auto container = reinterpret_cast<const RE::ObjectRefHandle*>(static_cast<const std::byte*>(a_list) + QUICK_LIST_CONTAINER)->get();
 			(void)Through(container.get(), [a_list] { originalQuickTake(a_list); });
+		}
+
+		// On whatever thread the companion's package runs. Each refusal ends its order, so our player is told each time.
+		void* NextToTakeHook(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_companion, bool a_filter, void* a_keyword, bool a_quiet)
+		{
+			if (a_from && sharing.load()) {
+				const auto id = a_from->GetFormID();
+				bool       refuse = false;
+				{
+					std::scoped_lock l{ lock };
+					refuse = StorageGate::Judge(containers.Of(id, true, gear.load())) == StorageGate::Answer::kRefuse;
+				}
+				if (refuse) {
+					companionRefused.fetch_add(1);
+					REX::INFO("StorageGuard: a companion told to loot {:08X} finds nothing: its owner doesn't let our player use it", id);
+					Hud::Notify(Text::Get("storage.no_access"));
+					return nullptr;
+				}
+			}
+			return originalNextToTake(a_from, a_companion, a_filter, a_keyword, a_quiet);
+		}
+
+		void InstallQuickTake()
+		{
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("StorageGuard: no room for the quick list's hook ({} bytes free); a take there at a container shut to our player is undone after, not refused", trampoline.free_size());
+				return;
+			}
+			const auto site = HookChain::Site(QUICK_LIST_BUTTON.id(), QUICK_LIST_TAKE_CALL, QUICK_LIST_TAKE.address());
+			const auto found = HookChain::AtCall(site, QUICK_LIST_TAKE.address());
+			if (!HookChain::Note(found, "StorageGuard: the quick list's take")) {
+				REX::WARN("StorageGuard: the quick list's button doesn't call its take where 1.11.240 does (another plugin's patch?); a take there at a container shut to our player "
+						  "is undone after, not refused");
+				return;
+			}
+			originalQuickTake = reinterpret_cast<QuickTakeFn>(found.target);  // set before the patch, so the hook never finds none
+			trampoline.write_call<5>(site, &QuickTakeHook);
+			REX::INFO("StorageGuard: the quick list's take hooked ({:X}+{:X})", QUICK_LIST_BUTTON.address(), QUICK_LIST_TAKE_CALL);
+		}
+
+		void InstallNextToTake()
+		{
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("StorageGuard: no room for the companion's hook ({} bytes free); what one takes from a container shut to our player is undone after, not refused", trampoline.free_size());
+				return;
+			}
+			// One hook and one original for the six (HookChain::Pick).
+			std::array<std::uintptr_t, NEXT_TO_TAKE_CALLS.size()>   sites{};
+			std::array<HookChain::Found, NEXT_TO_TAKE_CALLS.size()> found{};
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				sites[i] = HookChain::Site(COMPANION_LOOTS.id(), NEXT_TO_TAKE_CALLS[i], NEXT_TO_TAKE.address());
+				found[i] = HookChain::AtCall(sites[i], NEXT_TO_TAKE.address());
+			}
+			const auto pick = HookChain::Pick(found, NEXT_TO_TAKE.address());
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				if (HookChain::Joins(found[i], pick)) {
+					HookChain::Note(found[i], "StorageGuard: what a companion told to loot finds");
+					if (!originalNextToTake) {
+						originalNextToTake = reinterpret_cast<NextToTakeFn>(found[i].target);  // set before the patch, so the hook never finds none
+					}
+					trampoline.write_call<5>(sites[i], &NextToTakeHook);
+					++nextToTakeHooked;
+				}
+			}
+			if (nextToTakeHooked < sites.size()) {
+				REX::WARN("StorageGuard: {} of the 6 places where a companion told to loot asks for the next thing call it where 1.11.240 does (another plugin's patch?); what one takes "
+						  "by the others from a container shut to our player is undone after, not refused",
+					nextToTakeHooked);
+			} else {
+				REX::INFO("StorageGuard: a companion's looting hooked at 6 places ({:X})", COMPANION_LOOTS.address());
+			}
+		}
+
+		[[nodiscard]] bool IsGear(const RE::TESForm* a_form)
+		{
+			return a_form && (a_form->GetFormType() == RE::ENUM_FORM_ID::kWEAP || a_form->GetFormType() == RE::ENUM_FORM_ID::kARMO);
 		}
 	}
 
@@ -100,7 +195,7 @@ namespace StorageGuard
 		notes.clear();
 	}
 
-	bool Through(RE::TESObjectREFR* a_container, const std::function<void()>& a_run)
+	bool Through(RE::TESObjectREFR* a_container, const std::function<void()>& a_run, const std::function<const RE::TESForm*()>& a_what)
 	{
 		const bool on = sharing.load();
 		if (!a_container || !on) {
@@ -125,18 +220,28 @@ namespace StorageGuard
 			return false;
 		case StorageGate::Answer::kRunNoted:
 			{
-				StorageGate::Note note{ .container = id, .before = Gifts::ReadStacks(a_container, 0), .after = {}, .events = {} };
+				const auto what = a_what ? a_what() : nullptr;
+				if (what && !IsGear(what)) {
+					a_run();  // told by its base alone, as ever
+					return true;
+				}
+				const auto        base = what ? what->GetFormID() : 0;
+				StorageGate::Note note{ .container = id, .base = base, .before = Gifts::ReadStacks(a_container, base), .after = {}, .events = {} };
 				{
 					Moving scope{ note };
 					a_run();
 				}
-				note.after = Gifts::ReadStacks(a_container, 0);
+				note.after = Gifts::ReadStacks(a_container, base);
+				StorageGate::Trim(note);
 				noted.fetch_add(1);
 				std::scoped_lock l{ lock };
 				if (notes.size() < MAX_NOTES) {
 					notes.push_back(std::move(note));
 				} else {
 					unknown.fetch_add(1);
+					if (!std::exchange(fullLogged, true)) {
+						REX::WARN("StorageGuard: more than {} moves at shared containers in one frame: which weapon or armor the rest took isn't known", MAX_NOTES);
+					}
 				}
 				return true;
 			}
@@ -152,29 +257,16 @@ namespace StorageGuard
 			return;
 		}
 		if (a_to == moving->container) {
-			moving->events.push_back({ a_item, a_count });
+			moving->events.push_back({ a_item, a_count, IsGear(RE::TESForm::GetFormByID(a_item)) });
 		} else if (a_from == moving->container) {
-			moving->events.push_back({ a_item, -a_count });
+			moving->events.push_back({ a_item, -a_count, IsGear(RE::TESForm::GetFormByID(a_item)) });
 		}
 	}
 
 	void Install()
 	{
-		auto& trampoline = REL::GetTrampoline();
-		if (trampoline.free_size() < CALL_STUB) {
-			REX::WARN("StorageGuard: no room for the quick list's hook ({} bytes free); a take there at a container shut to our player is undone after, not refused", trampoline.free_size());
-			return;
-		}
-		const auto site = HookChain::Site(QUICK_LIST_BUTTON.id(), QUICK_LIST_TAKE_CALL, QUICK_LIST_TAKE.address());
-		const auto found = HookChain::AtCall(site, QUICK_LIST_TAKE.address());
-		if (!HookChain::Note(found, "StorageGuard: the quick list's take")) {
-			REX::WARN("StorageGuard: the quick list's button doesn't call its take where 1.11.240 does (another plugin's patch?); a take there at a container shut to our player "
-					  "is undone after, not refused");
-			return;
-		}
-		originalQuickTake = reinterpret_cast<QuickTakeFn>(found.target);  // set before the patch, so the hook never finds none
-		trampoline.write_call<5>(site, &QuickTakeHook);
-		REX::INFO("StorageGuard: the quick list's take hooked ({:X}+{:X})", QUICK_LIST_BUTTON.address(), QUICK_LIST_TAKE_CALL);
+		InstallQuickTake();
+		InstallNextToTake();
 	}
 
 	void Frame()
@@ -194,14 +286,14 @@ namespace StorageGuard
 				}
 			}
 			const auto settled = StorageGate::Settle(note);
+			// (Nothing sends the moves or lists the container again yet: that comes with gear's own listing, before SetGear is ever on.)
+			unknown.fetch_add(static_cast<std::uint32_t>(StorageGate::OutcomeOf(settled).unknown));
 			if (!settled) {
-				unknown.fetch_add(1);
 				REX::WARN("StorageGuard: {:08X} couldn't be read as our player moved something there: which weapon or armor it was isn't known", note.container);
 				continue;
 			}
 			for (const auto& one : *settled) {
 				if (!one.moved.agrees) {
-					unknown.fetch_add(1);
 					REX::WARN("StorageGuard: {} of {:08X} at {:08X}, but its stacks show {} kinds changed: which one it was isn't known", one.count, one.base, note.container,
 						one.moved.changes.size());
 				}
@@ -211,6 +303,7 @@ namespace StorageGuard
 
 	std::string Describe()
 	{
-		return std::format("guard: quick={} refused={} noted={} unknown={}", originalQuickTake != nullptr, refused.load(), noted.load(), unknown.load());
+		return std::format("guard: quick={} companion={}/6 refused={}+{} noted={} unknown={}", originalQuickTake != nullptr, nextToTakeHooked, refused.load(), companionRefused.load(),
+			noted.load(), unknown.load());
 	}
 }

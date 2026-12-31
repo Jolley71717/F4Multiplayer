@@ -3977,6 +3977,16 @@ namespace Equipment
 		std::atomic<std::uint32_t> settlerMovesRefused{ 0 };  // moves refused: the menu open on our copy of the host's settler
 		std::atomic<std::uint32_t> settlerToldShow{ 0 };      // the show the player was last told so for
 
+		// The item an entry of the container menu's lists stands for; null: the inventory has it no more. The item move (+103D910,
+		// ID 2248607) gets it the same way first: it asks for the item of the entry's handle (+347C10, ID 2194009), and takes its object.
+		const RE::TESForm* MovedItem(const void* a_entry)
+		{
+			const auto inventories = RE::BGSInventoryInterface::GetSingleton();
+			const auto entry = static_cast<const RE::InventoryUserUIInterfaceEntry*>(a_entry);
+			const auto item = inventories && entry ? inventories->RequestInventoryItem(entry->invHandle.id) : nullptr;
+			return item ? item->object : nullptr;
+		}
+
 		std::uint32_t MoveItemHook(RE::ContainerMenu* a_menu, const void* a_entry, std::uint32_t a_count, bool a_fromContainer)
 		{
 			const auto ref = a_menu ? a_menu->containerRef.get() : nullptr;
@@ -4017,7 +4027,7 @@ namespace Equipment
 			return Trades::Move(a_menu->containerRef, [&] {
 				// A container of shared storage its owner shut to our player: 0, as above, and take all stops there (StorageGuard.h).
 				std::uint32_t moved = 0;
-				(void)StorageGuard::Through(ref.get(), [&] { moved = originalMoveItem(a_menu, a_entry, a_count, a_fromContainer); });
+				(void)StorageGuard::Through(ref.get(), [&] { moved = originalMoveItem(a_menu, a_entry, a_count, a_fromContainer); }, [&] { return MovedItem(a_entry); });
 				return moved;
 			});
 		}
