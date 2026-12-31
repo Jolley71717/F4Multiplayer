@@ -519,11 +519,12 @@ namespace ServerParts
 		}
 		auto        took = Protocol::DecodeOthersTook(a_data);
 		const bool  isGear = took && Protocol::IsGearNumber(took->item);
-		const char* why = !took                                                                                                 ? "that can't be" :
-		                  !a_player.local                                                                                       ? "from a game that isn't the host's" :
-		                  storage.KeeperOf(took->container) != a_player.id                                                      ? "at a container it doesn't keep" :
-		                  isGear && (!gearOn() || Protocol::OwnGearNumber(took->item) > a_player.gearNames.Size()) ? "of a weapon or armor it never named" :
-		                                                                                                                          nullptr;
+		// (With gear off no name is taken.)
+		const char* why = !took                                                                     ? "that can't be" :
+		                  !a_player.local                                                           ? "from a game that isn't the host's" :
+		                  storage.KeeperOf(took->container) != a_player.id                          ? "at a container it doesn't keep" :
+		                  isGear && Protocol::OwnGearNumber(took->item) > a_player.gearNames.Size() ? "of a weapon or armor it never named" :
+		                                                                                              nullptr;
 		if (why) {
 			if (!std::exchange(a_player.othersTookRefused, true)) {
 				log(std::format("server: player {} told of an NPC's take {}: left out", a_player.id, why));
