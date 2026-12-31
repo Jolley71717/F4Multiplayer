@@ -3018,6 +3018,7 @@ namespace Puppets
 
 	void Unregister(const RE::Actor* a_actor, std::uint32_t a_formId)
 	{
+		CrawlPose::Forget(a_formId);
 		// The actor may be freed already (its owner noticed it gone), so it is never read here; the
 		// entry goes only if it is still that actor's, not a newer actor's at the same address.
 		std::scoped_lock l{ lock };

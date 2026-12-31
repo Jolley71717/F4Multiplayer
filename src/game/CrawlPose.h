@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -103,7 +104,11 @@ namespace CrawlPose
 	inline constexpr float STARTS_AT = 6.0f;       // units a second: slower is lying still (a stand-in settling into its place)
 	inline constexpr float STARTS_AFTER = 3.0f;    // units made on end before the body goes over into the crawl
 	inline constexpr float CARRIED = 120.0f;       // faster (DownRules::CRAWL_SPEED is 40): an elevator, a new start, a friend's catching up
-	inline constexpr float SPEED_OVER = 0.15f;     // seconds the speed is taken over
+	// Seconds of way their speed is told by. Never by one step: a place moves on by the clock, and the animation's step is as long as
+	// the frame before, so on uneven frames one step's way over its own time is several times the speed. It is also how long
+	// they move before the crawl begins, or somebody carried would begin it before they are found to be.
+	inline constexpr float WINDOW = 0.12f;
+	inline constexpr float UNSEEN = 1.0f;          // seconds between two steps from which the way between them is no crawl
 	inline constexpr float STAYS = 2.0f;           // seconds still before they turn back into the game's downed pose
 	inline constexpr float DOWN_INTO = 0.6f;       // seconds from the downed pose into the crawl
 	inline constexpr float BACK = 0.8f;            // ... and back into it
@@ -121,6 +126,7 @@ namespace CrawlPose
 			float x = 0.0f;
 			float y = 0.0f;
 			float heading = 0.0f;  // radians, clockwise from north
+			double at = 0.0;       // seconds on the clock their place goes by, not the animation's
 		};
 
 		void Step(const Seen& a_seen, float a_seconds)
@@ -130,34 +136,59 @@ namespace CrawlPose
 			}
 			const float ran = std::min(a_seconds, LONGEST_STEP);
 			float       ahead = 0.0f;
-			float       turned = 0.0f;
+			Stride      made;
 			if (last) {
 				const float x = a_seen.x - last->x;
 				const float y = a_seen.y - last->y;
-				const float way = std::hypot(x, y);
-				ahead = x * std::sin(a_seen.heading) + y * std::cos(a_seen.heading) < 0.0f ? -way : way;
-				turned = std::fabs(std::remainder(a_seen.heading - last->heading, 2.0f * std::numbers::pi_v<float>)) * TURN_REACH;
-				if (way > CARRIED * a_seconds) {
-					ahead = turned = 0.0f;
+				made.took = static_cast<float>(a_seen.at - last->at);
+				made.way = std::hypot(x, y);
+				made.turned = std::fabs(std::remainder(a_seen.heading - last->heading, 2.0f * std::numbers::pi_v<float>)) * TURN_REACH;
+				ahead = x * std::sin(a_seen.heading) + y * std::cos(a_seen.heading) < 0.0f ? -1.0f : 1.0f;
+				if (made.took >= 0.0f && made.took <= UNSEEN) {
+					lately.push_back(made);
+				} else {
+					made = {};
+					lately.clear();
 				}
 			}
 			last = a_seen;
-			const float made = std::fabs(ahead) + turned;
-			speed += (made / a_seconds - speed) * std::min(1.0f, ran / SPEED_OVER);
+			Stride all;
+			for (const auto& one : lately) {
+				all.took += one.took;
+				all.way += one.way;
+				all.turned += one.turned;
+			}
+			// Two at the least: after a hitch, a place a frame late has its way in the short step beside the long one.
+			while (lately.size() > 2 && all.took - lately.front().took >= WINDOW) {
+				all.took -= lately.front().took;
+				all.way -= lately.front().way;
+				all.turned -= lately.front().turned;
+				lately.pop_front();
+			}
+			const float over = std::max(all.took, WINDOW);
+			if (all.way > CARRIED * over) {
+				made = all = {};
+			}
+			speed = (all.way + all.turned) / over;
 			if (a_seen.may && speed >= STARTS_AT) {
-				on += made;
+				on += made.way + made.turned;
+				moving += made.took;
 				still = 0.0f;
 			} else {
 				on = 0.0f;
+				moving = 0.0f;
 				still += ran;
 			}
-			const bool shows = a_seen.may && (on >= STARTS_AFTER || (weight > 0.0f && still < STAYS));
+			const bool shows = a_seen.may && ((on >= STARTS_AFTER && moving >= WINDOW) || (weight > 0.0f && still < STAYS));
 			weight = shows ? std::min(1.0f, weight + ran / DOWN_INTO) : std::max(0.0f, weight - ran / (a_seen.may ? BACK : LET_GO));
 			if (a_seen.may) {
-				phase += (ahead < 0.0f ? ahead - turned : ahead + turned) / STRIDE;
+				phase += ahead * (made.way + made.turned) / STRIDE;
 				phase -= std::floor(phase);
 			}
 		}
+
+		// The crawl is gone at once, not over LET_GO: they died, were knocked over, or the game was loaded.
+		void End() { weight = on = moving = 0.0f; }
 
 		// How much of the crawl shows: 0, the game's own pose, to 1.
 		[[nodiscard]] float Weight() const { return weight * weight * (3.0f - 2.0f * weight); }
@@ -165,7 +196,16 @@ namespace CrawlPose
 		[[nodiscard]] float Speed() const { return speed; }
 
 	private:
+		struct Stride
+		{
+			float took = 0.0f;  // seconds, by Seen::at
+			float way = 0.0f;
+			float turned = 0.0f;  // in units
+		};
+
 		std::optional<Seen> last;
+		std::deque<Stride>  lately;          // the steps of the last WINDOW
+		float               moving = 0.0f;   // seconds, as `on` is units
 		float               speed = 0.0f;   // units a second
 		float               on = 0.0f;      // units made without lying still
 		float               still = 0.0f;   // seconds
@@ -330,9 +370,34 @@ namespace CrawlPose
 		return true;
 	}
 
+	// Takes the crawl out of what the bones hold: each turn (and the body's place) that is still the one laid goes back to the
+	// game's own. What the engine wrote since stays.
+	inline void TakeOut(Bones& a_now, const Bones& a_was, const Bones& a_laid)
+	{
+		const auto same = [](const Vec& a, const Vec& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+		for (std::size_t i = 0; i < kBones; ++i) {
+			const auto& turn = a_laid[i].turn;
+			if (same(a_now[i].turn.row[0], turn.row[0]) && same(a_now[i].turn.row[1], turn.row[1]) && same(a_now[i].turn.row[2], turn.row[2])) {
+				a_now[i].turn = a_was[i].turn;
+			}
+		}
+		if (same(a_now[kCom].place, a_laid[kCom].place)) {
+			a_now[kCom].place = a_was[kCom].place;
+		}
+	}
+
 	// Whether a_actor is shown crawling while they are down and their place changes. Asked every frame they are down; it ends by
 	// itself once they are not. Main thread.
 	void Allow(RE::Actor* a_actor, bool a_may);
+
+	// The crawls end in the ordinary way: the session is over. Main thread.
+	void LetGo();
+
+	// The world was loaded: ours ends at our player's next step, and no other is left. Main thread.
+	void OnGameLoaded();
+
+	// An actor that is gone, by form ID: another may be given it. Never read, and any thread.
+	void Forget(std::uint32_t a_formId);
 
 	// The animation of a_actor just stepped by a_seconds. Any thread steps one; nothing while nobody may crawl.
 	void AfterAnimation(RE::Actor* a_actor, float a_seconds);

@@ -7871,7 +7871,11 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
     friend's stand-in alike, so nothing is sent. It goes on by the way made (59 units a round), so a hand on the ground stays there at any
     speed, and backward it runs in reverse. They go over into it in 0.6 s, the legs round by the
     sides so that they never stand up between the two, stay in it for 2 s after the last move, and turn back in
-    0.8 s. Helped up, knocked over or dead, it lets go within 0.25 s. A move faster than 120 units a second is no crawl.
+    0.8 s. Helped up, it lets go within 0.25 s; dead, knocked over or loaded, at once.
+    A move faster than 120 units a second is no crawl, told over the last 0.12 s by the clock: a place moves on by the clock and an
+    animation's step is as long as the frame before, so on uneven frames one step alone says several times the speed.
+  - The engine leaves a bone as it was where nothing plays on it, so as the crawl ends each turn that is still ours is put back to
+    the game's own. A stand-in's is forgotten as it stops being one (`Puppets::Unregister`).
   - Not in power armor, whose skeleton is another: there they slide as before. The body lies level, so on a steep slope or stairs
     part of it is in the ground. `crawlpose` on the dev channel says what it does.
 - A death loads the newest save (`src/game/AutoSaveRules.h`, tested; `AutoSave.cpp`). The teleport key's

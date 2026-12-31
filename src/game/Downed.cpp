@@ -1806,6 +1806,7 @@ namespace Downed
 
 	void OnGameLoaded()
 	{
+		CrawlPose::OnGameLoaded();
 		SafeSpots::Clear();
 		SafeSpots::StopMove();
 		starts.Clear();
@@ -1830,6 +1831,7 @@ namespace Downed
 
 	void Reset()
 	{
+		CrawlPose::LetGo();
 		HoldStill(false);
 		helper.Clear();
 		farDownTold.clear();

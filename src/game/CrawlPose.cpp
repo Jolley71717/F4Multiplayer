@@ -5,9 +5,11 @@
 #include "game/DownRules.h"
 
 #include <atomic>
+#include <chrono>
 #include <format>
 #include <map>
 #include <mutex>
+#include <utility>
 
 namespace CrawlPose
 {
@@ -20,6 +22,7 @@ namespace CrawlPose
 			Bones         was;             // the game's own pose under the last one laid
 			Bones         laid;            // ... and that one
 			bool          has = false;     // both are set
+			bool          loaded = false;  // the world was, since its last step
 			std::uint32_t frames = 0;      // with the crawl showing
 			const char*   why = "not stepped yet";
 		};
@@ -27,6 +30,8 @@ namespace CrawlPose
 		std::mutex                     lock;
 		std::map<std::uint32_t, Shown> actors;  // by form ID
 		std::atomic<std::size_t>       count{ 0 };
+
+		constexpr std::uint32_t PLAYER = 0x14;  // PlayerRef's form ID
 
 		using Transforms = std::array<RE::NiTransform*, kBones>;
 
@@ -64,42 +69,64 @@ namespace CrawlPose
 			return true;
 		}
 
-		bool Same(const Bone& a, const Bone& b)
+		Bones Read(const Transforms& a_at)
 		{
-			const auto same = [](const Vec& a_l, const Vec& a_r) { return a_l.x == a_r.x && a_l.y == a_r.y && a_l.z == a_r.z; };
-			return same(a.place, b.place) && same(a.turn.row[0], b.turn.row[0]) && same(a.turn.row[1], b.turn.row[1]) && same(a.turn.row[2], b.turn.row[2]);
+			Bones out;
+			for (std::size_t i = 0; i < kBones; ++i) {
+				out[i] = BoneAccess::BoneOf(*a_at[i]);
+			}
+			return out;
+		}
+
+		void Write(const Transforms& a_at, const Bones& a_bones)
+		{
+			for (std::size_t i = 0; i < kBones; ++i) {
+				BoneAccess::SetTurn(*a_at[i], a_bones[i].turn);
+			}
+			a_at[kCom]->translate = { a_bones[kCom].place.x, a_bones[kCom].place.y, a_bones[kCom].place.z };
+		}
+
+		// The game's own pose again where the last one laid still is: the engine leaves a bone (or its place: +1399B27) as it was
+		// where nothing plays on it, so the end of a crawl would stay on it.
+		void PutBack(RE::NiAVObject* a_root, Shown& a_shown)
+		{
+			Transforms at;
+			if (a_shown.has && Find(a_root, at)) {
+				auto bones = Read(at);
+				TakeOut(bones, a_shown.was, a_shown.laid);
+				Write(at, bones);
+			}
+			a_shown.has = false;
 		}
 
 		void Lay(RE::NiAVObject* a_root, Shown& a_shown)
 		{
 			Transforms at;
 			if (!Find(a_root, at)) {
-				a_shown.why = "not a human's skeleton";
-				a_shown.has = false;
+				a_shown.why = "not a human's skeleton";  // none of ours is on it; what was laid on another stays known
 				return;
 			}
-			Bones bones;
-			for (std::size_t i = 0; i < kBones; ++i) {
-				bones[i] = BoneAccess::BoneOf(*at[i]);
-				// The engine leaves a bone (or its place: +1399B27) as it was where nothing plays on it. Ours is not the game's pose then.
-				if (a_shown.has && Same(bones[i], a_shown.laid[i])) {
-					bones[i] = a_shown.was[i];
-				}
+			auto bones = Read(at);
+			if (a_shown.has) {
+				TakeOut(bones, a_shown.was, a_shown.laid);
 			}
-			a_shown.was = bones;
+			const auto was = bones;
 			if (!CrawlPose::Lay(bones, a_shown.motion.Phase(), a_shown.motion.Weight())) {
 				a_shown.why = "the arithmetic gave nothing";
-				a_shown.has = false;
+				PutBack(a_root, a_shown);
 				return;
 			}
-			for (std::size_t i = 0; i < kBones; ++i) {
-				BoneAccess::SetTurn(*at[i], bones[i].turn);
-			}
-			at[kCom]->translate = { bones[kCom].place.x, bones[kCom].place.y, bones[kCom].place.z };
+			Write(at, bones);
+			a_shown.was = was;
 			a_shown.laid = bones;
 			a_shown.has = true;
 			a_shown.why = "crawls";
 			++a_shown.frames;
+		}
+
+		double Now()
+		{
+			return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 		}
 	}
 
@@ -120,6 +147,35 @@ namespace CrawlPose
 		count.store(actors.size(), std::memory_order_relaxed);
 	}
 
+	void LetGo()
+	{
+		const std::scoped_lock l{ lock };
+		for (auto& [id, shown] : actors) {
+			shown.may = false;
+		}
+	}
+
+	void OnGameLoaded()
+	{
+		const std::scoped_lock l{ lock };
+		std::erase_if(actors, [](const auto& a_one) { return a_one.first != PLAYER; });
+		for (auto& [id, shown] : actors) {
+			shown.may = false;
+			shown.loaded = true;
+		}
+		count.store(actors.size(), std::memory_order_relaxed);
+	}
+
+	void Forget(std::uint32_t a_formId)
+	{
+		if (count.load(std::memory_order_relaxed) == 0) {
+			return;
+		}
+		const std::scoped_lock l{ lock };
+		actors.erase(a_formId);
+		count.store(actors.size(), std::memory_order_relaxed);
+	}
+
 	void AfterAnimation(RE::Actor* a_actor, float a_seconds)
 	{
 		if (count.load(std::memory_order_relaxed) == 0 || !a_actor) {
@@ -133,20 +189,27 @@ namespace CrawlPose
 		auto&       shown = it->second;
 		const auto  root = a_actor->Get3D(false);
 		const auto& state = static_cast<const RE::ActorState&>(*a_actor);
-		const bool  down = DownRules::IsDownState(static_cast<std::int32_t>(state.lifeState));
+		const auto  life = static_cast<std::int32_t>(state.lifeState);
+		const bool  down = DownRules::IsDownState(life);
 		if (!root || !down) {
 			shown.may = false;  // until it is allowed again
 		}
-		shown.motion.Step({ .may = shown.may && state.knockState == 0, .x = a_actor->data.location.x, .y = a_actor->data.location.y, .heading = a_actor->data.angle.z }, a_seconds);
+		shown.motion.Step({ .may = shown.may && state.knockState == 0, .x = a_actor->data.location.x, .y = a_actor->data.location.y, .heading = a_actor->data.angle.z, .at = Now() }, a_seconds);
+		// Dead or knocked over, their body is the physics', which nothing may be laid over. Helped up, the crawl goes over into the get-up.
+		if (std::exchange(shown.loaded, false) || state.knockState != 0 || DownRules::Dead(life, false)) {
+			shown.motion.End();
+		}
 		if (root && shown.motion.Weight() > 0.0f) {
 			Lay(root, shown);
 			return;
 		}
-		shown.has = false;
+		if (root) {
+			PutBack(root, shown);
+		}
 		shown.why = "lies still";
-		if (!root || !down) {
+		if (!shown.may) {
 			if (shown.frames) {
-				REX::INFO("CrawlPose: {:08X} was shown crawling for {} frame(s) of this down", it->first, shown.frames);
+				REX::INFO("CrawlPose: {:08X} was shown crawling for {} frame(s)", it->first, shown.frames);
 			}
 			actors.erase(it);
 			count.store(actors.size(), std::memory_order_relaxed);
