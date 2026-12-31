@@ -8,6 +8,7 @@
 #include "game/IdleFile.h"
 #include "game/ModelCopy.h"
 #include "game/OpenMenus.h"
+#include "game/OwnVehicle.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
@@ -44,7 +45,7 @@ namespace VehicleModels
 		// - Actor::GetCurrentCollisionGroup (+C811E0, ID 2229993) says 0 without a character controller.
 		constexpr REL::ID WORLD_LOCK{ 2277691 };
 		constexpr REL::ID WORLD_UNLOCK{ 2277692 };
-		// A rider's stand-in on our own vehicle, read in 1.11.240: the character controller hangs on no node, so SetCollisionGroup
+		// A stand-in while we have a vehicle of our own, read in 1.11.240: the character controller hangs on no node, so SetCollisionGroup
 		// doesn't reach it. The engine sets a controller's group by +18955E0 (its filter's high 16 bits, and those of a list of filters
 		// it holds). For the player it does so on three things under the world's write lock (+D5B770): the controller, a second body
 		// of the actor's process (middleHigh +58, by the body's own SetCollisionFilterInfo), and the bodies in the 3D.
@@ -96,17 +97,20 @@ namespace VehicleModels
 		std::map<std::uint32_t, Driver>  drivers;  // by player
 		VehicleRide::Sender              rides;     // our own player, on a friend's
 		std::uint32_t                    rideTold = 0;  // whose, for the log
-		// A friend's stand-in on the vehicle our own player drives: what its bodies' groups were. One for each set of them, as a new 3D
-		// or a new controller comes with a group of its own.
-		struct Rider
+		// A friend's stand-in while we have a vehicle of our own: no body of the stand-in's meets it (OwnVehicle).
+		struct Guest
 		{
-			RE::ObjectRefHandle  figure;
-			VehicleRide::Through controller;
-			VehicleRide::Through bound;
-			VehicleRide::Through limbs;
+			std::uint32_t       player = 0;
+			OwnVehicle::Contact controller;
+			OwnVehicle::Contact bound;
+			OwnVehicle::Contact limbs;
+			bool                seen = false;  // this frame
 		};
-		std::map<std::uint32_t, Rider>   riders;  // by player
-		std::uint32_t                    filterTold = 0;  // the filter of our own vehicle that the log has
+		std::map<std::uint32_t, Guest>   guests;  // by the stand-in's form
+		OwnVehicle::Which                which;
+		std::uint32_t                    ourVehicle = 0;
+		std::uint32_t                    ourGroup = 0;   // the last it had, kept while its 3D is out
+		std::uint32_t                    ourFilter = 0;  // the one the log has
 		// Let go of by DropAll, which may run off the main thread, where nothing of the engine's is freed: the next Frame or
 		// Release does it.
 		std::vector<RE::NiPointer<RE::NiNode>>   parkedNodes;
@@ -518,87 +522,182 @@ namespace VehicleModels
 			return true;
 		}
 
-		// The filter of the first body under a node, 0 for none.
-		std::uint32_t FilterUnder(RE::NiAVObject* a_root)
+		// The filter of the first body under a node that has a group other than a_but, else of one that has that, else of any; none
+		// without a body.
+		std::optional<std::uint32_t> FilterUnder(RE::NiAVObject* a_root, std::uint32_t a_but = 0)
 		{
 			static std::vector<RE::NiAVObject*> stack;
-			std::uint32_t filter = 0;
+			std::optional<std::uint32_t> filter;
 			Collisions::ForEach(a_root, [&](RE::bhkNPCollisionObject* a_collision) {
 				const auto body = a_collision->GetBody();
-				filter = body ? body->m_collisionFilterInfo : 0;
-				return (filter >> 16) == 0;
+				if (!body) {
+					return true;
+				}
+				const auto group = body->m_collisionFilterInfo >> 16;
+				const bool other = group != 0 && group != a_but;
+				if (other || !filter || *filter >> 16 == 0) {
+					filter = body->m_collisionFilterInfo;
+				}
+				return !other;
 			}, stack);
 			return filter;
 		}
 
-		// The mod's own vehicle that our player drives or left standing, or null.
-		RE::TESObjectREFR* OwnVehicle()
+		// Whether the physics moves a body under that node (a driven vehicle; a chair and a parked vehicle aren't moved by it).
+		bool PhysicsMoves(RE::NiAVObject* a_root, RE::TESObjectCELL* a_cell)
 		{
-			const auto ref = sender.Ref() != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(sender.Ref()) : nullptr;
-			return ref && !ref->IsDeleted() && !ref->IsDisabled() ? ref : nullptr;
-		}
-
-		// Its group, read from its own body; 0: it has none, and then nothing can be let through it that way.
-		std::uint32_t OwnVehicleGroup()
-		{
-			const auto ref = OwnVehicle();
-			const auto filter = ref ? FilterUnder(ref->Get3D()) : 0;
-			if (ref && std::exchange(filterTold, filter) != filter) {
-				// (Two bodies of one group are kept apart unless both have bit 15 or both are of a character's layers, 8, 32 or 33.)
-				Log(std::format("a friend's stand-in rides on ours: its filter {:08X} (group {:X}, layer {}, bit 15 {}){}", filter, filter >> 16, filter & 0x7F, (filter >> 15) & 1,
-					filter >> 16 ? "" : ": of no group, so the two may touch"));
+			static std::vector<RE::NiAVObject*> stack;
+			const auto world = a_cell ? a_cell->GetbhkWorld() : nullptr;
+			const auto physics = world ? world->GetWorld() : nullptr;
+			if (!physics) {
+				return false;
 			}
-			return filter >> 16;
+			const auto& motions = physics->m_motionManager.m_motions;
+			bool        moves = false;
+			Collisions::ForEach(a_root, [&](RE::bhkNPCollisionObject* a_collision) {
+				const auto    body = a_collision->GetBody();
+				std::uint32_t id = 0;
+				if (body) {
+					std::memcpy(&id, &body->m_motionId, sizeof(id));
+				}
+				moves = id != 0 && motions.data() && id < static_cast<std::uint32_t>(motions.capacity()) &&
+				        static_cast<std::uint32_t>(motions.data()[id].m_motionPropertiesId) == static_cast<std::uint32_t>(RE::hknpMotionPropertiesId::Preset::kDynamic);
+				return !moves;
+			}, stack);
+			return moves;
 		}
 
-		// a_group: the one of the vehicle it rides on, or 0 for its own ones back.
-		void GiveGroup(Rider& a_rider, RE::Actor& a_figure, std::uint32_t a_group)
+		// The mod's own vehicle that our player drives or left standing: its reference, 0 for none. Only read.
+		std::uint32_t OurVehicle()
 		{
+			const auto    player = RE::PlayerCharacter::GetSingleton();
+			std::uint32_t seated = 0;
+			if (player && StandInSeat::InFurniture(static_cast<std::int32_t>(player->DoGetSitSleepState()))) {
+				const auto middle = player->currentProcess ? player->currentProcess->middleHigh : nullptr;
+				const auto seat = middle ? middle->occupiedFurniture.get() : nullptr;
+				if (seat && !seat->IsDeleted() && Seats::IsSeatBase(seat->GetObjectReference()) && PhysicsMoves(seat->Get3D(), seat->GetParentCell())) {
+					seated = seat->GetFormID();
+				}
+			}
+			return which.Frame(seated, sender.Ref(), [](std::uint32_t a_ref) {
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
+				return ref && !ref->IsDeleted() && !ref->IsDisabled();
+			});
+		}
+
+		// What a stand-in's three kinds of bodies need this frame, set under one lock.
+		void KeepBodies(Guest& a_guest, RE::Actor& a_figure, bool a_apart)
+		{
+			using Want = OwnVehicle::Contact::Want;
 			const auto process = a_figure.currentProcess;
 			const auto middle = process ? process->middleHigh : nullptr;
-			const auto root = a_figure.Get3D();
 			const auto cell = a_figure.GetParentCell();
 			const auto world = cell ? cell->GetbhkWorld() : nullptr;
 			if (!middle || !world) {
 				return;
 			}
 			const auto id = a_figure.GetFormID();
-			const auto bound = middle->poseBound;
-			const auto boundBody = bound ? bound->GetBody() : nullptr;
-			const auto controller = a_rider.controller.Next(id, a_group, middle->charController ? a_figure.GetCurrentCollisionGroup() : 0);
-			const auto second = a_rider.bound.Next(id, a_group, boundBody ? boundBody->m_collisionFilterInfo >> 16 : 0);
-			const auto limbs = a_rider.limbs.Next(id, a_group, FilterUnder(root) >> 16);
-			if (!controller && !second && !limbs) {
+			const auto root = a_figure.Get3D();
+			const auto controller = middle->charController.get();
+			const auto second = middle->poseBound;
+			const auto filterOf = [](const RE::hknpBody* a_body) { return a_body ? std::optional<std::uint32_t>{ a_body->m_collisionFilterInfo } : std::nullopt; };
+			const auto body1 = controller ? controller->GetBodyImpl() : nullptr;
+			const auto body2 = second ? second->GetBody() : nullptr;
+			// A friend who drives keeps their own group, as the vehicle they drive here has it: theirs still meets ours, as before.
+			const auto it = vehicles.find(a_guest.player);
+			const bool drives = it != vehicles.end() && it->second.driving;
+			const auto want = !a_apart ? Want::kOwn : drives ? Want::kOff : Want::kGroup;
+			const auto body = a_guest.controller.Frame(id, want, ourGroup, filterOf(body1));
+			const auto bound = a_guest.bound.Frame(id, want, ourGroup, filterOf(body2));
+			// (Its limbs, which shots hit, keep their collision when they can.)
+			const auto limbs = a_guest.limbs.Frame(id, a_apart ? Want::kGroup : Want::kOwn, ourGroup, FilterUnder(root, a_apart ? ourGroup : 0));
+			if (!body.Any() && !bound.Any() && !limbs.Any()) {
 				return;
 			}
 			const WorldLock lock{ *world };
 			if (!lock) {
 				return;
 			}
-			if (controller) {
+			if (body.group) {
 				static REL::Relocation<void (*)(RE::bhkCharacterController*, std::uint32_t)> set{ CONTROLLER_GROUP };
-				set(middle->charController.get(), *controller);
+				set(controller, *body.group);
 			}
-			if (second) {
-				RE::CFilter filter{ boundBody->m_collisionFilterInfo };
-				filter.SetSystemGroup(*second);
-				bound->SetCollisionFilterInfo(filter);
+			if (body.off) {
+				RE::CFilter filter{ body1->m_collisionFilterInfo };
+				filter.SetNoCollision(*body.off);
+				controller->SetCollisionFilterInfo(filter);
 			}
-			if (limbs) {
-				RE::bhkWorld::SetCollisionGroup(root, *limbs, true, true);
+			if (bound.Any()) {
+				RE::CFilter filter{ body2->m_collisionFilterInfo };
+				if (bound.group) {
+					filter.SetSystemGroup(*bound.group);
+				}
+				if (bound.off) {
+					filter.SetNoCollision(*bound.off);
+				}
+				second->SetCollisionFilterInfo(filter);
+			}
+			if (limbs.group) {
+				RE::bhkWorld::SetCollisionGroup(root, *limbs.group, true, true);
+			}
+			if (limbs.off) {
+				Collisions::ForEach(root, [&](RE::bhkNPCollisionObject* a_collision) {
+					if (const auto limb = a_collision->GetBody()) {
+						RE::CFilter filter{ limb->m_collisionFilterInfo };
+						filter.SetNoCollision(*limbs.off);
+						a_collision->SetCollisionFilterInfo(filter);
+					}
+				});
 			}
 		}
 
-		// Every rider's own groups back.
-		void GiveAllBack()
+		// Every friend's stand-in, wherever it is, has no body that meets our own vehicle, as long as we have one. After RemotePlayers::Update
+		// placed the new ones and said where each goes, and before the engine moves them there.
+		void KeepApart()
 		{
-			for (auto& [player, rider] : riders) {
-				const auto ref = rider.figure.get();
-				if (const auto figure = ref ? ref->As<RE::Actor>() : nullptr) {
-					GiveGroup(rider, *figure, 0);
+			if (Hud::LoadingScreenUp()) {
+				return;
+			}
+			if (const auto now = OurVehicle(); std::exchange(ourVehicle, now) != now) {
+				Log(now ? std::format("our own vehicle is {:08X}: no friend's stand-in meets it", now) : std::string{ "our own vehicle is gone: the friends' stand-ins have their own collision again" });
+				ourGroup = 0;
+				ourFilter = 0;
+			}
+			if (ourVehicle == 0 && guests.empty()) {
+				return;
+			}
+			const auto ref = ourVehicle != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(ourVehicle) : nullptr;
+			if (const auto filter = ref ? FilterUnder(ref->Get3D()) : std::nullopt) {
+				ourGroup = *filter >> 16;
+				if (std::exchange(ourFilter, *filter) != *filter) {
+					// (Two bodies of one group are kept apart unless both have bit 15 or both are of a character's layers, 8, 32 or 33.)
+					Log(std::format("our own vehicle's filter is {:08X} (group {:X}, layer {}, bit 15 {}){}", *filter, ourGroup, *filter & 0x7F, (*filter >> 15) & 1,
+						ourGroup ? "" : ": no group, so the friends' stand-ins have their collision taken off"));
 				}
 			}
-			riders.clear();
+			for (auto& [id, guest] : guests) {
+				guest.seen = false;
+			}
+			RemotePlayers::EachStandIn([&](std::uint32_t a_player, RE::Actor& a_figure) {
+				const auto it = ourVehicle != 0 ? guests.try_emplace(a_figure.GetFormID()).first : guests.find(a_figure.GetFormID());
+				if (it != guests.end()) {
+					it->second.player = a_player;
+					it->second.seen = true;
+					KeepBodies(it->second, a_figure, ourVehicle != 0);
+				}
+			});
+			std::erase_if(guests, [&](const auto& a_entry) { return !a_entry.second.seen || ourVehicle == 0; });
+		}
+
+		// Their own back, as the session ends.
+		void LetGuestsGo()
+		{
+			RemotePlayers::EachStandIn([](std::uint32_t, RE::Actor& a_figure) {
+				if (const auto it = guests.find(a_figure.GetFormID()); it != guests.end()) {
+					KeepBodies(it->second, a_figure, false);
+				}
+			});
+			guests.clear();
 		}
 
 		// Where the hips of whoever's 3D that is are from its root, in the root's own axes (right, ahead, up). From the root, not
@@ -783,29 +882,12 @@ namespace VehicleModels
 	std::optional<VehicleRules::Place> PlaceNow(std::uint32_t a_playerId, bool a_ours, const RemotePlayers::Driver& a_driver)
 	{
 		if (a_ours) {
-			const auto ref = OwnVehicle();
-			return ref && OwnVehicleGroup() != 0 ? PlaceOf(*ref) : std::nullopt;
+			// The one no stand-in meets (KeepApart), and no other: riding only puts them there.
+			const auto ref = ourVehicle != 0 && sender.Ref() == ourVehicle ? SaveGuard::LookUp<RE::TESObjectREFR>(ourVehicle) : nullptr;
+			return ref && !ref->IsDeleted() && !ref->IsDisabled() ? PlaceOf(*ref) : std::nullopt;
 		}
 		const auto view = shown.Now(a_playerId, a_driver.drawn, a_driver.loading, Clock::now());
 		return view && !(view->driving && a_driver.placeless) ? std::optional{ view->place } : std::nullopt;
-	}
-
-	bool LetThrough(std::uint32_t a_playerId, RE::Actor* a_figure, bool a_onOurs)
-	{
-		const auto it = a_figure && a_onOurs ? riders.try_emplace(a_playerId).first : riders.find(a_playerId);
-		if (it == riders.end()) {
-			return true;
-		}
-		auto& rider = it->second;
-		if (a_figure) {
-			rider.figure = a_figure->GetHandle();
-			GiveGroup(rider, *a_figure, a_onOurs ? OwnVehicleGroup() : 0);
-		}
-		if (!a_figure || !a_onOurs) {
-			riders.erase(it);
-			return true;
-		}
-		return !rider.controller.Refused() && !rider.bound.Refused() && !rider.limbs.Refused();
 	}
 
 	void Hear(const Protocol::Vehicle& a_word)
@@ -816,7 +898,6 @@ namespace VehicleModels
 	void OnPlayerLeft(std::uint32_t a_playerId)
 	{
 		shown.Left(a_playerId);  // the next Frame takes it off
-		riders.erase(a_playerId);  // (their stand-in goes with them)
 	}
 
 	bool Sits(std::uint32_t a_playerId)
@@ -842,6 +923,7 @@ namespace VehicleModels
 		if (exiting) {
 			return;
 		}
+		KeepApart();
 		static std::vector<std::uint32_t> players;  // (kept, so a frame with no vehicle allocates nothing)
 		players.clear();
 		shown.Each([](std::uint32_t a_player, std::uint32_t) { players.push_back(a_player); });
@@ -917,7 +999,9 @@ namespace VehicleModels
 		DropAll();
 		vehicles.clear();
 		drivers.clear();  // the stand-ins of the world before are gone
-		riders.clear();
+		guests.clear();
+		which = {};
+		ourVehicle = 0;
 		rides.Drop();
 		FreeParked();
 		sender.Loaded();
@@ -929,7 +1013,9 @@ namespace VehicleModels
 			return;
 		}
 		DropAll();
-		GiveAllBack();
+		LetGuestsGo();
+		which = {};
+		ourVehicle = 0;
 		rides.Drop();
 		vehicles.clear();
 		FreeParked();
@@ -978,15 +1064,21 @@ namespace VehicleModels
 			out += std::format("; our player rides on player {}'s", rideTold);
 		}
 		out += RemotePlayers::DescribeRiders();
-		for (const auto& [player, rider] : riders) {
-			const auto ref = rider.figure.get();
-			const auto figure = ref ? ref->As<RE::Actor>() : nullptr;
-			const auto middle = figure && figure->currentProcess ? figure->currentProcess->middleHigh : nullptr;
+		RemotePlayers::EachStandIn([&](std::uint32_t a_player, RE::Actor& a_figure) {
+			const auto it = guests.find(a_figure.GetFormID());
+			if (it == guests.end()) {
+				return;
+			}
+			const auto process = a_figure.currentProcess;
+			const auto middle = process ? process->middleHigh : nullptr;
+			const auto controller = middle ? middle->charController.get() : nullptr;
 			const auto bound = middle ? middle->poseBound : nullptr;
-			const auto body = bound ? bound->GetBody() : nullptr;
-			out += std::format("; player {} rides on ours (group {:X}): groups controller={:X} second={:X} limbs={:X}", player, OwnVehicleGroup(), figure ? figure->GetCurrentCollisionGroup() : 0,
-				body ? body->m_collisionFilterInfo >> 16 : 0, figure ? FilterUnder(figure->Get3D()) >> 16 : 0);
-		}
+			const auto body1 = controller ? controller->GetBodyImpl() : nullptr;
+			const auto body2 = bound ? bound->GetBody() : nullptr;
+			out += std::format("; player {}'s {:08X} is kept off ours: filters controller={:08X} second={:08X} limbs={:08X}", a_player, a_figure.GetFormID(), body1 ? body1->m_collisionFilterInfo : 0,
+				body2 ? body2->m_collisionFilterInfo : 0, FilterUnder(a_figure.Get3D(), ourGroup).value_or(0));
+		});
+		out += std::format("; ours: {:08X} group={:X}", ourVehicle, ourGroup);
 		return out;
 	}
 

@@ -253,7 +253,6 @@ namespace RemotePlayers
 			std::optional<VehicleRide::Placer> ride;
 			VehicleRide::Placer::Spot          rideSpot;
 			std::uint32_t                      rideOn = 0;
-			bool                               rideRefused = false;  // it would touch our own vehicle: not put on it for the rest of this ride
 			std::uint32_t                      rideFrames = 0;     // on it, this ride
 			float                              rideApart = 0.0f;  // ... and the farthest from where they said they were
 			LoadingNotice::Track loading;                // their game is loading (their notice), until a state from after it comes
@@ -1910,8 +1909,6 @@ namespace RemotePlayers
 			if (elsewhere || !a_actor || (!a_player.ride && !a_state.ride)) {
 				end(elsewhere ? "something else has it" : "it is gone");
 				a_player.ride.reset();
-				VehicleModels::LetThrough(a_player.id, a_actor, false);
-				a_player.rideRefused = a_player.rideRefused && a_state.ride.has_value();
 				if (elsewhere || !a_state.ride) {
 					return false;
 				}
@@ -1932,19 +1929,11 @@ namespace RemotePlayers
 				}
 				const auto place = VehicleModels::PlaceNow(whose, onOurs, driver);
 				facts.ride = a_state.ride;
-				if (place && !(onOurs && a_player.rideRefused) && place->cell == a_state.cell && place->worldspace == a_state.worldspace) {
+				if (place && place->cell == a_state.cell && place->worldspace == a_state.worldspace) {
 					facts.vehicle = place->pose;
 				}
 			}
 			const auto spot = a_player.rideSpot = a_player.ride->Place(facts, a_now);
-			// (On the way off ours too: it may still be over it, or in it.)
-			const bool through = VehicleModels::LetThrough(a_player.id, a_actor, spot.ours && (whose != 0 ? onOurs && facts.vehicle.has_value() : a_player.rideOn != 0 && a_player.rideOn == Session::LocalId()));
-			if (!through && !std::exchange(a_player.rideRefused, true)) {
-				REX::WARN("RemotePlayers: player {}'s stand-in didn't take our vehicle's collision group; it isn't put on it this ride, so that it can't push it", a_player.id);
-			}
-			if (!a_state.ride) {
-				a_player.rideRefused = false;
-			}
 			if (!spot.ours) {
 				end("they stand on it no more, or it isn't here");
 				if (!a_state.ride) {
@@ -4422,9 +4411,28 @@ namespace RemotePlayers
 			const auto& at = player.rideSpot.at;
 			const auto  root = actor ? actor->Get3D() : nullptr;
 			const auto  off = root ? root->world.translate - RE::NiPoint3{ at[0], at[1], at[2] } : RE::NiPoint3{};
-			out += std::format("; player {} rides on player {}'s: onIt={} apart={:.0f} frames={} drawnOff=({:.1f},{:.1f},{:.1f})", id, player.rideOn, player.rideSpot.onIt, player.rideSpot.apart, player.rideFrames, off.x, off.y, off.z);
+			const auto  pushes = Puppets::PushesOf(actor);
+			out += std::format("; player {} rides on player {}'s: onIt={} apart={:.0f} frames={} drawnOff=({:.1f},{:.1f},{:.1f}) kept={} push={:.1f}", id, player.rideOn, player.rideSpot.onIt, player.rideSpot.apart, player.rideFrames, off.x, off.y, off.z, pushes.kept, pushes.up);
 		}
 		return out;
+	}
+
+	void EachStandIn(const std::function<void(std::uint32_t, RE::Actor&)>& a_each)
+	{
+		for (const auto& [id, player] : players) {
+			if (const RE::NiPointer<RE::Actor> actor{ GetActor(player) }) {
+				a_each(id, *actor);
+			}
+		}
+		for (const auto& grave : graveyard) {
+			if (!grave.puppet || grave.disabledAt) {
+				continue;
+			}
+			const auto ref = grave.actor.get();
+			if (const auto actor = ref && !ref->IsDeleted() ? ref->As<RE::Actor>() : nullptr) {
+				a_each(grave.player, *actor);
+			}
+		}
 	}
 
 	std::uint32_t ActorIdOf(std::uint32_t a_id)

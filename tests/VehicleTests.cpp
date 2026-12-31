@@ -758,8 +758,8 @@ TEST("vehicle: the world is locked while a collision group is set, and never whi
 		}
 		return out;
 	};
-	// The copy's bodies, and those of a stand-in that rides on our own vehicle: nowhere else.
-	for (const auto* name : { "void SetGroup(", "void GiveGroup(" }) {
+	// The copy's bodies, and those of a stand-in while we have a vehicle of our own: nowhere else.
+	for (const auto* name : { "void SetGroup(", "void KeepBodies(" }) {
 		const auto group = Function(code, name, "\n\t\t}\n");
 		CHECK(count(group, "SetCollisionGroup(") == 1);
 		CHECK(count(group, "WorldLock lock{") == 1);

@@ -21,7 +21,6 @@ namespace
 	using VehicleRide::Placer;
 	using VehicleRide::Pose;
 	using VehicleRide::Sender;
-	using VehicleRide::Through;
 	using VehicleRide::Vec;
 	using Time = VehicleRide::Clock::time_point;
 	constexpr std::uint32_t WORLD = 0x3C, INDOORS = 0x0001A2B3;
@@ -425,57 +424,6 @@ TEST("vehicle ride: through three games, round bends and over hills, they stay o
 	}
 }
 
-TEST("vehicle ride: the driver's real vehicle never meets the stand-in on it, whose own collision group comes back after")
-{
-	constexpr std::uint32_t OWN = 577, CAR = 9;
-	Through through;
-	CHECK(!through.Next(0, CAR, OWN));
-	CHECK(!through.Next(70, 0, OWN));
-	CHECK(through.Next(70, CAR, OWN) == CAR);
-	CHECK(through.On());
-	for (int i = 0; i < 100; ++i) {
-		CHECK(!through.Next(70, CAR, CAR));  // once, not each frame
-	}
-	// Parked, the vehicle has another.
-	CHECK(through.Next(70, 12, CAR) == 12u);
-	CHECK(!through.Next(70, 12, 12));
-	CHECK(through.Next(70, 0, 12) == OWN);
-	CHECK(!through.On());
-	CHECK(!through.Next(70, 0, OWN));
-	// Its body is made anew while it rides (a new 3D): that one's own is what comes back.
-	CHECK(through.Next(70, CAR, OWN) == CAR);
-	CHECK(!through.Next(70, CAR, 0));
-	CHECK(through.Next(70, CAR, 600) == CAR);
-	CHECK(through.Next(70, 0, CAR) == 600u);
-	// Replaced while it rides: the new one starts afresh, and is given nothing of the old one's.
-	CHECK(through.Next(70, CAR, OWN) == CAR);
-	CHECK(!through.Next(71, 0, 800));
-	CHECK(through.Next(71, CAR, 800) == CAR);
-	CHECK(through.Next(71, 0, CAR) == 800u);
-	// The engine gave it another since: that is left as it is.
-	CHECK(through.Next(71, CAR, 800) == CAR);
-	CHECK(!through.Next(71, 0, 900));
-	// One that is never taken is not asked for forever.
-	int asked = 0;
-	for (int i = 0; i < 100; ++i) {
-		asked += through.Next(72, CAR, OWN).has_value();
-	}
-	CHECK(asked == Through::TRIES);
-	CHECK(through.Refused());  // then it may not stand there
-	{
-		auto next = through;
-		CHECK(next.Next(73, CAR, OWN) == CAR);  // but the one placed after it is tried
-		CHECK(!next.Refused());
-	}
-	CHECK(!through.Next(72, 0, OWN));
-	CHECK(!through.Refused());
-	for (int i = 0; i < 20; ++i) {  // one that is taken never comes to that, whatever new bodies it gets
-		CHECK(through.Next(72, CAR, OWN) == CAR);
-		CHECK(!through.Refused());
-		CHECK(!through.Next(72, CAR, CAR));
-	}
-}
-
 namespace
 {
 	std::string PluginCodeOf(std::string_view a_file)
@@ -498,23 +446,15 @@ namespace
 	}
 }
 
-TEST("vehicle ride: the game's side writes to the stand-in alone, takes the driver's place of this frame, and lets go before a load")
+TEST("vehicle ride: the game's side only puts the stand-in there, on the vehicle no stand-in meets, by the driver's place of this frame")
 {
 	const auto models = PluginCodeOf("src/game/VehicleModels.cpp");
-	const auto give = Function(models, "void GiveGroup(", "\n\t\t}\n");
-	REQUIRE(!give.empty());
-	CHECK(give.find("OwnVehicle") == std::string::npos);  // it is only given the group's number
-	CHECK(give.find("const WorldLock lock{ *world };") < give.find("set(middle->charController.get(), *controller);"));
-	CHECK(give.find("bound->SetCollisionFilterInfo(filter);") != std::string::npos);
-	CHECK(give.find("RE::bhkWorld::SetCollisionGroup(root, *limbs") != std::string::npos);
-	const auto read = Function(models, "std::uint32_t OwnVehicleGroup()", "\n\t\t}\n");
-	REQUIRE(!read.empty());
-	CHECK(read.find("Set") == std::string::npos);
-	const auto let = Function(models, "bool LetThrough(", "\n\t}\n");
-	CHECK(let.find("a_onOurs ? OwnVehicleGroup() : 0") != std::string::npos);
-	CHECK(let.find("return !rider.controller.Refused() && !rider.bound.Refused() && !rider.limbs.Refused();") != std::string::npos);
-	CHECK(models.find("ref && OwnVehicleGroup() != 0 ? PlaceOf(*ref) : std::nullopt") != std::string::npos);  // of no group, it would be touched
-	CHECK(models.find("GiveAllBack();\n\t\trides.Drop();") != std::string::npos);
+	const auto place = Function(models, "PlaceNow(std::uint32_t a_playerId, bool a_ours");
+	REQUIRE(!place.empty());
+	CHECK(place.find("ourVehicle != 0 && sender.Ref() == ourVehicle ?") != std::string::npos);
+	const std::string_view gone = "ourVehicle = 0;\n\t\trides.Drop();";  // after a load, and with the session
+	CHECK(models.find(gone) != std::string::npos);
+	CHECK(models.find(gone) != models.rfind(gone));
 
 	const auto friends = PluginCodeOf("src/game/RemotePlayers.cpp");
 	const auto frames = friends.find("remote.states.Frame(now);\n\t\t}\n\t\tfor (auto& [id, remote] : players) {");
@@ -522,9 +462,13 @@ TEST("vehicle ride: the game's side writes to the stand-in alone, takes the driv
 	CHECK(frames < friends.find("OnVehicle(remote, carried, actor, now)"));
 	const auto on = Function(friends, "bool OnVehicle(", "\n\t\t}\n");
 	REQUIRE(!on.empty());
-	CHECK(on.find("!(onOurs && a_player.rideRefused)") != std::string::npos);
 	CHECK(on.find("a_actor->IsDead(false)") != std::string::npos);
-	CHECK(on.find("VehicleModels::LetThrough(a_player.id, a_actor, false);") != std::string::npos);
+	for (const auto* part : { &place, &on }) {
+		CHECK(part->find("Group") == std::string::npos);  // that is OwnVehicle's, for every stand-in, riding or not
+		CHECK(part->find("Collision") == std::string::npos);
+	}
+	const auto said = Function(friends, "std::string DescribeRiders()");
+	CHECK(said.find("Puppets::PushesOf(actor)") != std::string::npos);
 	CHECK(on.find("place->cell == a_state.cell && place->worldspace == a_state.worldspace") != std::string::npos);
 
 	const auto session = PluginCodeOf("src/net/Session.cpp");
