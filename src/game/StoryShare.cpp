@@ -89,6 +89,7 @@ namespace StoryShare
 		std::map<std::uint32_t, std::set<std::string>>   laidBy;  // with it: whose rules are laid over a quest of the game
 		bool                                             wasHosting = false, hostOn = false;
 		bool                                             offered = false;  // where no game hosts: ours would make the plan
+		bool                                             otherHosts = false;  // another player's game does (the welcome's word)
 		StoryRules::Maker                                maker;
 		std::optional<bool>                              forThisRun;  // the dev command's (SetForThisRun)
 		std::uint32_t                                    planNumber = 0;
@@ -297,6 +298,7 @@ namespace StoryShare
 				}
 			}
 			StoryHandOver::SetQuests(all);
+			StoryNatives::SetHostsStages(all, otherHosts);
 			std::erase_if(all, [](const Protocol::StoryQuest& q) { return (q.flags & Protocol::StoryQuest::kRepeats) == 0; });
 			RadiantSync::SetPlanned(all);
 			const auto plans = std::make_shared<const std::map<std::uint32_t, Protocol::StoryQuest>>(std::move(shared));
@@ -806,9 +808,12 @@ namespace StoryShare
 		StoryHandOver::OnPicks(a_picks);
 	}
 
-	void SetLocalPlayer(std::uint32_t a_player)
+	bool OtherHosts() { return otherHosts; }
+
+	void OnWelcome(std::uint32_t a_ourId, std::uint32_t a_hostId)
 	{
-		StoryHandOver::SetUs(a_player);
+		otherHosts = a_hostId != 0 && a_hostId != a_ourId;
+		StoryHandOver::SetUs(a_ourId);
 	}
 
 	void BeforeSave()

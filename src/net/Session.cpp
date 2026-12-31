@@ -919,7 +919,7 @@ namespace Session
 					Sneaking::Started();
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
-					StoryShare::SetLocalPlayer(localId);
+					StoryShare::OnWelcome(localId, msg->hostId);
 					EncounterRuns::SetLocalPlayer(localId);
 					Spawns::OnWelcome();  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's

@@ -3,6 +3,7 @@
 #include "MainThread.h"
 #include "game/ChildWalk.h"
 #include "game/InputLayers.h"
+#include "game/Papyrus.h"
 #include "game/QuestChildren.h"
 #include "game/Rides.h"
 #include "game/SaveGuard.h"
@@ -82,6 +83,7 @@ namespace StoryNatives
 		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::time_point>    friendStages;  // until when
 		Clock::time_point                                                       friendsUntil{};
 		std::vector<Held>                                                       held;
+		StoryRuns::HostsStages                                                  hostsStages;
 
 		std::string_view Text(const RE::BSFixedString& a_text)
 		{
@@ -401,6 +403,54 @@ namespace StoryNatives
 			}
 		}
 
+		// The timer whose event makes this call, started again (StoryRuns::AgainFor). Queued to the VM from here as the stage's
+		// own script would have been by the call. False: no timer's event made it, or the VM didn't take it.
+		bool TimerAgain(const RE::BSScript::StackFrame& a_frame)
+		{
+			const RE::BSScript::StackFrame* bottom = &a_frame;
+			for (std::size_t depth = 0; bottom->previousFrame && depth < FRAMES; ++depth) {
+				bottom = bottom->previousFrame;
+			}
+			const auto function = bottom->owningFunction.get();
+			if (bottom->previousFrame || bottom == &a_frame || !function || bottom->size == 0 || !bottom->self.is<RE::BSScript::Object>()) {
+				return false;
+			}
+			const auto  again = StoryRuns::AgainFor(Text(function->GetName()));
+			const auto& timer = bottom->GetStackFrameVariable(0, bottom->GetPageForFrame());
+			if (!again || !timer.is<std::int32_t>()) {
+				return false;
+			}
+			const auto id = RE::BSScript::get<std::int32_t>(timer);
+			return Papyrus::CallOn(RE::BSScript::get<RE::BSScript::Object>(bottom->self), again->function, [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
+				a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 2 };
+				a_out[0] = again->after;
+				a_out[1] = id;
+			});
+		}
+
+		// Whether a script's own call for a stage is left out, as only the host's game runs that one.
+		bool LeftToHost(const RE::BSScript::Variable& a_self, int a_stage, const RE::BSScript::StackFrame& a_frame)
+		{
+			if (a_stage < 0 || a_stage > 0xFFFF) {
+				return false;
+			}
+			const StoryRuns::Stage stage{ FormIdOf(a_self), static_cast<std::uint16_t>(a_stage) };
+			bool                   say = false;
+			{
+				const std::lock_guard l{ lock };
+				if (!hostsStages.Has(stage)) {
+					return false;
+				}
+				say = hostsStages.SayIt(stage);
+			}
+			const bool again = TimerAgain(a_frame);
+			if (say) {
+				REX::INFO("StoryNatives: a script here sets stage {} of {:08X}, which damages a workbench's own pieces: left to the host's game{}", stage.stage, stage.quest,
+					again ? ", and its timer runs again" : "");
+			}
+			return true;
+		}
+
 		template <std::size_t I>
 			requires(I >= START)
 		bool Dispatched(const NativeFunctionBase* a_this, RE::BSScript::Variable& a_self, RE::BSScript::Internal::VirtualMachine& a_vm, std::uint32_t a_stackId, RE::BSScript::Variable& a_ret,
@@ -411,6 +461,9 @@ namespace StoryNatives
 				if (a_frame.size > 0) {
 					const auto& argument = a_frame.GetStackFrameVariable(0, a_frame.GetPageForFrame());
 					stage = argument.is<std::int32_t>() ? (std::max)(RE::BSScript::get<std::int32_t>(argument), 0) : 0;
+				}
+				if (LeftToHost(a_self, stage, a_frame)) {
+					return Answer(a_this, a_vm, a_stackId, a_ret);
 				}
 			}
 			NoteSets(a_self, stage, a_frame);
@@ -923,6 +976,12 @@ namespace StoryNatives
 		gate = std::move(a_gate);
 	}
 
+	void SetHostsStages(std::span<const Protocol::StoryQuest> a_quests, bool a_otherHosts)
+	{
+		const std::lock_guard l{ lock };
+		hostsStages.Set(a_quests, a_otherHosts);
+	}
+
 	void FriendStage(std::uint32_t a_quest, std::uint16_t a_stage)
 	{
 		const std::lock_guard l{ lock };
@@ -979,5 +1038,6 @@ namespace StoryNatives
 		moves = nullptr;  // but not what our own stages are at (doer): a link that fails comes back, and the others still wait
 		seen.clear();
 		takes.Clear();
+		hostsStages.Clear();
 	}
 }

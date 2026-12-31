@@ -42,7 +42,8 @@ namespace StoryShare
 	void OnMove(const Protocol::StoryMove& a_move);
 	void OnChanged(std::uint16_t a_quests);  // the session's stages of so many quests were another version's, and are dropped
 	void OnPicks(const Protocol::StoryPicks& a_picks);
-	void SetLocalPlayer(std::uint32_t a_player);
+	bool OtherHosts();  // another player's game hosts this session
+	void OnWelcome(std::uint32_t a_ourId, std::uint32_t a_hostId);  // a_hostId: whose game hosts, 0 on a dedicated server
 	void BeforeSave();
 	void BeforeLoad();
 	void OnPlayerLeft(std::uint32_t a_player);

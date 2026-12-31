@@ -280,6 +280,9 @@ namespace Protocol
 	//
 	// The same: what an NPC took out of shared storage (kReportOthersTook 297, OthersTook). A new message id only, no welcome bytes,
 	// no session layout change.
+	//
+	// The same: a stage of the plan that only the host's game runs, with the objectives the others see (StoryStage::hostsBench). Two
+	// bytes more for each stage of a plan's quest (kStoryPlan 222 and its report), and three for each objective; the session file keeps no stages of one.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.

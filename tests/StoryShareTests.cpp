@@ -115,6 +115,23 @@ TEST("story plan: a mod's story is shared with what each stage, scene and line n
 	CHECK(q.talks.size() == 2);
 }
 
+TEST("story plan: a stage that damages a workbench's own pieces is the host's game's, with the objectives the others see")
+{
+	auto w = Big();
+	w.verdicts[{ 0x05000800, 50 }].breaks = "DamageObject on a workbench's own piece";
+	w.verdicts[{ 0x05000800, 50 }].objectives = { { 5, true }, { 6, false }, { 70000, false } };
+	w.verdicts[{ 0x05000800, 50 }].untold = { 8 };
+	const auto plan = w.Make();
+	REQUIRE(plan.quests.size() == 1);
+	const auto* fifty = At(plan.quests[0], 50);
+	REQUIRE(fifty);  // listed, though it needs no other care
+	CHECK(fifty->hostsBench);
+	const std::vector<Protocol::StoryObjective> told{ { 5, true }, { 6, false } };
+	CHECK(fifty->objectives == told);
+	CHECK(Noted(plan, "only the host's game runs it, and the others aren't told of the objectives 70000 8"));
+	CHECK(!At(plan.quests[0], 10)->hostsBench);
+}
+
 TEST("story plan: what is shared today stays as it is, with the setting on or off")
 {
 	auto w = Big();
@@ -421,6 +438,23 @@ TEST("story wire: what no plan or move can hold is refused")
 	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(over, MT::kStoryPlan)) == over);
 	over.flags |= StoryQuest::kOwn;
 	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(over, MT::kStoryPlan)) == over);
+	auto bench = good;
+	bench.stages[1].hostsBench = true;
+	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(bench, MT::kStoryPlan)) == bench);
+	bench.stages[1].objectives = { { 5, true }, { 6, false } };
+	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(bench, MT::kStoryPlan)) == bench);
+	bad([](StoryQuest& q) { q.stages[1].objectives = { { 5, true } }; });  // of a stage everyone runs
+	{
+		// the last stage's two bytes, ahead of the empty lists of talks (2), picks, starts (1 each) and goals (2)
+		auto       packet = Protocol::Encode(bench, MT::kStoryPlan);
+		const auto more = packet.size() - 6 - 2 * 3 - 2;
+		REQUIRE(packet[more] == 1 && packet[more + 1] == 2);
+		packet[more] = 3;  // a bit no version has
+		CHECK(!Protocol::DecodeStoryQuest(packet));
+		packet[more] = 1;
+		packet[more + 1] = static_cast<std::uint8_t>(Protocol::MAX_STORY_OBJECTIVES + 1);
+		CHECK(!Protocol::DecodeStoryQuest(packet));
+	}
 	auto goals = good;
 	goals.goals = { { 10, 3, Protocol::StoryGoal::kNone, true }, { 10, 4, Protocol::StoryGoal::kNone, false }, { 15, 5, 40, false, { 20, 40 } }, { 20, Protocol::StoryGoal::kNone, 50, true } };
 	CHECK(Protocol::DecodeStoryQuest(Protocol::Encode(goals, MT::kStoryPlan)) == goals);
@@ -596,6 +630,26 @@ TEST("story rules: controls are taken from a player only beside the doer; a host
 	CHECK(Judge({ 10, StoryStage::kOnlyDoer }, {}) == Verdict::kMark);
 	CHECK(Judge({ 10, StoryStage::kOwnChoice | StoryStage::kMoves }, { .live = true, .nearDoer = true }) == Verdict::kOwn);
 	CHECK(Judge({ 10, StoryStage::kUnreadable }, {}) == Verdict::kSet);
+}
+
+TEST("story rules: a stage that damages a workbench's own pieces is marked done where another player's game hosts, and runs whole elsewhere")
+{
+	const StoryStage bench{ .stage = 600, .hostsBench = true, .objectives = { { 5, true } } };
+	CHECK(Judge(bench, { .otherHosts = true, .live = true, .nearDoer = true }) == Verdict::kHostsBench);
+	CHECK(Judge(bench, { .otherHosts = true }) == Verdict::kHostsBench);  // a joiner, long after
+	CHECK(Judge(bench, { .live = true }) == Verdict::kSet);               // our game hosts, or nobody's does
+	CHECK(Judge(StoryStage{ .stage = 600 }, { .otherHosts = true, .live = true }) == Verdict::kSet);
+	CHECK(Judge(StoryStage{ .stage = 600, .flags = StoryStage::kOwnChoice, .hostsBench = true }, { .otherHosts = true }) == Verdict::kOwn);
+
+	// a start-up stage's says nothing of the stage that starts the quest
+	StoryQuest q;
+	q.stages = { bench, { 700, StoryStage::kHostile, 10, 0, { 7 } } };
+	const std::vector<std::uint16_t> start{ 600 };
+	CHECK(!CareOf(q, 650, start)->hostsBench);
+	CHECK(CareOf(q, 650, start)->objectives.empty());
+	CHECK(!CareOf(q, 700, start)->hostsBench);
+	CHECK(CareOf(q, 600, start)->hostsBench);
+	CHECK(CareOf(q, 600, start)->objectives.size() == 1);
 }
 
 TEST("story rules: a stage that starts its quest is judged with the start-up stages the game runs first")
