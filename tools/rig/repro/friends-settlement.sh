@@ -14,14 +14,15 @@
 #           host's game (console coc there and back).
 #   owner   The host becomes the owner with both standing there: nothing changes while anybody is there. Both go away: the host runs it, the
 #           copies are gone from the host's game, and every piece still stands in the friend's own world.
-#   saved   The host's quick save (a real F5) in the session, with the copies in it; then the host out of the session loads it (a real F9):
+#   saved   The host's save in the session, with the copies in it; then the host, no longer hosting, loads it (both by console: a locked
+#           rig PC gives the game no keys):
 #           not one of the copies is there.
 #
 # Set-up, by console and the dev channel, said so: Sanctuary made the friend's own out of the session (WorkshopScript.SetOwnedByPlayer)
 # and PIECES pieces built there by the friend alone (wsreport place + wsfinish, the engine's own finish), in rows by the river.
 # The junk is gone by console (disable, markfordelete), which leaves a thing as workshop mode's scrap does.
 # The recruits come of WorkshopParentScript.CreateActor (what a recruitment beacon calls), by console.
-# Real: the friend's joins and leaves, the quick save and load.
+# Real: the friend's joins and leaves. The save and the load are the console's.
 #
 # Exit 0 when all held (REPRO: NO), 1 when something did not (REPRO: YES, each one named), 2 when the scene was not reached (VOID).
 cd "$(dirname "$0")" || exit 2
@@ -29,7 +30,8 @@ REPRO_NAME=friends-settlement
 REPRO_OUT=${REPRO_OUT:-${PLAN_OUT:+$PLAN_OUT/friends-settlement}}
 . ./lib.sh
 . "$RIG/rigops.sh" 2>/dev/null
-. ./back-lib.sh   # stops_hosting
+. ./back-lib.sh   # host_saves, host_loads
+S1=${SAVED_AS:-friendsettle1}
 REPRO_YES_EXIT=1
 run_cap "${REPRO_CAP:-5400}"
 BENCH=000250FE
@@ -136,12 +138,13 @@ saved() {
 	local id left=0 n
 	set_up; join; wait_for "$COMES" all_seen || verdict VOID "the host's game shows $(seen) pieces"
 	copies; grep -oE '(^|; )[0-9A-F]{8}' "$REPRO_OUT/copies.txt" | grep -oE '[0-9A-F]{8}' > "$REPRO_OUT/ids.txt"; n=$(grep -c . "$REPRO_OUT/ids.txt")
-	say "the host saves in the session with $n copies there (a real F5)"
-	rquicksave host || verdict VOID "the host's quick save was not written"; wait_ingame host 30
+	say "the host saves in the session with $n copies there (console save $S1)"
+	host_saves $S1 || verdict VOID "no copy of the session came with the host's save"
 	leave
-	stops_hosting || verdict VOID "the host's Stop hosting did not stop it"
-	say "the host alone loads that save (a real F9)"
-	rquickload host || verdict VOID "the host's game did not come back from the load"
+	say "the host stops hosting and loads that save alone (console load $S1)"
+	host_loads $S1 || verdict VOID "the host's game did not come back from the load"
+	asking && verdict VOID "the host is asked about the session: the save was not loaded alone"
+	wait_ingame host 60 || verdict VOID "the host's game is not in play after the load"
 	sleep 30
 	while read -r id; do
 		case "$(dc host "refinfo $id")" in error* | "" | *deleted=true*) ;; *) left=$((left + 1)); [ $left -le 5 ] && say "still there: $id: $(dc host "wsinfo $id" | cut -c1-160)";; esac
@@ -150,6 +153,7 @@ saved() {
 	[ "$left" = 0 ] || bad "$left of the $n copies are in the host's save, loaded alone"
 	owned host && [ "$(sed -n 's/^owner //p' "$STATE")" != yes ] && bad "the host's save owns the settlement"
 	hosts && verdict VOID "the host is hosting again: the save was not loaded alone"
+	say "left in the host's Saves folder, for its owner to remove: $S1 (.fos and .f4se)"
 	end "the host's save, loaded alone, has none of the $n copies"
 }
 
