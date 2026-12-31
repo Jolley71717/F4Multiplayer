@@ -892,3 +892,44 @@ TEST("drop store: worlds that hold a gift in the pile want it back, until their 
 	REQUIRE(back.returned.size() == 1);
 	CHECK(back.returned[0].dropId == id);
 }
+
+TEST("drop store: whether there may be work for the pile: never no while a gift lies in a container or one in the pile is wanted back")
+{
+	DropStore store;
+	CHECK(!store.MayBeForPile());
+	const auto cleared = [&] {
+		store.NothingForPile();
+		return !store.MayBeForPile();
+	};
+	REQUIRE(Laid(store, ALICE, Gun(1)) != 0);  // a loose drop
+	CHECK(!store.MayBeForPile());
+	const auto id = Laid(store, ALICE, PileGift(2));  // its giver's game says it was placed
+	CHECK(store.MayBeForPile());
+
+	REQUIRE(store.Take(BOB, id));
+	REQUIRE(cleared());
+	store.Reconcile(BOB, Record({}, {}), SESSION);  // its taker's save doesn't have it: it lies there again
+	CHECK(store.Lying().size() == 2);
+	CHECK(store.MayBeForPile());
+
+	REQUIRE(store.IntoPile(id, 5, 0));
+	REQUIRE(cleared());
+	store.Reconcile(ALICE, Record({ 1 }, {}), SESSION);  // its giver's save has it still
+	CHECK(store.WantedBack().size() == 1);
+	CHECK(store.MayBeForPile());
+
+	const auto offer = store.Add(CAROL, PileGift(3));
+	REQUIRE(offer.drop);
+	REQUIRE(cleared());
+	store.Reconcile(CAROL, Record({ 3 }, {}), SESSION);  // the word that it was placed was lost: her record says so
+	CHECK(store.MayBeForPile());
+
+	REQUIRE(cleared());
+	auto kept = PileGift(4);
+	kept.dropId = 40;
+	kept.ownerId = ALICE;
+	store.Restore(kept);  // the session file
+	CHECK(store.MayBeForPile());
+	store.Clear();
+	CHECK(!store.MayBeForPile());
+}

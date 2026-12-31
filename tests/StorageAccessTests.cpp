@@ -474,6 +474,40 @@ TEST("storage access: their share goes out to them as access goes, what the othe
 	p.Counted(2, 130);
 }
 
+TEST("storage access: long after the last look a share still goes out as access goes, as a share comes about, and as its owner is back")
+{
+	Shared p;
+	p.Stash(2, 30);
+	p.Move(p.other, Gun(SIGHT), -1);
+	p.Say(AccessRule::kChosen, { { p.guest.game.id, true }, { p.other.game.id, true } });
+	p.Hear();
+	CHECK(Shared::May(p.guest));
+	p.Wait();  // each time: nothing is left to look for
+	p.Shut();
+	CHECK(p.Until([&] { return p.Theirs(1, 30); }));
+	p.Wait();
+	p.Move(p.other, Gun(SIGHT), 1);  // the friend's again
+	CHECK(p.Until([&] { return p.Theirs(2, 30); }));
+	p.Open();
+	p.guest.game.Share();
+	p.Hear();
+	CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 2);
+	p.Away();
+	p.SayShut();
+	p.host.Hear();
+	p.other.Hear();
+	for (int i = 0; i < 3; ++i) {
+		p.f.Advance(seconds{ 1 });
+		std::this_thread::sleep_for(std::chrono::milliseconds{ 20 });
+		p.host.Hear();
+	}
+	CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 2);
+	p.Back();
+	CHECK(p.Until([&] { return p.Theirs(2, 30); }));
+	CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 0);
+	p.Counted(2, 130);
+}
+
 TEST("storage access: while they are away their share waits, and is theirs as they are back; by a host who is away or not listed too")
 {
 	for (int state = 0; state < 3; ++state) {
@@ -792,6 +826,51 @@ TEST("storage access: another character, or the same person under a new player I
 		CHECK(Heard(*side, MT::kStorageContents) == 0u);
 		CHECK(side->game.carried.Of(Ammo()) == 0);
 		CHECK(side->game.leaks == 0u);
+	}
+}
+
+TEST("storage access: two identities with one player ID, as a hello under another on the same link gives: the old host's rule goes over, whichever made it")
+{
+	constexpr std::uint64_t FIRST = 0x0000'D0D0'0000'0004;
+	constexpr std::uint64_t SECOND = 0x0000'E0E0'0000'0005;
+	TempSessionFile         file;
+	{
+		Shared p{ Saved(file) };
+		p.Shut();
+		const auto one = p.f.Join(9, Fixture::MakeHello("Player", FIRST));
+		p.f.fake->Take(9);
+		p.f.fake->Deliver(9, Protocol::Encode(Fixture::MakeHello("Player", SECOND)));
+		const auto packet = p.f.fake->WaitFor(9, Type(MT::kWelcome));
+		const auto two = packet ? Protocol::DecodeWelcome(*packet) : std::nullopt;
+		REQUIRE((one && two));
+		CHECK(one->playerId == two->playerId);
+	}
+	const auto saved = SessionFile::Load(file.path);
+	REQUIRE(saved);
+	std::uint32_t old = 0;
+	for (const auto& [identity, id] : saved->identities) {
+		old = identity == FIRST ? id : old;
+	}
+	REQUIRE(old != 0);
+	CHECK(std::ranges::contains(saved->identities, std::pair{ SECOND, old }));
+	for (const auto maker : { FIRST, SECOND }) {
+		// They hosted this session before, and the chest is theirs still.
+		auto before = *saved;
+		for (auto& owner : before.storageOwners) {
+			owner.ownerId = owner.ownerId != 0 ? old : 0;
+		}
+		REQUIRE(SessionFile::Save(file.path, before));
+		OwnedBy(file.path, maker, { OTHER_ID });
+		Fixture f{ Saved(file) };
+		f.fake->SetLocal(HOST_PEER);
+		Side host{ f, HOST_PEER, HOST_ID };
+		host.game.Join();
+		host.game.chest.Add(Ammo(), 100);
+		host.game.List();
+		host.Hear();
+		REQUIRE(host.game.rights.contains(CHEST));
+		CHECK(host.game.rights.at(CHEST).owner);
+		CHECK(host.game.rights.at(CHEST).mayUse);
 	}
 }
 

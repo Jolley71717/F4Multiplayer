@@ -332,6 +332,8 @@ TEST("storage gear: names that leave a gap, or come twice, change nothing")
 	s.Hear(v);
 	CHECK(v.stacks.size() == 1u);
 	CHECK(v.Count(Gun(BARREL)) == 1);
+	CHECK(s.f.LoggedCount("names of weapons and armor: they start at 3, and 2 was expected") == 1u);
+	CHECK(s.f.LoggedCount("names of weapons and armor") == 1u);  // once, for the first
 
 	s.Name(HOST_PEER, 2, { Gun(SIGHT) });  // the next one still counts
 	s.List({ { OwnGearItem(1), 1 }, { OwnGearItem(2), 1 } });
@@ -404,6 +406,26 @@ TEST("storage gear: a friend adds no more than their share of the table, coming 
 	CHECK(v.stacks[0].item == FIRST_GEAR_NUMBER + static_cast<std::uint32_t>(SHARE));
 	CHECK(v.Count(Plain(2 * SHARE)) == 1);
 	CHECK(v.Count(Plain(3 * SHARE)) == 1);
+}
+
+TEST("storage gear: the table full by the host's own guns is logged once, and those it has go on")
+{
+	Session s;
+	s.Name(FRIEND_PEER, 1, { Gun(BARREL) });
+	s.NamePlain(HOST_PEER, 1, 0, Protocol::MAX_GEAR_NUMBERS - 1);
+	REQUIRE(s.f.fake->Settle());
+	CHECK(s.f.LoggedCount("shared storage's table of weapons and armor is full") == 0u);
+	s.Name(HOST_PEER, static_cast<std::uint32_t>(Protocol::MAX_GEAR_NUMBERS), { Gun(SIGHT) });
+	s.Name(FRIEND_PEER, 2, { Gun(STIMPAK), GearEntry{} });
+	REQUIRE(s.f.fake->Settle());
+	CHECK(s.f.LoggedCount("shared storage's table of weapons and armor is full") == 1u);
+	CHECK(!s.f.Logged("their share; no more new ones"));  // (the friend is far from theirs)
+	s.List({ { OwnGearItem(1), 1 }, { OwnGearItem(static_cast<std::uint32_t>(Protocol::MAX_GEAR_NUMBERS)), 1 } });
+	s.View();
+	Viewer v;
+	s.Hear(v);
+	CHECK(v.stacks.size() == 1u);
+	CHECK(v.Count(Plain(0)) == 1);
 }
 
 TEST("storage gear: switched off, nothing is told of gear and a listing goes without it")

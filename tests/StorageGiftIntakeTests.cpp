@@ -240,7 +240,7 @@ TEST("storage gift intake: a server stopped at any step between the gift and the
 	}
 }
 
-TEST("storage gift intake: the file can't be written: the gift lies there for anyone, no game was told, and the next occasion takes it in")
+TEST("storage gift intake: the file can't be written: the gift lies there for anyone, no game was told, and it goes in at the session's next try, no sooner")
 {
 	for (const bool taken : { false, true }) {
 		TempSessionFile file;
@@ -265,16 +265,43 @@ TEST("storage gift intake: the file can't be written: the gift lies there for an
 			p.Hear();
 			CHECK(p.other.game.carried.Of(Gun(BARREL)) == 1);
 			std::filesystem::remove(blocked);
+			p.f.Advance(seconds{ 20 });
+			REQUIRE(p.f.fake->Settle());
 			Piled(p, Gun(BARREL), 0, 1);
 			continue;
 		}
 		std::filesystem::remove(blocked);
+		CHECK(p.Booked(Gun(BARREL)) == 0);  // (not before the session's own next try, however often it is looked at)
+		p.host.game.List();
+		p.Hear();
+		CHECK(p.Lying(Gun(BARREL)) == 1);
+		p.f.Advance(seconds{ 20 });  // by itself then: nobody looks
+		CHECK(p.f.LoggedSoon("is one of shared storage"));
+		p.Hear();
 		p.guest.game.carried.Add(Gun(SIGHT), 1);
-		p.Move(p.guest, Gun(SIGHT), 1);  // a view: the next occasion. What is numbered after it has the right place
+		p.Move(p.guest, Gun(SIGHT), 1);  // what is numbered after it has the right place
 		Piled(p, Gun(BARREL), 1, 1);
 		Piled(p, Gun(SIGHT), 1, 1);
 		CHECK(Marks(file.path) == 1u);
 	}
+}
+
+TEST("storage gift intake: the file can't be written as the chest is listed, and nothing is said after that: the gift goes in at the next try")
+{
+	TempSessionFile file;
+	Play            p{ Saved(file) };
+	p.Gives();  // the chest is nobody's yet
+	const auto blocked = file.path.string() + ".tmp";
+	REQUIRE(p.f.fake->Settle());
+	std::filesystem::create_directory(blocked);
+	p.Ready();
+	CHECK(p.f.LoggedSoon("could not save the session"));
+	CHECK(p.Lying(Gun(BARREL)) == 1);
+	std::filesystem::remove(blocked);
+	p.f.Advance(seconds{ 20 });
+	CHECK(p.f.LoggedSoon("is one of shared storage", seconds{ 5 }));
+	p.Hear();
+	Piled(p, Gun(BARREL), 1, 1);
 }
 
 TEST("storage gift intake: a gift that couldn't be written in leaves nothing behind: an old save then takes nothing out of a friend's share")
@@ -299,6 +326,8 @@ TEST("storage gift intake: a gift that couldn't be written in leaves nothing beh
 	p.Gives(Gun(BARREL), 12);
 	CHECK(p.Lying(Gun(BARREL)) == 1);
 	std::filesystem::remove(blocked);
+	p.f.Advance(seconds{ 20 });
+	REQUIRE(p.f.fake->Settle());
 	p.guest.Load(before);  // has both: the second one lay there, the first is the one the host took
 	p.Hear();
 	Piled(p, Gun(BARREL), 1, 3);

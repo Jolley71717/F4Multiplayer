@@ -332,10 +332,33 @@ namespace ServerParts
 		};
 		GearTable::Table                                      gear;
 		bool                                                  gearKept = false;  // the session file had numbers
+		bool                                                  gearFullLogged = false;  // the whole table is full
+		bool                                                  giftsWait = false;  // gifts and the pile are put right once the session can be saved again
 		bool                                                  giftStaysLogged = false;  // the first gift the pile couldn't take in is logged
 		// Who may use its containers, and when the shares of those who may not are looked for next (handOutShut).
 		StorageAccess::Book                                   storageAccess;
 		Clock::time_point                                     storageShutLook{};
+		// ... and only if something of this isn't as at the last look, or storageShutDue says so.
+		struct ShutSeen
+		{
+			struct Who
+			{
+				ConnectionKey key = 0;
+				std::uint64_t identity = 0;
+				bool          here = false;     // welcomed, and in the world the session has
+				bool          settled = false;  // storageSettled
+
+				bool operator==(const Who&) const = default;
+			};
+			std::uint64_t    shares = 0;  // StoragePile::Book::Changes
+			bool             full = false;     // no room in the log for a change of the host's own
+			bool             noWay = false;    // ... nor for a share's way back, which room is kept for
+			std::vector<Who> players;
+
+			bool operator==(const ShutSeen&) const = default;
+		};
+		ShutSeen                                              storageShutSeen;
+		bool                                                  storageShutDue = true;  // a rule, a keeper, a listing, a settle, the switch, a session read
 		static constexpr auto                                 STORAGE_SHUT_LOOK = std::chrono::milliseconds{ 250 };
 		std::unordered_map<std::uint32_t, GearAdded>          gearAdded;
 		static constexpr std::size_t                          MAX_GEAR_ADDED = Protocol::MAX_GEAR_NUMBERS / 4;

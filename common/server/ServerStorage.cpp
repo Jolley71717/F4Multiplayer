@@ -159,6 +159,9 @@ namespace ServerParts
 		}
 		const auto names = Protocol::DecodeGearNames(a_data);
 		if (!names || names->first != a_player.gearNames.Size() + 1) {
+			// Every later one is dropped with it, and so is each listing, move and stash that has one of them.
+			const auto expected = a_player.gearNames.Size() + 1;
+			refusedOnce(a_player, "names of weapons and armor", names ? std::format("they start at {}, and {} was expected", names->first, expected) : std::format("they can't be read, and {} was expected", expected));
 			return;
 		}
 		for (const auto& entry : names->entries) {
@@ -170,6 +173,9 @@ namespace ServerParts
 			}
 			if (number == 0 && !mayAdd && !Protocol::IsBlankGear(entry) && !std::exchange(gearAdded[a_player.id].fullLogged, true)) {
 				log(std::format("server: player {} has added {} kinds of weapons and armor to shared storage's table, their share; no more new ones of theirs can go in", a_player.id, MAX_GEAR_ADDED));
+			}
+			if (number == 0 && mayAdd && !Protocol::IsBlankGear(entry) && gear.Size() >= GearTable::MAX_ENTRIES && !std::exchange(gearFullLogged, true)) {
+				log(std::format("server: shared storage's table of weapons and armor is full ({} kinds); no new kind can go in, from anybody", gear.Size()));
 			}
 			if (!a_player.gearNames.Add(number)) {
 				return;  // (never: the decoder takes no number past the last)
@@ -274,21 +280,33 @@ namespace ServerParts
 	//
 	// The changes and what the book of drops says of the gifts are in the session file before any game hears of them. Told first, the
 	// host's game could save its chest with a gun that a server stopped right then still has lying as a gift: two of it. If the file
-	// can't be written everything is as before, and the next occasion tries again.
+	// can't be written everything is as before, and it is tried again as the session's own save is, no sooner (SaveRetry): a host lists
+	// its containers all the time, and each try copies three books and writes the file.
 	void ServerRun::settleGifts()
 	{
-		if (!gearOn() || !pileKept()) {
+		if (!gearOn() || !pileKept() || !drops.MayBeForPile()) {
 			return;
 		}
-		auto back = drops.WantedBack();
+		if (saveRetry.Failing() && !saveRetry.Due(Clock::now())) {
+			giftsWait = true;  // (pileWork)
+			return;
+		}
+		giftsWait = false;
+		auto       back = drops.WantedBack();
+		const bool wanted = !back.empty();
 		std::erase_if(back, [&](const DropStore::Wanted& a_want) { return !storage.Fresh(a_want.container) || !pile.Knows(a_want.container); });
 		std::vector<std::pair<Protocol::DroppedItem, std::uint32_t>> in;
 		if (pileOn() && !pileStopping) {
+			bool any = false;
 			drops.ForEachGift([&](const Protocol::DroppedItem& a_gift) {
+				any = true;
 				if (const auto item = giftGear(a_gift); item != 0) {
 					in.push_back({ a_gift, item });
 				}
 			});
+			if (!any && !wanted) {
+				drops.NothingForPile();
+			}
 		}
 		if (back.empty() && in.empty()) {
 			return;
@@ -335,8 +353,9 @@ namespace ServerParts
 		try {
 			written = saveSession();
 		} catch (const std::exception& e) {
-			saveRequested = true;
-			log(std::format("server: the session could not be saved: {}", e.what()));
+			if (saveRetry.Failed(Clock::now())) {
+				log(std::format("server: the session could not be saved: {}", e.what()));
+			}
 		}
 		if (!written) {
 			containerChanges.erase(containerChanges.begin() + static_cast<std::ptrdiff_t>(first), containerChanges.end());
@@ -344,6 +363,7 @@ namespace ServerParts
 			storage = storageBefore;
 			pile = pileBefore;
 			touched();
+			giftsWait = true;
 			return;
 		}
 		for (const auto id : gone) {
@@ -412,6 +432,7 @@ namespace ServerParts
 			const auto mark = pile.MarkOf(a_index);
 			return mark && mark->kind == Protocol::PileKind::kBack && mark->playerId == a_player.id;
 		});
+		storageShutDue = true;  // (what a closed container holds can go out now)
 		const bool claimed = listed == StorageBook::Listed::kClaimed;
 		switch (listed) {
 		case StorageBook::Listed::kNotHost:
@@ -429,8 +450,12 @@ namespace ServerParts
 			touched();
 			storageGivenBack.erase(listing->container);  // kept again: a move at it is checked by the book
 			sendStorageOwners({ { listing->container, a_player.id, storage.Since(listing->container) } }, 0);
-			const auto keeper = std::ranges::find_if(identities, [&](const auto& a_entry) { return keptBy && *keptBy != a_player.id && a_entry.second == *keptBy; });
-			if (keeper != identities.end() && storageAccess.HandOver(listing->container, keeper->first, a_player.helloId)) {
+			// (Several identities may have the old keeper's player ID: a hello under another one on the same link keeps the ID. The rule
+			// goes over from the one that made it, if it is one of them.)
+			const bool handed = keptBy && *keptBy != a_player.id && std::ranges::any_of(identities, [&](const auto& a_entry) {
+				return a_entry.second == *keptBy && storageAccess.HandOver(listing->container, a_entry.first, a_player.helloId);
+			});
+			if (handed) {
 				tellAccess(a_player, listing->container);  // the host's word on it is this host's now
 			}
 			accessChanged();
@@ -811,6 +836,7 @@ namespace ServerParts
 				a_player.id));
 		}
 		a_player.storageSettled = !cut;
+		storageShutDue = true;
 		if (cut) {
 			if (!unnamed) {
 				log(std::format("server: player {}'s storage moves can't all be put right ({} changes, past their share of the container table or a full one); "
@@ -977,6 +1003,9 @@ namespace ServerParts
 					}
 				}
 			}
+		}
+		if (giftsWait && (!saveRetry.Failing() || saveRetry.Due(a_now))) {
+			settleGifts();
 		}
 		handOutShut(a_now);
 		const bool leaving = std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.leavingAt && !a_entry.second.goodbyeSaid; });
