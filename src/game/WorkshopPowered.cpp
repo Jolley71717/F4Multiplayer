@@ -5,6 +5,7 @@
 #include "game/HookChain.h"
 #include "game/SaveGuard.h"
 #include "game/WorkshopSync.h"
+#include "Runtime.h"
 
 // WorkshopSync's part for which pieces are powered: ours told to our friends, theirs shown on our copies, and what the host's
 // game powers at its settlements. That no power grid of ours names a copy (the audit) is WorkshopSync.cpp's.
