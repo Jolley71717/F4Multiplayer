@@ -473,13 +473,19 @@ namespace VehicleModels
 			}
 		}
 
-		// The character controller keeps the speed its last step gave it, and that step (in Actor_Move) is left out with the collision
-		// off: one that fell then, its feet over the road on a motorcycle's seat, falls on at that speed between our frames. As the
-		// engine stops one it doesn't step (+1896E30, ID 2278208): its linear velocity set to nothing (virtual 3A).
+		// The character controller keeps the speed its last step gave it (+1896010, ID 2278207: cachedLinearVelocity, and outVelocity,
+		// the same in Havok's units), and that step (in Actor_Move) is left out with the collision off. But at every step of the
+		// physics it is given outVelocity again (IntegrateStepImpl, virtual 3C: +18B7130, ID 2278565, and +18BB2B0, ID 2278678). So one
+		// that fell at its last step, its feet over the road on a motorcycle's seat, falls on at that speed between our frames, though
+		// Actor::SetPosition stops its body each time. All three are set to nothing.
 		void Still(RE::Actor& a_figure)
 		{
 			const auto process = a_figure.currentProcess;
 			if (const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr) {
+				static_assert(offsetof(RE::bhkCharacterController, outVelocity) == 0x160);
+				static_assert(offsetof(RE::bhkCharacterController, cachedLinearVelocity) == 0x250);
+				controller->outVelocity = {};
+				controller->cachedLinearVelocity = {};
 				controller->SetLinearVelocityImpl(RE::hkVector4f{});
 			}
 		}
