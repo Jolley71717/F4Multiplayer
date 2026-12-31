@@ -86,9 +86,9 @@ expect reply '00054BA6=000250FE' -- and the host's piece has its link again
 
 step power
 # The lamp is the host's own, made by the dev channel, and the friend's wire is asked by the dev channel too: the rig can't aim wiring.
-# The host's game answers both as it does for a real build and a real wire.
+# The host's game answers both as it does for a real build and a real wire. A construction light: a bulb takes no wire.
 walkrel host host 300 90
-set L host 'wsreport place 000560DF 000250FE quiet' '([0-9A-F]{8})'
+set L host 'wsreport place 000D38D4 000250FE quiet' '([0-9A-F]{8})'
 until host 'wsfinish $L 000250FE' '^finished' 10 -- set-up: the host's lamp is built
 wait 1
 enduntil
