@@ -59,6 +59,7 @@ TEST("rider strike: our vehicle's hit costs its rider nothing, and every other h
 	CHECK(!ByVehicle({ .rider = false, .byPlayer = true }));                                         // on foot
 	CHECK(!ByVehicle({ .rider = true, .byPlayer = false }));                                         // an enemy's
 	CHECK(!ByVehicle({ .rider = true, .byPlayer = true, .weapon = 0x4822 }));                        // a blow
+	CHECK(!ByVehicle({ .rider = true, .byPlayer = true, .weapon = 0x1F4 }));                         // a punch (DefaultUnarmedWeapon)
 	CHECK(!ByVehicle({ .rider = true, .byPlayer = true, .weapon = 0x4822, .projectile = 0xFF01 }));  // a shot
 	CHECK(!ByVehicle({ .rider = true, .byPlayer = true, .projectile = 0xFF01 }));
 }
