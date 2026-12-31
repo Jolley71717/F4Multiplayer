@@ -6,7 +6,8 @@
 #   used     the host puts a core in (console), WALKS to it, gets in by a real E, walks off in it and climbs out. The friend sees a copy
 #            there with the host's pieces; the friend's own frame has not moved, holds what it held and is drawn
 #   under    the host's suit put back where the frame stood (console setpos, for the walk): the friend's own is not drawn while the copy
-#            stands on it, untouched. The friend makes a real F5
+#            stands on it, untouched. With a second word 'held' (setup's too) the quests run until then: first the friend's own stays,
+#            drawn and with no copy on it, then they are stopped, and it goes undrawn without a reload. The friend makes a real F5
 #   alone    the friend leaves the session (dev net leave) and loads that save (a real F9): their own frame has its pieces, counts as unchanged, is
 #            drawn, and no copy is left
 #   borrow   (after joining again) the friend walks to the copy, E: lent by the host, walked in, given back, the host's pieces as before
@@ -22,7 +23,7 @@ REPRO_OUT=${REPRO_OUT:-${PLAN_OUT:+$PLAN_OUT/placed-suit}}
 . ./lib.sh
 RUNPLAN_LIB=1; . "$RIG/assert.sh" >/dev/null 2>&1; . "$RIG/state.sh"; . "$RIG/steps.sh"; . "$RIG/rigops.sh"
 REPRO_YES_EXIT=1; run_cap 400
-R=000370E3; CORE=00075FE4; X=-55701; Y=68383; Z=6828; BAD=""; PART=$1; KEEP=$REPRO_OUT/keep
+R=000370E3; CORE=00075FE4; X=-55701; Y=68383; Z=6828; BAD=""; PART=$1; HELD=$2; KEEP=$REPRO_OUT/keep
 bad() { BAD="$BAD $1;"; say "BAD $1"; }
 ops_say() { say "$*"; }
 clean() { dc vm 'pad unplug' >/dev/null; dc host 'pad unplug' >/dev/null; }
@@ -52,7 +53,7 @@ finish() { [ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "$1"; }
 
 free_it() {   # the two quests that hold this suit (an alias of 0001CC2A, borrowed by 001A001C) stopped by console: a quest's suit is never hidden or moved
 	local w; for w in host vm; do dc $w "console stopquest 001A001C" >/dev/null; dc $w "console stopquest 0001CC2A" >/dev/null; done; sleep 4
-	for w in host vm; do [ "$(field "$(look $w)" untouched)" = true ] || verdict VOID "$w: the suit still counts as somebody's with those quests stopped ($(look $w))"; done
+	for w in ${1:-host vm}; do [ "$(field "$(look $w)" untouched)" = true ] || verdict VOID "$w: the suit still counts as somebody's with those quests stopped ($(look $w))"; done
 }
 [ "$PART" = alone ] || need_session
 case "$PART" in
@@ -64,7 +65,7 @@ setup)
 	beside host 120; beside vm -200; sleep 8
 	for w in host vm; do z=$(field "$(dc $w pos)" z); [ "${z%.*}" -gt $((Z - 60)) ] || verdict VOID "$w does not stand beside it (z $z)"; done
 	for w in host vm; do [ "$(field "$(dc $w "refinfo $R")" 3d)" = true ] || verdict VOID "$w has no 3D of $R"; done
-	free_it; say_both setup
+	[ "$HELD" = held ] || free_it; say_both setup
 	for w in host vm; do changed $w && bad "FIRST FILL: $w's frame counts as changed with nobody ever at it"; done
 	keep vm0 "$(pieces vm $R)"; keep host0 "$(pieces host $R)"; say "it holds: host '$(kept host0)', friend '$(kept vm0)'"
 	[ -n "$(kept vm0)" ] || verdict VOID "the frame is empty in the friend's game"
@@ -87,6 +88,11 @@ used)
 under)
 	for a in "x $X" "y $Y" "z $Z"; do dc host "console $R.setpos $a" >/dev/null; done
 	_hid() { [ "$(field "$(look vm)" hidden)" = true ]; }
+	if [ "$HELD" = held ]; then   # the quests still hold it: the friend's own stays and is drawn, and ends of them mid-session are noticed without a reload
+		sleep 12; say_both "the quests hold it"; _hid && bad "the friend's own frame is hidden while a quest holds it"
+		[ -z "$(copy_of vm)" ] || bad "the host's copy stands on a frame the friend's quest holds"
+		free_it vm; say "both quests stopped by console, in the session"
+	fi
 	wait_for 40 _hid || bad "the friend's own frame is still drawn under the copy ($(look vm))"
 	say_both under; untouched_there "under the copy"; sleep 2
 	rquicksave vm || verdict VOID "the friend's F5 made no save"; say "saved: $QUICK_SAVED"
@@ -128,12 +134,14 @@ mine)
 	finish "two suits of the same id: each player's own stands where they left it" ;;
 raider)   # raider: an NPC of the host's world walks off in the frame; the friend's own, untouched, stands where it was left, also after a reload
 	rmark host raider; rmark vm raider
-	r=$(dc host "spawnenemies 001AE38D 1 200" | grep -oE 'FF[0-9A-F]{6}' | head -1); [ -n "$r" ] || verdict VOID "no raider was made"
+	r=$(dc host "spawnenemies 001AE38D 1 300" | grep -oE 'FF[0-9A-F]{6}' | head -1); [ -n "$r" ] || verdict VOID "no raider was made"
+	dc host "console $r.moveto player 0 100 5" >/dev/null   # onto the roof: it may have been made in the street
 	sleep 5; dc host "console $r.cf \"Actor.SwitchToPowerArmor\" $R" >/dev/null
 	_in() { [ "$(field "$(dc host "refinfo $R")" disabled)" = true ]; }
 	wait_for 40 _in || verdict VOID "the raider $r did not get into $R ($(dc host "refinfo $R" | cut -c1-200))"
 	say "raider $r (set-up, dev spawnenemies) is in the frame in the host's game"; sleep 5
 	a=$(pos_of host); rwalk host $((X + 1500)) "$Y" 150; say "the host walked: $WALKED; the raider goes after them"; sleep 12
+	near "$(spot host "$r")" "$X $Y" 200 && { say "the raider stayed on the roof: set beside the host (console moveto), in the frame"; dc host "console $r.moveto player 300 0 20" >/dev/null; sleep 6; }
 	dc host "console $r.cf \"Actor.SwitchToPowerArmor\" None" >/dev/null
 	_out() { ! _in; }
 	wait_for 40 _out || verdict VOID "the raider did not get out"

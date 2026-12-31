@@ -1818,6 +1818,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
     in it stays in it, and can't be reached while the friend's copy stands on it.
     A press on it goes to the copy. Any other frame of ours at that spot stays, and the copy is not placed there: with pieces
     of its own on it, or a suit of our player's, we see ours, not the friend's, until they leave theirs somewhere else.
+    A frame a running quest of ours still points at is never hidden, as our quest must be able to find it: the suit on the museum's
+    roof in Concord until When Freedom Calls ends. Both are looked at every frame, so it gives way as the quest ends, in the session.
     A placed suit in the wild that nobody used is each world's own: it is not shown to a friend whose world has it no more.
   - A friend borrows such a suit as they do one a game made (below), under the placed frame's own id.
   `net status`: `suits: own= usesSent= told= kitsSent= kitsHeard= hides= hiddenNow= shownAgain= npcLeftSent= npcLeftHeard= npcLeftMoved=`.

@@ -9,7 +9,7 @@ restore latest
 timeline both '(ParkedSuits|FrameLoans|FriendFrame): '
 
 step setup
-run repro/placed-suit.sh setup
+run repro/placed-suit.sh setup held
 expect exit 0
 
 step used
@@ -17,7 +17,7 @@ run repro/placed-suit.sh used
 expect exit 0
 
 step under
-run repro/placed-suit.sh under
+run repro/placed-suit.sh under held
 expect exit 0
 
 step alone
