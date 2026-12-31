@@ -6,7 +6,7 @@
 #   control  that save loaded with the mod again: A lies there once, B is with the friend once
 #   without  the DLL gone, that save loaded and saved again by F5; the DLL back, that save loaded, then by F9 too, joined: the same
 #   death    out of the session the friend dies, the game loads that save by itself, joined again: the same
-#   older    the bare save looked at with the mod and left unsaved, then one more save without the mod: the same
+#   older    the bare save looked at with the mod and saved again (the newest by time then), then one more save without the mod: the same
 #   hosted   the VM hosts and this PC is the friend: the same rounds and caps, then the host's save without the mod
 #   clean    the guns and the saves made here are gone
 # Without the DLL there is no dev channel: the game is driven by the VM's own keyboard ($VM_KEYS, a script of the rig's PC), and what it did
@@ -25,7 +25,7 @@ AMMO=0001F276; CAPS=0000000F                # 10mm rounds, bottlecaps
 read -r ID ID2 2>/dev/null < "$STAGE/lost-ids"  # made by the step bare
 if [ "$STEP" = bare ]; then ID=1$(od -An -N7 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-14 | tr a-f A-F); ID2=1${ID:8:7}; ID=${ID:0:8}; echo "$ID $ID2" > "$STAGE/lost-ids"; fi
 [[ $ID =~ ^[0-9A-F]{8}$ && $ID2 =~ ^[0-9A-F]{8}$ ]] || { say "LOST: $STEP VOID: no IDs, the step bare first"; exit 2; }
-BARE=f4mplosta_$ID; GIVEN=f4mplostb_$ID; BARE2=f4mplosta_$ID2; GIVEN2=f4mplostb_$ID2
+BARE=f4mplosta_$ID; GIVEN=f4mplostb_$ID; AGAIN=f4mplostc_$ID; BARE2=f4mplosta_$ID2; GIVEN2=f4mplostb_$ID2
 VM_KEYS=${VM_KEYS:-$STAGE/vm-keys.ps1}
 DLL="$(_vm_win "$VM_PLUGINS/F4Multiplayer.dll")"; HELD='C:\F4MP\held-F4Multiplayer.dll'; SAVES="$(_vm_win "$VM_SAVES")"; F4SEDIR="$(_vm_win "$VM_F4SE")"
 void() { say "LOST: $STEP VOID: $*"; exit 2; }
@@ -55,6 +55,8 @@ save_facts() {
 	vmssh "\$f = Get-ChildItem -LiteralPath '$SAVES' -Filter '$1.fos' | Where-Object { \$_.Length -gt 0 -and [DateTimeOffset]::new(\$_.LastWriteTimeUtc).ToUnixTimeSeconds() -ge $2 } | Sort-Object LastWriteTimeUtc | Select-Object -Last 1; if (\$f) { \$c = [IO.Path]::ChangeExtension(\$f.FullName, '.f4se'); \$o = 'none'; if (Test-Path -LiteralPath \$c) { if ([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes(\$c)).Contains('PM4F')) { \$o = 'ours' } }; \"\$(\$f.BaseName) \$o\" }"
 }
 vm_now() { vmssh '[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()'; }
+# The game's own switch over all its autosaves (AUTOSAVE_OFF, env.sh), typed: a game without the DLL has no dev channel to take it
+typed_autosave_off_after() { keys -Line 'setini "bDisableAutoSave:SaveGame" 1' >/dev/null || void "the VM's keyboard: $VM_KEYS ($1)"; }
 # no_mod <console line> <save's name pattern> <save|f5>: the VM's game without the DLL runs that line, then saves. SAVED: the save's name
 no_mod() {
 	local t0 t i got
@@ -62,6 +64,7 @@ no_mod() {
 	vmssh "powershell -NoProfile -File $VM_SCRIPTS\\in-vm-run.ps1 -Name F4MP-NoMod -Exe '$(_vm_win "$VM_GAME")\\f4se_loader.exe'" >/dev/null
 	sleep 45; SAVED=""
 	for i in 1 2 3 4 5 6; do   # keys before the main menu is up do nothing: the same again
+		typed_autosave_off_after start
 		keys -Line "$1" >/dev/null || void "the VM's keyboard: $VM_KEYS"
 		sleep 4; keys -Vk 13 >/dev/null; sleep 26   # a save named by hand asks in a box first; its first answer loads
 		t=$(vm_now)
@@ -162,6 +165,8 @@ death)
 	in_world; key_is_characters; join; judge ;;
 older)
 	dc vm 'net leave' >/dev/null; sleep 2; load_vm "$BARE"
+	rmark vm save; dc vm "console save $AGAIN" >/dev/null; _saved() { rsince vm save | grep -qE 'Save: .* written \('; }; wait_for 25 _saved || void "the older save was not saved again"
+	say "LOST: older: the bare save is saved again with the mod"
 	no_mod "load $GIVEN" 'Quicksave*' f5; start_mod; load_vm "$SAVED"; key_is_characters; join; judge ;;
 hosted)
 	. ./save-without-mod-menu.sh
@@ -178,7 +183,7 @@ hosted)
 	chest_judge host || bad "the container, after the host's save without the mod" ;;
 clean)
 	for w in host vm; do for g in $A $B $AMMO $CAPS; do dc $w "console player.removeitem $g 99999" >/dev/null; done; done
-	vmssh "Remove-Item -LiteralPath '$SAVES\\$BARE.fos','$SAVES\\$BARE.f4se','$SAVES\\$GIVEN.fos','$SAVES\\$GIVEN.f4se','$SAVES\\$BARE2.fos','$SAVES\\$BARE2.f4se','$SAVES\\$GIVEN2.fos','$SAVES\\$GIVEN2.f4se','$F4SEDIR\\F4Multiplayer.dev.$ID.saves','$F4SEDIR\\F4Multiplayer.dev.$ID2.saves' -ErrorAction SilentlyContinue" >/dev/null
+	vmssh "Remove-Item -LiteralPath '$SAVES\\$BARE.fos','$SAVES\\$BARE.f4se','$SAVES\\$GIVEN.fos','$SAVES\\$GIVEN.f4se','$SAVES\\$AGAIN.fos','$SAVES\\$AGAIN.f4se','$SAVES\\$BARE2.fos','$SAVES\\$BARE2.f4se','$SAVES\\$GIVEN2.fos','$SAVES\\$GIVEN2.f4se','$F4SEDIR\\F4Multiplayer.dev.$ID.saves','$F4SEDIR\\F4Multiplayer.dev.$ID2.saves' -ErrorAction SilentlyContinue" >/dev/null
 	dll_back && say "LOST: clean: the DLL is in the VM, the saves made here are gone" ;;
 *) echo "usage: save-without-mod.sh bare|gifts|control|without|death|older|hosted|clean"; exit 2 ;;
 esac

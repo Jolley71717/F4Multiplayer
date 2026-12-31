@@ -58,6 +58,30 @@ namespace SaveHistory
 			return name ? name : "";
 		}
 
+		// The game's own counts of what the player did (the Pip-Boy's statistics, which the save holds): each goes up alone. Left out:
+		// category 7 (scores of holotape games and the like, set to any number) and the two "Survived" ones. The engine's walk over
+		// them calls the visitor's one virtual function for each and goes on for as long as it answers 1 (+373DD0, ID 2194726).
+		std::vector<RecordHistory::Count> Counts()
+		{
+			struct Visitor
+			{
+				virtual std::int32_t Visit(const RE::BSFixedString* a_name, const RE::BSFixedString*, std::uint32_t a_category, std::int32_t a_value, bool)
+				{
+					const std::string_view name{ a_name && a_name->c_str() ? a_name->c_str() : "" };
+					if (a_category != 7 && !name.empty() && !name.ends_with("Survived")) {
+						found.push_back({ RecordHistory::Who(name), a_value });
+					}
+					return 1;
+				}
+
+				std::vector<RecordHistory::Count> found;
+			} visitor;
+			static REL::Relocation<void (*)(Visitor*)> forEach{ REL::ID{ 2194726 } };
+			forEach(&visitor);
+			std::ranges::sort(visitor.found, {}, &RecordHistory::Count::stat);
+			return std::move(visitor.found);
+		}
+
 		// Under lock: our character's history is the one at hand. False: it has none. ID 0 is that of a character whose save was
 		// given a name by hand (the game reads the ID from the file's name), told apart by the player's name; and of every one
 		// from the main menu's console, who has no name.
@@ -93,7 +117,7 @@ namespace SaveHistory
 			if (!days) {
 				return std::nullopt;
 			}
-			return RecordHistory::State{ a_time, RecordHistory::Who(PlayerName()), *days, Plugins(), std::move(a_records) };
+			return RecordHistory::State{ a_time, RecordHistory::Who(PlayerName()), *days, Counts(), Plugins(), std::move(a_records) };
 		}
 
 		// Under lock, with our character's history at hand.
@@ -209,10 +233,13 @@ namespace SaveHistory
 				}
 				return;
 			}
-			if (const auto found = history.For(*time, state->who, state->days)) {
-				was = *found;
-				REX::INFO("SaveHistory: the loaded save has none of the mod's records (it was made without the mod, or its .f4se file is gone): it has those of the save before it, {} s older",
-					*time - found->time);
+			if (const auto found = history.For(*time, state->who, state->days, state->counts); found.state) {
+				was = *found.state;
+				REX::INFO("SaveHistory: the loaded save has none of the mod's records (it was made without the mod, or its .f4se file is gone): it has those of the save before it, {} s older and {:.2f} days behind",
+					*time - was->time, state->days - was->days);
+				if (!found.sure) {
+					REX::WARN("SaveHistory: another known save could be its past as well and says something else: the one furthest on is taken");
+				}
 			} else {
 				REX::INFO("SaveHistory: the loaded save has none of the mod's records, and none of the {} known states is of its past: a world that shared nothing yet", history.Size());
 				return;

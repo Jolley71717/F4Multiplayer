@@ -4495,12 +4495,14 @@ So players give each other items by dropping them, and the server decides who ha
   while the plugin is there, so one save made with ours switched off, or a lost `.f4se` file, says nothing of the items shared. Read
   as a world that never shared any, what the player gave left the session (lost), what they took lay there again (doubled), and with
   no session point (`CONT`) every change to a container was made in it a second time, in the host's game too. So each game keeps
-  the records of its last 64 saves whenever they changed (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`; 4 MB at most), in a
+  the records of its last 256 saves (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`; 4 MB at most), in a
   file per character beside the sessions (`F4Multiplayer.<ID>.saves`), with the save's time, the player's name, the game's days
-  passed and the load order. A save loaded with the mod goes in at the time it was written. A loaded save with none of the
-  records gets those of the last save before it whose player has the same name and whose world was not further on in days. With none
-  such it is read as before. Not covered: characters with ID 0 and no name (coc from the main menu); a save file
-  renamed to another ID; an older save played on without the mod past the day of a newer one; what the player moved in shared containers with the mod off, which the session can't know.
+  passed, the game's own counts of what the player did (`Counts`: the Pip-Boy's statistics, which only go up) and the load order. A save loaded with the mod goes in at the time it was written. A loaded save with none of the
+  records gets those of its past: of the saves before it whose player has the same name and that can have become this one (no more
+  days, and no count higher), the one furthest on. Not the last one written: an older save looked at in between is saved again by
+  an autosave, and its world knows nothing of what was given since. Two that could both be its past and say different things: a
+  line in the log. With none it is read as before. Not covered: characters with ID 0 and no name (coc from the main menu); a save file
+  renamed to another ID; an older save played on without the mod past a newer one in days and in every count; what the player moved in shared containers with the mod off, which the session can't know.
 - A weapon or armor put in a container tells the player once a session that friends won't see it there
   and to drop it near them instead (not for a put in a gift's place with the host's `bContainerGifts` on: see Giving
   through a container).

@@ -38,7 +38,7 @@ expect exit 0 -- check: a death loads that save, both guns as they were
 
 step older
 run repro/save-without-mod.sh older
-expect exit 0 -- check: an older save looked at in between, both guns as they were
+expect exit 0 -- check: an older save looked at and saved again in between, both guns as they were
 
 step hosted
 run repro/save-without-mod.sh hosted
