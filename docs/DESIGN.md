@@ -9988,11 +9988,13 @@ pieces have a settler are told by the runner's game with the messages the host's
 the host's too. The server takes each settlement's from whoever runs it alone, judged as the report is read, so one still on its way
 from a former runner is dropped. "Forget them all" (a load) and a player's leaving take back only the settlements that player runs. As
 the runner changes, the former one's go before the new one is named: each game leaves out what it hears of a settlement it runs itself.
-Stays the host's alone: the settlers offered for Command, the caravan list and Local Leader rank, the percents of quests' jobs (a
-friend's settlement doesn't count for the host's quests either), and the power of the settlement's own pieces. A piece the plugins placed there
+Stays the host's alone: the settlers offered for Command, the caravan list and Local Leader rank, the percents of quests' jobs, and the power of the settlement's own pieces. A piece the plugins placed there
 is the runner's, not the host's (`SharedWorkshop::OwnerOfPlaced`), so no wire to it is asked of the host. The host can't open workshop mode
 there, so the bar and the card show it only to another player who owns the place too; an NPC the runner recruited doesn't ask the
 host to be taken in.
+
+A shared quest that counts a settlement's food, water or power (the Minutemen's) counts at a friend's settlement, in every game but the
+runner's, only that player's own pieces there: neither the runner's figures nor the worth of the runner's pieces.
 
 Not covered: others can't build, wire, scrap or give jobs there; scripted things (beds,
 crops) the friend had scrapped aren't told, as at the host's; NPCs still walk around a hidden tree; attacks there are the friend's own; the workbench of a settlement the host comes to

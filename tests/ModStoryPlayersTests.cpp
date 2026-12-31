@@ -1005,4 +1005,6 @@ TEST("mod story players: what an alias holds in the host's game reaches the othe
 	f.fake->Drop(HOST);
 	const std::vector forget{ AliasPiece{} };
 	CHECK(pieces(Received(f, BOB)) == forget);
+	JoinWithMod(f, CAROL + 1, "Dave");
+	CHECK(pieces(Received(f, CAROL + 1)).empty());  // who joins without the host hears of none
 }

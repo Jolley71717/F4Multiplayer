@@ -106,6 +106,10 @@ namespace ServerParts
 				if (settlerRoster.Clear()) {
 					broadcast(Protocol::Encode(Protocol::BenchSettlers{}, Protocol::MessageType::kSettlers), true, a_player.key);
 				}
+				// ... and what its quests' aliases hold.
+				if (aliasPieces.Clear()) {
+					broadcast(Protocol::Encode(Protocol::AliasPiece{}), true, a_player.key);
+				}
 				// ... and its settlements: the others' caravan menus list their own again.
 				if (hostSettlements.Clear()) {
 					broadcast(Protocol::Encode(Protocol::HostSettlements{}, Protocol::MessageType::kHostSettlements), true, a_player.key);
