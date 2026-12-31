@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <deque>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -93,9 +96,8 @@ namespace NoticeHold
 	};
 
 	// Notices that are not true any more (Hud::Withdraw: "You're down!" once the player is up). One the engine already has
-	// can't be taken out of its queue, so its clip is hidden when it comes, or where it is. It is only hidden: the clip still
-	// plays to its end, where the HUD takes it off. (HUDMenu.swf's Messages takes no new notice while it believes one is
-	// moving, and a clip pulled out from under it can leave it believing so for good.)
+	// can't be taken out of its queue, so its clip is hidden when it comes, or where it is, and sent to its end as soon as
+	// MayEnd allows. Hidden alone it would play its two seconds, and the HUD draws its shaded box behind it all that time.
 	constexpr auto WITHDRAWN_FOR = 30s;  // well past the few notices that can be waiting ahead of it
 
 	class Withdrawn
@@ -127,5 +129,71 @@ namespace NoticeHold
 
 	private:
 		std::vector<std::pair<std::string, Clock::time_point>> texts;  // each with when it is let go
+	};
+
+	// The frame from which HUDMenu.swf's Messages takes a clip off the HUD by itself (its END_ANIM_FRAME; the clip has 85).
+	constexpr int END_FRAME = 80;
+
+	// Whether a withdrawn notice's clip may be sent to END_FRAME now. Messages takes no new notice while it believes one is
+	// moving (bAnimating), and only looks at that again while it has a clip: the last one gone at the wrong moment leaves it
+	// believing so for good. It is safe once the clip has begun to fade in and Messages either would take a new notice
+	// (a_canAdd, its CanAddMessage) or is fading this one out. a_frame: the clip's own, so it is sent there once.
+	constexpr bool MayEnd(bool a_fadeInStarted, bool a_fadeOutStarted, bool a_canAdd, int a_frame)
+	{
+		return a_fadeInStarted && (a_fadeOutStarted || a_canAdd) && a_frame < END_FRAME;
+	}
+
+	// Notices given to the HUD one at a time (Hud::NotifyInTurn), each when the one before it fades or is gone. What is
+	// withdrawn meanwhile was never given, so at most one clip has to be ended.
+	constexpr auto NOT_SEEN = 5s;  // one not seen on the HUD by then isn't waited for (another HUD movie)
+
+	class InTurn
+	{
+	public:
+		static constexpr std::size_t MAX_WAITING = 8;
+
+		void Push(std::string_view a_text)
+		{
+			if (waiting.size() < MAX_WAITING) {
+				waiting.emplace_back(a_text);
+			}
+		}
+
+		void Remove(std::string_view a_text)
+		{
+			std::erase(waiting, a_text);
+			if (given == a_text) {
+				given.clear();
+			}
+		}
+
+		// The text to look for on the HUD, or empty.
+		[[nodiscard]] const std::string& Given() const { return given; }
+
+		// Each update of the HUD: whether the given one's clip is there, and whether it fades out. The next to give, if it is due.
+		[[nodiscard]] std::optional<std::string> Next(Clock::time_point a_now, bool a_there, bool a_fading)
+		{
+			if (!given.empty()) {
+				seen = seen || a_there;
+				if (seen ? a_there && !a_fading : a_now - since < NOT_SEEN) {
+					return std::nullopt;
+				}
+				given.clear();
+			}
+			if (waiting.empty()) {
+				return std::nullopt;
+			}
+			given = std::move(waiting.front());
+			waiting.pop_front();
+			since = a_now;
+			seen = false;
+			return given;
+		}
+
+	private:
+		std::deque<std::string> waiting;
+		std::string             given;
+		Clock::time_point       since{};  // when it was given
+		bool                    seen = false;
 	};
 }

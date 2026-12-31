@@ -646,6 +646,18 @@ if ($null -ne $moveTable -and $null -ne $inputStep) {
 	Report (HexMatches (BytesAt ($inputStep + 0x111) 10) 'F7 81 30 01 00 00 00 00 1E 00') 'the player''s input step tests the life state before any handler has the input'
 }
 
+# The game's own line for a down (Downed.cpp's GameLineHook): the change of life state calls ShowHUDMessage at +3A8, with
+# sBleedingOutMessage's text (the setting's value, +8).
+$lifeChange = Resolve 2230031
+$showMessage = Resolve 2222440
+$bleedLine = Resolve 209834
+if ($null -ne $lifeChange -and $null -ne $showMessage -and $null -ne $bleedLine) {
+	$call = BytesAt ($lifeChange + 0x3A8) 5
+	$load = BytesAt ($lifeChange + 0x398) 7
+	Report ($call[0] -eq 0xE8 -and ($lifeChange + 0x3AD + [BitConverter]::ToInt32([byte[]]$call, 1)) -eq $showMessage -and (HexMatches ($load[0..2]) '48 8B 0D') -and
+		($lifeChange + 0x39F + [BitConverter]::ToInt32([byte[]]$load, 3)) -eq ($bleedLine + 8)) 'the change of life state shows sBleedingOutMessage at +3A8'
+}
+
 # The HUD's notices while down (Downed.cpp's ShownHook): HUDMessages asks whether it is shown in slot 7, which reads
 # whether there is something to show (+F1) and the player's IsDead (slot 0xC0); slot 8 is the mode's answer (+E4).
 $shown = Resolve 2220249

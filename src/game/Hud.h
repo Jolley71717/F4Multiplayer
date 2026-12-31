@@ -43,7 +43,10 @@ namespace Hud
 	// and must be read. Any thread.
 	void NotifyToRead(const std::string& a_message);
 
-	// A notice asked for before is not true any more: not shown if it still waits, and hidden if it is on the HUD. Any thread.
+	// Notify, for notices that may be withdrawn together: each is given to the HUD when the one before it fades. Any thread.
+	void NotifyInTurn(const std::string& a_message);
+
+	// A notice asked for before is not true any more: not shown if it still waits, and ended if it is on the HUD. Any thread.
 	void Withdraw(const std::string& a_message);
 
 	[[nodiscard]] std::string Describe();

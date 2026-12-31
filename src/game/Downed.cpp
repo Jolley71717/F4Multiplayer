@@ -883,6 +883,13 @@ namespace Downed
 		std::atomic<std::uint32_t> noticesKept{ 0 };  // "shown" where the engine said hidden, this down
 		std::vector<std::string>   helpNotices;       // this down's "You're down!" and what follows it (NotifyDown)
 
+		// Whether a down of the player's now is ours. Essential by us counts too: the down begins in the engine, before our frame
+		// knows of it (holdsSaves).
+		bool DownIsOurs()
+		{
+			return essential.load(std::memory_order_relaxed) || holdsSaves.load(std::memory_order_acquire);
+		}
+
 		bool ShownHook(RE::HUDComponentBase* a_notices)
 		{
 			const bool shown = originalShown(a_notices);
@@ -890,9 +897,7 @@ namespace Downed
 			if (shown || !player) {
 				return shown;
 			}
-			// Essential by us counts too: the down begins in the engine, before our frame knows of it (holdsSaves).
-			const bool ours = essential.load(std::memory_order_relaxed) || holdsSaves.load(std::memory_order_acquire);
-			const bool kept = DownRules::NoticesShown(false, ours, LifeState(player), a_notices->unkF1, a_notices->hudModes.canBeVisible);
+			const bool kept = DownRules::NoticesShown(false, DownIsOurs(), LifeState(player), a_notices->unkF1, a_notices->hudModes.canBeVisible);
 			noticesKept.fetch_add(kept ? 1 : 0, std::memory_order_relaxed);
 			return kept;
 		}
@@ -912,10 +917,50 @@ namespace Downed
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&ShownHook));
 		}
 
-		// A notice that is true only while the player waits for help.
+		// The game's own line as the player goes down, sBleedingOutMessage ("You can't continue fighting."). The change of life
+		// state (+C83990, ID 2230031) gives it to the HUD (+A37270, ID 2222440) at +C83D38, for the player alone and the only
+		// place that reads the setting (+2F22730, ID 209834). It was as unseen as ours, and shows now that the notices do.
+		// The life state is already the new one there: +C83ADC writes it before the player's part.
+		using ShowMessageFn = void (*)(const char*, const char*, bool, bool);
+		constexpr REL::ID        LIFE_STATE_CHANGE{ 2230031 };
+		constexpr std::ptrdiff_t GAME_LINE_CALL = 0x3A8;
+		constexpr REL::ID        SHOW_MESSAGE{ 2222440 };
+		ShowMessageFn            originalGameLine = nullptr;
+
+		void GameLineHook(const char* a_text, const char* a_sound, bool a_throttle, bool a_warning)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (player && DownRules::SkipsGameLine(DownIsOurs(), LifeState(player))) {
+				REX::INFO("Downed: the game's own line for a down is left out");
+				return;
+			}
+			originalGameLine(a_text, a_sound, a_throttle, a_warning);
+		}
+
+		void InstallGameLine()
+		{
+			if (originalGameLine) {
+				return;
+			}
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("Downed: no room for the hook of the game's line for a down ({} bytes free); it shows beside ours", trampoline.free_size());
+				return;
+			}
+			const auto at = HookChain::Site(LIFE_STATE_CHANGE.id(), GAME_LINE_CALL, SHOW_MESSAGE.address());
+			const auto found = HookChain::AtCall(at, SHOW_MESSAGE.address());
+			if (!HookChain::Note(found, "Downed: the game's line for a down")) {
+				REX::WARN("Downed: the game's line for a down is not given where 1.11.240 does (another plugin's patch?); it shows beside ours");
+				return;
+			}
+			originalGameLine = reinterpret_cast<ShowMessageFn>(found.target);  // set before the patch, so the hook never finds none
+			trampoline.write_call<5>(at, &GameLineHook);
+		}
+
+		// A notice that is true only while the player waits for help. In turn: a friend who helps at once leaves one to end.
 		void NotifyDown(std::string a_text)
 		{
-			Hud::Notify(a_text);
+			Hud::NotifyInTurn(a_text);
 			helpNotices.push_back(std::move(a_text));
 		}
 
@@ -1521,6 +1566,7 @@ namespace Downed
 			++hooked;
 		}
 		pushSites = hooked;
+		InstallGameLine();  // after the camera's push, which needs the trampoline's room more
 		REX::INFO("Downed: the camera's push (+{:X}) keeps where a transition goes, not the transition, at {} of its {} calls", CAMERA_PUSH.offset(), hooked, PUSH_SITES.size());
 		return hooked != 0;
 	}

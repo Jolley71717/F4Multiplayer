@@ -119,6 +119,13 @@ namespace DownRules
 		return a_engine || (a_ours && a_lifeState == LIFE_ESSENTIAL_DOWN && a_wanted && a_mode);
 	}
 
+	// Whether the game's own line for a player going down (sBleedingOutMessage, "You can't continue fighting.") is left out:
+	// in a down of ours, which has its own notices. Down alone or by a script's hand, it is the only word there is.
+	constexpr bool SkipsGameLine(bool a_ours, std::int32_t a_lifeState)
+	{
+		return a_ours && a_lifeState == LIFE_ESSENTIAL_DOWN;
+	}
+
 	// A friend's stand-in that is dead, switched off, or down is broken. It is essential (its reference's own override,
 	// Puppets) and kept at full health every update, but one hit bigger than its whole health (a grenade, a shotgun at
 	// close range) still puts it down here; with its AI off nothing stood it up again, so it sat on the ground aiming its

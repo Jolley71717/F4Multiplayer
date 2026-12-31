@@ -119,3 +119,57 @@ TEST("notice withdrawn: withdrawn twice, it is one, from the later time")
 	withdrawn.Asked("a");
 	CHECK(!withdrawn.Any(now + 10s));
 }
+
+TEST("notice withdrawn: its clip goes to its end only when the HUD can't be left believing it still moves (#1424)")
+{
+	using NoticeHold::MayEnd;
+	CHECK(MayEnd(true, false, true, 20));    // at full strength, nothing moving
+	CHECK(MayEnd(true, true, false, 20));    // fading out: the HUD takes no new one, but looks again
+	CHECK(!MayEnd(false, false, true, 1));   // not begun
+	CHECK(!MayEnd(true, false, false, 6));   // something still moves
+	CHECK(!MayEnd(true, false, true, NoticeHold::END_FRAME));  // there already
+}
+
+TEST("notices in turn: the next is given when the one before fades or is gone, not sooner")
+{
+	NoticeHold::InTurn                  turn;
+	const NoticeHold::Clock::time_point now{ 1000s };
+	CHECK(!turn.Next(now, false, false));
+	turn.Push("down");
+	turn.Push("warning");
+	turn.Push("10 s left");
+	CHECK(turn.Next(now, false, false) == "down");
+	CHECK(turn.Given() == "down");
+	CHECK(!turn.Next(now + 100ms, false, false));  // its clip isn't there yet
+	CHECK(!turn.Next(now + 200ms, true, false));
+	CHECK(!turn.Next(now + 10s, true, false));     // seen, so it is waited for however long it stands
+	CHECK(turn.Next(now + 11s, true, true) == "warning");
+	CHECK(!turn.Next(now + 12s, true, false));
+	CHECK(turn.Next(now + 13s, false, false) == "10 s left");
+}
+
+TEST("notices in turn: a down over before the first is read leaves nothing to give, and the next down starts afresh (#1424)")
+{
+	NoticeHold::InTurn                  turn;
+	const NoticeHold::Clock::time_point now{ 1000s };
+	turn.Push("down");
+	turn.Push("warning");
+	CHECK(turn.Next(now, false, false) == "down");
+	turn.Remove("down");
+	turn.Remove("warning");
+	CHECK(turn.Given().empty());
+	CHECK(!turn.Next(now + 1s, false, false));
+	turn.Push("down");
+	CHECK(turn.Next(now + 2s, false, false) == "down");
+}
+
+TEST("notices in turn: a HUD that shows none of its clips doesn't hold the next one for ever")
+{
+	NoticeHold::InTurn                  turn;
+	const NoticeHold::Clock::time_point now{ 1000s };
+	turn.Push("a");
+	turn.Push("b");
+	CHECK(turn.Next(now, false, false) == "a");
+	CHECK(!turn.Next(now + NoticeHold::NOT_SEEN - 1ms, false, false));
+	CHECK(turn.Next(now + NoticeHold::NOT_SEEN, false, false) == "b");
+}

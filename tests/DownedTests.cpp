@@ -4171,3 +4171,12 @@ TEST("downed: the HUD's notices are seen in a down of ours, and otherwise as the
 	CHECK(!NoticesShown(false, true, ALIVE, true, true));
 	CHECK(NoticesShown(true, false, ALIVE, true, true));
 }
+
+TEST("downed: the game's own line is left out in a down of ours only (#1424)")
+{
+	using DownRules::SkipsGameLine;
+	CHECK(SkipsGameLine(true, DownRules::LIFE_ESSENTIAL_DOWN));
+	CHECK(!SkipsGameLine(false, DownRules::LIFE_ESSENTIAL_DOWN));  // alone, or a script's
+	CHECK(!SkipsGameLine(true, DownRules::LIFE_DYING));
+	CHECK(!SkipsGameLine(true, 0));
+}
