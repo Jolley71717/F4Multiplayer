@@ -3979,6 +3979,7 @@ namespace Equipment
 
 		// The item an entry of the container menu's lists stands for; null: the inventory has it no more. The item move (+103D910,
 		// ID 2248607) gets it the same way first: it asks for the item of the entry's handle (+347C10, ID 2194009), and takes its object.
+		// What it answers with lies in the inventory's own array: read at once, and asked for anew for each entry.
 		const RE::TESForm* MovedItem(const void* a_entry)
 		{
 			const auto inventories = RE::BGSInventoryInterface::GetSingleton();
