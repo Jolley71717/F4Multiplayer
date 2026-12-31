@@ -201,10 +201,10 @@ namespace ServerParts
 		}
 	}
 
-	// Loans of frames whose spawn is over (it died, its owner's game let it go, or its owner left).
+	// Loans of frames whose spawn is over (it died, its owner's game let it go, or its owner left), or a placed one its owner runs no more.
 	void ServerRun::endLoansOfGoneSpawns()
 	{
-		endLoans([&](const Protocol::FrameLending& a_loan) { return !spawns.contains(a_loan.spawnId); });
+		endLoans([&](const Protocol::FrameLending& a_loan) { return !runsFrame(a_loan.spawnId, a_loan.ownerId); });
 	}
 
 	// Who runs an NPC's AI:
@@ -275,6 +275,24 @@ namespace ServerParts
 				continue;
 			}
 			if (!Protocol::IsShareableRef(claim.refId)) {
+				continue;
+			}
+			// A placed frame a friend asked for or holds stays with the one who lends it until that is over.
+			if (loans.contains(claim.refId)) {
+				if (const auto owner = actorOwners.find(claim.refId); owner != actorOwners.end()) {
+					if (owner->second.playerId == a_player.id) {
+						heldReleases.erase(claim.refId);  // they have it again
+					} else {
+						current.push_back({ claim.refId, owner->second.playerId });
+					}
+				}
+				continue;
+			}
+			// The suit another player here used last, run by their game, is no claim's to take: a press on a frame of the same
+			// reference in the claimer's own world is no use of it (their own may stand under a copy of that suit, and the press
+			// asks for a loan). Getting in is a use, and takes it over (useFrames).
+			if (const auto lender = frameLender(claim.refId); lender != 0 && lender != a_player.id) {
+				current.push_back({ claim.refId, lender });
 				continue;
 			}
 			// The dead can't be claimed, except by the host's game when a cell reset brought them back: the raiders of
@@ -628,6 +646,10 @@ namespace ServerParts
 		const auto                        now = Clock::now();
 		for (const auto ref : *refs) {
 			if (const auto it = actorOwners.find(ref); it != actorOwners.end() && it->second.playerId == a_player.id) {
+				if (!Protocol::IsSpawnRef(ref) && loans.contains(ref)) {
+					heldReleases.insert(ref);  // lent: it stays theirs until it is back (releaseHeld)
+					continue;
+				}
 				actorOwners.erase(it);
 				npcSeats.Forget(ref);
 				npcEquipment.erase(ref);  // its next runner reports its gear (NpcSync forgets what it sent on a release)
@@ -785,7 +807,16 @@ namespace ServerParts
 		}
 		kit->playerId = a_player.id;
 		forgetFrameKits();
-		if (!runsFrame(kit->spawnId, a_player.id)) {
+		if (kit->leftOver || !runsFrame(kit->spawnId, a_player.id)) {
+			return;
+		}
+		// An NPC left it there: the host's world's word, and only for a frame no player ever used (FrameUseBook::Left).
+		if (kit->left) {
+			if (a_player.local && frameUses.LeftByNpc({ kit->spawnId, kit->base, *kit->left })) {
+				frameKits.erase(kit->spawnId);
+				touched();
+				broadcast(Protocol::Encode(*kit, Protocol::MessageType::kFrameKit), true, a_player.key);
+			}
 			return;
 		}
 		// A player's game tells of its player's suits only: more than this is no game of ours.
@@ -797,7 +828,144 @@ namespace ServerParts
 		broadcast(Protocol::Encode(*kit, Protocol::MessageType::kFrameKit), true, a_player.key);
 	}
 
-	// A friend asks to borrow a frame another game shares as a spawn (src/game/FrameLoan.h). Passed on to the frame's owner
+	// The placed power armor frames the player used (common/FrameUseBook.h, 0.47.0): just now, or as their save remembers them.
+	// A remembered list is due once after a welcome and once after each load, and that one is never dropped for the event budget:
+	// friends' lists wait for the host's, whose world the frames stand in, so the host's suits are known before anyone else's
+	// save is asked. On a dedicated server nobody's comes first.
+	void ServerRun::handleFrameUses(Player& a_player, std::span<const std::uint8_t> a_data)
+	{
+		const bool due = a_player.welcomed && a_player.framesToldFor != a_player.worldAsked;
+		if (!due && !allowEvent(a_player)) {
+			return;
+		}
+		auto uses = Protocol::DecodeFrameUses(a_data);
+		if (!uses || (uses->live && due && !allowEvent(a_player))) {
+			return;
+		}
+		if (uses->live) {
+			useFrames(a_player, uses->uses, true);
+			return;
+		}
+		a_player.framesToldFor = a_player.worldAsked;
+		a_player.frameUses = std::move(uses->uses);
+		judgeFrameUses();
+	}
+
+	// The remembered lists that need wait for nothing more. a_leaving: a player who is on their way out.
+	void ServerRun::judgeFrameUses(ConnectionKey a_leaving)
+	{
+		std::vector<Player*> told;
+		bool                 hostOwes = false;
+		for (auto& [key, player] : players) {
+			if (!player.welcomed || key == a_leaving) {
+				continue;
+			}
+			hostOwes = hostOwes || (player.local && !player.framesToldFor);
+			if (player.frameUses) {
+				told.push_back(&player);
+			}
+		}
+		std::ranges::sort(told, [](const Player* a_left, const Player* a_right) { return std::pair(!a_left->local, a_left->id) < std::pair(!a_right->local, a_right->id); });
+		for (auto* player : told) {
+			if (hostOwes && !player->local) {
+				continue;
+			}
+			const auto uses = std::move(*player->frameUses);
+			player->frameUses.reset();
+			useFrames(*player, uses, false);
+		}
+	}
+
+	// Each frame goes to the player when the book says so, and they and everyone else hear who runs it. Where they stand is not
+	// asked, as it is for an NPC (handleClaims): each player's own suit stands where that player left it, not where another
+	// game has its own of the same reference.
+	void ServerRun::useFrames(Player& a_player, const std::vector<Protocol::FrameUse>& a_uses, bool a_live)
+	{
+		const auto                        now = Clock::now();
+		const auto                        before = frameUses.All();
+		auto                              owned = ownedBy(a_player.id);
+		std::vector<Protocol::ActorOwner> changed;
+		std::vector<Protocol::ActorOwner> current;
+		for (const auto& use : a_uses) {
+			// Before anything says whose it is now: no game's own frame goes where an NPC left it once a player had it.
+			if (frameUses.Taken(use.frame)) {
+				touched();
+				broadcast(Protocol::Encode(Protocol::FrameKit{ .spawnId = use.frame, .base = use.base, .leftOver = true }, Protocol::MessageType::kFrameKit), true, 0);
+			}
+			const auto it = actorOwners.find(use.frame);
+			const auto loan = loans.find(use.frame);
+			// The one who borrowed it is no user of it: it is the lender's, with the lender's pieces.
+			const bool borrowed = loan != loans.end() && loan->second.lending.borrowerId == a_player.id;
+			const auto runner = it != actorOwners.end() ? playerById(it->second.playerId) : nullptr;
+			const auto kind = !runner ? FrameUseBook::Runner::kNobody : runner->id == a_player.id ? FrameUseBook::Runner::kThem : runner->local ? FrameUseBook::Runner::kHost : FrameUseBook::Runner::kOther;
+			bool       grant = !borrowed && frameUses.Told({ use.frame, use.base, a_live, use.usedAt }, a_player.helloId, kind, nowUnix());
+			grant = grant && (loan == loans.end() || kind == FrameUseBook::Runner::kThem);
+			if (kind == FrameUseBook::Runner::kThem) {
+				if (grant) {
+					it->second.reason = (std::max)(it->second.reason, Protocol::ClaimReason::kInteract);
+					it->second.since = now;
+					heldReleases.erase(use.frame);
+				}
+				continue;
+			}
+			// Two players in and out of it by turns don't trade it each time, as with an NPC two of them fight.
+			if (grant && a_live && it != actorOwners.end() && now - it->second.since < options.takeoverCooldown) {
+				grant = false;
+			}
+			if (grant && (owned >= Protocol::MAX_OWNED_PER_PLAYER || (it == actorOwners.end() && actorOwners.size() >= Protocol::MAX_WORLD_STATE_ACTORS))) {
+				grant = false;
+			}
+			if (!grant) {
+				if (it != actorOwners.end()) {
+					current.push_back({ use.frame, it->second.playerId });
+				}
+				continue;
+			}
+			if (it != actorOwners.end()) {
+				noteRan(it->second.playerId, use.frame, now);
+				takeoverWords.Granted(use.frame, it->second.playerId, a_player.id, now);
+			}
+			actorOwners[use.frame] = { a_player.id, Protocol::ClaimReason::kInteract, now };
+			++owned;
+			changed.push_back({ use.frame, a_player.id });
+		}
+		if (frameUses.All() != before) {
+			touched();
+		}
+		sendOwners(changed, 0);
+		sendOwners(current, a_player.key);
+	}
+
+	// Whose a frame is to lend: a spawn's owner, or for a placed one the player whose game runs it, if they are the last known to
+	// have used it (the host's game runs every frame it has loaded: that alone makes none of them the host's suit). 0: nobody's.
+	std::uint32_t ServerRun::frameLender(std::uint32_t a_frame)
+	{
+		if (Protocol::IsSpawnRef(a_frame)) {
+			const auto spawn = spawns.find(a_frame);
+			return spawn != spawns.end() ? spawn->second.playerId : 0;
+		}
+		const auto owner = actorOwners.find(a_frame);
+		const auto player = owner != actorOwners.end() ? playerById(owner->second.playerId) : nullptr;
+		return player && frameUses.LastWas(a_frame, player->helloId) ? player->id : 0;
+	}
+
+	// Placed frames their owner's game let go of while they were lent: nobody's now that the loan is over.
+	void ServerRun::releaseHeld()
+	{
+		std::vector<Protocol::ActorOwner> released;
+		std::erase_if(heldReleases, [&](std::uint32_t a_frame) {
+			if (loans.contains(a_frame)) {
+				return false;
+			}
+			if (actorOwners.erase(a_frame) != 0) {
+				released.push_back({ a_frame, 0 });
+			}
+			return true;
+		});
+		sendOwners(released, 0);
+	}
+
+	// A friend asks to borrow a frame another game shares as a spawn, or a placed one another player used last (src/game/FrameLoan.h). Passed on to the frame's owner
 	// alone, when their latest status says they lend, nobody else has asked for or holds that frame, and the friend has no
 	// other: else the friend is told why not. The owner's game answers with kLendFrame.
 	void ServerRun::handleBorrow(Player& a_player, std::span<const std::uint8_t> a_data)
@@ -812,8 +980,7 @@ namespace ServerParts
 		const auto refuse = [&](std::uint32_t a_owner, Protocol::LoanRefusal a_why) {
 			send(a_player.key, Protocol::Encode(Protocol::FrameLending{ a_owner, a_player.id, ask->spawnId, a_why, {} }, Protocol::MessageType::kFrameLent), true);
 		};
-		const auto spawn = spawns.find(ask->spawnId);
-		const auto ownerId = spawn != spawns.end() ? spawn->second.playerId : 0;
+		const auto ownerId = frameLender(ask->spawnId);
 		const auto ownerKey = ownerId != 0 && ownerId != a_player.id ? keyOfPlayer(ownerId) : 0;
 		if (!ownerKey) {
 			refuse(ownerId, Protocol::LoanRefusal::kUnavailable);
@@ -841,7 +1008,7 @@ namespace ServerParts
 
 	// The owner's game answers a friend's ask: the frame lent, with its kit (to everyone: the borrower fills its copy, every
 	// game hides its own of the frame while the borrower wears it), or refused (to the friend who asked alone). Only an
-	// answer to an ask the server passed on, for a spawn still theirs.
+	// answer to an ask the server passed on, for a frame still theirs.
 	// Not on the event budget: one answer per ask the server passed on counts (any other is dropped below), and a dropped
 	// one would leave the ask, and the owner's frame, waiting for good.
 	void ServerRun::handleLend(Player& a_player, std::span<const std::uint8_t> a_data)
@@ -855,15 +1022,15 @@ namespace ServerParts
 		}
 		lending->ownerId = a_player.id;
 		const auto it = loans.find(lending->spawnId);
-		const auto spawn = spawns.find(lending->spawnId);
 		if (it == loans.end() || it->second.granted || it->second.lending.ownerId != a_player.id || it->second.lending.borrowerId != lending->borrowerId ||
-			spawn == spawns.end() || spawn->second.playerId != a_player.id) {
+			frameLender(lending->spawnId) != a_player.id) {
 			// An answer to an ask that is over: whatever ended that ask told the owner's game so already (tellAskOver), on
 			// the same reliable channel and after the ask it answers.
 			return;
 		}
 		if (lending->refusal != Protocol::LoanRefusal::kNone) {
 			loans.erase(it);
+			releaseHeld();
 			if (const auto asker = keyOfPlayer(lending->borrowerId)) {
 				send(asker, Protocol::Encode(*lending, Protocol::MessageType::kFrameLent), true);
 			}
@@ -871,6 +1038,7 @@ namespace ServerParts
 		}
 		if (!keyOfPlayer(lending->borrowerId)) {
 			loans.erase(it);  // gone since they asked: the owner's game hears the loan ended
+			releaseHeld();
 			broadcast(Protocol::Encode(Protocol::FrameReturn{ lending->borrowerId, a_player.id, lending->spawnId, true }, Protocol::MessageType::kFrameReturned), true, 0);
 			return;
 		}
@@ -902,6 +1070,7 @@ namespace ServerParts
 		const bool granted = it->second.granted;
 		const auto asked = it->second.lending;
 		loans.erase(it);
+		releaseHeld();
 		if (!granted) {
 			tellAskOver(asked);  // an ask taken back: the owner's game forgets it (an answer to it is dropped: handleLend finds no ask)
 			return;

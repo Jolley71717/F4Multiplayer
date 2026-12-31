@@ -207,6 +207,7 @@ namespace CountedProtocol
 	COUNTED(DecodeStorageRelease)
 	COUNTED(DecodeStorageSettle)
 	COUNTED(DecodeStorageShort)
+	COUNTED(DecodeOthersTook)
 	COUNTED(DecodeStorageView)
 	COUNTED(DecodeStoryMove)
 	COUNTED(DecodeStoryOffer)

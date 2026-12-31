@@ -49,8 +49,8 @@ namespace ServerParts
 		Clock::time_point at{};
 	};
 
-	// Power armor frames lent between players (src/game/FrameLoan.h), by spawn id: a frame its owner's game shares as a
-	// spawn, asked for by a friend (granted false) or lent to them, with the kit lent. One loan per frame and one per
+	// Power armor frames lent between players (src/game/FrameLoan.h), by spawn id, or a placed frame's own: a frame its owner's
+	// game shares, asked for by a friend (granted false) or lent to them, with the kit lent. One loan per frame and one per
 	// borrower. Each ends with a return, the borrower leaving or loading a save, or the spawn ending. Not saved, as spawns are not.
 	struct Loan
 	{
@@ -275,6 +275,11 @@ namespace ServerParts
 		static constexpr auto TERMINAL_CHOICE_LIFE = std::chrono::minutes{ 10 };
 		std::array<std::optional<TerminalRow>, Protocol::TERMINAL_ROWS> terminalChoices;
 		std::unordered_map<std::uint32_t, Loan> loans;
+		// Who last used each frame a plugin placed (common/FrameUseBook.h): whose suit it is, and so who may take it over by what
+		// their save remembers and who may lend it. Saved (layout 63).
+		FrameUseBook::Book                      frameUses;
+		// Placed frames their owner's game let go of while they were lent or asked for: released once that is over.
+		std::unordered_set<std::uint32_t>       heldReleases;
 		// The pieces on each frame a game made and shares as a spawn (Protocol::FrameKit, 0.33.0), by spawn id, and on each a
 		// plugin placed, by its own (0.46.0): its owner's latest word, told to a joiner after the spawns. One its teller runs no
 		// more is dropped as a joiner is welcomed and as a kit comes (forgetFrameKits).
@@ -516,6 +521,7 @@ namespace ServerParts
 		// How near a player must be to an NPC to have it loaded in their game, outdoors (an interior is loaded whole).
 		static constexpr float REVIVE_REACH = 8192.0f;
 		bool storageFullLogged = false;
+		bool putBackFullLogged = false;  // what an NPC took of friends' shares waits for room in the log
 		static constexpr auto GOODBYE_HEARD_WITHIN = std::chrono::seconds{ 2 };  // past pileLeaveLimit; under Session's GOING_WITHIN
 		std::vector<std::size_t> directSlots;
 
@@ -691,6 +697,11 @@ namespace ServerParts
 		void handleCompanion(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleSpawn(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleFrameKit(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleFrameUses(Player& a_player, std::span<const std::uint8_t> a_data);
+		void judgeFrameUses(ConnectionKey a_leaving = 0);
+		void useFrames(Player& a_player, const std::vector<Protocol::FrameUse>& a_uses, bool a_live);
+		std::uint32_t frameLender(std::uint32_t a_frame);
+		void releaseHeld();
 		void handleBorrow(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleLend(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleReturn(Player& a_player, std::span<const std::uint8_t> a_data);
@@ -716,6 +727,7 @@ namespace ServerParts
 				}
 				return true;
 			});
+			releaseHeld();
 		}
 
 		// ---- ServerItems.cpp ----
@@ -781,6 +793,9 @@ namespace ServerParts
 		}
 		void showContents(Player& a_player, const Protocol::StorageListing& a_contents);
 		void handleReportStorage(Player& a_player, std::span<const std::uint8_t> a_data);
+		void tellViewers(std::uint32_t a_container);
+		void handleOthersTook(Player& a_player, std::span<const std::uint8_t> a_data);
+		void putBackTaken();
 		void releaseStorage(std::uint32_t a_keeper, std::uint32_t a_container);
 		void handleReleaseStorage(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleBenchLinks(Player& a_player, std::span<const std::uint8_t> a_data);

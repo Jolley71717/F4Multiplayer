@@ -1,0 +1,50 @@
+# turret-pairs.plan: does a settlement's turret go for a raider the friend's game runs? Each turret alone, the host's raider first as control.
+# Real: the walks, the E at the workbench, the build menu. Set-up by console or the dev channel, said so: the raiders and where they stand,
+# Codsworth and the settlers asleep, both players sent away.
+#
+# SEEN     Once, on 31 December: the host's turret had the host's raider dead in 4 s and the friend's in 6 to 8 s, the friend's by the
+#          turret's copy in the friend's game. The friend's turret never went for its control at either spot: no result for it.
+# RAIDERS  Leave them free. A replay with restrained ones had a turret ignore the friend's raider in all of 42 reads, and being
+#          restrained may be why.
+# BEFORE   a pair counts, measure that the turret has a clear line to the spot. This plan doesn't yet: a pair whose control is never
+#          engaged is VOID.
+
+title  A turret against the host's raider, then the friend's, from the same spot
+pr     1470
+cell   SanctuaryExt
+restore latest
+timeline both '(CopyWatch: (hit on our copy|our copy))'
+
+step setup
+run repro/settle-trace.sh setup
+expect exit 0
+run repro/settle-trace.sh free
+run repro/turret-fight.sh sleepers
+expect exit 0
+
+step host-turret
+run repro/settle-trace.sh enter host
+expect exit 0
+run repro/settle-trace.sh build host mgh DEFENSE,TURRETS
+expect exit 0
+run repro/settle-trace.sh leave host
+run repro/turret-fight.sh sleepers
+expect exit 0
+run repro/turret-fight.sh pair mgh '-79560 89395 7860' '-79379 89690 7845'
+expect exit 0
+run repro/turret-fight.sh gone mgh
+
+step friend-turret
+run repro/settle-trace.sh enter vm
+expect exit 0
+run repro/settle-trace.sh build vm mgv DEFENSE,TURRETS
+expect exit 0
+run repro/settle-trace.sh leave vm
+run repro/turret-fight.sh sleepers
+expect exit 0
+run repro/turret-fight.sh pair mgv '-79379 89690 7845' '-79560 89395 7860'
+expect exit 0
+
+final
+run repro/turret-fight.sh table
+expect exit 0

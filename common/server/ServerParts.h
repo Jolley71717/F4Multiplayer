@@ -481,6 +481,7 @@ namespace ServerParts
 		bool                       goodbyeHeard = false;  // and their game said it back: it has every share sent before
 		std::optional<Protocol::WorldOrigin> origin;  // what their world was made from (kWorldOrigin)
 		bool                       pileFullTold = false;  // the pile taking no more of theirs is logged once
+		bool                       othersTookRefused = false;  // an NPC's take told by them and left out is logged once (handleOthersTook)
 		std::uint32_t              containersHeard = 0;  // their kReportContainer messages read since their last hello (Protocol::BuiltContents::heard)
 		// A hello that came when their budget had no world state for it (a game rejoining over and over):
 		// handled when it refills, so each hello's welcome (who runs which NPC, what's built) is paid for too.
@@ -571,6 +572,11 @@ namespace ServerParts
 		// its game may have anything alive from the save it loaded, so it brings nobody back (see handleClaims) until
 		// a world state is sent to it.
 		bool                       worldStale = false;
+		// The placed power armor frames their save holds as theirs, not judged yet (handleFrameUses), and whether their game told
+		// them at all since their hello: friends' wait for the host's. A list is due once after the welcome and after each load:
+		// framesToldFor has the count of loads (worldAsked) the latest came after.
+		std::optional<std::vector<Protocol::FrameUse>> frameUses;
+		std::optional<std::uint32_t>                   framesToldFor;
 		Clock::time_point          dropRecordAt{};  // when their last kDropRecord was answered
 		std::optional<Protocol::DropRecord> heldDropRecord;  // one that came sooner than DROP_RECORD_INTERVAL after
 		std::uint32_t                       heldRecordBefore = 0;  // the ID of the first drop reported after it came (DropStore::NextId)

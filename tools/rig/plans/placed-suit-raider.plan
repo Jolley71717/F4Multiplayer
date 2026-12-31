@@ -1,0 +1,19 @@
+# placed-suit-raider.plan: a raider walks off in a power armor frame no player ever used (repro/placed-suit.sh raider).
+# Real: the host's walk and the raider's after them. Set-up by console or the dev channel, said so: the trip there, god mode, the raider,
+# their getting in and out (Actor.SwitchToPowerArmor), the friend's trip away and back.
+
+title  A frame a raider walked off in stands in one place for both players
+pr     1473
+cell   SanctuaryExt
+restore latest
+timeline both '(ParkedSuits|NpcSync: our frame): '
+
+step setup
+run repro/placed-suit.sh setup
+expect exit 0
+
+step raider
+run repro/placed-suit.sh raider
+expect exit 0
+
+final

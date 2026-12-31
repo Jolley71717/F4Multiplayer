@@ -21,6 +21,8 @@ namespace
 
 	using Changes = std::vector<std::pair<std::uint64_t, bool>>;
 
+	constexpr std::uint32_t OTHERS = 0x0001'0003;  // a mod: Gun(OTHERS), the other friend's
+
 	// The host's chest has a gun and a stack of ammo the friends had nothing to do with, and a gun no friend without access ever hears of.
 	struct Shared : Play
 	{
@@ -506,6 +508,95 @@ TEST("storage access: long after the last look a share still goes out as access 
 	CHECK(p.Until([&] { return p.Theirs(2, 30); }));
 	CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 0);
 	p.Counted(2, 130);
+}
+
+TEST("storage access: lost while the world their game asked for again is still owed: their share goes out as it has come")
+{
+	auto options = Options();
+	options.worldStateRefill = seconds{ 600 };  // owed until the test moves the clock past it
+	Shared p{ options };
+	p.Stash();
+	for (int i = 0; i < 5 && !p.f.Logged("has asked for the world too often"); ++i) {
+		// (A gap: nothing is settled or listed after it.)
+		p.guest.game.Send(Protocol::Encode(Protocol::WorldRequest{ p.guest.game.session, p.guest.game.next, Protocol::WorldRequest::kGap }));
+	}
+	REQUIRE(p.f.Logged("has asked for the world too often"));
+	p.SayShut();
+	p.Wait();
+	CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 1);
+	p.f.Advance(seconds{ 601 });
+	p.Settled();
+}
+
+TEST("storage access: with no room in the session's log for it the host's own share waits, and goes as there is room again")
+{
+	TempSessionFile file;
+	States          states;
+	{
+		Shared p{ Saved(file) };
+		p.Stash();
+		p.host.game.carried.Add(Gun(BARREL), 1);
+		p.Move(p.host, Gun(BARREL), 1);
+		p.other.game.Name({ Gun(OTHERS) });
+		p.other.game.stash.Add(Gun(OTHERS), 1);
+		p.other.game.Share();
+		p.Hear();
+		REQUIRE(p.host.game.chest.Of(Gun(OTHERS)) == 1);
+		states = p.Now();
+	}
+	OwnedBy(file.path, FRIEND_ID, { HOST_ID, OTHER_ID });
+	const auto saved = SessionFile::Load(file.path);
+	REQUIRE(saved);
+	auto options = Saved(file);
+	// Six places are kept for the friends' three shares. The other's leaves the log as it was handed out, with its way in.
+	options.maxWorldEntries = saved->containerChanges.size() + 5;
+	Shared p{ options, states };
+	p.host.game.tellsDone = false;
+	p.guest.game.Send(Protocol::Encode(SetStorageAccess{ CHEST, AccessRule::kChosen, { { p.host.game.id, false }, { p.other.game.id, false } } }));
+	CHECK(p.Until([&] { return p.host.game.chest.Of(Gun(OTHERS)) == 0; }));
+	p.Wait();
+	CHECK(p.host.game.chest.Of(Gun(BARREL)) == 1);
+	p.host.game.tellsDone = true;
+	CHECK(p.Until([&] { return p.host.game.carried.Of(Gun(BARREL)) == 1; }));
+	CHECK(p.host.game.chest.Of(Gun(BARREL)) == 0);
+	CHECK(p.other.game.stash.Of(Gun(OTHERS)) == 1);
+	CHECK(p.Total(Gun(BARREL)) == 1);
+	CHECK(p.Total(Gun(OTHERS)) == 1);
+}
+
+TEST("storage access: a session whose log is past a smaller limit: a friend's share waits, and goes as another's left the log")
+{
+	TempSessionFile file;
+	States          states;
+	{
+		Shared p{ Saved(file) };
+		p.Stash();
+		p.other.game.Name({ Gun(OTHERS) });
+		p.other.game.stash.Add(Gun(OTHERS), 1);
+		p.other.game.Share();
+		p.Hear();
+		p.host.game.tellsDone = false;
+		p.Say(AccessRule::kChosen, { { p.guest.game.id, true }, { p.other.game.id, false } });
+		CHECK(p.Until([&] { return p.host.game.chest.Of(Gun(OTHERS)) == 0; }));
+		states = p.Now();
+		states.hostTells = false;
+	}
+	const auto saved = SessionFile::Load(file.path);
+	REQUIRE(saved);
+	auto options = Saved(file);
+	options.maxWorldEntries = saved->containerChanges.size();
+	Shared p{ options, states };
+	p.Say(AccessRule::kChosen, { { p.guest.game.id, false }, { p.other.game.id, false } });
+	p.Wait();
+	CHECK(!Shared::May(p.guest));
+	CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 1);
+	p.host.game.tellsDone = true;
+	CHECK(p.Until([&] { return p.Theirs(); }));
+	CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 0);
+	CHECK(p.other.game.stash.Of(Gun(OTHERS)) == 1);
+	CHECK(p.Total(Gun(OTHERS)) == 1);
+	CHECK(p.Total(Gun(SIGHT)) == 1);
+	CHECK(p.Total(Ammo()) == 130);
 }
 
 TEST("storage access: while they are away their share waits, and is theirs as they are back; by a host who is away or not listed too")
