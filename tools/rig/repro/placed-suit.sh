@@ -1,7 +1,8 @@
 #!/bin/bash
 # placed-suit.sh <part>: one power armor frame the game itself placed (000370E3, a T-45 without a core in the open, nobody's, which every
 # game has under the same id), used by the host, seen, borrowed and later used for themself by the friend.
-#   setup    both players beside it (console coc and setpos); in neither game its first fill counts as a change
+#   setup    both players beside it on the museum's roof (console cow and setpos), Out of Time (0001CC2A) and When Freedom Calls
+#            (001A001C) stopped in both games by console, as they hold this suit while they run; in neither game its first fill counts as a change
 #   used     the host puts a core in (console), WALKS to it, gets in by a real E, walks off in it and climbs out. The friend sees a copy
 #            there with the host's pieces; the friend's own frame has not moved, holds what it held and is drawn
 #   under    the host's suit put back where the frame stood (console setpos, for the walk): the friend's own is not drawn while the copy
@@ -49,15 +50,21 @@ untouched_there() {   # untouched_there <label>: the friend's own frame, as it w
 }
 finish() { [ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "$1"; }
 
+free_it() {   # the two quests that hold this suit (an alias of 0001CC2A, borrowed by 001A001C) stopped by console: a quest's suit is never hidden or moved
+	local w; for w in host vm; do dc $w "console stopquest 001A001C" >/dev/null; dc $w "console stopquest 0001CC2A" >/dev/null; done; sleep 4
+	for w in host vm; do [ "$(field "$(look $w)" untouched)" = true ] || verdict VOID "$w: the suit still counts as somebody's with those quests stopped ($(look $w))"; done
+}
 [ "$PART" = alone ] || need_session
 case "$PART" in
 setup)
 	: > "$KEEP"
 	for w in host vm; do dc $w "god on" >/dev/null; dc $w "console cow Commonwealth -14 16" >/dev/null; done; sleep 15
 	wait_ingame host 60 && wait_ingame vm 60 || verdict VOID "a game did not come back from its loading"
-	i=0; for w in host vm; do for a in "x $((X + 300 + i * 200))" "y $((Y + 300))" "z $((Z + 120))"; do dc $w "console player.setpos $a" >/dev/null; done; i=$((i + 1)); done; sleep 8
+	beside() { local a; for a in "x $((X + $2))" "y $Y" "z $((Z + 25))"; do dc "$1" "console player.setpos $a" >/dev/null; done; }
+	beside host 120; beside vm -200; sleep 8
+	for w in host vm; do z=$(field "$(dc $w pos)" z); [ "${z%.*}" -gt $((Z - 60)) ] || verdict VOID "$w does not stand beside it (z $z)"; done
 	for w in host vm; do [ "$(field "$(dc $w "refinfo $R")" 3d)" = true ] || verdict VOID "$w has no 3D of $R"; done
-	say_both setup
+	free_it; say_both setup
 	for w in host vm; do changed $w && bad "FIRST FILL: $w's frame counts as changed with nobody ever at it"; done
 	keep vm0 "$(pieces vm $R)"; keep host0 "$(pieces host $R)"; say "it holds: host '$(kept host0)', friend '$(kept vm0)'"
 	[ -n "$(kept vm0)" ] || verdict VOID "the frame is empty in the friend's game"
@@ -165,7 +172,7 @@ apart | strip)   # the friend out of the session: the two worlds set up by conso
 	if [ "$PART" = apart ]; then
 		: > "$KEEP"; for w in host vm; do dc $w "god on" >/dev/null; done
 		for w in host vm; do dc $w "console 000250FE.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; done; sleep 2   # the settlement is theirs in both worlds
-		dc host "console $R.moveto player 0 260 5" >/dev/null; sleep 4; keep at "$(dc host "refinfo $R" | grep -oE ' [xyz]=[-0-9.]+' | cut -d= -f2 | tr '\n' ' ')"
+		free_it; dc host "console $R.moveto player 0 260 5" >/dev/null; sleep 4; keep at "$(dc host "refinfo $R" | grep -oE ' [xyz]=[-0-9.]+' | cut -d= -f2 | tr '\n' ' ')"
 		dc vm "console $R.moveto player 0 260 5" >/dev/null; sleep 3; dc vm "console $R.disable" >/dev/null
 	else
 		dc vm "console $R.enable" >/dev/null; sleep 3; for p in $(pieces vm $R); do [ "${p%x*}" = $CORE ] || dc vm "console $R.removeitem ${p%x*} ${p#*x}" >/dev/null; done; dc vm "console $R.additem $CORE 1" >/dev/null; sleep 2; keep own "$(pieces vm $R)"
