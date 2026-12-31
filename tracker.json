@@ -1,7 +1,7 @@
 {
  "release": "0.47.0",
  "known_issues": [],
- "updated": "2026-12-31T19:12:35+00:00",
+ "updated": "2026-12-31T20:29:05+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2561,6 +2561,14 @@
    "note": "Shipped."
   },
   {
+   "id": "ahx7h",
+   "title": "Saves: the engine's 'off' mark can stay on a reference in the save",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "alavt",
    "title": "Security: a friend's workshop requests can flood or tear down the host's settlements, with no cost or cap",
    "kind": "bug",
@@ -2634,6 +2642,15 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "b22fc",
+   "title": "Talks: two friends can talk to the same doctor at once when that settler was made at run time",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 3,
+   "note": "",
+   "pr": 1513
   },
   {
    "id": "b47oa",
@@ -2841,8 +2858,9 @@
    "title": "Clinic: the friend misses the doctor's closing scene after being healed",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1511
   },
   {
    "id": "bq7za",
@@ -7058,14 +7076,6 @@
    "note": ""
   },
   {
-   "id": "sm5ih",
-   "title": "The game freezes for good while it blends animations: a looping clip of no length (+14B9D00)",
-   "kind": "bug",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "sn44",
    "title": "Calm encounters: the first line of a scene is lost when it arrives just before the copy is placed",
    "kind": "bug",
@@ -8019,14 +8029,6 @@
    "note": ""
   },
   {
-   "id": "w9xdw",
-   "title": "In a session a player can end up in no cell with the game running (seen once, in the scripted long walk)",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "wa2vt",
    "title": "Fast lane: record the game's exit code in every lane, and F4SE's own crash dumps",
    "kind": "feature",
@@ -8165,6 +8167,14 @@
    "title": "Quest mods: a timer's or custom event's move isn't left out for a player who joins late",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "x8qfx",
+   "title": "Someone waiting to join doesn't show while the host has the Multiplayer menu open (GitHub 1512)",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
