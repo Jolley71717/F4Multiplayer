@@ -2102,7 +2102,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   one waits unshared, and is killed once they are set (`Book::KilledFor`). After a welcome or a load a single alias's creature waits, not shared, until the list has come
   (`aliasWaited=`). This also carries the death of one that was not paired (unloaded or far off in our game while the
   owner killed theirs). Ours, loaded later, is killed rather than shared back. `net status` spawns gains `aliasDeaths:
-  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited= aliasTold=`.
+  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited= aliasTold=
+  aliasToldLate=`.
 
   A creature can die without being a spawn: killed in one blow while calm, past its player's share of spawns, or before the
   server answered its report. No spawn's death lists its alias then, so its game says it (`kReportQuestAliasDeath` 231, the
@@ -2111,8 +2112,16 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   The server takes it as it takes a death report. The quest is one of a plugin the session has, the place is near a joiner,
   and a joiner has the budget of deaths and a quarter of the list (`MAX_ALIAS_DEATHS_PER_PLAYER`). `friendNear` decides
   whether it is the host's own, as for a spawn. A live spawn of that alias stands over the report, unless it is the very one
-  the sender asked for and had no answer to, which ends as a spawn that died does. A death while a player is out of the
-  session is not told.
+  the sender asked for and had no answer to, which ends as a spawn that died does.
+
+  A death while a player's link is down in a session reaches nobody, and one told just before their game noticed the
+  failure may have gone into a link the server had dropped (60 s, as `LinkOutbox`). Both are kept
+  (`QuestAliasDeaths::Kept`, at most 32) and told once the list has come after a welcome back into the same session, as
+  the quests' stages are. The message is the same `kReportQuestAliasDeath`, with no place, as the player may have moved on.
+  A kept death goes, and the creature stays alive for the session, whenever it may not be the session's: another
+  session or a leave, a load, a link down for five minutes or more, a session that went back with a save of the host's
+  meanwhile, or a living creature in that alias here. Only a creature our game noted while the session ran is kept.
+  `aliasToldLate=` counts them.
 
   Only a quest the engine runs once is judged (`QuestAliasDeaths::Judged`: the run-once flag, `TESQuest::data.flags`
   0x100). Its start (+66E340, ID 2207784) sets `TESQuest::alreadyRun` (+0x2B6), EnsureQuestStarted (+66B440, ID 2207742)
@@ -2134,7 +2143,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   the list was.
 
   Not covered are a collection's members and a script's placings (neither names one creature by its alias), a death
-  while its player is out of the session, a joiner's own fight seen by nobody before it loads an older save (only
+  while its player plays alone or whose game is restarted before it is back, a joiner's own fight seen by nobody before it loads an older save (only
   the host's world is the truth about its own fights, as for NPCs), and Quest.Reset on a run-once quest that starts
   enabled, which starts it again (+1185E50 calls BeginStartUpQuest +7FF280, ID 2214209, with no run-once check). The
   game's scripts that reset their own quest reset ones that run again (MS04MemoryDenSceneHandler, the Institute's InstR

@@ -1,14 +1,17 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/LinkOutbox.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <optional>
 #include <set>
 #include <span>
+#include <utility>
 #include <vector>
 
 // A quest fight that was won stays won in a game that comes to it later (GitHub #771). Kept free of the game so it can be
@@ -65,6 +68,14 @@
 // A creature that died without being shared (one blow before it turned hostile, past our share of spawns, or before the
 // server answered) is no spawn's death, so its game says so itself (kReportQuestAliasDeath, Reports): the server lists its
 // alias as it does a spawn's, unless another game still has a live one of it.
+//
+// A death while our link is down in a session reaches nobody, and one told just before we noticed may have gone into a link
+// the server had dropped. Both are kept (Kept) for a welcome back into the same session, as the quests' stages and the
+// world's pickups are (LinkOutbox.h), and told once the list has come. A quest must never lose a creature that lives, so a
+// kept death goes whenever it may not be the session's: another session, a load, a link down past
+// LinkOutbox::Outbox's RECONNECT_GRACE (playing alone by then), a session that went back with the host's save meanwhile, or
+// a new creature of that alias alive here. Only a creature whose alias was noted while the session ran is kept: out of it
+// our game can't tell which quests the session shares.
 //
 // A collection's member (Match::kNear) or a script's placing (Match::kPlaced) is left as it was: neither names one creature
 // by its alias alone.
@@ -305,5 +316,111 @@ namespace QuestAliasDeaths
 		std::set<Key> diedHere;
 		std::set<Key> heldEarly;  // killed for the list while stages of their quest still waited here
 		bool          current = false;
+	};
+
+	// Our creatures' deaths that the session may not have heard, for a welcome back into it.
+	class Kept
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		using Outbox = LinkOutbox::Outbox<Key>;
+		static constexpr auto        GRACE = Outbox::RECONNECT_GRACE;
+		static constexpr auto        RESEND_WINDOW = Outbox::RESEND_WINDOW;
+		static constexpr std::size_t MAX = 32;  // under the server's burst of deaths (DEATH_BURST), as they go at once; past it the creature lives
+
+		// a_wentBack: how often the session went back with a save of the host's (Protocol::Welcome::wentBack).
+		void Welcomed(std::uint64_t a_session, std::uint32_t a_wentBack, Clock::time_point a_now)
+		{
+			if (!lostAt || a_now - *lostAt >= GRACE || a_session != session || a_wentBack != wentBack) {
+				deaths.clear();
+			}
+			again.clear();
+			for (const auto& death : std::exchange(deaths, {})) {
+				again.push_back(death.key);
+			}
+			lostAt.reset();
+			inSession = true;
+			session = a_session;
+			wentBack = a_wentBack;
+		}
+
+		// The link failed, as our game notices: what was told within RESEND_WINDOW may not have arrived.
+		void Lost(Clock::time_point a_now)
+		{
+			if (!inSession) {
+				return;  // a try to come back failed: still the same loss
+			}
+			std::erase_if(deaths, [&](const Death& a_death) { return a_now - a_death.at >= RESEND_WINDOW; });
+			for (const auto& key : std::exchange(again, {})) {  // the link failed again before they were told
+				Lives(key);
+				deaths.push_back({ key, a_now });
+			}
+			inSession = false;
+			lostAt = a_now;
+		}
+
+		// We left, or go to another server: nothing of this session goes to the next.
+		void Left() { *this = {}; }
+
+		// A save loaded: the deaths were the world's before it. One loaded while the link is down keeps none after it either.
+		void Loaded()
+		{
+			deaths.clear();
+			again.clear();
+			lostAt.reset();
+		}
+
+		// Our creature of that alias died: told to the session, or with the link down.
+		void Died(const Key& a_key, Clock::time_point a_now)
+		{
+			if (inSession) {
+				std::erase_if(deaths, [&](const Death& a_death) { return a_now - a_death.at >= RESEND_WINDOW; });
+			} else if (!lostAt || a_now - *lostAt >= GRACE) {
+				return;
+			}
+			Lives(a_key);  // once each, at its newest
+			if (deaths.size() < MAX) {
+				deaths.push_back({ a_key, a_now });
+			}
+		}
+
+		// A creature of that alias is alive here.
+		void Lives(const Key& a_key)
+		{
+			std::erase_if(deaths, [&](const Death& a_death) { return a_death.key == a_key; });
+			std::erase(again, a_key);
+		}
+
+		// The session's list came after a welcome: those to tell now, each once more kept as told. a_alive(key): our game has a
+		// living creature in that alias.
+		template <class Alive>
+		std::vector<Key> Take(Clock::time_point a_now, Alive&& a_alive)
+		{
+			if (!inSession) {
+				return {};
+			}
+			auto out = std::exchange(again, {});
+			std::erase_if(out, a_alive);
+			for (const auto& key : out) {
+				Died(key, a_now);
+			}
+			return out;
+		}
+
+		[[nodiscard]] std::size_t Size() const { return deaths.size(); }
+
+	private:
+		struct Death
+		{
+			Key               key;
+			Clock::time_point at;
+		};
+
+		std::vector<Death>               deaths;
+		std::vector<Key>                 again;  // to be told in this session
+		std::optional<Clock::time_point> lostAt;
+		std::uint64_t                    session = 0;
+		std::uint32_t                    wentBack = 0;
+		bool                             inSession = false;
 	};
 }
