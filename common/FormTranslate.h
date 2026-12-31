@@ -1094,12 +1094,12 @@ namespace FormTranslate
 		case MessageType::kStorageContents:
 		case MessageType::kStorageEarlier:
 			// The container, or not at all; an item the other side lacks is left out of the listing (the viewer can't hold it,
-			// so can't take it).
+			// so can't take it). A weapon's or armor's number is no form: it stays (kNameGear and kGearTable say what it is).
 			Apply<StorageListing>(a_packet, ctx, DecodeStorageListing, [&](StorageListing& m) {
 				if (!ctx.Key(m.container)) {
 					return false;
 				}
-				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return IsGearNumber(a_stack.item) || ctx.Key(a_stack.item); });
 				return true;
 			}, typed);
 			break;

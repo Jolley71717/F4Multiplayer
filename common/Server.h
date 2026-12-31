@@ -171,6 +171,11 @@ public:
 		// containers, and each one's share comes back. Off, shared storage is as it was: a friend's stash is set aside while they
 		// view. Off for a dedicated server; a game that hosts turns it on (Session.cpp). What a session file has of a pile is handed out either way.
 		bool storagePile = false;
+		// Weapons and armor are in shared storage too, each kind of them under a number (common/GearTable.h). Only with storagePile and
+		// rules.sharedStorage. Off, what a game says of its gear is ignored, and a listing's gear is left out. No game sends any of it
+		// yet, so nothing turns this on. The session file doesn't have the numbers yet either: a session with this on doesn't
+		// survive a restart properly (what its pile says of a number then means nothing, or another gun).
+		bool storageGear = false;
 		// How long a friend who leaves, or a stop the host planned, waits for shares to be handed out; what isn't by then
 		// waits in the session as theirs. Tests shorten it.
 		std::chrono::milliseconds pileLeaveLimit{ 10000 };

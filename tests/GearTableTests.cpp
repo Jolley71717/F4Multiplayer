@@ -269,13 +269,25 @@ TEST("gear table: too many entries, one that is not valid or one class twice is 
 	CHECK(!Table::From(std::vector<Entry>{ Gun(), Numbered(0), again }).has_value());
 }
 
+TEST("gear table: a table that may not grow knows its classes and takes no new one")
+{
+	Table table;
+	CHECK(table.Number(Gun()) == FIRST);
+	CHECK(table.Number(Gun(), false) == FIRST);
+	CHECK(table.Number(Numbered(0), false) == 0);
+	CHECK(table.Size() == 1u);
+	CHECK(table.Number(Numbered(0)) == FIRST + 1);
+}
+
 TEST("gear table: a game's own numbers are 1, 2, 3 in the order it names them, until Clear")
 {
 	Names names;
 	CHECK(names.Of(1) == 0);
+	CHECK(names.Size() == 0u);
 	CHECK(names.Add(FIRST + 7));
 	CHECK(names.Add(FIRST));
 	CHECK(names.Add(FIRST + 7));
+	CHECK(names.Size() == 3u);
 	CHECK(names.Of(0) == 0);
 	CHECK(names.Of(1) == FIRST + 7);
 	CHECK(names.Of(2) == FIRST);

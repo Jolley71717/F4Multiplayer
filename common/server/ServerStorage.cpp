@@ -125,6 +125,85 @@ namespace ServerParts
 		}
 	}
 
+	// ---- weapons and armor in it (common/GearTable.h) ----
+
+	// Whether the rule is on doesn't matter here: it can come on as the session runs, and a name missed until then would leave a gap
+	// that shifts all of that game's later ones. Nothing is shown while it is off (handleViewStorage).
+	bool ServerRun::gearOn()
+	{
+		return options.storageGear && options.storagePile;
+	}
+
+	// A game says what its own next numbers stand for. Not against the event budget: one left out would shift every later number of
+	// theirs. What it can cost is bounded all the same, by the names a connection may give (Protocol::MAX_GEAR_NUMBERS).
+	void ServerRun::handleNameGear(Player& a_player, std::span<const std::uint8_t> a_data)
+	{
+		if (!a_player.welcomed || !gearOn()) {
+			return;
+		}
+		const auto names = Protocol::DecodeGearNames(a_data);
+		if (!names || names->first != a_player.gearNames.Size() + 1) {
+			return;
+		}
+		for (const auto& entry : names->entries) {
+			const auto before = gear.Size();
+			const bool mayAdd = a_player.local || gearAdded[a_player.id].classes < MAX_GEAR_ADDED;
+			const auto number = gear.Number(entry, mayAdd);  // (0 for a blank one)
+			if (gear.Size() != before && !a_player.local) {
+				++gearAdded[a_player.id].classes;
+			}
+			if (number == 0 && !mayAdd && !Protocol::IsBlankGear(entry) && !std::exchange(gearAdded[a_player.id].fullLogged, true)) {
+				log(std::format("server: player {} has added {} kinds of weapons and armor to shared storage's table, their share; no more new ones of theirs can go in", a_player.id, MAX_GEAR_ADDED));
+			}
+			if (!a_player.gearNames.Add(number)) {
+				return;  // (never: the decoder takes no number past the last)
+			}
+		}
+	}
+
+	// The gear in the host's listing, from its game's own numbers to the session's. One it never named, or that got no number, is left
+	// out. Two of its own may be one of the session's (a name loses what can't be shown on its way): the book adds them up (List).
+	void ServerRun::listGear(const Player& a_player, std::vector<Protocol::StorageStack>& a_stacks)
+	{
+		std::erase_if(a_stacks, [&](Protocol::StorageStack& a_stack) {
+			if (!Protocol::IsGearNumber(a_stack.item)) {
+				return false;
+			}
+			a_stack.item = gearOn() ? a_player.gearNames.Of(Protocol::OwnGearNumber(a_stack.item)) : 0;
+			return a_stack.item == 0;
+		});
+	}
+
+	// What the numbers in a_stacks stand for, those this connection wasn't told yet: before the message that has them.
+	void ServerRun::tellGear(Player& a_player, const std::vector<Protocol::StorageStack>& a_stacks)
+	{
+		if (!gearOn()) {
+			return;
+		}
+		std::set<std::uint32_t> untold;  // in order, as the message has them
+		for (const auto& stack : a_stacks) {
+			if (gear.Find(stack.item) && !a_player.gearTold.contains(stack.item)) {
+				untold.insert(stack.item);
+			}
+		}
+		std::vector<Protocol::GearNumbers::Numbered> entries;
+		entries.reserve(untold.size());
+		for (const auto number : untold) {
+			entries.push_back({ number, *gear.Find(number) });
+		}
+		Protocol::ForEachChunk(entries, Protocol::MAX_GEAR_PER_PACKET, [&](auto a_first, auto a_last, bool) {
+			send(a_player.key, Protocol::Encode(Protocol::GearNumbers{ { a_first, a_last } }), true);
+		});
+		a_player.gearTold.merge(untold);
+	}
+
+	// What a container holds, to a player who views it: the one way contents are sent.
+	void ServerRun::showContents(Player& a_player, const Protocol::StorageListing& a_contents)
+	{
+		tellGear(a_player, a_contents.stacks);
+		send(a_player.key, Protocol::Encode(a_contents, Protocol::MessageType::kStorageContents), true);
+	}
+
 	// Shared storage (common/StorageBook.h). The host's game lists what one of its storage containers holds, and so claims
 	// it; any other game's listing is nobody's truth and is ignored. The friends viewing it see it as it is now.
 	void ServerRun::handleReportStorage(Player& a_player, std::span<const std::uint8_t> a_data)
@@ -132,10 +211,11 @@ namespace ServerParts
 		if (!options.rules.KeepsStorage() || !allowEvent(a_player)) {
 			return;
 		}
-		const auto listing = Protocol::DecodeStorageListing(a_data);
+		auto listing = Protocol::DecodeStorageListing(a_data);
 		if (!listing) {
 			return;
 		}
+		listGear(a_player, listing->stacks);
 		bool changed = false;
 		const auto listed = storage.List(a_player.id, a_player.local, *listing, containerChanges, &changed);
 		const bool claimed = listed == StorageBook::Listed::kClaimed;
@@ -184,10 +264,10 @@ namespace ServerParts
 		}
 		const auto viewers = storage.Viewers(listing->container);
 		if (!viewers.empty()) {
-			const auto packet = Protocol::Encode(storage.ContentsOf(listing->container, static_cast<std::uint32_t>(containerChanges.size())), Protocol::MessageType::kStorageContents);
-			for (const auto& [key, other] : players) {
+			const auto contents = storage.ContentsOf(listing->container, static_cast<std::uint32_t>(containerChanges.size()));
+			for (auto& [key, other] : players) {
 				if (other.welcomed && std::ranges::contains(viewers, other.id)) {
-					send(key, packet, true);
+					showContents(other, contents);
 				}
 			}
 		}
@@ -316,7 +396,7 @@ namespace ServerParts
 					send(a_player.key, Protocol::Encode(earlier, Protocol::MessageType::kStorageEarlier), true);
 				}
 			}
-			send(a_player.key, Protocol::Encode(shown.contents, Protocol::MessageType::kStorageContents), true);
+			showContents(a_player, shown.contents);
 			break;
 		case StorageBook::Viewed::Kind::kClosed:
 		case StorageBook::Viewed::Kind::kNotStorage:

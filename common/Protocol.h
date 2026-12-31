@@ -1499,7 +1499,8 @@ namespace Protocol
 	};
 
 	// kReportStorage (the host's game: its world's, as of its ledger's next change asOf) and kStorageContents (the server's,
-	// as of the next number it gives: every change numbered from asOf on goes into the viewer's copy too).
+	// as of the next number it gives: every change numbered from asOf on goes into the viewer's copy too). A weapon or armor is a
+	// number for it (IsGearNumber): the host's game's own in its report (OwnGearItem), the session's in the contents.
 	struct StorageListing
 	{
 		std::uint32_t             container = 0;
@@ -1980,6 +1981,11 @@ namespace Protocol
 		return a_id >= FIRST_GEAR_NUMBER && a_id - FIRST_GEAR_NUMBER < MAX_GEAR_NUMBERS;
 	}
 
+	// A game's own number (GearNames: 1, 2, 3 and so on) where a message has an item, and back (0: that item is no gear). It looks
+	// like one of the session's: what a game sends has its own, what the server sends has the session's.
+	[[nodiscard]] constexpr std::uint32_t OwnGearItem(std::uint32_t a_own) { return FIRST_GEAR_NUMBER + a_own - 1; }
+	[[nodiscard]] constexpr std::uint32_t OwnGearNumber(std::uint32_t a_item) { return IsGearNumber(a_item) ? a_item - FIRST_GEAR_NUMBER + 1 : 0; }
+
 	// Entries in one kNameGear or kGearTable packet. An entry is at most 330 bytes: base 4, template 2, the mods' count 1 and
 	// 32 mods of 6, condition 2, the name's length 1 and its 128. So the largest kNameGear is 64 * 330 + 8 (type 3, first 4,
 	// count 1) = 21,128 bytes, and the largest kGearTable, with 4 more for each number, 64 * 334 + 4 = 21,380. The least a
@@ -1987,7 +1993,8 @@ namespace Protocol
 	inline constexpr std::size_t MAX_GEAR_PER_PACKET = 64;
 
 	// kNameGear: the sender's own numbers from first on, one for each entry in turn. Its own, so it can use one at once; the
-	// server knows which of the session's each is (GearTable::Names). At least one entry, none past MAX_GEAR_NUMBERS.
+	// server knows which of the session's each is (GearTable::Names). They last through a load, and start at 1 again with every
+	// hello. At least one entry, none past MAX_GEAR_NUMBERS.
 	struct GearNames
 	{
 		std::uint32_t          first = 1;

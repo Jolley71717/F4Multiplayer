@@ -528,6 +528,8 @@ namespace ServerParts
 		drops.Clear();
 		storage.Clear();
 		pile.Clear();
+		gear = {};
+		gearAdded.clear();
 		pileDone = 0;
 		pileWaiting.clear();
 		pileReleasing.clear();

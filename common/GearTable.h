@@ -58,8 +58,9 @@ namespace GearTable
 	class Table
 	{
 	public:
-		// The number of a_entry's class, a new one if it is new. 0: it is not valid, or it is new and the table is full.
-		[[nodiscard]] std::uint32_t Number(const Entry& a_entry)
+		// The number of a_entry's class, a new one if it is new. 0: it is not valid, or it is new and the table is full or may not
+		// grow (a_mayAdd).
+		[[nodiscard]] std::uint32_t Number(const Entry& a_entry, bool a_mayAdd = true)
 		{
 			if (!Valid(a_entry)) {
 				return 0;
@@ -69,7 +70,7 @@ namespace GearTable
 			if (it != numbers.end()) {
 				return it->second;
 			}
-			if (entries.size() >= MAX_ENTRIES) {
+			if (!a_mayAdd || entries.size() >= MAX_ENTRIES) {
 				return 0;
 			}
 			const auto number = FIRST + static_cast<std::uint32_t>(entries.size());
@@ -135,7 +136,7 @@ namespace GearTable
 	};
 
 	// What one game calls the classes: 1, 2, 3 and so on, in the order it names them, so it can speak of a gun it just named
-	// without waiting to hear the table's number for it. They hold for one connection only: a game that joins again starts at 1.
+	// without waiting to hear the table's number for it. They hold from one hello to the next: a game that joins again starts at 1.
 	class Names
 	{
 	public:
@@ -155,6 +156,9 @@ namespace GearTable
 		{
 			return a_own != 0 && a_own <= numbers.size() ? numbers[a_own - 1] : 0;
 		}
+
+		// How many it has named: the next is this and one.
+		[[nodiscard]] std::size_t Size() const { return numbers.size(); }
 
 		void Clear() { numbers.clear(); }
 

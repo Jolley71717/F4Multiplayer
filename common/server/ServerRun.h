@@ -320,6 +320,16 @@ namespace ServerParts
 		StorageBook::Book                                     storage;
 		// The one pile (Options::storagePile): whose share of what those containers hold is how much. Saved with the session.
 		StoragePile::Book                                     pile;
+		// The numbers of the weapons and armor in it (Options::storageGear), and how many each friend's game added, by player id: a
+		// number is never given back, so no friend may use them all up. The host has no limit. Not saved yet.
+		struct GearAdded
+		{
+			std::size_t classes = 0;
+			bool        fullLogged = false;
+		};
+		GearTable::Table                                      gear;
+		std::unordered_map<std::uint32_t, GearAdded>          gearAdded;
+		static constexpr std::size_t                          MAX_GEAR_ADDED = Protocol::MAX_GEAR_NUMBERS / 4;
 		std::uint32_t                                         pileDone = 0;  // the host's game has every numbered change before this one in the world it has now (Protocol::PileDone)
 		std::vector<std::uint32_t>                            pileWaiting;  // but for these takes, which wait there for their container to load
 		std::optional<Clock::time_point>                      pileStopping;  // the host stops the session: everybody is handed their share (HandOut), since then
@@ -704,6 +714,11 @@ namespace ServerParts
 		std::optional<std::int64_t> heldNow(std::uint32_t a_container, std::uint32_t a_item);
 		void sendNumbered(std::size_t a_first);
 		void pileDebt(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item, std::int32_t a_count, std::int64_t a_unpaid);
+		bool gearOn();
+		void handleNameGear(Player& a_player, std::span<const std::uint8_t> a_data);
+		void listGear(const Player& a_player, std::vector<Protocol::StorageStack>& a_stacks);
+		void tellGear(Player& a_player, const std::vector<Protocol::StorageStack>& a_stacks);
+		void showContents(Player& a_player, const Protocol::StorageListing& a_contents);
 		void handleReportStorage(Player& a_player, std::span<const std::uint8_t> a_data);
 		void releaseStorage(std::uint32_t a_keeper, std::uint32_t a_container);
 		void handleReleaseStorage(Player& a_player, std::span<const std::uint8_t> a_data);
