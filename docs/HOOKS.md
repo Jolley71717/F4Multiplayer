@@ -135,7 +135,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | Equipment.cpp:2990 | container menu item move +103D910 (ID 2248607) | transfer, take all, store all junk | 3 | Pick and Joins |
 | Equipment.cpp:3075 | player furniture use +D5D6B0 (ID 2232956) | TESFurniture::Activate +44CA40 (ID 2198054) | 1 | |
 | Equipment.cpp:3080 | HUD message +A37270 (ID 2222440) | player furniture enter +D69B80 (ID 2233039) | 1 | |
-| EventTap.cpp:243 | BSTEventSource Notify +546930 (ID 2202308) | the two hit event sends +52CF80, +52D0B0 | 2 | Common |
+| EventTap.cpp:265 | BSTEventSource Notify +546930 (ID 2202308) | the two hit event sends +52CF80, +52D0B0 | 2 | Common |
 | ExitAnimation.cpp (Install) | queue a send-out +C4CC60 (ID 2229314) | furniture that goes +55F7B0 (ID 2202575) | 1 | |
 | ExitInventory.cpp:77 | remove all agents +3486A0 (ID 2194033) | list destructor +34D730 (ID 2194154) | 1 | |
 | Face.cpp:161 | UsesPreprocessedHead +6DF3A0 (ID 2209308) | six head builds | 6 | Common |

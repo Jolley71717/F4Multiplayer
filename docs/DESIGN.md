@@ -3205,7 +3205,11 @@ another plugin gets.
   registered since. Not to the very front, which was the first try: the engine's first sink finishes the hit event (an event's cause is empty
   until it has run), and a sink of ours before it read none of the player's hits on an NPC as the player's (seen on the rig: no copy hit counted
   in either game). The hook's counts are taken before any sink and its own handling after all of them, so the same applies to a hit the
-  hook handles. Only the hit sink moves: nothing says the deaths, container changes or activations of ours are stopped.
+  hook handles. That order does not last: loading a save takes the scripts' sink off the source and puts it back last (`+10ECAC0`),
+  behind ours, and from then on our player's hits named nobody for the rest of the session (seen on the rig: a friend who
+  loaded a save after joining, `hitEvents=missing`). So `EventTap::Finish` asks the engine's own four readers (`+52B390` target,
+  `+52B3E0` cause, `+52B510` source form, `+52B650` projectile), which fill the event from its HitData, before our handler
+  reads it, wherever our sink stands. Only the hit sink moves: nothing says the deaths, container changes or activations of ours are stopped.
 - **Diagnostics.** Once a session the sinks on the hit, death, container-changed and activate sources are listed in the log (count, module
   and the vtable's offset in it; ours marked). `net status` says `hitTap=on|counting|unhooked hitSent= hitStopped= hitDirect=`: events the
   hook saw, those of them our sink never got, and events our sink got that the hook did not send. CopyWatch's "hit events don't reach the mod"

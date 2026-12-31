@@ -28,6 +28,12 @@ namespace EventTap
 	// 1.11.240's. Where one isn't (another version, another plugin's patch), none is hooked, logged. Whether the hook is in.
 	bool Install();
 
+	// Fills in who was hit, who hit, with what and which projectile. The engine sends a hit with its HitData and leaves those
+	// four empty until something asks its own readers for them, which the scripts' sink does first. A load of a save takes that sink off
+	// the source and puts it back last (+10ECAC0, ID 2251339), behind ours, so whoever reads the event's fields asks here
+	// first. Once filled, asking again changes nothing. Any thread, inside the send.
+	void Finish(const RE::TESHitEvent& a_event);
+
 	// Our sink got a hit event (any thread): the hook is told, so the event is handled once. Whether it came through the
 	// hook (a_event is the address the hook is sending).
 	bool HitSunk(const RE::TESHitEvent* a_event);

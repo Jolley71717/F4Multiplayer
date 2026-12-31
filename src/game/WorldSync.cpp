@@ -1798,6 +1798,7 @@ namespace WorldSync
 			// our sink never got (EventTap.h), never for one it did.
 			RE::BSEventNotifyControl Handle(const RE::TESHitEvent& a_event)
 			{
+				EventTap::Finish(a_event);  // before anything reads who hit whom
 				// Any hit, by anything (a hazard's has no cause): our copies of NPCs other games run are watched.
 				CopyWatch::NoteHit(a_event);
 				const auto target = a_event.target.get();
