@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "Protocol.h"
@@ -1293,8 +1295,8 @@ namespace DownRules
 		Clock::time_point       helpAgain{};
 	};
 
-	// Crawling while down (the session's rule, bDownedCrawl): the player's own movement input, read from the game's
-	// controls, moves their character slowly in their own game; friends see it through the position they already get,
+	// Crawling while down (the session's rule, bDownedCrawl): the player's own movement input (CrawlInput)
+	// moves their character slowly in their own game; friends see it through the position they already get,
 	// their stand-in lying where the player is (StandInDown). Forward and back crawl along the heading and sideways turns
 	// the body, since the bleed-out camera gives no direction to go by. Each step is checked against the world first
 	// (Accept): Downed.cpp casts the rays through the cell's physics and does what this answers.
@@ -1334,6 +1336,51 @@ namespace DownRules
 			return false;
 		}
 	}
+
+	// One input step's movement for the crawl, read from the step's own events, as the game drops them all while the player
+	// is down. It keeps what the game's movement handler would have put in moveInputVec: a stick's place as it is, a held
+	// key's whole way on its axis, the later event winning. The events carry the control map's names, so keys the player
+	// moved elsewhere count. Made anew each step, as the game clears its own: a key let go sends no more, and nothing stays.
+	class CrawlInput
+	{
+	public:
+		struct Axes
+		{
+			float x = 0.0f;  // -1 (left) to 1 (right)
+			float y = 0.0f;  // -1 (back) to 1 (forward)
+		};
+
+		// A button's event: its user event, how far it is pressed (0: let go) and how long it has been.
+		void Button(std::string_view a_event, float a_value, float a_heldSeconds)
+		{
+			if (a_value == 0.0f || !std::isfinite(a_value) || a_heldSeconds < 0.0f) {
+				return;
+			}
+			if (Is(a_event, "Forward")) {
+				axes.y = 1.0f;
+			} else if (Is(a_event, "Back")) {
+				axes.y = -1.0f;
+			} else if (Is(a_event, "StrafeLeft")) {
+				axes.x = -1.0f;
+			} else if (Is(a_event, "StrafeRight")) {
+				axes.x = 1.0f;
+			}
+		}
+
+		// The movement stick's event. The pad's own dead zone is already taken out of it; Crawl has its own on top.
+		void Stick(float a_x, float a_y) { axes = { a_x, a_y }; }
+
+		[[nodiscard]] Axes Get() const { return axes; }
+
+	private:
+		// The game's strings are the same whatever their case, and keep the case they were first made with.
+		static bool Is(std::string_view a_event, std::string_view a_name)
+		{
+			return std::ranges::equal(a_event, a_name, [](unsigned char a_l, unsigned char a_r) { return std::tolower(a_l) == std::tolower(a_r); });
+		}
+
+		Axes axes;
+	};
 
 	class Crawl
 	{

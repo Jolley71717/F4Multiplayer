@@ -239,7 +239,8 @@ namespace ServerParts
 		}
 		// Their game hasn't settled its moves since their world last loaded (Protocol::StorageSettle): nothing it does at
 		// storage another game keeps goes through until it has, so their moves the true copy undoes are still there to undo.
-		if (atFriends && !a_late && !a_player.storageSettled) {
+		// Nor do the late moves of a settle that wasn't done: they would use what its changes still have to take out.
+		if (atFriends && !a_player.storageSettled) {
 			refuse(Protocol::StorageReason::kClosed);
 			return;
 		}

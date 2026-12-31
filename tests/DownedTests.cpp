@@ -2521,6 +2521,70 @@ namespace
 	}
 }
 
+TEST("downed crawl: the movement keys' events give the axes the game's own movement input has")
+{
+	using Input = DownRules::CrawlInput;
+	const auto held = [](std::string_view a_event) {
+		Input input;
+		input.Button(a_event, 1.0f, 0.5f);
+		return input.Get();
+	};
+	CHECK(held("Forward").y == 1.0f);
+	CHECK(held("Forward").x == 0.0f);
+	CHECK(held("Back").y == -1.0f);
+	CHECK(held("StrafeLeft").x == -1.0f);
+	CHECK(held("StrafeRight").x == 1.0f);
+	CHECK(held("StrafeRight").y == 0.0f);
+	CHECK(held("strafeleft").x == -1.0f);  // the game's strings keep the case they were first made with
+	// Anything else the player presses moves nothing, nor does an event an input layer turned off.
+	for (const auto other : { "Jump", "Forward2", "Attack", "DISABLED", "" }) {
+		CHECK(held(other).x == 0.0f);
+		CHECK(held(other).y == 0.0f);
+	}
+
+	// Two keys at once, and of two against each other the later, as in the game.
+	Input both;
+	both.Button("Forward", 1.0f, 0.0f);
+	both.Button("StrafeLeft", 1.0f, 0.0f);
+	CHECK(both.Get().x == -1.0f);
+	CHECK(both.Get().y == 1.0f);
+	both.Button("Back", 1.0f, 0.0f);
+	CHECK(both.Get().y == -1.0f);
+}
+
+TEST("downed crawl: a key let go gives nothing, and a step without events has none")
+{
+	using Input = DownRules::CrawlInput;
+	Input released;
+	released.Button("Forward", 0.0f, 1.5f);
+	CHECK(released.Get().y == 0.0f);
+	released.Button("Forward", 1.0f, -1.0f);
+	CHECK(released.Get().y == 0.0f);
+	released.Button("Forward", std::numeric_limits<float>::quiet_NaN(), 1.0f);
+	CHECK(released.Get().y == 0.0f);
+	// One key let go does not end the other.
+	released.Button("Back", 1.0f, 1.0f);
+	released.Button("Forward", 0.0f, 1.0f);
+	CHECK(released.Get().y == -1.0f);
+
+	CHECK(Input{}.Get().x == 0.0f);
+	CHECK(Input{}.Get().y == 0.0f);
+}
+
+TEST("downed crawl: the stick's place is the input, and moves the player as far as it is pushed")
+{
+	Game game;
+	auto now = Start();
+	DownIn(game, now);
+	DownRules::CrawlInput input;
+	input.Stick(-0.5f, 0.75f);
+	const auto pushed = Crawl::Wanted(Pushing(game.self, input.Get().x, input.Get().y));
+	CHECK(Close(pushed.turn, -0.5f * DownRules::CRAWL_TURN * 0.05f));
+	CHECK(Close(pushed.forward, 0.75f * DownRules::CRAWL_SPEED * 0.05f));
+	input.Stick(0.0f, 0.0f);
+	CHECK(!Crawl::Wanted(Pushing(game.self, input.Get().x, input.Get().y)).Any());
+}
+
 TEST("downed crawl: forward input moves along the heading at crawl speed, backward at half")
 {
 	Game game;

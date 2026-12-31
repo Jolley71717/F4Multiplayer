@@ -26,6 +26,9 @@ namespace CombatReaction
 	// The task queue's unpack, and its call of the reaction (E8 rel32).
 	inline constexpr std::size_t TASK_CALL = 0x2DAA;
 
+	// Actor::DoHitMe (ID 2231148, +CD2CA0), and its call of the reaction (E8 rel32).
+	inline constexpr std::size_t HIT_CALL = 0x2298;
+
 	// The first few skips are logged (with the victim and the attacker); the rest are only counted.
 	inline constexpr std::uint32_t LOGGED = 5;
 
@@ -78,6 +81,33 @@ namespace CombatReaction
 			return "no AI process";
 		}
 		return "?";
+	}
+
+	// Who somebody is to the players of the session.
+	enum class Side
+	{
+		kNobody,           // an NPC of the world
+		kUs,               // our player
+		kOurCompanion,
+		kFriend,           // a friend's stand-in
+		kFriendsCompanion,
+	};
+
+	// Whether a hit leaves its victim calm. The reaction (+CD6F70) returns at its start when victim and attacker are both the
+	// player's teammates (a flag of the actor), and forgives a player's or a teammate's first hits. To the engine a friend's
+	// stand-in is neither, and to our own game a friend's companion is no teammate: one stray shot had a companion fight the
+	// friend, or our player, until it was sent away and taken back. So among the players and their companions a hit has no
+	// reaction, whatever it did to the health. Our own companion hit by us or by our other one is the game's to judge, as in
+	// single play. One hostile to the attacker already (a quest turned it) fights on.
+	constexpr bool KeepsCalm(Side a_victim, Side a_attacker, bool a_hostile)
+	{
+		if (a_hostile || a_attacker == Side::kNobody) {
+			return false;
+		}
+		if (a_victim == Side::kOurCompanion) {
+			return a_attacker == Side::kFriend || a_attacker == Side::kFriendsCompanion;
+		}
+		return a_victim == Side::kFriendsCompanion;
 	}
 
 	// A friend's blow on an NPC our game runs reaches us as a number (Protocol::ActorHealth, WorldSync's TakeDamage takes

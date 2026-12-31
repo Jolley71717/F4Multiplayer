@@ -1,0 +1,28 @@
+# companion-shot.plan: a companion the other player shoots by accident doesn't turn on them.
+#
+# CLAIM    A hit among the players and their companions has no reaction, in the owner's game and in the shooter's.
+# SCENE    Sanctuary. Piper is the host's companion, Codsworth the friend's.
+# ORDER    Ten real pistol shots by the player who doesn't own the companion, then a raider beside the owner.
+# CHECK    In both games the companion is in no combat for 12 s after the shots, some of which landed (companionsKeptCalm), and
+#          fights the raider.
+# BREAK    Before this change one shot had the companion fight the player who fired until it was dismissed.
+# NOT HERE A companion a quest has turned already (tests/CombatReactionTests.cpp).
+
+title  A companion stays calm when a friend hits it
+cell   SanctuaryExt
+restore latest
+newsession
+
+step host
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/companion-shot.sh host
+expect exit 0 -- check: the host's companion shot by the friend stays calm in both games and fights a raider
+
+step friend
+need vm 'net status' 'status=joined' rejoin
+run repro/companion-shot.sh friend
+expect exit 0 -- check: the friend's companion shot by the host stays calm in both games and fights a raider
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'

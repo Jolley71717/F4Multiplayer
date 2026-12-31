@@ -13,7 +13,8 @@ work, DevCommands, Background, Menu). `src/game/Perf.h` keeps the last 3600 fram
 
 in milliseconds: `ours` is the whole of our frame; `hitches` counts the game's frames over 100 ms (as `frames` does)
 and `ours_in_hitches` those where our work took at least half of the frame, which is the number that says whether a
-stutter is ours. `perf reset` starts over. Parts that never took a microsecond are left out.
+stutter is ours. `perf reset` starts over. Parts that never took a microsecond are named at the end
+(`under 0.001:`), and `perf <part>` answers for one of them in microseconds.
 
 A part is a row of `FrameParts` in src/net/Session.cpp, or a `RunPart("Name", ...)` in `RunFrame`. `Session` is the whole
 of `Session::Frame`, so it holds the parts of that list too. `PERF_SCOPE("Name")` marks the rest of a block inside one of
