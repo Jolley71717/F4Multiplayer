@@ -190,6 +190,18 @@ namespace
 	};
 }
 
+TEST("own vehicle: a stand-in placed after one that never took the group is given it")
+{
+	Contact contact;
+	for (int i = 0; i < 100; ++i) {
+		static_cast<void>(contact.Frame(70, Want::kGroup, CAR, OWN));  // it stays as it was
+	}
+	CHECK(!contact.Frame(70, Want::kGroup, CAR, OWN).group);
+	const auto next = contact.Frame(71, Want::kGroup, CAR, OWN);
+	CHECK(next.group == CAR);
+	CHECK(!next.off);
+}
+
 TEST("own vehicle: whichever comes first, the vehicle or the friend, the two never meet")
 {
 	for (const std::uint32_t group : { CAR, 0u }) {

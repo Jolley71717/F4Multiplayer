@@ -16,6 +16,7 @@
 #include "game/FrameClock.h"
 #include "game/Gait.h"
 #include "game/GraphChannels.h"
+#include "game/HavokGuard.h"
 #include "game/HookChain.h"
 #include "game/IdleRelease.h"
 #include "game/JumpTell.h"
@@ -2267,6 +2268,7 @@ namespace Puppets
 		// Puppets::UpdateHook's UpdateNoAI never stepped the graph: slot 0xD0 is Actor::UpdateActor3DPosition, the float unused.
 		void UpdateAnimationHook(RE::Actor* a_this, float a_delta)
 		{
+			const HavokGuard::Animating whose{ a_this };
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
 				originalUpdateAnimation(a_this, a_delta);
 				return;

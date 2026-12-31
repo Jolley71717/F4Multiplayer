@@ -4220,6 +4220,25 @@ namespace DevCommands
 			return WorkshopSync::DescribeRef(ref);
 		}
 
+		// wsunlink <refHex>: takes only the workshop item link off the reference, as the pieces of issue 1458 stood (built, in
+		// place, and tied to no workbench), and says which workbench the engine named before and now. A second call reads
+		// whether it is still loose. For the rig: nothing of ours leaves a piece so (Unbuild takes the location's part off too).
+		std::string WsUnlink(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			const auto keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x00054BA6);  // WorkshopItemKeyword
+			if (!ref || !keyword) {
+				return "error: usage: wsunlink <refHex>";
+			}
+			const auto named = [&] {
+				const auto bench = LinkedTargets::Linked(*ref, keyword);
+				return bench ? bench->GetFormID() : 0u;
+			};
+			const auto before = named();
+			ref->SetLinkedRef(nullptr, keyword);
+			return std::format("bench before={:08X} now={:08X} | {}", before, named(), WorkshopSync::DescribeRef(ref));
+		}
+
 		// wsbenches [refHex]: the workbenches the host's walk for scrapped junk found (or this one), and
 		// whether you stand in each one's build area; for any other reference, what the walk makes of it.
 		std::string WsBenches(std::string_view a_args)
@@ -6833,6 +6852,7 @@ namespace DevCommands
 			Entry{ "fade", FadeCommand },
 			Entry{ "wsbenches", WsBenches },
 			Entry{ "wslink", WsLink },
+			Entry{ "wsunlink", WsUnlink },
 			Entry{ "wsinfo", WsInfo },
 			Entry{ "wsputaway", WsPutAway },
 			Entry{ "wsracks", WsRacks },

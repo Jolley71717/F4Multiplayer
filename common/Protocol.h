@@ -261,7 +261,8 @@ namespace Protocol
 	// welcome bytes, no session layout change.
 	//
 	// After 0.45.0 (the release that takes it is a new minor version): the vehicle of a mod that a player drives (kVehicle 289, Vehicle),
-	// and where it is from its driver, in their state (PlayerState::vehicle: a byte last in the state, six F32 after it when it is 1).
+	// and where it is from its driver, in their state (PlayerState::vehicle: a byte last in the state, six F32 after it when it is 1);
+	// and a player who stands on one (PlayerState::ride: that byte is 2, then the driver's number and three F32).
 	// No welcome bytes, no session layout change.
 	//
 	// After 0.45.1 (the release that takes it is a new minor version): the host's settlers and the job each does
@@ -753,6 +754,21 @@ namespace Protocol
 		}
 	};
 
+	// The vehicle a player stands on, by the number of who drives it or left it standing (it is that one's Vehicle), and where they are
+	// on it, in its own axes (src/game/VehicleRide.h).
+	struct VehicleRide
+	{
+		std::uint32_t        driver = 0;
+		std::array<float, 3> at{};
+
+		bool operator==(const VehicleRide&) const = default;
+
+		[[nodiscard]] bool Valid() const
+		{
+			return driver != 0 && std::ranges::all_of(at, [](float a_v) { return a_v >= -VehiclePose::MAX_OFFSET && a_v <= VehiclePose::MAX_OFFSET; });
+		}
+	};
+
 	// A player's transform and movement, sampled on the owning client.
 	struct PlayerState
 	{
@@ -780,6 +796,8 @@ namespace Protocol
 		float         px = 0, py = 0, pz = 0;
 		// The vehicle of a mod they drive (Vehicle says which): in the same packet as their own place, so the two are never drawn apart.
 		std::optional<VehiclePose> vehicle;
+		// Or a friend's that they stand on: nobody does both, and with both only the one they drive is sent.
+		std::optional<VehicleRide> ride;
 
 		static constexpr std::size_t MAX_PLATFORM_NODE = 64;
 		// A car is a room, and its node is in it or near it: a longer way from the node is no place on it.
@@ -799,7 +817,7 @@ namespace Protocol
 		[[nodiscard]] bool IsFinite() const
 		{
 			return InWorld(x) && InWorld(y) && InWorld(z) &&
-			       std::isfinite(heading) && std::isfinite(speed) && PlatformValid() && (!vehicle || vehicle->Valid());
+			       std::isfinite(heading) && std::isfinite(speed) && PlatformValid() && (!vehicle || vehicle->Valid()) && (!ride || ride->Valid());
 		}
 	};
 
@@ -4596,12 +4614,17 @@ namespace Protocol
 			a_writer.F32(a_state.py);
 			a_writer.F32(a_state.pz);
 		}
-		a_writer.U8(a_state.vehicle ? 1 : 0);
+		a_writer.U8(a_state.vehicle ? 1 : a_state.ride ? 2 : 0);
 		if (a_state.vehicle) {
 			for (const auto* values : { &a_state.vehicle->offset, &a_state.vehicle->rotation }) {
 				for (const auto v : *values) {
 					a_writer.F32(v);
 				}
+			}
+		} else if (a_state.ride) {
+			a_writer.U32(a_state.ride->driver);
+			for (const auto v : a_state.ride->at) {
+				a_writer.F32(v);
 			}
 		}
 	}
@@ -4629,7 +4652,13 @@ namespace Protocol
 			state.py = a_reader.F32();
 			state.pz = a_reader.F32();
 		}
-		if (a_reader.U8() != 0) {
+		if (const auto what = a_reader.U8(); what == 2) {
+			auto& ride = state.ride.emplace();
+			ride.driver = a_reader.U32();
+			for (auto& v : ride.at) {
+				v = a_reader.F32();
+			}
+		} else if (what != 0) {
 			auto& vehicle = state.vehicle.emplace();
 			for (auto* values : { &vehicle.offset, &vehicle.rotation }) {
 				for (auto& v : *values) {
