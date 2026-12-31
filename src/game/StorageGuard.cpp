@@ -49,8 +49,8 @@ namespace StorageGuard
 		// containers, and each is weighed by itself (+F09540, ID 2241002), with the reference it lies at. That answers nothing, and adds the
 		// weapon to those to choose from if it is any good. Not called for one, that one is no choice; with none left the NPC fights on with
 		// what they have. It looks again later, as it does at a place without weapons. For a weapon without ammo it searches for that too
-		// (+F09771 and +F09EC8), and may find it in a container of the pile: left alone, an ordinary take that the host's listing tells of.
-		// Read from the reference, not run.
+		// (+F09771 and +F09EC8), and may find it in a container of the pile: left alone, an ordinary take. The host's game tells the
+		// session of it (kReportOthersTook, 297), which pays friends' shares back. Read from the reference, not run.
 		constexpr REL::ID     WEAPONS_NEAR{ 2241000 };
 		constexpr REL::ID     WEIGH_WEAPON{ 2241002 };
 		constexpr std::size_t WEIGH_WEAPON_CALL = 0x120;

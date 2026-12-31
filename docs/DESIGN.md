@@ -4005,8 +4005,8 @@ counts every item across the host's chest and the players' inventories in each s
     kept and do nothing. Their own game refuses a take or a put before it is made (`src/game/StorageGuard.h`: the container menu, the quick
     list, and a companion told to loot, who finds the container empty), so there is rarely one to undo; the server decides all the same.
     A fighting NPC passes over the weapons in the pile's containers there too, once weapons are in it; ammo that lies there it may
-    still take, an ordinary take that is booked as any NPC's. No game sends a rule yet, so every container is everyone's
-    (tests/StorageAccessTests.cpp).
+    still take, an ordinary take the host's game tells of as any NPC's (`kReportOthersTook`, 297), which pays friends' shares back.
+    No game sends a rule yet, so every container is everyone's (tests/StorageAccessTests.cpp).
 - *The host's workbench (protocol 60).* One pile of building materials at the host's settlements: a workbench of a
   settlement the host owns is listed like any storage (LootScope's `sharedBench`: a workbench is per player unless
   shared storage keeps it), so whatever either player scraps or stores there is there for both, and a build or a
