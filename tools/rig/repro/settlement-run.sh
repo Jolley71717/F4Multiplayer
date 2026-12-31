@@ -144,6 +144,8 @@ _powered() { dc vm "wsinfo $1" | grep -q 'powered=yes'; }
 set_up() {
 	local p x y z g was kept_off
 	[ "$(get made)" = yes ] && return
+	[ -z "$(get begun)" ] || verdict VOID "the set-up ended half-way in an earlier step: a second one would double it"
+	put begun yes
 	need_session
 	for g in host vm; do dc "$g" 'god on' >/dev/null; done
 	own_it host; own_it vm
@@ -180,6 +182,10 @@ set_up() {
 	# shellcheck disable=SC2046
 	build host $TURRET $(get spot); put host_turret "$MADE"
 	say "set-up: the host's turret $MADE at the friend's turret's spot"
+	# a robot's first words to the one who made it are a scene of the game's own, wherever it stands: ended before the join
+	if [ -n "$(get robot)" ]; then
+		_hailed() { menu_open vm DialogueMenu; }; wait_for 30 _hailed && { sleep 2; dc vm 'dialogue reset' >/dev/null; sleep 3; say "set-up: the robot's first talk ended by the dev command dialogue reset"; }
+	fi
 	menu_open vm DialogueMenu && verdict VOID "the friend is spoken to before the join"
 	if [ "$kept_off" = no ]; then   # not kept away by that: waited for, half a game hour at the most (90 s), before any figure
 		was=$(number vm); sleep 100; say "the first beacon's own settlers: the friend's own were $was and are $(number vm)"
@@ -249,7 +255,7 @@ daily() {
 }
 
 _job() { dc vm "wsinfo $1" | grep -oE ' owner=[0-9A-F]+' | cut -d= -f2; }
-_has_job() { [ "$(_job "$1")" = "$2" ]; }   # (a piece just built is the player's faction's)
+_has_job() { [ "$(_job "$1")" = "$2" ]; }   # (a piece just built is the player's faction's; then its owner is the actor's base)
 _at_foe() { [ "$(field "$(dc vm "combat $1")" target)" = "$2" ]; }
 saved() {
 	local ids figs i foe robot turret p x y z
@@ -272,7 +278,8 @@ saved() {
 	if [ -n "$robot" ]; then
 		build vm $GUN $((${x%.*} - 500)) $((${y%.*} - 500)) "${z%.*}"
 		dc vm "console cqf WorkshopParent \"WorkshopParentScript.AssignActorToObjectPUBLIC\" $robot $MADE" >/dev/null
-		wait_for 20 _has_job "$MADE" "$robot"; is "the robot takes a job (a gun's owner)" "$(_job "$MADE")" "$robot"
+		p=$(row "$robot" | grep -oE 'base=[0-9A-F]+' | cut -d= -f2)
+		wait_for 20 _has_job "$MADE" "$p"; is "the robot takes a job (a gun's owner, its base)" "$(_job "$MADE")" "$p"
 	else bad "there was no robot"; fi
 	for i in 1 2 3; do   # one raider can fall to the settlers before the turret turns to it
 		foe=$(dc vm "spawnenemies $RAIDER 1 600" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); [ -n "$foe" ] || break
@@ -281,11 +288,6 @@ saved() {
 	done
 	is "the turret goes for a raider" "$([ -n "$foe" ] && echo yes || echo no)" yes
 	[ -n "$foe" ] && { say "look: the turret $(dc vm "combat $turret"); the raider $(dc vm "combat $foe")"; sleep 5; say "look: 5 s later the raider $(dc vm "combat $foe")"; dc vm "console $foe.kill" >/dev/null; }
-	if [ -n "$robot" ]; then
-		rwalk vm "$robot" 110; rpress_e vm "$robot"; sleep 3
-		say "look: the robot spoken to with a real E: the crosshair named '$ROLLOVER' at $PRESS_DIST; menus open: $(menus vm)"
-		dc vm 'pad button b 100' >/dev/null; sleep 1; step_aside vm "$robot" 400   # out of the talk before the next join
-	fi
 	end "$(grep -c . <<<"$ids") of the friend's own came back with the save, the figures the same"
 }
 
@@ -332,6 +334,7 @@ stimpaks() {
 		wait_for 30 _copy "$crate" || verdict VOID "the friend has no copy of the host's container $crate"
 		dc vm "console player.removeitem $STIM 9999" >/dev/null; sleep 1; dc vm "console player.additem $STIM 4" >/dev/null; sleep 2   # 4: no quantity box comes up
 		[ "$try" = 1 ] && { dc vm "console player.moveto $COPY 0 -300 10" >/dev/null; sleep 4; say "set-up: the friend put 300 units from the container by console; the way to it and the E are real"; }
+		dc vm 'pad unplug' >/dev/null; sleep 1   # the container is opened with a real key, which the game leaves alone while a pad is in use
 		ropen vm "$COPY" || verdict VOID "try $try: the friend did not open the container: $OPEN_WHY"
 		was=$(sum); is_int "$was" && [ "$(carried)" = 4 ] || verdict VOID "try $try: the friend carries $(carried) Stimpaks, not 4"
 		dc vm 'pad trigger l 1 150' >/dev/null; sleep 1.2
@@ -368,6 +371,13 @@ animals() {
 	figures "with the host's brahmin's copy"; same_figures "the copy changes none of the friend's own figures" "$before"
 	alone; sleep 3
 	is "alone again, the brahmins that stand (the friend's own)" "$(standing vm Brahmin | paste -sd, -)" "$mine"
+	# last of all: a robot spoken to counts as one that has been a companion, and those are left standing in a session
+	robot=$(get robot)
+	if [ -n "$robot" ]; then
+		rwalk vm "$robot" 110; rpress_e vm "$robot"; sleep 3
+		say "look: the robot spoken to with a real E: the crosshair named '$ROLLOVER' at $PRESS_DIST; menus open: $(menus vm)"
+		dc vm 'pad button b 100' >/dev/null; sleep 1; step_aside vm "$robot" 400   # out of the talk before the next join
+	fi
 	end "one brahmin in the session, the host's, and the friend's own after it"
 }
 
