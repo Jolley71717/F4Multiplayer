@@ -4873,6 +4873,18 @@ namespace NpcSync
 		return out;
 	}
 
+	std::string DescribePair(RE::Actor* a_actor, RE::Actor* a_other)
+	{
+		const auto side = [](RE::Actor* a_one, RE::Actor* a_two) {
+			const auto process = a_one->currentProcess;
+			const auto target = a_one->currentCombatTarget.get();
+			return std::format("{:08X} hostileTo={} detects={} inCombat={} target={:08X} group={} level={} puppet={} niFlags={:08X} boolFlags={:08X} moreFlags={:08X} owner={}", a_one->GetFormID(), a_one->GetHostileToActor(a_two), DetectionLevel(a_one, a_two), a_one->IsInCombat(),
+				target ? target->GetFormID() : 0, a_one->GetCombatGroup() != nullptr, process ? static_cast<int>(process->processLevel) : -1, Puppets::IsPuppet(a_one), a_one->niFlags.flags,
+				a_one->boolFlags.underlying(), a_one->moreFlags, Owner(a_one->GetFormID()));
+		};
+		return std::format("{} | {}", side(a_actor, a_other), side(a_other, a_actor));
+	}
+
 	std::string DescribeMirror(std::uint32_t a_refId)
 	{
 		if (const auto frame = FrameRef(a_refId)) {

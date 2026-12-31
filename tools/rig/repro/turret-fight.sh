@@ -7,7 +7,7 @@
 #   settler <name>                   a settler made by the game's own CreateActor in the host's game, with a gun and ammunition (console)
 #   robot <name>                     a robot in the friend's game linked to the workbench (console placeatme, dev wslink)
 #   codsworth <name>                 Codsworth switched on again: an NPC every game has, run by the host's game
-#   fight <label> <host|vm> <secs> [away] <name>   that game makes a Glowing One (400 health) 600 units off, towards the workbench;
+#   fight <label> <host|vm> <secs> [away] <name>   that game makes a Glowing One (400 health) 600 units off, towards the workbench (a raider without a gun when the label says raider);
 #                                    both games are read about every second. away: that player leaves for Diamond City (console coc)
 #                                    as soon as the other game has the enemy, and comes back after
 #   away <name>                      that NPC switched off in both games (console), out of the next fight
@@ -18,7 +18,7 @@ cd "$(dirname "$0")" || exit 2
 REPRO_OUT=${REPRO_OUT:-${PLAN_OUT:+$PLAN_OUT/turret-fight}}
 REPRO_NAME=turret-fight
 . ./lib.sh
-BENCH=000250FE; CODSWORTH=0001CA7D; GHOUL=${GHOUL:-00020BCC}
+BENCH=000250FE; CODSWORTH=0001CA7D; GHOUL=${GHOUL:-00020BCC}; RAIDER=${RAIDER:-001AE38D}
 NAMES=${PLAN_OUT:-$REPRO_OUT}/settle-trace.names; TABLE=$REPRO_OUT/table.txt
 ACTION=$1; shift
 touch "$NAMES" "$TABLE"
@@ -94,20 +94,35 @@ fight)
 	oth=$(other_game "$run"); DH=$(_in host "$name"); DV=$(_in vm "$name")
 	{ [ -n "$DH" ] && [ -n "$DV" ]; } || verdict VOID "$name is not in both games (host '$DH', friend '$DV')"
 	for w in host vm; do d=$DH; [ $w = vm ] && d=$DV; say "$label: $w's $name $d: $(dc $w "refinfo $d" | grep -oE '3d=[a-z]+|disabled=[a-z]+|hp=[-0-9.]+|owner=[0-9]+' | tr '\n' ' ') $(dc $w "wsinfo $d" | grep -oE 'copy=[a-z]+|theirPower=[a-z]+|powered=[a-z/]+' | tr '\n' ' ') $(dc $w "flags $d" | grep -oE 'lifeState=[0-9]+')"; done
+	# Codsworth, switched off at the set-up, was back and killed the friend's enemy for the turret once: off again before each fight not his
+	if [ "$DH" != "$CODSWORTH" ]; then
+		for w in host vm; do [ "$(field "$(dc $w "refinfo $CODSWORTH")" disabled)" = true ] || { say "$label: $w's Codsworth was back: switched off again"; dc $w "console $CODSWORTH.disable" >/dev/null; }; done
+	fi
 	dc "$run" "turnto $BENCH 300" >/dev/null; sleep 1
 	rmark host fight; rmark vm fight; for w in host vm; do dc $w "launchlog 200" >/dev/null; done
-	E=$(dc "$run" "spawnenemies $GHOUL 1 600" | grep -oE 'ids=[0-9A-F]{8}' | cut -d= -f2); [ -n "$E" ] || verdict VOID "$run made no enemy"
+	foe=$GHOUL; case "$label" in *aider*) foe=$RAIDER ;; esac
+	E=$(dc "$run" "spawnenemies $foe 1 600" | grep -oE 'ids=[0-9A-F]{8}' | cut -d= -f2); [ -n "$E" ] || verdict VOID "$run made no enemy"
 	T0=$(date +%s%3N); OTHER=""
 	wait_for 25 _spawned "$run" "$E" fight || say "$label: $oth never got a copy of $E: $(dc "$run" "sharewhy $E" | cut -c1-300)"
 	EH=$E; EV=$OTHER; [ "$run" = vm ] && { EH=$OTHER; EV=$E; }
-	say "$label: the enemy is $E in $run's game (set-up, dev spawnenemies $GHOUL), ${OTHER:-none} in $oth's"
+	# where it lands is the engine's choice, once a roof no turret sees: put on the street before the piece, and held there in both games,
+	# as it smashed the turret (80 health) in 6 s when free
+	read -r fx fy fz <<<"${FOE_SPOT:--79379 89690 7845}"
+	for a in "x $fx" "y $fy" "z $fz"; do dc "$run" "console $E.setpos $a" >/dev/null; done
+	[ "$foe" = "$GHOUL" ] || dc "$run" "console $E.removeallitems" >/dev/null   # no gun: it would shoot the turret from there
+	dc "$run" "console $E.setrestrained 1" >/dev/null; [ -z "$OTHER" ] || dc "$oth" "console $OTHER.setrestrained 1" >/dev/null
+	say "$label: the enemy is $E in $run's game (set-up, dev spawnenemies $foe), ${OTHER:-none} in $oth's"
 	[ -n "$away" ] && { say "$label: $run leaves for Diamond City (console coc, for the walk away)"; dc "$run" "console coc DiamondCityExt" >/dev/null; }
-	DEADH=-; DEADV=-; H15=-; V15=-; HF=-; VF=-; TH=0; TV=0; N=0
+	DEADH=-; DEADV=-; H15=-; V15=-; HF=-; VF=-; TH=0; TV=0; N=0; NEXT=0
 	while :; do
 		t=$(( ($(date +%s%3N) - T0) / 1000 )); [ $t -ge "$secs" ] && break
-		_look host "${EH:-0}" "$DH" "$REPRO_OUT/h" & _look vm "${EV:-0}" "$DV" "$REPRO_OUT/v" & wait %1 %2 2>/dev/null
+		_look host "${EH:-0}" "$DH" "$REPRO_OUT/h" & P1=$!; _look vm "${EV:-0}" "$DV" "$REPRO_OUT/v" & wait "$P1" "$!" 2>/dev/null   # (a bare wait, or a job number, waits for the watcher of lib.sh for good)
 		read -r h hd ho ht hl hh < "$REPRO_OUT/h"; read -r v vd vo vt vl vh < "$REPRO_OUT/v"; N=$((N + 1))
 		echo "$t $h $hd $ho $ht $hl $hh | $v $vd $vo $vt $vl $vh" >> "$REPRO_OUT/samples-$label.txt"
+		if [ $t -ge $NEXT ]; then
+			NEXT=$((t + 5))
+			for w in host vm; do d=$DH e=$EH; [ $w = vm ] && d=$DV e=$EV; say "$label: ${t}s $w: $(dc $w "combat ${e:-0} $d" | cut -c1-560)"; done
+		fi
 		[ "$HF" = - ] && HF=$h; [ "$VF" = - ] && VF=$v
 		[ "$ht" = "$EH" ] && TH=$((TH + 1)); [ "$vt" = "$EV" ] && TV=$((TV + 1))
 		[ $t -le 16 ] && { H15=$h; V15=$v; }

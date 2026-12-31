@@ -2316,10 +2316,16 @@ namespace DevCommands
 		// combat <refHex>: whether an actor is in combat and whom it targets.
 		std::string Combat(std::string_view a_args)
 		{
-			const auto id = ParseHex(a_args);
+			const auto args = SplitArgs(a_args);
+			const auto id = args.empty() ? std::nullopt : ParseHex(args[0]);
 			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			if (!actor) {
-				return "error: usage: combat <actorHex>";
+				return "error: usage: combat <actorHex> [otherHex]";
+			}
+			if (args.size() > 1) {
+				const auto otherId = ParseHex(args[1]);
+				const auto other = otherId ? SaveGuard::LookUp<RE::Actor>(*otherId) : nullptr;
+				return other ? NpcSync::DescribePair(actor, other) : "error: no such other actor";
 			}
 			const auto target = actor->currentCombatTarget.get();
 			return std::format("inCombat={} target={:08X} dead={} hp={:.0f}", actor->IsInCombat(), target ? target->GetFormID() : 0, actor->IsDead(false),

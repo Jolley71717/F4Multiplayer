@@ -198,6 +198,10 @@ namespace NpcSync
 	// armor frame, who runs it and where ours stands.
 	std::string DescribeMirror(std::uint32_t a_refId);
 
+	// Dev `combat <ref> <other>`: each of the two toward the other (hostile, how well it detects it: -1000 for never), its own fight,
+	// its AI process level (0: high), whether it is a puppet here, and the engine's flags.
+	std::string DescribePair(RE::Actor* a_actor, RE::Actor* a_other);
+
 	// Dev (`gear <refHex>`): an NPC's armor and weapons as our game has them, for comparing two games' copies of one NPC:
 	// the session's id for it, what it wears and what else it carries of armor and weapons (sorted), the mods on what it
 	// wears, and the owner's last report (mirrored NPCs) and whether our copy was dressed to its roll. a_refId: a session's

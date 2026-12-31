@@ -1,0 +1,50 @@
+# turrets-two-games.plan: do a settlement's turrets, settlers and robots hurt enemies in each other's games? A turret built in workshop
+# mode is live in every game, and its hits count only on the enemies that game runs (CopyHealth::Judge, OurSpawn).
+# The first four fights of turrets-two-games.plan, for when the host's build failed there or Codsworth took part.
+
+title  Whose enemies do machinegun turrets hurt, built by either player
+pr     1464
+cell   SanctuaryExt
+restore latest
+timeline both '(CopyWatch: (hit on our copy|our copy)|WorkshopSync: .*(turret|copy))'
+
+step setup
+run repro/settle-trace.sh setup
+expect exit 0
+run repro/settle-trace.sh free
+run repro/turret-fight.sh setup
+expect exit 0
+
+step host-turret
+run repro/settle-trace.sh enter host
+expect exit 0
+run repro/settle-trace.sh build host mgh DEFENSE,TURRETS
+expect exit 0
+run repro/settle-trace.sh landed mgh
+expect exit 0
+run repro/settle-trace.sh leave host
+run repro/turret-fight.sh fight 1-hostTurret-hostEnemy host 75 mgh
+expect exit 0
+run repro/turret-fight.sh fight 2-hostTurret-friendEnemy vm 75 mgh
+expect exit 0
+run repro/turret-fight.sh fight 2r-hostTurret-friendRaider vm 45 mgh
+expect exit 0
+run repro/turret-fight.sh fight 1r-hostTurret-hostRaider host 45 mgh
+expect exit 0
+run repro/turret-fight.sh gone mgh
+
+step friend-turret
+run repro/settle-trace.sh enter vm
+expect exit 0
+run repro/settle-trace.sh build vm mgv DEFENSE,TURRETS
+expect exit 0
+run repro/settle-trace.sh leave vm
+run repro/turret-fight.sh fight 3-friendTurret-hostEnemy host 60 mgv
+expect exit 0
+run repro/turret-fight.sh fight 4-friendTurret-friendEnemy vm 60 mgv
+expect exit 0
+run repro/turret-fight.sh fight 4r-friendTurret-friendRaider vm 45 mgv
+expect exit 0
+run repro/turret-fight.sh gone mgv
+
+final
