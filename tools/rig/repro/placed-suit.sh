@@ -180,7 +180,10 @@ apart | strip)   # the friend out of the session: the two worlds set up by conso
 	if [ "$PART" = apart ]; then
 		: > "$KEEP"; for w in host vm; do dc $w "god on" >/dev/null; done
 		for w in host vm; do dc $w "console 000250FE.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; done; sleep 2   # the settlement is theirs in both worlds
-		free_it; dc host "console $R.moveto player 0 260 5" >/dev/null; sleep 4; keep at "$(dc host "refinfo $R" | grep -oE ' [xyz]=[-0-9.]+' | cut -d= -f2 | tr '\n' ' ')"
+		free_it; dc host "console $R.moveto player 0 260 5" >/dev/null; sleep 4
+		# a frame brought here before its first sight was never filled: the six pieces it would have, by console
+		[ -n "$(pieces host $R)" ] || for p in 00154ABD 00154ABE 00154ABF 00154AC0 00154AC1 00154AC2; do dc host "console $R.additem $p 1" >/dev/null; done; sleep 2
+		keep at "$(dc host "refinfo $R" | grep -oE ' [xyz]=[-0-9.]+' | cut -d= -f2 | tr '\n' ' ')"
 		dc vm "console $R.moveto player 0 260 5" >/dev/null; sleep 3; dc vm "console $R.disable" >/dev/null
 	else
 		dc vm "console $R.enable" >/dev/null; sleep 3; for p in $(pieces vm $R); do [ "${p%x*}" = $CORE ] || dc vm "console $R.removeitem ${p%x*} ${p#*x}" >/dev/null; done; dc vm "console $R.additem $CORE 1" >/dev/null; sleep 2; keep own "$(pieces vm $R)"
