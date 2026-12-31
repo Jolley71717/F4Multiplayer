@@ -263,6 +263,9 @@ namespace FormTranslate
 		// of the rest stay, so the return still answers for each by the owner's number.
 		inline bool MapLending(Context& a_ctx, Protocol::FrameLending& a_msg)
 		{
+			if (!a_ctx.Key(a_msg.spawnId)) {
+				return false;  // a placed frame of a plugin the other side lacks (a spawn id stays)
+			}
 			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
 				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
 			});
@@ -275,6 +278,12 @@ namespace FormTranslate
 		{
 			if (!a_ctx.Key(a_msg.spawnId)) {
 				return false;  // a frame of a plugin the other side lacks (a spawn id stays)
+			}
+			if (a_msg.base != 0 && !a_ctx.Key(a_msg.base)) {
+				return false;  // or a frame placed from a base of one
+			}
+			if (a_msg.left && !a_ctx.Place(a_msg.left->cell, a_msg.left->worldspace)) {
+				return false;  // or left in a place the other side lacks
 			}
 			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
 				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
@@ -296,6 +305,9 @@ namespace FormTranslate
 		// A return's place, or none (both 0): the owner's game then puts its frame back where it was lent from.
 		inline bool MapReturn(Context& a_ctx, Protocol::FrameReturn& a_msg)
 		{
+			if (!a_ctx.Key(a_msg.spawnId)) {
+				return false;  // as MapLending
+			}
 			auto cell = a_msg.cell;
 			auto worldspace = a_msg.worldspace;
 			if (a_ctx.Place(cell, worldspace)) {
@@ -1237,7 +1249,16 @@ namespace FormTranslate
 			break;  // counts and numbers
 		case MessageType::kBorrowFrame:
 		case MessageType::kLoanAsked:
-			break;  // a spawn id (the session's own) and a player id
+			// (a frame of a plugin the other side lacks can't be asked for there; a spawn id stays)
+			Apply<FrameBorrow>(a_packet, ctx, DecodeFrameBorrow, [&](FrameBorrow& m) { return ctx.Key(m.spawnId); }, typed);
+			break;
+		case MessageType::kFrameUsed:
+			// A frame the other side can't name is left out; the list goes on, empty too (it says the sender's game told).
+			Apply<FrameUses>(a_packet, ctx, DecodeFrameUses, [&](FrameUses& m) {
+				ctx.Entries(m.uses, [&](FrameUse& a_use) { return ctx.Key(a_use.frame) && ctx.Key(a_use.base); });
+				return !m.live || !m.uses.empty();
+			}, plain);
+			break;
 		case MessageType::kLendFrame:
 		case MessageType::kFrameLent:
 			Apply<FrameLending>(a_packet, ctx, DecodeFrameLending, [&](FrameLending& m) { return detail::MapLending(ctx, m); }, typed);

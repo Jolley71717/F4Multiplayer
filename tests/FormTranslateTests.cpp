@@ -454,7 +454,25 @@ TEST("form translate: the pieces on a frame a plugin placed go under the session
 	const auto sent = DecodeFrameKit(*there);
 	REQUIRE(sent);
 	CHECK(sent->spawnId == SESSION_SHARED);
+	CHECK(sent->base == 0);
 	CHECK(!After(Encode(FrameKit{ 0, MINE, {} }, MT::kReportFrameKit), MISSING, Way::kToSession));
+	// The base it is placed from goes the same way.
+	const auto based = After(Encode(FrameKit{ .spawnId = SHARED, .base = SHARED, .worn = true }, MT::kReportFrameKit), MISSING, Way::kToSession);
+	REQUIRE(based);
+	const auto worn = DecodeFrameKit(*based);
+	REQUIRE(worn);
+	CHECK((*worn == FrameKit{ .spawnId = SESSION_SHARED, .base = SESSION_SHARED, .worn = true }));
+	CHECK(!After(Encode(FrameKit{ .spawnId = SHARED, .base = MINE }, MT::kReportFrameKit), MISSING, Way::kToSession));
+	// So does the place an NPC left it in, and one in a place the other side lacks is not told.
+	FrameKit left{ .spawnId = SHARED, .base = SHARED, .left = FrameUseBook::Place{ 0, SHARED, 1.0f, 2.0f, 3.0f, 0.5f } };
+	const auto walked = After(Encode(left, MT::kReportFrameKit), MISSING, Way::kToSession);
+	REQUIRE(walked);
+	const auto spot = DecodeFrameKit(*walked);
+	REQUIRE(spot);
+	REQUIRE(spot->left);
+	CHECK((*spot->left == FrameUseBook::Place{ 0, SESSION_SHARED, 1.0f, 2.0f, 3.0f, 0.5f }));
+	left.left->worldspace = MINE;
+	CHECK(!After(Encode(left, MT::kReportFrameKit), MISSING, Way::kToSession));
 	CHECK(!After(Encode(FrameKit{ 3, THEIRS, {} }, MT::kFrameKit), MISSING, Way::kToLocal));
 }
 
@@ -990,6 +1008,30 @@ TEST("form translate: what a player stands on is mapped, and is nothing where th
 	REQUIRE(own);
 	CHECK(own->platform == 0u);
 	CHECK(own->x == state.x);
+}
+
+TEST("form translate: a used suit the other side lacks is left out of the list, which goes on even empty, and a live one alone doesn't go")
+{
+	const auto there = After(Encode(FrameUses{ false, { { SHARED, SHARED, 7 }, { MINE, SHARED, 8 } } }), MISSING, Way::kToSession);
+	REQUIRE(there);
+	CHECK((DecodeFrameUses(*there) == FrameUses{ false, { { SESSION_SHARED, SESSION_SHARED, 7 } } }));
+	const auto none = After(Encode(FrameUses{ false, { { MINE, SHARED, 8 } } }), MISSING, Way::kToSession);
+	REQUIRE(none);
+	CHECK(DecodeFrameUses(*none) == FrameUses{});
+	CHECK(!After(Encode(FrameUses{ true, { { MINE, SHARED, 0 } } }), MISSING, Way::kToSession));
+}
+
+TEST("form translate: a loan of a placed frame goes under the session's id of it, a spawn's as it is, and not at all where the frame is missing")
+{
+	const auto ask = After(Encode(FrameBorrow{ 2, SHARED }, MT::kBorrowFrame), MISSING, Way::kToSession);
+	REQUIRE(ask);
+	CHECK(DecodeFrameBorrow(*ask)->spawnId == SESSION_SHARED);
+	const auto spawn = After(Encode(FrameBorrow{ 2, RUNTIME_REF }, MT::kBorrowFrame), MISSING, Way::kToSession);
+	REQUIRE(spawn);
+	CHECK(DecodeFrameBorrow(*spawn)->spawnId == RUNTIME_REF);
+	CHECK(!After(Encode(FrameBorrow{ 2, MINE }, MT::kBorrowFrame), MISSING, Way::kToSession));
+	CHECK(!After(Encode(FrameLending{ 3, 2, THEIRS, LoanRefusal::kNone, {} }, MT::kFrameLent), MISSING, Way::kToLocal));
+	CHECK(!After(Encode(FrameReturn{ .borrowerId = 2, .ownerId = 3, .spawnId = THEIRS, .ended = true }, MT::kFrameReturned), MISSING, Way::kToLocal));
 }
 
 TEST("form translate: gear named by its place stays there, blank, where the session lacks its base or a mod, and the next keeps its number")

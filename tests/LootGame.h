@@ -1203,6 +1203,15 @@ namespace LootTest
 			return it != built.end() ? std::optional{ it->second } : std::nullopt;
 		}
 
+		// Friends' moves made at a workbench, their container scrapped before they came.
+		std::vector<Protocol::ContainerChange> atScrapBench;
+
+		void AtScrapBench(const Protocol::ContainerChange& a_change) override
+		{
+			atScrapBench.push_back(a_change);
+			Apply(a_change);
+		}
+
 		std::uint32_t CopyOf(const BuiltHolders::Key& a_key) override
 		{
 			for (const auto& [ref, key] : built) {

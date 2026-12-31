@@ -122,10 +122,44 @@ TEST("settler spawns: the host's game shares its runtime settler of a workbench 
 	CHECK(BenchWith([](Facts& a_facts) { a_facts.companion = true; }) == 0);
 	CHECK(BenchWith([](Facts& a_facts) { a_facts.built = true; }) == 0);
 	// No command keyword on the live actor: a turret (a templated machinegun turret's base record says nothing of it), a
-	// brahmin, anything else linked to the workbench. Never a settler, whatever else is true of it.
+	// pack brahmin, anything else linked to the workbench that is no animal of the settlement's (below).
 	CHECK(BenchWith([](Facts& a_facts) { a_facts.commandable = false; }) == 0);
 	// Nothing known: nothing shared.
 	CHECK(SettlerSpawns::BenchToName(Facts{}) == 0);
+}
+
+TEST("settler spawns: a settlement's animal is shared as its settlers are, though nobody can command it")
+{
+	const auto with = [](auto a_change) {
+		return BenchWith([&](Facts& a_facts) {
+			a_facts.commandable = false;
+			a_facts.animal = true;
+			a_change(a_facts);
+		});
+	};
+	CHECK(with([](Facts&) {}) == BENCH);
+	CHECK(with([](Facts& a_facts) { a_facts.serves = false; }) == 0);
+	CHECK(with([](Facts& a_facts) { a_facts.bench = 0; }) == 0);  // linked to no workbench: no animal of a settlement's
+	CHECK(with([](Facts& a_facts) { a_facts.benchOurs = false; }) == 0);
+	CHECK(with([](Facts& a_facts) { a_facts.alive = false; }) == 0);
+	CHECK(with([](Facts& a_facts) { a_facts.companion = true; }) == 0);
+	CHECK(with([](Facts& a_facts) { a_facts.built = true; }) == 0);
+}
+
+TEST("settler spawns: which creature is an animal of a settlement's: no turret or robot, and none that walks with somebody")
+{
+	using SettlerSpawns::Animal;
+	using SettlerSpawns::AnimalFacts;
+	CHECK(Animal({ .creature = true }));
+	CHECK(!Animal({}));                                      // a person
+	CHECK(!Animal({ .creature = true, .vertibird = true }));
+	CHECK(!Animal({ .creature = true, .piece = true }));     // a turret's race may allow no dialogue either
+	CHECK(!Animal({ .creature = true, .led = true }));       // a supply line's pack brahmin: LedCreatures
+	// Bought of the vendor: led until the sale's scripts take that link off, then the settlement's.
+	AnimalFacts bought{ .creature = true, .led = true };
+	CHECK(!Animal(bought));
+	bought.led = false;
+	CHECK(Animal(bought));
 }
 
 TEST("settler spawns: with a settler's place free it goes as a settler; with none, as a fight's spawn or not at all")

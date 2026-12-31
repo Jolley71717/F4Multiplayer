@@ -2316,10 +2316,16 @@ namespace DevCommands
 		// combat <refHex>: whether an actor is in combat and whom it targets.
 		std::string Combat(std::string_view a_args)
 		{
-			const auto id = ParseHex(a_args);
+			const auto args = SplitArgs(a_args);
+			const auto id = args.empty() ? std::nullopt : ParseHex(args[0]);
 			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			if (!actor) {
-				return "error: usage: combat <actorHex>";
+				return "error: usage: combat <actorHex> [otherHex]";
+			}
+			if (args.size() > 1) {
+				const auto otherId = ParseHex(args[1]);
+				const auto other = otherId ? SaveGuard::LookUp<RE::Actor>(*otherId) : nullptr;
+				return other ? NpcSync::DescribePair(actor, other) : "error: no such other actor";
 			}
 			const auto target = actor->currentCombatTarget.get();
 			return std::format("inCombat={} target={:08X} dead={} hp={:.0f}", actor->IsInCombat(), target ? target->GetFormID() : 0, actor->IsDead(false),
@@ -2916,7 +2922,7 @@ namespace DevCommands
 				health = std::format(" hp={:.1f} permHp={:.1f} baseHp={:.1f} modPerm={:.1f} modTemp={:.1f} modDamage={:.1f} owner={} dead={}", owner.GetActorValue(info),
 					owner.GetPermanentActorValue(info), owner.GetBaseActorValue(info), owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, info),
 					owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, info), owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, info),
-					NpcSync::Owner(actor->GetFormID()), actor->IsDead(false));
+					NpcSync::Owner(NpcSync::SessionId(actor->GetFormID())), actor->IsDead(false));
 			}
 			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? " ghost=" + CopyWatch::GhostState(actor) : std::string{}) + health;
 		}
@@ -6691,6 +6697,7 @@ namespace DevCommands
 			Entry{ "pad", VirtualPad::Command },
 			Entry{ "walkto", VirtualPad::WalkTo },
 			Entry{ "friendbot", FriendBot::Command },
+			Entry{ "travelto", FriendBot::Travel },
 			Entry{ "mouse", Mouse },
 			Entry{ "click", Click },
 			Entry{ "mousedev", MouseDev },

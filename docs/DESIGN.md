@@ -1626,7 +1626,7 @@ so first, and its next state says it is back:
   Nothing is mirrored (a frame has no AI) and its pieces are its own game's (loot keeps frames per player). A
   synced frame is not written off as the receiver's own suit for having been moved, or for their player's earlier
   use of it (`ArmorFrames::OriginalFacts::synced`). `net status`: `frames=` run/standing, `frameStates=`,
-  `framesMoved=` in place/through the console, `frameGaveUp=`; the `mirror <ref>` dev command describes one.
+  `framesMoved=` in place/through the console; the `mirror <ref>` dev command describes one.
 
 ## Spawns (src/game/Spawns.cpp, src/game/SpawnBook.h)
 
@@ -1782,14 +1782,48 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   join. Each game now writes down the frames its player got into or put a piece on (id and base, in the co-save's `SUIT`
   record), in a session or not, and shares the ones its game made. One parked before that counts when it holds
   pieces and stands in the build area of a settlement its player owns.
-- The pieces on a frame a plugin placed. That frame is each game's own, with its own pieces, so a friend's changes to it
-  never showed. The game that runs one its player calls theirs tells what it holds, in the same message under the frame's
-  own id. The server takes that from the one who runs it alone, and forgets it when they stop. Every other game draws those
-  pieces on its own frame and changes nothing in it (`Equipment::DrawFramePieces`: the two halves of the engine's
-  +98C470, on the 3D and on the frame's list of drawn mods). Its own pieces are drawn again before a save, when the session
-  ends, when the friend's game stops running the frame, and when anyone here gets into it. Getting into such a frame still
-  gives each player the pieces their own game has on it. After a rejoin a guest's changed frame of this kind shows
-  again once the guest uses it. `net status`: `suits: own= kitsSent= kitsHeard= shown= drawnNow= putBack=`.
+- A suit a plugin placed is somebody's (0.47.0; `common/FrameUseBook.h`, `FrameShare::Double`, `ParkedSuits.cpp`). Every
+  game has its own reference of such a frame, with its own pieces, and two saves can each hold it as their player's suit in
+  two places. Up to 0.46 the frame went to one of them, and the other's stood where the friend had left theirs, with the
+  friend's pieces drawn on it. Now:
+  - The server keeps who used each placed frame last (`kFrameUsed`: told live as a player gets in, gets out or puts a piece
+    on it, and as a list from their save when they join or load). That player's game runs it. It is kept with the session.
+  - Our own reference of a placed frame is never moved by where another game says its own stands (its state), nor filled,
+    whoever's it is there and whether the word that it is a suit has come or not. A late or lost word leaves the friend's suit
+    undrawn for that while.
+  - One word moves ours: an NPC of the host's world walked off in a frame no player ever used, and got out of it. The host's
+    game says so from what it saw (`ParkedSuits::OnNpcIn`), with the spot (`FrameKit::left`), never because a frame isn't known
+    to be anyone's. The server keeps it with the session (layout 63) and tells whoever joins. Any player's use of the frame, now
+    or by their save, before or after, takes it back for good (`FrameUseBook::Book::Taken`). Ours goes there once the spot is in
+    sight, unless anybody here ever touched it, a quest holds it, someone is in it or its transfer menu is open
+    (`FrameShare::FollowsNpc`); it is asked again after a load.
+  - The game that runs one its player calls theirs tells what it holds in the pieces' message (`kReportFrameKit`, under the
+    frame's own id, with its base), and says it is worn, without pieces, as they get in. That message makes it their
+    suit everywhere else: a copy of it stands where their game has it (`Spawns::PlacedSuit`), as one of a frame their game
+    made does, with their pieces. Our own reference is neither moved nor changed. Nothing is drawn on it any more.
+  - Ours is not drawn (its 3D alone, never saved) only while such a copy stands within 32 units of it and nobody here ever
+    touched it: not in the book, not used or worn here, not owned, not lent, held by no quest, switched by no other
+    reference, and with no change of what it holds in our save (`FrameShare::ChangedHere`). The engine marks that change (0x20) as
+    an item is added or taken (+502C70, ID 2200949; +500BA0, ID 2200919), and as it rolls the leveled lists of the frame's base
+    into it (+5045B0, ID 2200959), which marks 0x8000000 too. Each piece of such a roll carries its list's id
+    (`ExtraLeveledItem`, by +504040, ID 2200957), which a save keeps. So with both marks ours counts as unchanged only
+    while it stands where it was placed (or where the host's NPC left it) and each stack in it is from a list of its own base,
+    or is that base's plain entry and no more of it than the base gives. Anything else, or a list that can't be read, is a
+    change. A piece taken out is not seen by this (a list may give none), nor one from another frame of the same list, nor a
+    better mod our player put on a piece at a power armor station without ever getting in (the piece keeps its list's id):
+    ours is only not drawn meanwhile, and all in it is there when the copy has gone.
+    One that was changed goes undrawn too while no armor is on it and all else of this holds (`FrameShare::MayHide`): up to 0.46
+    ours was brought to where a friend's stood, and a bare one there would keep their copy away. Such a one is our player's
+    by use alone (worn, last used, with a time of use in the save's record: `SuitBook::Book::KnownUse`), not by standing in a
+    settlement they own with a core in it, which the record holds too, without a time, as it does one from before times were kept. What is
+    in it stays in it, and can't be reached while the friend's copy stands on it.
+    A press on it goes to the copy. Any other frame of ours at that spot stays, and the copy is not placed there: with pieces
+    of its own on it, or a suit of our player's, we see ours, not the friend's, until they leave theirs somewhere else.
+    A frame a running quest of ours still points at is never hidden, as our quest must be able to find it: the suit on the museum's
+    roof in Concord until When Freedom Calls ends. Both are looked at every frame, so it gives way as the quest ends, in the session.
+    A placed suit in the wild that nobody used is each world's own: it is not shown to a friend whose world has it no more.
+  - A friend borrows such a suit as they do one a game made (below), under the placed frame's own id.
+  `net status`: `suits: own= usesSent= told= kitsSent= kitsHeard= hides= hiddenNow= shownAgain= npcLeftSent= npcLeftHeard= npcLeftMoved=`.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and
   tested; the server's side in `Server.cpp`). Their press of E on its copy asks the owner's game for it (`kBorrowFrame`;
   the server keeps one loan per frame and per borrower and relays the ask as `kLoanAsked`), which says yes while its
@@ -3628,7 +3662,11 @@ characters' worlds as `BUILT_ELSEWHERE`, which that game leaves alone; a joiner'
 for them. A piece the loot named that leaves the session, scrapped or reported lost (`kReportWorkshopGone`: its builder's
 world lacks it), numbers its emptying (`CONTAINER_EMPTIED` by player 0 at that key), so a new piece given the same id
 starts empty in every game's book, and the builder's game lets go of the changes still waiting for the old one
-(`builtStale=`: those numbered before the emptying, checked before whether the piece is loaded).
+(`builtStale=`: those numbered before the emptying, checked before whether the piece is loaded). A friend's move the server
+numbers after the builder's game scrapped (or stored) the piece and before it heard of that is nobody's to give back, so the
+builder's game makes it at the workbench that got the piece's contents (`LootSync::Scrapped`, `AtBench`, `builtLate=`): a
+put lies there with the rest instead of being lost, a take comes out of there, as far as it is there, instead of being had
+twice. It waits while the workbench can't be changed. A scrap from before a load isn't known, and such a move is left out.
 The server keeps what the session has in each piece as it numbers the changes there (`common/BuiltStock.h`: each copy's
 book, made empty and brought on change by change, a take of more than there is taking what there is, the emptying starting
 it again; made again from the session file's changes as it is read). A take by anyone but the piece's builder is made at
@@ -9914,8 +9952,7 @@ friend's own, not a host rule: no protocol or session file change. The log says 
 each settlement and "shown again" when they come back; the dev command `wsputaway` says the state and, with a reference and
 `cull`, `collision`, `both` or `off`, hides or shows one by hand. Rig: `sharedws-putaway`.
 
-Not covered: our own robots, and turrets the host didn't take over (actors), stand around the host's settlement in the friend's game (our own settlers made
-at run time are put away, below; a plugin's settler is every game's); a loose object
+Our own settlers made at run time, robots, turrets and animals are put away as actors, below (a plugin's settler is every game's). Not covered: a loose object
 resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); the stage 2 rule (one owner per
 settlement, a friend-owned settlement shown to everyone) is not here.
 
@@ -10209,7 +10246,7 @@ rule is in force and ours is the host's own game (`Serves`); the actor is linked
 keyword) to a settlement's workbench our player owns; that workbench is a plugin's reference (one made at run time names
 nothing a friend's game has); the actor is alive, is not our player's companion (the companion handling's), carries the command keyword by the engine's
 answer for the live actor (what our own workshop mode offers Command on, the roster's test: a turret, whatever its base record
-says, a brahmin or any other creature the workshop holds as its own has none), and is not a robot by its live race's keyword
+says, a brahmin or any other creature the workshop holds as its own has none) or is one of the settlement's animals (below), and is not a robot by its live race's keyword
 (Automatron's: pieces workshop mode builds, shared as the pieces are). Spawns asks for every runtime actor in high process it would otherwise
 not share, after the quest-alias, encounter and radiant rules have had their say.
 
@@ -10281,6 +10318,25 @@ settler and the VM hears of it as one, places a living copy where the host's set
 the host's game runs and offers Command on the copy, that the VM's save loaded alone holds no copy, that the VM has it again after a rejoin, and that the
 copy goes when the host's settler is removed.
 
+**A settlement's animals.** A brahmin of the settlement's was in no friend's game unless it fought. The daily update may bring one
+with a recruit (at a settlement with none, up to 20 in 100: `WorkshopParentScript.CreateActor` with `bBrahmin`, which places
+WorkshopBrahmin, 00114A65); one can be bought of the travelling vendor; Wasteland Workshop's animals come out of a cage and Far Harbor's
+are bought. Each becomes the workshop's own through `AddActorToWorkshop`, linked to the workbench by the workshop item keyword as a
+settler is, and gets no command keyword (read in the scripts, not seen). So `SettlerSpawns::Animal` tells them by that link and by what
+they are: a live race that allows no PC dialogue, not the vertibird's, no turret, robot or armor rack, and not linked to a living
+actor. The last leaves a supply line's pack brahmin to its own rule (`LedCreatures`), and one the vendor still leads until the sale
+takes that link off: it is asked anew at each look. One shared while it was led stays the plain spawn it was.
+- *Shared* as a settler: the same kind, naming its workbench, in the settlers' places. Not named in the roster, so nobody is
+  offered Command on it. No protocol change.
+- *Hostile or calm* is not asked, on either side: an untamed one turns from one to the other. Shared, it keeps its id; a
+  friend's own, put away, stays so.
+- *What it is worth* to a settlement is each world's own. A brahmin adds half again to at most 10 food of production, up to 3 of them
+  make fertilizer, and they eat nothing (read in the scripts). We link the copy in a friend's game to no workbench, so it should add nothing to
+  the friend's own figures, and the friend's own one, put away, goes on counting there (`PutAwayCount.h`): the play compares the figures.
+- *A friend's own* there goes as the friend's own settlers do (next section).
+
+Not run in a game.
+
 ### Our own runtime settlers at the host's settlements are put away too (src/game/PutAway.h `Settlers`, WorkshopSync.cpp)
 
 **What went wrong.** The section above shares the host's runtime settlers, but each friend's game still made its own at the
@@ -10314,9 +10370,9 @@ class done right already: the job is shared by its run and the friend's own refu
 friend's game in a session whose host is there and whose shared workshop is the rule), every actor our game made at run time
 (0xFF......) that is linked as a workshop's own to a workbench the host's game named as its own (`hostSettlements`),
 alive, with the command keyword on the live actor (a settler: what the host's game shares one by, `SettlerSpawns::BenchToName`;
-a turret, a brahmin or any other creature has none), no robot (a piece), not our player's companion, and no copy of a
-friend's spawn or piece and no stand-in (`PutAway::SettlerOfHost`); and of those, only a persistent reference in an
-attached cell (`PutAway::SettlerEligible`: below, why). A plugin's settler is the same in every game (NpcSync runs it) and
+a brahmin or any other animal has none; animals, robots and turrets: below), no armor rack, not our player's companion, and no copy of a
+friend's spawn or piece and no stand-in (`PutAway::SettlerOfHost`); and of those, only a persistent reference (a turret: any, made
+persistent by us) in an attached cell (`PutAway::SettlerEligible`: below, why). A plugin's settler is the same in every game (NpcSync runs it) and
 stays. They are looked for twice a second in each host workbench's linked children and among the actors in high process
 linked there.
 
@@ -10367,7 +10423,15 @@ pre-save step's reach, and our handle to it dies; a save after that would hold i
 enough alone:
 - *Only a reference that cannot be unloaded while held is put away*: one with the persistent flag (1 << 10: a persistent
   reference stays in memory wherever it goes, its 3D alone unloads), in an attached cell. Every frame, one we hold that is no
-  longer both (its quest's alias let it go, so it is temporary again; its cell detached) is let go at once, shown standing.
+  longer both (its cell detached) is let go at once, shown standing. So that it stays persistent, we hold it ourselves
+  while it is put away (`PutAway::Holds`): the game makes a built turret persistent only now and then, and one was put away and
+  shown again every half second (rig, 2026-12-31). Before our disable the engine is asked to keep it
+  (`BGSDynamicPersistenceManager::PromoteReference`, the reference's own base object as the owner), and to let go
+  (`DemoteReference`, the same owner) once it is enabled again, or at once when the game's own disable is left on it. One that is
+  not persistent after the asking is left standing and not asked for again in the session (`settlersRefused=`); so is one that
+  stops being persistent all the same (a warning in the log). A turret therefore need not be persistent before; a settler or a
+  robot must be. A save in the session may hold our promotion with the reference. The worst of that is one reference
+  kept in memory: nothing is lost, and the next session's let-go takes it off.
 - *Before its cell can go*, at the cell's pre-detach event (`CellAttachDetachEvent`, kPreDetach; a cell detaches before it
   can unload, on fast travel, a door, walking out of the loaded grid), each one we hold in that cell whose disable is ours has
   its flag cleared there and then, and the next frame lets it go (`settlersDetached=`). Whatever the engine stores of it from
@@ -10389,12 +10453,53 @@ put away as they are made, so the host's Defenders' copies are the Castle's only
 that are persistent. MinRecruit09's refugees made settlers at the friend's own 400 are put away by the same rule if any outlived
 the follow.
 
-**Limits.** A friend's own robots and brahmin, and turrets the host didn't take over, there still stand (actors: neither the pieces' nor the settlers' rule).
+**Our own robots, turrets and animals there.** They go the same way: disabled for the session, with the same book, guards and return.
+- *A robot* (its live race's keyword; Automatron's workbench makes them) goes as a recruit does, whether or not the host has
+  one like it. Two stand: one that is or ever was our player's companion (HasBeenCompanionFaction: theirs to fetch at any time,
+  and shared as a companion made at run time), and one made in this session. No event tells of the latter, so the workbench's own
+  list does (`PutAway::RobotsBefore`): a robot listed at our first look at the workbench in the session was there before, one
+  listed later was made in it. A load in the session keeps that; leaving for good forgets it. Any doubt leaves it standing.
+- *A turret* is a piece, so it goes by the pieces' rule: from before the session, and only where the host's copy of the same
+  turret stands at its spot. One of ours at the host's spot used to stand for the host's (`OursAt`), and the copy was never made; one
+  that is to go gives its spot up (`PutAway::Yields`). One with power (wires, a grid, or a need of it) stays: the engine's
+  Disable leaves its links and its grid as they are, and nobody has seen what becomes of the wire.
+
+- *An animal* of the settlement's (`SettlerSpawns::Animal`: the test the host's game shares its own by) goes as a recruit does.
+
+**They still count in the friend's own world.** The workbench's recount (`RecalculateResources`, +386240) sets every figure to 0, then
+counts the workbench's linked references through one call (+3A71D0, ID 2195260), which skips a disabled one. So the friend's own
+world had a population of 0 there. With the friend's own beacon on, `WorkshopScript.DailyUpdateAttractNewSettlers` found room for
+another settler every game day (under 5, with a bonus to its chance); each was put away as it came, the figure never rose, and the
+cap of 10 and the charisma never held. Alone again, all of them stood, for good. Read in the code and the scripts, not reproduced.
+`CountLinkedHook` lets the game count first, then adds each of ours put away there as the game adds one (`PutAwayCount.h`):
+- only one whose disable is ours, still linked there, and disabled both before and after the game's own count, so that none counts
+  twice when our disable lands, or a save clears the flag, on another thread meanwhile. A turret counts too: it is that world's defense;
+- no flag is touched, and the pieces, which are only hidden, are counted by the game as ever;
+- it may run on a script's thread: it takes the references out of the book under the book's lock and lets go of it before it calls
+  the game;
+- 2 s after any is put away or let go the workbench is recounted, if its cell is attached (the game's recount of a settlement that
+  isn't loaded comes to 0). A figure that was wrong already is right from then on. Settlers gained before stay: they are the friend's.
+Without the hook none is put away (`InstallCountAway`; a warning in the log): two sets of settlers in the session do no lasting harm.
+`wsputaway` has `settlersCounted` (times one was added) and `settlersRecounted`.
+
+**What a disable takes with it.** `TESObjectREFR::Disable` (+515FC0, ID 2201151; read in 1.11.240, not run) deletes every
+item on the reference's dropped-item list (extra 0x39), so a settler of the friend's that had dropped its weapon lost it from
+the friend's own world for good. It switches the reference's enable-state children (extra 0x37) too. One with either is never put
+away (`PutAway::Harmless`): settler, robot or turret. One that dropped something is still kept from the session. An item dropped
+in the moment between our call and the queued disable is not covered.
+
+**Limits.** A supply line's brahmin is linked to its provisioner and to no workbench, so no look finds it, and it stays
+when its provisioner is put away. A robot put away can't be recruited or taken to the robot workbench until the session ends. A robot not
+in the workbench's list at the first look stands. That first look comes when putting away becomes active: with
+`bPutAwayOwnSettlements` turned on in the middle of a session, a robot made earlier in it counts as from before it and is put away.
+A robot made in one session is from before the next, so it is put away in that one and comes back when the friend plays alone. A turret fighting in our player's sight stands beside the host's copy until it is
+done. None of the robots' and turrets' rules was run in a game. One reading there: a turret built in workshop mode, and its workbench
+at Sanctuary, are persistent.
 Not watched: the debug console's `DisableAllActors` (a disable of ours it repeats stays ours, and is undone when we let go).
 A plugin that binds Disable anew between two of the 10 s checks has its calls unwatched until the check sees it. A temporary settler of the friend's own stands (above), and so does one its quest has let go of (the Castle's Defenders after the
 siege, should its aliases clear). Coming back to a settlement, one let go as its cell detached is put away again at the next
 look (up to half a second standing). The friend's own world's count of that settlement (its Pip-Boy list, its own daily update)
-still counts its own settlers; the workshop bar shows the host's figures. A copy of the host's runtime settler stands only
+counts its own settlers through a hook (next); the workshop bar shows the host's figures. A copy of the host's runtime settler stands only
 while the host's game has it loaded (the spawn rule). The Disable slot, its queue, the pre-detach event coming before every
 unload, the disabled flag cleared and set around a save, and the Defenders made at the friend's own 10 being persistent, linked
 and commandable as the host's are, are read from the disassembly, the scripts and the engine's data, not seen; the friend's own
@@ -10404,7 +10509,8 @@ calls `BeforeSave` and `AfterSaveSettlers` make, on a fake of the flags); that t
 that the hook sees a script's Disable and that the event comes before every unload are the rig's to show.
 
 **Dev and the rig.** `wsputaway` adds `settlersAway settlersPutAway settlersAgain settlersShown settlersWaits settlersSaved
-settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady settlersScriptWatched`; the log says
+settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady settlersScriptWatched settlersDropped
+settlersSwitches robotsPutAway turretsPutAway settlersHeld settlersRefused animalsPutAway` (robots, turrets and animals are part of `settlersPutAway`); the log says
 `our settler <ref> '<name>' (base ..) at workbench <bench> is put away for the session` (the first 16), the count per workbench
 as it changes, how many were let go and why, and each cell that detaches with any of them. Rig recipes (not run; first,
 the VM's `settlersReady=true`):
@@ -10425,6 +10531,17 @@ the VM's `settlersReady=true`):
    by 2, a `disabled by its own game too` line for each (each entry is watched on its own: `cf` reaches only the script
    natives' wrapper, `disable` only the command's hook); the VM leaves the session: both stay disabled
    (`settlersLeftGames=2`), and a save then loaded alone holds both disabled. `settlersGameDisabled=0` in every other step.
+6. The VM's own save has a robot, never recruited, and a machinegun turret at Sanctuary, both from before the session, and the host has the
+   same turret at the same spot. In the session: `robotsPutAway=1 turretsPutAway=1`, and one turret stands there in the VM's game, the
+   host's copy. The VM saves, leaves and loads that save alone: the robot stands and can be talked to and sent to a job, the turret
+   stands and shoots. The settlement's defense in the VM's own world is the same before the session and after that load.
+7. A recruit of the VM's that dropped its weapon before the session: `settlersDropped=1`, it stands, and the weapon still lies there.
+8. The VM's figures at Sanctuary's workbench (`wsres av 000250FE`, and the population by the console's `getav`), alone before the join, in the
+   session after a recount, and alone again after leaving: the same three times, with `settlersCounted` above 0 in the session.
+9. A brahmin made at Sanctuary in each game (`cqf WorkshopParent "WorkshopParentScript.CreateActor" 000250FE 1`): `wsinfo` says each is
+   persistent; the host's log shares it as `our animal of workbench 000250FE (calm)`; in the VM's game `animalsPutAway=1` and one brahmin
+   stands, the host's copy; the VM's figures at the workbench are the same before and after the copy comes. The VM saves, leaves and
+   loads that save alone: its own brahmin stands, and no copy.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
 

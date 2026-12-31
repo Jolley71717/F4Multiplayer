@@ -1,7 +1,7 @@
 // Written by F4MPTests with F4MP_WRITE_ENGINE_IDS (docs/HOOKS.md, "Other game versions"), not by hand. Numbers of
 // 1.11.240's only: lengths, fingerprints and places, none of the game's code.
 
-inline constexpr std::array<Row, 938> TABLE{ {
+inline constexpr std::array<Row, 941> TABLE{ {
 	Row{ 5497, Kind::kVtable, 168, 0x3A844193E43FBF0F, 0x1 },
 	Row{ 7077, Kind::kVtable, 24, 0xA2839835380FA15C, 0x1 },
 	Row{ 48089, Kind::kVtable, 32, 0x0E752F23F411A94A, 0x1 },
@@ -146,6 +146,7 @@ inline constexpr std::array<Row, 938> TABLE{ {
 	Row{ 2194903, Kind::kFunction, 48, 0x461D5E38D5A9889C, 0x1 },
 	Row{ 2194909, Kind::kFunction, 272, 0x12776D85F0998958, 0x1 },
 	Row{ 2194916, Kind::kFunction, 224, 0xC545AD4A63528FDE, 0x1 },
+	Row{ 2194917, Kind::kFunction, 208, 0x155D35BB8D61B893, 0x1 },
 	Row{ 2194926, Kind::kFunction, 48, 0x99060E8EA03B5BAF, 0x1 },
 	Row{ 2194930, Kind::kFunction, 48, 0x99060E8EA03B5BAF, 0x1 },
 	Row{ 2194932, Kind::kFunction, 48, 0x99060E8EA03B5BAF, 0x1 },
@@ -200,11 +201,13 @@ inline constexpr std::array<Row, 938> TABLE{ {
 	Row{ 2195192, Kind::kFunction, 592, 0x16DCB917F1C8098C, 0x1 },
 	Row{ 2195195, Kind::kFunction, 720, 0xB0FB76F0ED893C0A, 0x1 },
 	Row{ 2195213, Kind::kFunction, 2192, 0x826A8B86DC3ED60B, 0x1 },
+	Row{ 2195260, Kind::kFunction, 368, 0xD1A2583D1743F3FD, 0x1 },
 	Row{ 2195286, Kind::kFunction, 208, 0x882423ADC69149F6, 0x1 },
 	Row{ 2195288, Kind::kFunction, 208, 0x882423ADC69149F6, 0x1 },
 	Row{ 2195289, Kind::kFunction, 208, 0x882423ADC69149F6, 0x1 },
 	Row{ 2195312, Kind::kFunction, 1776, 0x31909C711558B6D6, 0x1 },
 	Row{ 2195314, Kind::kFunction, 1776, 0x31909C711558B6D6, 0x1 },
+	Row{ 2195481, Kind::kFunction, 240, 0x6D771D19F564DCD2, 0x1 },
 	Row{ 2195501, Kind::kFunction, 544, 0xED0B9B49936DD797, 0x1 },
 	Row{ 2195555, Kind::kFunction, 432, 0xF2A795FCF34E464C, 0x1 },
 	Row{ 2195584, Kind::kFunction, 576, 0x3717371DF891CC83, 0x1 },
@@ -218,7 +221,6 @@ inline constexpr std::array<Row, 938> TABLE{ {
 	Row{ 2196837, Kind::kFunction, 912, 0x6440E5C811150AC1, 0x1 },
 	Row{ 2197355, Kind::kFunction, 848, 0xF7E7AF978249CF4A, 0x80 },
 	Row{ 2197525, Kind::kFunction, 400, 0x000206A33EB42D75, 0x1 },
-	Row{ 2197531, Kind::kFunction, 544, 0x6C06C4CF4AF456B5, 0x1 },
 	Row{ 2197563, Kind::kFunction, 176, 0x735645074EE57E02, 0x1 },
 	Row{ 2198041, Kind::kFunction, 160, 0xFA13CDCC5D8305D4, 0x1 },
 	Row{ 2198043, Kind::kFunction, 128, 0x38D6F4B834215F37, 0x1 },
@@ -405,7 +407,6 @@ inline constexpr std::array<Row, 938> TABLE{ {
 	Row{ 2219449, Kind::kFunction, 1408, 0xFD2A9EC180D4581B, 0x1 },
 	Row{ 2219450, Kind::kFunction, 1488, 0x3E90A2960ECDF1E8, 0x1 },
 	Row{ 2219453, Kind::kFunction, 1120, 0xB4778D7D2ADB843A, 0x1 },
-	Row{ 2219480, Kind::kFunction, 576, 0xC3F18FE67BDA4E1A, 0x1 },
 	Row{ 2219486, Kind::kFunction, 656, 0x8C4C80615D9C9595, 0x200 },
 	Row{ 2219544, Kind::kFunction, 96, 0x12CEE275CA9F6002, 0x1 },
 	Row{ 2219636, Kind::kFunction, 560, 0x94721C79EB9CF242, 0x200 },
@@ -684,6 +685,8 @@ inline constexpr std::array<Row, 938> TABLE{ {
 	Row{ 2256236, Kind::kFunction, 48, 0x64C11DADDFD8EA74, 0x1 },
 	Row{ 2256243, Kind::kFunction, 256, 0x5E8E33631C90D5D7, 0x1 },
 	Row{ 2256377, Kind::kFunction, 256, 0x721C4FA52D076401, 0x1 },
+	Row{ 2261199, Kind::kFunction, 464, 0x59D73E7D5901B020, 0x1000 },
+	Row{ 2261200, Kind::kFunction, 864, 0x884C84C2B1C4A2A6, 0x1000 },
 	Row{ 2263389, Kind::kFunction, 20010, 0xC53D3DABE2C2996A, 0x1000 },
 	Row{ 2267042, Kind::kFunction, 64, 0x1B385F28A501844C, 0x1 },
 	Row{ 2267045, Kind::kFunction, 64, 0xA1B5A93A3268D677, 0x1 },

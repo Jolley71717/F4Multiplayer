@@ -342,6 +342,9 @@ namespace ServerParts
 		case MessageType::kReportFrameKit:
 			handleFrameKit(a_player, a_data);
 			break;
+		case MessageType::kFrameUsed:
+			handleFrameUses(a_player, a_data);
+			break;
 		case MessageType::kReturnFrame:
 			handleReturn(a_player, a_data);
 			break;

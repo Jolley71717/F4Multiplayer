@@ -1,11 +1,13 @@
 #include "game/HavokGuard.h"
 #include "game/OurActs.h"
 
+#include "game/ClipSync.h"
 #include "game/EffectTasks.h"
 #include "Runtime.h"
 
 #include "game/Equipment.h"
 #include "game/HavokNan.h"
+#include "game/HookChain.h"
 #include "game/Hud.h"
 #include "game/NpcSync.h"
 #include "game/SaveGuard.h"
@@ -29,6 +31,8 @@ namespace HavokGuard
 		// Each copy of the exit test that has our detour: where its count is (inside the detour's memory).
 		std::array<std::uint32_t*, HavokNan::SITES.size()> counts{};
 		std::atomic<int>                                   installed{ 0 };
+
+		thread_local std::uint32_t animating = 0;  // the actor whose graph this thread steps (Animating), for the log
 
 		std::uint64_t Counted()
 		{
@@ -357,51 +361,114 @@ namespace HavokGuard
 		}
 	}
 
+	namespace
+	{
+		// ClipSync.h: the matching's one call, in +14B9B30 at +14B9C78, on whatever job thread steps the graph.
+		using MatchFn = void (*)(ClipSync::Info*, const ClipSync::Info*);
+		MatchFn                    originalMatch = nullptr;
+		std::atomic<std::uint32_t> clipsStuck{ 0 };
+		constexpr std::uint32_t    CLIPS_LOGGED = 8;
+
+		void MatchHook(ClipSync::Info* a_clip, const ClipSync::Info* a_leader)
+		{
+			const auto time = ClipSync::Stuck(*a_clip, *a_leader);
+			if (!time) {
+				originalMatch(a_clip, a_leader);
+				return;
+			}
+			if (const auto n = clipsStuck.fetch_add(1) + 1; n <= CLIPS_LOGGED || n % 1000 == 0) {
+				REX::WARN("Clip sync: a looping clip of {:08X} would have been matched for ever; its time is {:.3f} now ({} so far). It: length={} speed={} start={}/{} end={}/{}; the leading one: length={} time={} "
+						  "start={}/{} end={}/{}",
+					animating, *time, n, a_clip->length, a_clip->rate, a_clip->startPoint, a_clip->start, a_clip->endPoint, a_clip->end, a_leader->length, a_leader->time, a_leader->startPoint,
+					a_leader->start, a_leader->endPoint, a_leader->end);
+			}
+			a_clip->time = *time;
+		}
+
+		bool InstallClipSync()
+		{
+			constexpr REL::ID     MATCH_CLIP{ 0, 0, 2261199 };  // +14B9B30; old-gen and next-gen not read yet
+			constexpr REL::ID     MATCH_TIME{ 0, 0, 2261200 };  // +14B9D00
+			constexpr std::size_t CALL = 0x148;
+			constexpr std::size_t CALL_STUB = 14;  // what a write_call<5> takes of the trampoline
+			static const Runtime::Feature feature{ "Clip sync", { MATCH_CLIP, MATCH_TIME } };
+			if (!feature.On()) {
+				return false;
+			}
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("Clip sync: no room for the hook ({} bytes free); a looping clip of no length can still freeze the game", trampoline.free_size());
+				return false;
+			}
+			const auto site = HookChain::Site(MATCH_CLIP.id(), CALL, MATCH_TIME.address());
+			const auto found = HookChain::AtCall(site, MATCH_TIME.address());
+			if (!HookChain::Note(found, "Clip sync: the matching of a clip's time")) {
+				REX::WARN("Clip sync: a clip's time isn't matched where 1.11.240 does it (another plugin's patch?); left as it is");
+				return false;
+			}
+			originalMatch = reinterpret_cast<MatchFn>(found.target);  // set before the patch: job threads may be in it
+			trampoline.write_call<5>(site, &MatchHook);
+			REX::INFO("Clip sync: a looping clip of no length no longer keeps the game in an endless loop");
+			return true;
+		}
+
+		bool InstallAngles()
+		{
+			static_assert(HavokNan::FUNCTION_ID == 2263389);  // the number spelled out for tools/addrcheck.ps1
+			constexpr REL::ID CONSTRAINT_SETUP{ 0, 0, 2263389 };  // old-gen and next-gen not read yet
+			static const Runtime::Feature feature{ "Havok NaN", { CONSTRAINT_SETUP } };
+			if (!feature.On()) {
+				return false;
+			}
+			const auto function = *Runtime::TryAddress(CONSTRAINT_SETUP);
+			auto&      trampoline = REL::GetTrampoline();
+			for (std::size_t i = 0; i < HavokNan::SITES.size(); ++i) {
+				const auto                                     site = function + HavokNan::SITES[i];
+				std::array<std::uint8_t, HavokNan::SITE_BYTES.size()> bytes{};
+				std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
+				const auto targets = HavokNan::SiteMatches(bytes, site);
+				// A patch inside the loop replaces the game's instructions rather than a call, so there is nothing of another
+				// plugin's to call in turn. A copy another plugin changed is left to it with the warning below (docs/HOOKS.md).
+				if (!targets) {
+					REX::WARN("Havok NaN: copy {} of the constraint setup's angle loop isn't as 1.11.240 has it (another plugin's patch?); left as it is", i + 1);
+					continue;
+				}
+				constexpr std::size_t SIZE = HavokNan::DETOUR_SIZE + 16;  // room to put it on 16 (its count is a locked add)
+				if (trampoline.free_size() < SIZE) {
+					REX::WARN("Havok NaN: no room for the detour of copy {} ({} bytes free); left as it is", i + 1, trampoline.free_size());
+					continue;
+				}
+				const auto memory = reinterpret_cast<std::uintptr_t>(trampoline.allocate(SIZE));
+				const auto base = (memory + 15) & ~std::uintptr_t{ 15 };
+				const auto detour = HavokNan::Detour(base, *targets);
+				const auto patch = HavokNan::Patch(site + HavokNan::PATCH_AT, base);
+				if (!detour || !patch) {
+					REX::WARN("Havok NaN: the detour of copy {} is out of a jump's reach; left as it is", i + 1);
+					continue;
+				}
+				std::memcpy(reinterpret_cast<void*>(base), detour->data(), detour->size());
+				REX::W32::FlushInstructionCache(REX::W32::GetCurrentProcess(), reinterpret_cast<const void*>(base), detour->size());
+				counts[i] = reinterpret_cast<std::uint32_t*>(base + HavokNan::DETOUR_COUNT);
+				REL::WriteSafe(site + HavokNan::PATCH_AT, patch->data(), patch->size());
+				++installed;
+			}
+			if (installed == 0) {
+				return false;
+			}
+			REX::INFO("Havok NaN: the constraint setup's angle loop ends on a NaN ({} of {} copies)", installed.load(), HavokNan::SITES.size());
+			return true;
+		}
+	}
+
+	Animating::Animating(const RE::Actor* a_actor) :
+		outer(std::exchange(animating, a_actor ? a_actor->GetFormID() : 0))
+	{}
+	Animating::~Animating() { animating = outer; }
+
 	bool Install()
 	{
-		static_assert(HavokNan::FUNCTION_ID == 2263389);  // the number spelled out for tools/addrcheck.ps1
-		constexpr REL::ID CONSTRAINT_SETUP{ 0, 0, 2263389 };  // old-gen and next-gen not read yet
-		static const Runtime::Feature feature{ "Havok NaN", { CONSTRAINT_SETUP } };
-		if (!feature.On()) {
-			return false;
-		}
-		const auto function = *Runtime::TryAddress(CONSTRAINT_SETUP);
-		auto&      trampoline = REL::GetTrampoline();
-		for (std::size_t i = 0; i < HavokNan::SITES.size(); ++i) {
-			const auto                                     site = function + HavokNan::SITES[i];
-			std::array<std::uint8_t, HavokNan::SITE_BYTES.size()> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-			const auto targets = HavokNan::SiteMatches(bytes, site);
-			// A patch inside the loop replaces the game's instructions rather than a call, so there is nothing of another
-			// plugin's to call in turn. A copy another plugin changed is left to it with the warning below (docs/HOOKS.md).
-			if (!targets) {
-				REX::WARN("Havok NaN: copy {} of the constraint setup's angle loop isn't as 1.11.240 has it (another plugin's patch?); left as it is", i + 1);
-				continue;
-			}
-			constexpr std::size_t SIZE = HavokNan::DETOUR_SIZE + 16;  // room to put it on 16 (its count is a locked add)
-			if (trampoline.free_size() < SIZE) {
-				REX::WARN("Havok NaN: no room for the detour of copy {} ({} bytes free); left as it is", i + 1, trampoline.free_size());
-				continue;
-			}
-			const auto memory = reinterpret_cast<std::uintptr_t>(trampoline.allocate(SIZE));
-			const auto base = (memory + 15) & ~std::uintptr_t{ 15 };
-			const auto detour = HavokNan::Detour(base, *targets);
-			const auto patch = HavokNan::Patch(site + HavokNan::PATCH_AT, base);
-			if (!detour || !patch) {
-				REX::WARN("Havok NaN: the detour of copy {} is out of a jump's reach; left as it is", i + 1);
-				continue;
-			}
-			std::memcpy(reinterpret_cast<void*>(base), detour->data(), detour->size());
-			REX::W32::FlushInstructionCache(REX::W32::GetCurrentProcess(), reinterpret_cast<const void*>(base), detour->size());
-			counts[i] = reinterpret_cast<std::uint32_t*>(base + HavokNan::DETOUR_COUNT);
-			REL::WriteSafe(site + HavokNan::PATCH_AT, patch->data(), patch->size());
-			++installed;
-		}
-		if (installed == 0) {
-			return false;
-		}
-		REX::INFO("Havok NaN: the constraint setup's angle loop ends on a NaN ({} of {} copies)", installed.load(), HavokNan::SITES.size());
-		return true;
+		const bool clips = InstallClipSync();
+		return InstallAngles() || clips;
 	}
 
 	void Frame()
