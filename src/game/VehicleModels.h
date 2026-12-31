@@ -21,13 +21,14 @@ namespace VehicleModels
 	// What our state says of the friend's vehicle our player stands on (VehicleRide), or none. a_at: where that state has our player.
 	[[nodiscard]] std::optional<VehicleRide::Sender::Said> SayRide(RE::PlayerCharacter& a_player, const std::array<float, 3>& a_at);
 
-	// Where a player's vehicle is in our game this frame: the mod's own when it is ours, else as it is shown here or, without its mod,
+	// Where a player's vehicle is in our game this frame: the mod's own when it is ours (none while that has no collision group, as a
+	// stand-in on it would touch it), else as it is shown here or, without its mod,
 	// as its driver's states have it. a_driver: that player, unless it is us.
 	[[nodiscard]] std::optional<VehicleRules::Place> PlaceNow(std::uint32_t a_playerId, bool a_ours, const RemotePlayers::Driver& a_driver);
 
 	// Each frame, of a friend's stand-in (null: none): whether it rides on the vehicle our own player drives or left standing. While it
-	// does, the two don't touch (VehicleRide::Through).
-	void LetThrough(std::uint32_t a_playerId, RE::Actor* a_figure, bool a_onOurs);
+	// does, the two don't touch (VehicleRide::Through). False: they would, so it may not be put there.
+	bool LetThrough(std::uint32_t a_playerId, RE::Actor* a_figure, bool a_onOurs);
 
 	// A friend's word of theirs (Protocol::Vehicle).
 	void Hear(const Protocol::Vehicle& a_word);

@@ -240,6 +240,14 @@ TEST("vehicle ride: seen first on it they are there at once, and off it they go 
 	spot = placer.Place(facts, now += FRAME);
 	CHECK(!spot.ours);
 	CHECK(spot.at == facts.told);
+	// Nor from one world to another, both outdoors.
+	Placer there;
+	facts = { .worldspace = WORLD, .told = {}, .ride = Ride{ 4, {} }, .vehicle = Pose{ { 100.0f, 0.0f, 0.0f }, {} } };
+	CHECK(there.Place(facts, now).onIt);
+	facts.worldspace = WORLD + 1;
+	facts.ride.reset();
+	facts.vehicle.reset();
+	CHECK(!there.Place(facts, now += FRAME).ours);
 }
 
 TEST("vehicle ride: from one friend's vehicle onto another's they go over smoothly too")
@@ -453,7 +461,19 @@ TEST("vehicle ride: the driver's real vehicle never meets the stand-in on it, wh
 		asked += through.Next(72, CAR, OWN).has_value();
 	}
 	CHECK(asked == Through::TRIES);
+	CHECK(through.Refused());  // then it may not stand there
+	{
+		auto next = through;
+		CHECK(next.Next(73, CAR, OWN) == CAR);  // but the one placed after it is tried
+		CHECK(!next.Refused());
+	}
 	CHECK(!through.Next(72, 0, OWN));
+	CHECK(!through.Refused());
+	for (int i = 0; i < 20; ++i) {  // one that is taken never comes to that, whatever new bodies it gets
+		CHECK(through.Next(72, CAR, OWN) == CAR);
+		CHECK(!through.Refused());
+		CHECK(!through.Next(72, CAR, CAR));
+	}
 }
 
 namespace
@@ -490,16 +510,19 @@ TEST("vehicle ride: the game's side writes to the stand-in alone, takes the driv
 	const auto read = Function(models, "std::uint32_t OwnVehicleGroup()", "\n\t\t}\n");
 	REQUIRE(!read.empty());
 	CHECK(read.find("Set") == std::string::npos);
-	const auto let = Function(models, "void LetThrough(", "\n\t}\n");
+	const auto let = Function(models, "bool LetThrough(", "\n\t}\n");
 	CHECK(let.find("a_onOurs ? OwnVehicleGroup() : 0") != std::string::npos);
+	CHECK(let.find("return !rider.controller.Refused() && !rider.bound.Refused() && !rider.limbs.Refused();") != std::string::npos);
+	CHECK(models.find("ref && OwnVehicleGroup() != 0 ? PlaceOf(*ref) : std::nullopt") != std::string::npos);  // of no group, it would be touched
 	CHECK(models.find("GiveAllBack();\n\t\trides.Drop();") != std::string::npos);
 
 	const auto friends = PluginCodeOf("src/game/RemotePlayers.cpp");
 	const auto frames = friends.find("remote.states.Frame(now);\n\t\t}\n\t\tfor (auto& [id, remote] : players) {");
 	CHECK(frames != std::string::npos);
-	CHECK(frames < friends.find("OnVehicle(remote, placed, actor, now)"));
+	CHECK(frames < friends.find("OnVehicle(remote, carried, actor, now)"));
 	const auto on = Function(friends, "bool OnVehicle(", "\n\t\t}\n");
 	REQUIRE(!on.empty());
+	CHECK(on.find("!(onOurs && a_player.rideRefused)") != std::string::npos);
 	CHECK(on.find("a_actor->IsDead(false)") != std::string::npos);
 	CHECK(on.find("VehicleModels::LetThrough(a_player.id, a_actor, false);") != std::string::npos);
 	CHECK(on.find("place->cell == a_state.cell && place->worldspace == a_state.worldspace") != std::string::npos);

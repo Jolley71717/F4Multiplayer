@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 // A player who stands on a friend's vehicle (VehicleRules): on the roof of a car, in a pickup's bed, on a ferry's deck. Their body
 // is carried by the engine, as on anything that moves under one's feet. But their place as they send it is where the vehicle was in
@@ -276,6 +277,8 @@ namespace VehicleRide
 		}
 
 		[[nodiscard]] bool On() const { return given != 0; }
+		// It didn't take the group: the two would touch, so it may not be put on the vehicle.
+		[[nodiscard]] bool Refused() const { return tries >= TRIES; }
 
 		static constexpr int TRIES = 5;
 

@@ -253,6 +253,7 @@ namespace RemotePlayers
 			std::optional<VehicleRide::Placer> ride;
 			VehicleRide::Placer::Spot          rideSpot;
 			std::uint32_t                      rideOn = 0;
+			bool                               rideRefused = false;  // it would touch our own vehicle: not put on it for the rest of this ride
 			std::uint32_t                      rideFrames = 0;     // on it, this ride
 			float                              rideApart = 0.0f;  // ... and the farthest from where they said they were
 			LoadingNotice::Track loading;                // their game is loading (their notice), until a state from after it comes
@@ -1910,6 +1911,7 @@ namespace RemotePlayers
 				end(elsewhere ? "something else has it" : "it is gone");
 				a_player.ride.reset();
 				VehicleModels::LetThrough(a_player.id, a_actor, false);
+				a_player.rideRefused = a_player.rideRefused && a_state.ride.has_value();
 				if (elsewhere || !a_state.ride) {
 					return false;
 				}
@@ -1922,21 +1924,27 @@ namespace RemotePlayers
 				}
 			}
 			const auto whose = a_state.ride ? a_state.ride->driver : 0;
-			const bool ours = whose != 0 && whose == Session::LocalId();
+			const bool onOurs = whose != 0 && whose == Session::LocalId();
 			if (whose != 0) {
 				Driver driver;
 				if (const auto it = players.find(whose); it != players.end()) {
 					driver = { .drawn = DrivenNow(it->second, a_now), .loading = it->second.loading.Now(a_now).has_value(), .placeless = it->second.place.beyond };
 				}
-				const auto place = VehicleModels::PlaceNow(whose, ours, driver);
+				const auto place = VehicleModels::PlaceNow(whose, onOurs, driver);
 				facts.ride = a_state.ride;
-				if (place && place->cell == a_state.cell && place->worldspace == a_state.worldspace) {
+				if (place && !(onOurs && a_player.rideRefused) && place->cell == a_state.cell && place->worldspace == a_state.worldspace) {
 					facts.vehicle = place->pose;
 				}
 			}
 			const auto spot = a_player.rideSpot = a_player.ride->Place(facts, a_now);
 			// (On the way off ours too: it may still be over it, or in it.)
-			VehicleModels::LetThrough(a_player.id, a_actor, spot.ours && (whose != 0 ? ours && facts.vehicle.has_value() : a_player.rideOn != 0 && a_player.rideOn == Session::LocalId()));
+			const bool through = VehicleModels::LetThrough(a_player.id, a_actor, spot.ours && (whose != 0 ? onOurs && facts.vehicle.has_value() : a_player.rideOn != 0 && a_player.rideOn == Session::LocalId()));
+			if (!through && !std::exchange(a_player.rideRefused, true)) {
+				REX::WARN("RemotePlayers: player {}'s stand-in didn't take our vehicle's collision group; it isn't put on it this ride, so that it can't push it", a_player.id);
+			}
+			if (!a_state.ride) {
+				a_player.rideRefused = false;
+			}
 			if (!spot.ours) {
 				end("they stand on it no more, or it isn't here");
 				if (!a_state.ride) {
@@ -1949,7 +1957,7 @@ namespace RemotePlayers
 				a_player.rideOn = whose;
 				a_player.rideFrames = 0;
 				a_player.rideApart = 0.0f;
-				REX::INFO("RemotePlayers: player {}'s stand-in rides on {} vehicle ({:.0f} from where they say they are)", a_player.id, ours ? "our own" : std::format("player {}'s", whose), spot.apart);
+				REX::INFO("RemotePlayers: player {}'s stand-in rides on {} vehicle ({:.0f} from where they say they are)", a_player.id, onOurs ? "our own" : std::format("player {}'s", whose), spot.apart);
 			}
 			++a_player.rideFrames;
 			a_player.rideApart = (std::max)(a_player.rideApart, spot.apart);
@@ -5251,9 +5259,9 @@ namespace RemotePlayers
 			// for holding still and put there each frame from this.
 			// On a lift's car: from our own car (Ridden).
 			// On a friend's vehicle: on it as our game has it (OnVehicle). On our own one it is where it is: we sit in it, not on their spot.
-			auto       placed = *state;
-			const bool rides = OnVehicle(remote, placed, actor, now);
-			const auto spot = rides && remote.rideOn == Session::LocalId() ? RE::NiPoint3{ placed.x, placed.y, placed.z } : SpotOf(remote, rides ? placed : Ridden(remote, *state, actor, now), player);
+			auto       carried = *state;
+			const bool rides = OnVehicle(remote, carried, actor, now);
+			const auto spot = rides && remote.rideOn == Session::LocalId() ? RE::NiPoint3{ carried.x, carried.y, carried.z } : SpotOf(remote, rides ? carried : Ridden(remote, *state, actor, now), player);
 
 			if (actor && look.left != StandInRange::Left::kKeep) {
 				++leftBehind;

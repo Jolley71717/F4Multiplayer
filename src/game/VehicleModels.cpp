@@ -784,17 +784,17 @@ namespace VehicleModels
 	{
 		if (a_ours) {
 			const auto ref = OwnVehicle();
-			return ref ? PlaceOf(*ref) : std::nullopt;
+			return ref && OwnVehicleGroup() != 0 ? PlaceOf(*ref) : std::nullopt;
 		}
 		const auto view = shown.Now(a_playerId, a_driver.drawn, a_driver.loading, Clock::now());
 		return view && !(view->driving && a_driver.placeless) ? std::optional{ view->place } : std::nullopt;
 	}
 
-	void LetThrough(std::uint32_t a_playerId, RE::Actor* a_figure, bool a_onOurs)
+	bool LetThrough(std::uint32_t a_playerId, RE::Actor* a_figure, bool a_onOurs)
 	{
 		const auto it = a_figure && a_onOurs ? riders.try_emplace(a_playerId).first : riders.find(a_playerId);
 		if (it == riders.end()) {
-			return;
+			return true;
 		}
 		auto& rider = it->second;
 		if (a_figure) {
@@ -803,7 +803,9 @@ namespace VehicleModels
 		}
 		if (!a_figure || !a_onOurs) {
 			riders.erase(it);
+			return true;
 		}
+		return !rider.controller.Refused() && !rider.bound.Refused() && !rider.limbs.Refused();
 	}
 
 	void Hear(const Protocol::Vehicle& a_word)

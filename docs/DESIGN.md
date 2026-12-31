@@ -7623,7 +7623,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   **The stand-in never touches the driver's own vehicle** (`VehicleRide::Through`): while it rides there, its character
   controller, its process' second body and its limbs are of that vehicle's collision group, and bodies of one group don't meet.
   It is read back each frame, as the engine makes a new controller with a group of its own, and its own ones come back once it is
-  off. Nothing of the vehicle is written. Not carried: whoever walks about in a car that stands on somebody's ferry.
+  off. Nothing of the vehicle is written. If the vehicle has no group, or the stand-in doesn't take it, the stand-in isn't put on
+  that vehicle and stays where their states have it. Not carried: whoever walks about in a car that stands on somebody's ferry.
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
   fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
   to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has
