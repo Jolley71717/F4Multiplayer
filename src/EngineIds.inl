@@ -271,7 +271,7 @@ inline constexpr std::array<Row, 915> TABLE{ {
 	Row{ 2201082, Kind::kFunction, 224, 0x7FC39E32F42CBE47, 0x1 },
 	Row{ 2201126, Kind::kFunction, 512, 0x4AF48658A2AD165A, 0x1 },
 	Row{ 2201134, Kind::kFunction, 256, 0xE733EA02DC298570, 0x1 },
-	Row{ 2201138, Kind::kFunction, 304, 0x1683FDC5C6B5B58F, 0x1 },
+	Row{ 2201138, Kind::kFunction, 304, 0x1683FDC5C6B5B58F, 0x10001 },
 	Row{ 2201146, Kind::kFunction, 128, 0x9BE51F1F1EA6F21B, 0x1 },
 	Row{ 2201147, Kind::kFunction, 563, 0x6A55AD9A8BC6D6C6, 0x1 },
 	Row{ 2201149, Kind::kFunction, 2544, 0xE7348F4272AE3399, 0x1 },
