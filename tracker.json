@@ -1,7 +1,7 @@
 {
  "release": "0.45.1",
  "known_issues": [],
- "updated": "2026-12-31T00:39:11+00:00",
+ "updated": "2026-12-31T08:29:03+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -674,6 +674,14 @@
    "note": ""
   },
   {
+   "id": "2ler3",
+   "title": "Settlements: wires a friend strings at the host's settlement look wrong, the host's own look right",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "2lfw8",
    "title": "Crash in the main menu's load path (+B049BD) after the missing-content box, two loads 1.4 s apart",
    "kind": "bug",
@@ -838,8 +846,9 @@
    "title": "One save made with the mod switched off: shared chests' changes are made twice, gifts are lost or doubled",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1439
   },
   {
    "id": "3a2c",
@@ -1435,15 +1444,6 @@
    "note": ""
   },
   {
-   "id": "5v8ir",
-   "title": "Host's game finds no voice file for a friend's player lines (PlayerVoiceMale01 0008659B)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.32.0",
-   "pr": 894
-  },
-  {
    "id": "5vbi",
    "title": "Joiner's NPC copies keep stale positions after the host's game restarts",
    "kind": "bug",
@@ -1479,15 +1479,6 @@
    "note": ""
   },
   {
-   "id": "60v5g",
-   "title": "Kill moves: a machete kill move's XP isn't shared when the victim is a copy",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.32.0",
-   "pr": 891
-  },
-  {
    "id": "61mno",
    "title": "A calm NPC from the dev spawn command is never shared: other games get no copy",
    "kind": "bug",
@@ -1503,6 +1494,15 @@
    "stage": 7,
    "note": "",
    "pr": 1091
+  },
+  {
+   "id": "64057",
+   "title": "A friend's companion swaps one piece of clothing back and forth",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 5,
+   "note": "",
+   "pr": 1463
   },
   {
    "id": "64x3",
@@ -1595,8 +1595,9 @@
    "title": "Sheffield: recruited by one player, a second one stays in Diamond City for the friend and he keeps asking",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1454
   },
   {
    "id": "6ekw",
@@ -1725,15 +1726,6 @@
    "priority": 1,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "6wran",
-   "title": "Turrets and robots a terminal or a hacker holotape shuts down, frenzies or turns to the player's side stay so only in that player's game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.29.8",
-   "pr": 869
   },
   {
    "id": "6xkg",
@@ -2064,7 +2056,7 @@
    "title": "Parked power armor: a friend sees only the suit you left last with its real parts, others look different or are missing",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
+   "stage": 5,
    "note": "",
    "pr": 1421
   },
@@ -2185,6 +2177,15 @@
    "desc": "A player reported that containers looted while the friend was in another area were not emptied for them, though loose items were. Each game rolls its own loot, so a friend's take only removed the stacks their copy held. 0.9.0 sends a marker when a container is left bare, and looting done while you are away waits until you come back to that area."
   },
   {
+   "id": "8vyha",
+   "title": "Taking from a friend's creature is judged a power armor loan and refused every frame",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 5,
+   "note": "",
+   "pr": 1462
+  },
+  {
    "id": "8w282",
    "title": "Berry Mentats: the vet-label and review-label workflows don't start since the repository is public",
    "kind": "bug",
@@ -2219,6 +2220,15 @@
    "pr": 1432
   },
   {
+   "id": "8z2xa",
+   "title": "Driving into a friend, or a friend on the roof, could throw the driver's car into the air",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 5,
+   "note": "",
+   "pr": 1466
+  },
+  {
    "id": "8zfby",
    "title": "Power armor return: a piece could come back in better condition when a return waits and a new loan request comes the frame the inventory loads",
    "kind": "bug",
@@ -2249,6 +2259,14 @@
    "title": "A limb a kill takes off (or a body blown apart) is whole in the other player's game",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "9ct17",
+   "title": "Two crashes while the game closes, 0.32.1 (animation graph and VATS already freed)",
+   "kind": "bug",
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
@@ -2295,15 +2313,6 @@
    "priority": 3,
    "stage": 1,
    "note": ""
-  },
-  {
-   "id": "9lw0t",
-   "title": "Security: a friend running a modified copy could complete quests for everyone",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.29.10",
-   "pr": 885
   },
   {
    "id": "9n8aa",
@@ -2564,14 +2573,6 @@
    "priority": 1,
    "stage": 7,
    "note": "Shipped."
-  },
-  {
-   "id": "airn1",
-   "title": "Settlements: a friend can't give a store's job to a settler (waits for the reporter)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "alavt",
@@ -4230,8 +4231,9 @@
    "title": "Crawling while downed probably does nothing",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1441
   },
   {
    "id": "gr8ma",
@@ -4246,8 +4248,9 @@
    "title": "Engine ids test fails for 1.10.980 and 1.10.984 when every version's address file is there",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1445
   },
   {
    "id": "gve2",
@@ -4667,15 +4670,6 @@
    "pr": 648
   },
   {
-   "id": "ijf1h",
-   "title": "Kill moves: a friend's move is refused when our victim copy carries a stale synced-animation mark",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.32.0",
-   "pr": 890
-  },
-  {
    "id": "ikvcf",
    "title": "The Molecular Level: each player's markers for the teleporter parts can point to different places (known, harmless)",
    "kind": "feature",
@@ -4817,6 +4811,14 @@
    "title": "A friend's explosion leaves a copy a ghost when its death lands: the first kill fails, a retry kills it",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "j0wwx",
+   "title": "Settlement turrets: check that they hurt enemies run by the other player's game, with and without power",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -5984,15 +5986,6 @@
    "note": ""
   },
   {
-   "id": "nmgpo",
-   "title": "XP from something other than a kill, gained ~3 s after a gun kill, is shared as kill XP",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.32.0",
-   "pr": 892
-  },
-  {
    "id": "nnzu",
    "title": "Question: a death reloads the newest save, losing what was looted since (bSaveOnDown off by default)",
    "kind": "feature",
@@ -6254,8 +6247,9 @@
    "title": "Fusion Vehicles compatibility: the vehicle is invisible to its driver once inside, and to friends (Nexus)",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1422
   },
   {
    "id": "ow981",
@@ -6697,15 +6691,6 @@
    "pr": 1361
   },
   {
-   "id": "qt225",
-   "title": "Kill moves: the replaying game's player gets the engine's kill XP from a friend's kill move",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.32.0",
-   "pr": 890
-  },
-  {
    "id": "qwed",
    "title": "Shared bench: settlements the host doesn't own aren't shared",
    "kind": "feature",
@@ -6814,8 +6799,9 @@
    "title": "Institutionalized stands still when two players split the four introductions",
    "kind": "bug",
    "priority": 0,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1448
   },
   {
    "id": "r9kz",
@@ -6834,6 +6820,14 @@
    "stage": 5,
    "note": "",
    "pr": 1372
+  },
+  {
+   "id": "raz2l",
+   "title": "Faster quest updates from an outside author (closed PR 1369): take in when they open a new PR",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "rb3u",
@@ -7528,6 +7522,14 @@
    "pr": 630
   },
   {
+   "id": "u5qs9",
+   "title": "Far Harbor: a friend's constant radiation outdoors (about 10 a second), weather may differ from the player beside them",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "u7rb",
    "title": "Friends join the host's conversation with an NPC (hold E on the host's stand-in) and stand by them during it",
    "kind": "feature",
@@ -7600,6 +7602,14 @@
    "title": "VM game crashed loading quest data during coc from the main menu",
    "kind": "feature",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "ulgd1",
+   "title": "Vehicles: the vehicle mod knocks down and strikes the friend riding on its own roof",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -8189,6 +8199,14 @@
    "pr": 1416
   },
   {
+   "id": "wx7ch",
+   "title": "Settlements: a friend sees the host's working settlers as Unassigned on the workshop card",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "wxfud",
    "title": "A friend's character can play its own falling animation while standing on an edge",
    "kind": "bug",
@@ -8284,8 +8302,9 @@
    "title": "Engine IDs: the every-version check fails for 1.10.980 and 1.10.984",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1445
   },
   {
    "id": "xl3ab",
@@ -8344,15 +8363,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "xregp",
-   "title": "Security: a friend running a modified copy could pick terminal options for everyone",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.29.10",
-   "pr": 885
   },
   {
    "id": "xsiq9",
@@ -8533,8 +8543,9 @@
    "title": "A friend's shots turn a player's companion angry until dismissed",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1450
   },
   {
    "id": "yju0",
