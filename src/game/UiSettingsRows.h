@@ -156,7 +156,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 67> ROWS{ {
+	inline constexpr std::array<Row, 68> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -250,6 +250,8 @@ namespace UiSettingsRows
 		{ "menu.per_player_loot", "menu.per_player_loot_what", "bPerPlayerLoot", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.container_gifts", "menu.container_gifts_what", "bContainerGifts", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.shared_storage", "menu.shared_storage_what", "bSharedStorage", Page::kRulesLoot, Applies::kNow, ON_OFF },
+		// On at once; off from the next session hosted, and the text says so (SessionRules::WithLive).
+		{ "menu.storage_gear", "menu.storage_gear_what", "bSharedStorageGear", Page::kRulesLoot, Applies::kNow, ON_OFF },
 		{ "menu.shared_workshop", "menu.shared_workshop_what", "bSharedWorkshop", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.shared_workshop_edit", "menu.shared_workshop_edit_what", "bSharedWorkshopEdit", Page::kRulesLoot, Applies::kNow, ON_OFF },
 		// The host's server takes it as it changes (Session::SendBuilders); Host controls has it too, with the friends to choose.

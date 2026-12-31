@@ -193,6 +193,7 @@ namespace LootTest
 			mirrored.Play(sessionId);  // Storage::OnWelcome
 			storage.OnWelcome(welcome->rules.KeepsStorage(), host, sessionId);
 			storage.SetShared(welcome->rules.sharedStorage, std::nullopt, false);
+			gear = StorageGate::GearHalf::Of(rules, host).on;
 			heard.Clear();  // Storage::OnWelcome
 			reporter.Forget();
 			supply.clear();
@@ -537,6 +538,20 @@ namespace LootTest
 
 		void Handle(Fixture& a_f, const Packets& a_packets) { Handle(&a_f, a_packets); }
 
+		// Storage::ApplyGear: on waits for the menu to close (Frame).
+		void ApplyGear()
+		{
+			const bool on = StorageGate::GearHalf::Of(rules, host).on;
+			if (on && !gear && !menu) {
+				gear = true;
+				if (host) {
+					storage.State().UnlistAll();
+				}
+			} else if (!on) {
+				gear = false;
+			}
+		}
+
 		// Storage::OnRuleChanged: the host turned shared storage on or off as the session runs.
 		void OnRules(const Protocol::SessionRules& a_rules)
 		{
@@ -549,6 +564,8 @@ namespace LootTest
 				storage.OnWelcome(a_rules.KeepsStorage(), host, sessionId);
 			}
 			storage.SetShared(a_rules.sharedStorage, menu, menu && Keeper(*menu) == StorageView::Keeper::kFriend);
+			rules = a_rules;
+			ApplyGear();
 		}
 
 		void Receive(Fixture& a_f) { Handle(a_f, Fetch(a_f)); }
@@ -557,6 +574,9 @@ namespace LootTest
 		// reported, a gap that stayed open is asked for again, and what waits is tried again.
 		void Frame(Fixture& a_f)
 		{
+			if (connected) {
+				ApplyGear();
+			}
 			FlushLoot();
 			if (const auto request = loot.Due(now, *this)) {
 				outbox.push_back(Protocol::Encode(*request));

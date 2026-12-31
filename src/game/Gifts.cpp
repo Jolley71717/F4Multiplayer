@@ -241,7 +241,7 @@ namespace Gifts
 				auto facts = WorldSync::HolderFactsOf(a_ref);
 				if (const auto ref = GiftBook::GiftPlace(facts) ? Ref(a_ref) : nullptr) {
 					facts.ownPuts = BaseScripts::Handles(*ref, "OnItemAdded");
-					facts.pileGear = Storage::GearOn() && Storage::KeeperOf(a_ref) != StorageView::Keeper::kNone;
+					facts.pileGear = Storage::GearOpen() && Storage::KeeperOf(a_ref) != StorageView::Keeper::kNone;
 				}
 				return facts;
 			}

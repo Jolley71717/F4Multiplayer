@@ -764,6 +764,8 @@ namespace ServerParts
 		void sendNumbered(std::size_t a_first);
 		void pileDebt(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item, std::int32_t a_count, std::int64_t a_unpaid);
 		bool gearOn();
+		bool gearOpen();
+		void openGear();
 		void handleNameGear(Player& a_player, std::span<const std::uint8_t> a_data);
 		[[nodiscard]] bool listGear(Player& a_player, Protocol::StorageListing& a_listing);
 		std::uint32_t sessionGear(const Player& a_player, std::uint32_t a_item);

@@ -75,7 +75,7 @@ setup)
 	dc host "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; dc host 'rules set sharedStorage on' >/dev/null; sleep 6
 	dc vm rules | grep -q 'sharedStorage=true' || void "the rule did not reach the friend"
 	dc host 'rules set storageGear on' >/dev/null; sleep 2
-	for w in host vm; do dc $w 'storage gear on' | grep -q 'gear=on' || void "the $w's game did not turn weapons and armor on: $(dc $w 'storage gear on')"; done
+	for w in host vm; do dc $w 'storage gear' | grep -q 'gear=on' || void "the $w's game did not turn weapons and armor on: $(dc $w 'storage gear')"; done
 	sleep 4; rule everyone; empty; say "GEAR: setup ok: $(dc host "storage rule $BOX") | $(dc vm "storage rule $BOX")" ;;
 friend)
 	if [ "${OWN:-0}" = 1 ]; then [ "$(n_has vm)" = 1 ] || void "the friend carries $(n_has vm) of $GUN, not the one to test"; else

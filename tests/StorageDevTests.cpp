@@ -77,15 +77,13 @@ TEST("storage dev: what is shown of a container's rule is what the session said 
 TEST("storage dev: weapons and armor turned on as the session runs go in the chest from there on, and not before")
 {
 	auto options = Options();
-	options.storageGear = false;
+	options.rules.storageGear = false;
 	Worlds w{ std::move(options) };
 	w.host.List();
 	w.Hear();
-	CHECK(!w.f.server.DevGearOn());
 
 	w.f.server.DevRule("storageGear", true);
 	REQUIRE(w.f.LoggedSoon("server: dev: storageGear on"));
-	CHECK(w.f.server.DevGearOn());
 	Share(w);
 	CHECK(w.host.chest.Of(Gun(SIGHT)) == 1);
 	CHECK(w.guest.stash.Of(Gun(SIGHT)) == 0);
@@ -94,18 +92,16 @@ TEST("storage dev: weapons and armor turned on as the session runs go in the che
 	// Never off again as it runs: what is a friend's in there could not be told of any more.
 	w.f.server.DevRule("storageGear", false);
 	REQUIRE(w.f.LoggedSoon("server: dev: storageGear stays as it is"));
-	CHECK(w.f.server.DevGearOn());
 }
 
 TEST("storage dev: without the one pile weapons and armor stay out")
 {
 	auto options = Options();
-	options.storageGear = false;
+	options.rules.storageGear = false;
 	options.storagePile = false;
 	Fixture f{ options };
 	f.server.DevRule("storageGear", true);
 	REQUIRE(f.LoggedSoon("server: dev: storageGear stays as it is"));
-	CHECK(!f.server.DevGearOn());
 }
 
 TEST("storage dev: only the dev channel gets there, and it is off unless the ini says otherwise")

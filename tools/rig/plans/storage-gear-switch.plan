@@ -1,0 +1,46 @@
+# storage-gear-switch.plan: the host's switch for weapons and armor in shared storage, turned in the F1 menu alone.
+#
+# CLAIM    On, it counts at once, the friend's own gun goes into the host's container with nothing typed. Off, it counts from the next
+#          hosting: the friend has that gun back, and the host's gun stays in the box and isn't shown to them.
+# SCENE    A new session hosted with the switch off: its file has no weapons or armor, as one of 0.46.0. The mailbox by the street in
+#          Sanctuary (00086214), the host's; one gun of the host's in it, and one in the friend's own copy.
+# CHECK    The guns in the box and in the pockets, read from each game, after each turn of the switch. No gun more, none less.
+# CONTROL  Before the switch goes on, each sees their own gun alone.
+# BACK     The box emptied. Nothing is saved on the host.
+# NOT HERE A friend who is away, a host's older save (tests/StorageGearPlayTests.cpp, "gear switch").
+
+title  The host's switch for weapons and armor in shared storage
+cell   SanctuaryExt
+restore latest
+newsession
+hostini bSharedStorageGear false
+timeline both '(server: .*(storage|gift|rules)|Storage(Guard)?: )'
+
+step before
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/storage-gear-switch.sh before
+expect exit 0 -- scene: a gun each in their own copy of the box, neither sees the other's
+
+step on
+run repro/storage-gear-switch.sh on
+expect exit 0 -- check: on in the menu, both games' halves on, the friend's gun goes in as they look
+
+step off
+run repro/storage-gear-switch.sh off
+expect exit 0 -- check: off in the menu changes nothing while hosting
+dc host net stophost
+wait 20
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+run repro/storage-gear-switch.sh home
+expect exit 0 -- check: the friend has theirs back, the host's is in the box and isn't shown to the friend
+
+step cleanup
+run repro/storage-gear-switch.sh clean
+expect exit 0
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'
