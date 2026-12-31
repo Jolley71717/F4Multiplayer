@@ -3627,7 +3627,11 @@ characters' worlds as `BUILT_ELSEWHERE`, which that game leaves alone; a joiner'
 for them. A piece the loot named that leaves the session, scrapped or reported lost (`kReportWorkshopGone`: its builder's
 world lacks it), numbers its emptying (`CONTAINER_EMPTIED` by player 0 at that key), so a new piece given the same id
 starts empty in every game's book, and the builder's game lets go of the changes still waiting for the old one
-(`builtStale=`: those numbered before the emptying, checked before whether the piece is loaded).
+(`builtStale=`: those numbered before the emptying, checked before whether the piece is loaded). A friend's move the server
+numbers after the builder's game scrapped (or stored) the piece and before it heard of that is nobody's to give back, so the
+builder's game makes it at the workbench that got the piece's contents (`LootSync::Scrapped`, `AtBench`, `builtLate=`): a
+put lies there with the rest instead of being lost, a take comes out of there, as far as it is there, instead of being had
+twice. It waits while the workbench can't be changed. A scrap from before a load isn't known, and such a move is left out.
 The server keeps what the session has in each piece as it numbers the changes there (`common/BuiltStock.h`: each copy's
 book, made empty and brought on change by change, a take of more than there is taking what there is, the emptying starting
 it again; made again from the session file's changes as it is read). A take by anyone but the piece's builder is made at

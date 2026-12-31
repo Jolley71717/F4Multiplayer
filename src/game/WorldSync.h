@@ -187,6 +187,10 @@ namespace WorldSync
 	// the leftover parts it put in). Reported with the frame's other moves. Any thread.
 	void ReportBenchMove(std::uint32_t a_bench, std::uint32_t a_item, std::int32_t a_count);
 
+	// A container our player built was scrapped or stored, and the engine put what it held into a_bench: a friend's move at it
+	// that comes later is made there (LootSync's Scrapped). Main thread.
+	void OwnPieceScrapped(std::uint32_t a_piece, std::uint32_t a_bench);
+
 	// While one lives, what changes in a built container on this thread is our own code's work (a new piece emptied), never
 	// a machine's: nothing of it is reported (MachineShare.h).
 	class OwnContainerWork
