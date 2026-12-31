@@ -88,13 +88,6 @@ namespace Equipment
 		// it holds, each one's model demanded at once (+990C70 -> +4350D0, BSModelDB::Demand). Run by the engine as a frame's 3D
 		// is set (+4F65C0) and by task 0x6A (TaskQueueInterface's unpack, +C4D320), which the exit's transfer queues.
 		constexpr REL::ID SYNC_FRAME_VISUALS{ 2219453 };
-		// The two halves of it, for pieces that are not in the frame (DrawFramePieces). Both work on the 3D alone.
-		// (array of BGSMod::Attachment::Mod*, NiNode***) (+98F3A0): takes the models of these mods off the node. Of the array
-		// it reads the data pointer at +8 and the count at +18.
-		constexpr REL::ID TAKE_OFF_MOD_MODELS{ 2219480 };
-		// (Mod*, NiNode*, void*, TBO_InstanceData*) (+4350D0): puts a mod's model on the node, with the instance data's
-		// material swaps. False with no model.
-		constexpr REL::ID PUT_ON_MOD_MODEL{ 2197531 };
 		constexpr REL::ID UPDATE_3D_MODEL{ 2231882 };          // AIProcess::Update3dModel(Actor*, bool) (+D02600)
 		constexpr REL::ID REMOVE_EXTRA{ 2190971 };             // ExtraDataList::RemoveExtra(uchar), as the switch-in removes its preload extra
 		constexpr REL::ID SET_OWNER{ 2202623 };               // TESObjectREFR::SetOwner(TESForm*) (+562380)
@@ -2703,97 +2696,6 @@ namespace Equipment
 		// As +988CD0 queues it after a piece goes on a frame, with the frame, 1, no pointer and neither flag.
 		static REL::Relocation<void (*)(RE::TaskQueueInterface*, RE::TESObjectREFR*, std::uint8_t, void*, std::uint8_t, std::uint8_t)> queue{ QUEUE_FRAME_VISUALS };
 		queue(tasks, a_frame, 1, nullptr, 0, 0);
-	}
-
-	std::vector<std::uint32_t> FrameLook(RE::TESObjectREFR* a_frame)
-	{
-		std::vector<std::uint32_t> mods;
-		const auto                 list = a_frame && a_frame->extraList ? a_frame->extraList->GetByType<RE::BGSObjectInstanceExtra>() : nullptr;
-		if (list && list->values) {
-			for (const auto& data : list->GetIndexData()) {
-				if (!data.disabled) {
-					mods.push_back(data.objectID);
-				}
-			}
-		}
-		std::ranges::sort(mods);
-		return mods;
-	}
-
-	void DrawOwnPieces(RE::TESObjectREFR* a_frame)
-	{
-		MainThread::Assert("Equipment::DrawOwnPieces");
-		if (!a_frame || a_frame->IsDeleted() || !a_frame->Get3D() || !IsPowerArmorFrame(a_frame->GetObjectReference())) {
-			return;
-		}
-		// As the engine's task runs it (+C4D320), done as this returns: a save may be next.
-		static REL::Relocation<void (*)(RE::TESObjectREFR*, bool, void*, bool)> sync{ SYNC_FRAME_VISUALS };
-		sync(a_frame, true, nullptr, false);
-	}
-
-	std::size_t DrawFramePieces(RE::TESObjectREFR* a_frame, const std::vector<Protocol::LentItem>& a_kit)
-	{
-		MainThread::Assert("Equipment::DrawFramePieces");
-		const auto root = a_frame && !a_frame->IsDeleted() && a_frame->extraList && IsPowerArmorFrame(a_frame->GetObjectReference()) ? a_frame->Get3D() : nullptr;
-		RE::NiNode* node = root ? root->IsNode() : nullptr;
-		if (!node) {
-			return 0;
-		}
-		// As +98C470 does it: the models of the mods the frame lists come off, the list goes, and a new one takes each mod
-		// whose model goes on.
-		std::vector<RE::BGSMod::Attachment::Mod*> off;
-		for (const auto id : FrameLook(a_frame)) {
-			if (const auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(id)) {
-				off.push_back(mod);
-			}
-		}
-		if (!off.empty()) {
-			struct ModArray
-			{
-				void*                          allocator = nullptr;    // 00
-				RE::BGSMod::Attachment::Mod**  data = nullptr;         // 08
-				std::uint64_t                  capacity = 0;           // 10
-				std::uint32_t                  size = 0;               // 18
-			};
-			static_assert(offsetof(ModArray, data) == 0x08 && offsetof(ModArray, size) == 0x18);
-			const ModArray mods{ nullptr, off.data(), off.size(), static_cast<std::uint32_t>(off.size()) };
-			RE::NiNode**   at = &node;
-			static REL::Relocation<bool (*)(const ModArray*, RE::NiNode***)> takeOff{ TAKE_OFF_MOD_MODELS };
-			takeOff(&mods, &at);
-		}
-		a_frame->extraList->RemoveExtra<RE::BGSObjectInstanceExtra>();
-		const auto drawn = new RE::BGSObjectInstanceExtra();
-		a_frame->extraList->AddExtra(drawn);  // the list owns it from here
-
-		static REL::Relocation<bool (*)(RE::BGSMod::Attachment::Mod*, RE::NiNode*, void*, RE::TBO_InstanceData*)> putOn{ PUT_ON_MOD_MODEL };
-		std::size_t parts = 0;
-		for (const auto& item : a_kit) {
-			const auto form = item.core ? nullptr : RE::TESForm::GetFormByID(item.base);
-			const auto piece = IsPowerArmorPiece(form) && !IsFrameItem(form) ? form->As<RE::TESObjectARMO>() : nullptr;
-			if (!piece) {
-				continue;
-			}
-			const Protocol::ItemMods theirs{ item.base, item.templateIndex, item.mods };
-			const auto               buildable = StandInGear::Buildable(&theirs, ModHere);
-			if (!buildable) {
-				continue;  // the engine draws a piece by its mods, and draws nothing of one without
-			}
-			// Built apart from any inventory, and gone as this ends.
-			const auto built = ItemCopies::BuildWith(*piece, buildable->templateIndex, buildable->mods);
-			if (!built.instance || !built.instance->values) {
-				continue;
-			}
-			for (const auto& data : built.instance->GetIndexData()) {
-				const auto mod = data.disabled ? nullptr : RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(data.objectID);
-				if (mod && putOn(mod, node, nullptr, built.data.get())) {
-					drawn->AddMod(*mod, 0, 1, true);
-					++parts;
-				}
-			}
-		}
-		RE::NiUpdateData update;
-		node->Update(update);
-		return parts;
 	}
 
 	std::vector<std::uint32_t> FramePieceBases(RE::TESObjectREFR* a_frame)

@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "FrameUseBook.h"
 #include "VersionCheck.h"
 
 // Wire protocol shared by the game plugin, the server and test tools.
@@ -273,6 +274,9 @@ namespace Protocol
 	//
 	// The same: who may use a container of shared storage (kSetStorageAccess 292, kStorageAccess 293), and the answer to a move or a
 	// stash of one who may not (StorageReason::kNoAccess, StashReason::kNoAccess).
+	// After 0.46.0 (the release that takes it is a new minor version): who last used each power armor frame a plugin placed
+	// (kFrameUsed 296, FrameUses), and such a frame in a loan by its own id (FrameBorrow, FrameLending, FrameReturn). Its pieces (FrameKit)
+	// name its base and whether it is worn, last, for such a frame alone. A new message id only, no welcome bytes; session layout 63, only once somebody used such a frame.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -481,6 +485,7 @@ namespace Protocol
 	//   290, 291  the numbers that stand for weapons and armor in shared storage (kNameGear, kGearTable)
 	//   292, 293  who may use a container of shared storage (kSetStorageAccess, kStorageAccess)
 	//   294, 295  the host's settlers and their jobs (kReportSettlerJobs, kSettlerJobs)
+	//   296       the placed power armor frames a player used (kFrameUsed)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -725,6 +730,7 @@ namespace Protocol
 		kSetStorageAccess = 292,  // (client -> server) who may use a container of shared storage, from its owner alone (SetStorageAccess)
 		kStorageAccess = 293,     // whether the receiver may use a container of shared storage, and what its owner set (StorageAccessRight)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
+		kFrameUsed = 296,         // (client -> server) the placed power armor frames the sender's player used: just now, or as their save remembers them (FrameUses)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -3955,7 +3961,7 @@ namespace Protocol
 	struct FrameBorrow
 	{
 		std::uint32_t playerId = 0;
-		std::uint32_t spawnId = 0;  // the frame, by the spawn id its owner's game shares it under
+		std::uint32_t spawnId = 0;  // the frame, by the spawn id its owner's game shares it under, or a placed one's reference
 
 		bool operator==(const FrameBorrow&) const = default;
 	};
@@ -4019,8 +4025,42 @@ namespace Protocol
 		std::uint32_t         playerId = 0;
 		std::uint32_t         spawnId = 0;  // or the placed frame's reference
 		std::vector<LentItem> kit;
+		// 0.47.0, for a placed frame alone (0 for a spawn, which names its base itself): the frame's base, so a game that has not
+		// loaded the frame's cell knows what to place the suit from.
+		std::uint32_t         base = 0;
+		// Its player is in it and its pieces are on them: whose suit it is, with the kit left unsaid (empty).
+		bool                  worn = false;
+		// Nobody's suit: an NPC got out of it there (a raider walked off in it) and no player ever used it (FrameUseBook::Left).
+		// The host's game's word alone, from what it saw; the others' own untouched frame goes there. The kit is empty.
+		std::optional<FrameUseBook::Place> left;
+		// ... and that word is over: a player used the frame. The server's to say.
+		bool                  leftOver = false;
 
 		bool operator==(const FrameKit&) const = default;
+	};
+
+	// The power armor frames plugins placed that the sender's player used (common/FrameUseBook.h). Live: they got in or out, or put
+	// a piece on, just now: the server notes them as its last user at its own time, and their game takes the frame over as a
+	// claim would. Not live: every such frame their save holds as their own suit, told once after a join and after each load,
+	// also with none (the server judges friends' lists only once it has the host's): the frame goes to them only if the
+	// session doesn't know of a later user. Answered with kActorOwners. Up to 0.46.0 a game claimed the last suit its save knew.
+	inline constexpr std::size_t MAX_FRAME_USES = 256;  // as many suits as a game keeps for its player (src/game/SuitBook.h)
+
+	struct FrameUse
+	{
+		std::uint32_t frame = 0;   // the placed reference
+		std::uint32_t base = 0;    // its furniture
+		std::uint64_t usedAt = 0;  // UTC seconds by the sender's clock, or 0: not known (and always 0 when live)
+
+		bool operator==(const FrameUse&) const = default;
+	};
+
+	struct FrameUses
+	{
+		bool                  live = false;
+		std::vector<FrameUse> uses;  // each frame once
+
+		bool operator==(const FrameUses&) const = default;
 	};
 
 	// playerId: whose clock it is (ignored client -> server).
@@ -11739,7 +11779,57 @@ namespace Protocol
 		return msg;
 	}
 
-	// ---- power armor lent between players -------------------------------------------------------------
+	// ---- power armor frames: who used them, and lent between players ------------------------------------
+
+	inline std::vector<std::uint8_t> Encode(const FrameUses& a_msg)
+	{
+		Writer     w{ MessageType::kFrameUsed };
+		const auto count = (std::min)(a_msg.uses.size(), MAX_FRAME_USES);
+		w.U8(a_msg.live ? 1 : 0);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.uses[i].frame);
+			w.U32(a_msg.uses[i].base);
+			w.U64(a_msg.uses[i].usedAt);
+		}
+		return w.Data();
+	}
+
+	// None if a frame or its base is no plugin's, a frame is named twice, or a live one says a time or names nothing.
+	inline std::optional<FrameUses> DecodeFrameUses(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		FrameUses  msg;
+		const auto live = r.U8();
+		const auto count = r.U16();
+		if (!r.Ok() || live > 1 || count > MAX_FRAME_USES || (live == 1 && count == 0)) {
+			return std::nullopt;
+		}
+		msg.live = live == 1;
+		msg.uses.reserve(count);
+		std::set<std::uint32_t> named;
+		for (std::uint16_t i = 0; i < count; ++i) {
+			FrameUse use;
+			use.frame = r.U32();
+			use.base = r.U32();
+			use.usedAt = r.U64();
+			if (!r.Ok() || !IsShareableRef(use.frame) || !IsShareableRef(use.base) || (msg.live && use.usedAt != 0) || !named.insert(use.frame).second) {
+				return std::nullopt;
+			}
+			msg.uses.push_back(use);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// A frame a loan can name: a spawn's id, or a placed frame's own.
+	inline bool IsLoanFrame(std::uint32_t a_id)
+	{
+		return IsSpawnRef(a_id) || IsShareableRef(a_id);
+	}
 
 	inline std::vector<std::uint8_t> Encode(const FrameBorrow& a_msg, MessageType a_type)
 	{
@@ -11756,7 +11846,7 @@ namespace Protocol
 		FrameBorrow msg;
 		msg.playerId = r.U32();
 		msg.spawnId = r.U32();
-		if (!r.Ok() || !r.AtEnd() || !IsSpawnRef(msg.spawnId)) {
+		if (!r.Ok() || !r.AtEnd() || !IsLoanFrame(msg.spawnId)) {
 			return std::nullopt;
 		}
 		return msg;
@@ -11858,7 +11948,7 @@ namespace Protocol
 			slots |= 1u << item->slot;
 			msg.kit.push_back(std::move(*item));
 		}
-		if (!r.Ok() || !r.AtEnd() || !IsSpawnRef(msg.spawnId) || msg.borrowerId == 0) {
+		if (!r.Ok() || !r.AtEnd() || !IsLoanFrame(msg.spawnId) || msg.borrowerId == 0) {
 			return std::nullopt;
 		}
 		return msg;
@@ -11901,7 +11991,7 @@ namespace Protocol
 		msg.ownerId = r.U32();
 		msg.spawnId = r.U32();
 		const auto ended = r.U8();
-		if (!r.Ok() || ended > 1 || !IsSpawnRef(msg.spawnId)) {
+		if (!r.Ok() || ended > 1 || !IsLoanFrame(msg.spawnId)) {
 			return std::nullopt;
 		}
 		msg.ended = ended == 1;
@@ -11951,6 +12041,17 @@ namespace Protocol
 		for (std::size_t i = 0; i < count; ++i) {
 			detail::WriteLent(w, a_msg.kit[i]);
 		}
+		if (a_msg.base != 0) {
+			w.U32(a_msg.base);
+			w.U8(a_msg.leftOver ? 3 : a_msg.left ? 2 : a_msg.worn ? 1 : 0);
+			if (a_msg.left && !a_msg.leftOver) {
+				w.U32(a_msg.left->cell);
+				w.U32(a_msg.left->worldspace);
+				for (const float one : { a_msg.left->x, a_msg.left->y, a_msg.left->z, a_msg.left->heading }) {
+					w.F32(one);
+				}
+			}
+		}
 		return w.Data();
 	}
 
@@ -11974,6 +12075,28 @@ namespace Protocol
 			}
 			slots |= 1u << item->slot;
 			msg.kit.push_back(std::move(*item));
+		}
+		if (r.Ok() && !r.AtEnd()) {
+			msg.base = r.U32();
+			const auto what = r.U8();
+			if (IsSpawnRef(msg.spawnId) || msg.base == 0 || what > 3 || (what != 0 && count != 0)) {
+				return std::nullopt;
+			}
+			msg.worn = what == 1;
+			msg.leftOver = what == 3;
+			if (what == 2) {
+				FrameUseBook::Place at;
+				at.cell = r.U32();
+				at.worldspace = r.U32();
+				at.x = r.F32();
+				at.y = r.F32();
+				at.z = r.F32();
+				at.heading = r.F32();
+				if (!r.Ok() || !at.IsFinite()) {
+					return std::nullopt;
+				}
+				msg.left = at;
+			}
 		}
 		if (!r.Ok()) {
 			return std::nullopt;

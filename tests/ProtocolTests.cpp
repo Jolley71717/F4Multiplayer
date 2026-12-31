@@ -1899,6 +1899,18 @@ TEST("protocol: the pieces on a frame a game made read back as they were sent, a
 		plugin.spawnId = none;
 		CHECK(!DecodeFrameKit(Encode(plugin, MT::kFrameKit)));
 	}
+	// With its base, for a game that has not loaded it; and worn, with its pieces unsaid.
+	plugin.spawnId = 0x0001A2B3;
+	plugin.base = 0x0003F2B3;
+	CHECK(DecodeFrameKit(Encode(plugin, MT::kFrameKit)) == plugin);
+	const FrameKit suitWorn{ .playerId = 3, .spawnId = 0x0001A2B3, .base = 0x0003F2B3, .worn = true };
+	CHECK(DecodeFrameKit(Encode(suitWorn, MT::kReportFrameKit)) == suitWorn);
+	auto wornWithKit = plugin;
+	wornWithKit.worn = true;
+	CHECK(!DecodeFrameKit(Encode(wornWithKit, MT::kFrameKit)));
+	auto spawnWithBase = kit;
+	spawnWithBase.base = 0x0003F2B3;
+	CHECK(!DecodeFrameKit(Encode(spawnWithBase, MT::kFrameKit)));
 	// A slot named twice, or an item no game could make, is no kit.
 	auto twice = kit;
 	twice.kit[1].slot = 0;
@@ -1962,7 +1974,8 @@ TEST("protocol: a lent frame's kit, ask and return read back as they were sent")
 
 TEST("protocol: a loan names a spawn, a borrower, a kit of plugin forms with each slot once, and a place the world holds")
 {
-	CHECK(!DecodeFrameBorrow(Encode(FrameBorrow{ 2, REF_A }, MT::kBorrowFrame)));        // not a spawn: a plugin's frame is everyone's own
+	CHECK((DecodeFrameBorrow(Encode(FrameBorrow{ 2, REF_A }, MT::kBorrowFrame)) == FrameBorrow{ 2, REF_A }));  // a placed frame, by its own id
+	CHECK(!DecodeFrameBorrow(Encode(FrameBorrow{ 2, 0 }, MT::kBorrowFrame)));
 	CHECK(!DecodeFrameBorrow(Encode(FrameBorrow{ 2, 0xFF000000 }, MT::kBorrowFrame)));
 
 	const auto lends = [](auto a_change) {
@@ -1972,7 +1985,8 @@ TEST("protocol: a loan names a spawn, a borrower, a kit of plugin forms with eac
 	};
 	CHECK(lends([](FrameLending&) {}));
 	CHECK(!lends([](FrameLending& a_l) { a_l.borrowerId = 0; }));
-	CHECK(!lends([](FrameLending& a_l) { a_l.spawnId = REF_A; }));
+	CHECK(lends([](FrameLending& a_l) { a_l.spawnId = REF_A; }));
+	CHECK(!lends([](FrameLending& a_l) { a_l.spawnId = 0; }));
 	CHECK(!lends([](FrameLending& a_l) { a_l.kit[0].slot = static_cast<std::uint8_t>(MAX_LENT_ITEMS); }));
 	CHECK(!lends([](FrameLending& a_l) { a_l.kit.push_back(a_l.kit[0]); }));  // a slot twice
 	CHECK(!lends([](FrameLending& a_l) { a_l.kit[0].base = RUNTIME_REF; }));
@@ -2006,7 +2020,8 @@ TEST("protocol: a loan names a spawn, a borrower, a kit of plugin forms with eac
 	CHECK(!returns([](FrameReturn& a_r) { a_r.items.push_back(a_r.items[0]); }));
 	CHECK(!returns([](FrameReturn& a_r) { a_r.items[0] = { 0, false, 0.5f }; }));  // not found, yet a condition
 	CHECK(!returns([](FrameReturn& a_r) { a_r.items[0].slot = static_cast<std::uint8_t>(MAX_LENT_ITEMS); }));
-	CHECK(!returns([](FrameReturn& a_r) { a_r.spawnId = REF_A; }));
+	CHECK(returns([](FrameReturn& a_r) { a_r.spawnId = REF_A; }));  // a placed frame is lent under its own id
+	CHECK(!returns([](FrameReturn& a_r) { a_r.spawnId = 0; }));
 }
 
 TEST("protocol: WorldTime rejects bad hours and day counts")

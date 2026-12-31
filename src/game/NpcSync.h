@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/FrameShare.h"
 #include "game/RemoteEdits.h"
 
 #include "Protocol.h"
@@ -172,6 +173,10 @@ namespace NpcSync
 	// The frames a plugin placed that our game runs and our player calls theirs: used this session, or ParkedSuits::Mine.
 	[[nodiscard]] std::vector<std::uint32_t> OwnParkedFrames();
 
+	// What FrameShare's rules ask of a frame of our world, and where one stands. Main thread.
+	[[nodiscard]] FrameShare::Ours  FrameFacts(RE::TESObjectREFR* a_frame);
+	[[nodiscard]] RemoteEdits::Spot StandsAt(const RE::TESObjectREFR* a_frame);
+
 	// Whether an actor of ours (not our player) is in this power armor frame.
 	[[nodiscard]] bool InFrame(const RE::TESObjectREFR* a_frame);
 
@@ -187,7 +192,9 @@ namespace NpcSync
 		kNudged,    // moved in place: it stands there now
 		kBrought,   // the console's moves issued: it stands there once they land (FrameLoan::Landed)
 	};
-	OwnFrameMove MoveOwnFrame(RE::TESObjectREFR* a_frame, const RemoteEdits::Spot& a_at, float a_heading, bool a_ontoPlayer);
+	// a_why: for the log.
+	OwnFrameMove MoveOwnFrame(RE::TESObjectREFR* a_frame, const RemoteEdits::Spot& a_at, float a_heading, bool a_ontoPlayer, const char* a_why = "given back");
+	[[nodiscard]] bool Hosting();  // our server is the session's
 
 	// Whether a frame our own game made (no copy of ours, nor one on its way out or lent to a friend), of base a_base,
 	// stands within a_radius of a_spot, as the last frame walk found it standing loaded: it stands for a friend's frame
