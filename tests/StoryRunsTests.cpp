@@ -634,6 +634,12 @@ TEST("story runs: a stage that damages the workbench's own pieces is left to the
 
 	theirs.Set({}, false);  // the session is left: this player's own game sets it as it always did
 	CHECK(!theirs.Has({ QUEST, 600 }));
+
+	// The first join: what is checked already is left out, though other quests of the plan are still to be.
+	theirs.Set(quests, true, true);
+	CHECK(theirs.Has({ QUEST, 600 }));
+	theirs.Set(quests, false, true);  // nobody else hosts
+	CHECK(!theirs.Has({ QUEST, 600 }));
 }
 
 TEST("story runs: the timer whose call was left out runs again, and nothing else is started")

@@ -76,13 +76,13 @@ namespace StoryRuns
 	public:
 		// a_quests: those shared here. a_otherHosts: another player's game hosts. On a dedicated server nobody's does, so
 		// nobody else would set the stage. a_checking: some quests of the plan are not checked yet. The ones known before stay
-		// until they are: a link that failed is back, with the same plan told again, and a timer may end meanwhile.
+		// until they are, beside those found so far: a link that failed is back, with the same plan told again, and a timer may
+		// end meanwhile.
 		void Set(std::span<const Protocol::StoryQuest> a_quests, bool a_otherHosts, bool a_checking = false)
 		{
-			if (a_otherHosts && a_checking) {
-				return;
+			if (!a_otherHosts || !a_checking) {
+				_stages.clear();
 			}
-			_stages.clear();
 			if (a_otherHosts) {
 				for (const auto& quest : a_quests) {
 					for (const auto& stage : quest.stages) {
