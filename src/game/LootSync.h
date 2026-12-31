@@ -107,6 +107,10 @@ namespace LootSync
 		virtual LootScope::HolderFacts Holder(std::uint32_t a_holder) = 0;
 		// The item's own facts (questAlias is the holder's: see QuestAlias).
 		virtual LootScope::ItemFacts   Item(std::uint32_t a_item) = 0;
+		// Weapons and armor in shared storage: how many of each class a_holder has that the session may have, by inner number
+		// (GearWire.h), without the copies that stand for gifts. Empty with gear off. None: it can't be told now, or there is no
+		// number for one of them.
+		virtual std::optional<std::map<std::uint32_t, std::int64_t>> Gear(std::uint32_t) { return std::map<std::uint32_t, std::int64_t>{}; }
 		// The holder's stack of the item fills a quest alias.
 		virtual bool                   QuestAlias(std::uint32_t a_holder, std::uint32_t a_item) = 0;
 		// Puts another player's change into the world, there and then (a take takes what is there): what is read after it (the
@@ -120,6 +124,23 @@ namespace LootSync
 		// game's Apply is there and then too; its TakeOutNow skips the workbench step, a copy is never one).
 		virtual void                   TakeOutNow(const Protocol::ContainerChange& a_change) { Apply(a_change); }
 
+		// ... of weapons or armor into our copy of a friend's storage, which our menu shows (StorageView::Client::ShowGear).
+		virtual void                   ShowGear(const Protocol::ContainerChange& a_change) { Apply(a_change); }
+		// How many of a kind of them there are the session's (StorageView::Client::Showing): the copy may hold some of our own.
+		virtual std::int64_t           GearShown(std::uint32_t, std::uint32_t) { return 0; }
+
+		// ... in our own containers, the host's: whether we are the host, whose world the pile is in.
+		virtual bool                         KeepsPile() { return false; }
+		// That container holds more kinds than a listing has room for, weapons or armor among them: it isn't listed.
+		virtual void                         TooManyKinds(std::uint32_t) {}
+		// How many of a kind there are, without the copies that stand for gifts. None: it can't be told now.
+		virtual std::optional<std::int64_t>  GearHere(std::uint32_t, std::uint32_t) { return std::nullopt; }
+		// Whether our game can make one of that kind (it may lack the mod it is from).
+		virtual bool                         CanMake(std::uint32_t) { return true; }
+		// Puts them in, or takes that very kind out (into our player's inventory, the pieces themselves: a_toPlayer). How many.
+		virtual std::int64_t                 PutGear(const Protocol::ContainerChange&) { return 0; }
+		virtual std::int64_t                 TakeGear(const Protocol::ContainerChange&, bool /* a_toPlayer */) { return 0; }
+
 		// Shared storage (StorageView.h): who keeps the holder's true copy. Nobody, by default (no rule).
 		virtual StorageView::Keeper           Keeper(std::uint32_t) { return StorageView::Keeper::kNone; }
 		// While our menu is open on our copy of a friend's storage: the first numbered change its contents lack.
@@ -127,6 +148,8 @@ namespace LootSync
 		// Our move at a friend's storage is to go to the server (it may come back refused). False: it can't be followed
 		// now (too many unanswered), so it isn't sent, and the world has undone it.
 		virtual bool                         Reporting(const Protocol::ContainerChange&) { return true; }
+		// How many of a take of ours there are our player's own, which lay in our copy among the session's.
+		virtual std::int32_t                 OwnTaken(const Protocol::ContainerChange&) { return 0; }
 		// One of our own moves at a friend's storage came back numbered, in session order (live, or in a catch-up).
 		// a_lacking: our world doesn't have it (the save we loaded is from before it). Our moves there numbered before it
 		// was kept (KeptSince) don't come: they were ordinary loot, and its claim took our puts back out of the host's copy.
@@ -158,6 +181,11 @@ namespace LootSync
 		// The host's game: whether a change at a container of ours takes a share out of the one pile. Ours is the true copy for it
 		// even with the rule off, as the shares are handed out then too.
 		virtual bool                         PileBack(std::uint32_t) { return false; }
+		// The host's game: whether that take is our own player's share, handed back to them as they may no longer use a friend's
+		// container. No move of theirs: it goes out of the container here, and what it held of it into their inventory.
+		virtual bool                         OwnShare(std::uint32_t) { return false; }
+		// Whether our player's inventory can be changed now (ChangePlayer). Always, by default.
+		virtual bool                         PlayerHere() { return true; }
 		// The session's log goes on from a_next: what our world has from there on is none of it (Ledger::OnChunk).
 		virtual void                         Rewound(std::uint32_t) {}
 		// The host's game: what became of a correction (Loot::Correct), as it is tried or first has to wait. For the log.
@@ -263,6 +291,9 @@ namespace LootSync
 		Protocol::ContainerChange change;
 		Clock::duration           aliveFor{};     // time in the world spent waiting for a living NPC to die
 		bool                      alive = false;  // a living NPC holds it up (the last try found one, or one ahead of it did)
+		bool                      ownShare = false;  // our player's share handed back (World::OwnShare). In the save too: ShareRecord
+		bool                      apart = false;     // weapons or armor our game can't put in (yet): what comes after it doesn't wait (TryGear)
+		bool                      done = false;      // goes at the end of the round
 	};
 
 	class Loot
@@ -285,6 +316,7 @@ namespace LootSync
 			std::uint32_t companionSent = 0;   // ...of those, their companion's takes
 			std::uint32_t pendingDropped = 0;  // waiting changes given up (a living NPC that never died, or no room)
 			std::uint32_t pendingFull = 0;     // of those, for want of room
+			std::uint32_t gearApart = 0;       // friends' puts of weapons and armor that couldn't go into our container (yet)
 			std::uint32_t pileShort = 0;       // items our containers lacked of what the session's counts took out (Correct)
 			std::uint32_t emptiedSent = 0;     // holders the player took the last shared stack from (CONTAINER_EMPTIED)
 			std::uint32_t emptiedApplied = 0;  // other players' emptied holders emptied here
@@ -445,7 +477,18 @@ namespace LootSync
 					}
 					continue;
 				}
-				const Protocol::ContainerChange change{ move.holder, move.item, move.count };
+				Protocol::ContainerChange change{ move.holder, move.item, move.count };
+				if (keeper == StorageView::Keeper::kFriend) {
+					// Told, the true copy would refuse what it never had, and our player would lose their own.
+					if (const auto own = a_world.OwnTaken(change); own > 0) {
+						++counts.storageKept;
+						a_world.CopyMoved({ change.container, change.item, -own }, true);
+						change.count += own;
+						if (change.count == 0) {
+							continue;
+						}
+					}
+				}
 				// At a friend's storage it is checked by the server against the true copy, and may come back refused; one our
 				// game can't follow now is undone there instead of sent.
 				if (keeper == StorageView::Keeper::kFriend && !a_world.Reporting(change)) {
@@ -607,6 +650,37 @@ namespace LootSync
 			scrappedTo.clear();    // our scraps were too
 			// In session order, whatever order the record holds them in: a container's changes go in in that order.
 			std::ranges::stable_sort(pending, {}, &Pending::index);
+			MarkShares();
+		}
+
+		// The waiting changes that are our player's share handed back, for the save beside them (ShareRecord), and those of a save
+		// that is loaded: its two records come in any order, and with none it is an empty list.
+		// Weapons and armor not among them: they have a record of their own (GearRecord.h).
+		[[nodiscard]] std::vector<std::uint32_t> SharesWaiting() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& entry : pending) {
+				if (entry.ownShare && !Protocol::IsGearNumber(entry.change.item)) {
+					out.push_back(entry.index);
+				}
+			}
+			return out;
+		}
+
+		// The weapons and armor of the same save that wait, after LoadRecord: a_session is the one their changes are of.
+		void AddWaiting(std::uint64_t a_session, const std::vector<Pending>& a_waiting)
+		{
+			if (a_waiting.empty() || a_session != receiver.Point().sessionId) {
+				return;
+			}
+			pending.insert(pending.end(), a_waiting.begin(), a_waiting.end());
+			std::ranges::stable_sort(pending, {}, &Pending::index);
+		}
+
+		void LoadShares(std::vector<std::uint32_t> a_waiting)
+		{
+			loadedShares = std::move(a_waiting);
+			MarkShares();
 		}
 
 		// The save has loaded while we are in session a_session: a save from no session (made alone, or
@@ -652,7 +726,7 @@ namespace LootSync
 		void Live(const Protocol::IndexedContainerChange& a_change, Clock::time_point a_now, World& a_world)
 		{
 			Emptied(a_change);  // (it may wait in the ledger behind a gap, and the changes before it go in first)
-			receiver.Live(a_change, a_now, [&](const Protocol::IndexedContainerChange& a_ready) { ApplyInOrder(a_ready, a_world); }, OwnOf(a_world));
+			receiver.Live(NotAnEcho(a_change, a_world), a_now, [&](const Protocol::IndexedContainerChange& a_ready) { ApplyInOrder(a_ready, a_world); }, OwnOf(a_world));
 			TakeHeld(receiver.Numbers().Next(), a_world);
 		}
 
@@ -664,7 +738,12 @@ namespace LootSync
 			for (const auto& change : a_changes) {
 				Emptied(change);
 			}
-			const auto lost = receiver.CatchUp(a_firstIndex, a_changes, a_now, [&](const Protocol::IndexedContainerChange& a_ready) { ApplyInOrder(a_ready, a_world); }, OwnOf(a_world));
+			std::vector<Protocol::IndexedContainerChange> changes;
+			changes.reserve(a_changes.size());
+			for (const auto& change : a_changes) {
+				changes.push_back(NotAnEcho(change, a_world));
+			}
+			const auto lost = receiver.CatchUp(a_firstIndex, changes, a_now, [&](const Protocol::IndexedContainerChange& a_ready) { ApplyInOrder(a_ready, a_world); }, OwnOf(a_world));
 			if (lost) {
 				// Changes from the lost part of the server's log that still wait for their container go too:
 				// the server gives their numbers to new changes. (A reply that rewinds has no changes, so
@@ -686,16 +765,16 @@ namespace LootSync
 		{
 			DropStale();
 			std::unordered_set<std::uint32_t> blocked, alive;
-			std::erase_if(pending, [&](Pending& a_pending) {
+			Round([&](Pending& a_pending) {
 				const auto container = a_pending.change.container;
-				if (blocked.contains(container)) {
+				if (!a_pending.apart && blocked.contains(container)) {
 					if (alive.contains(container)) {
 						a_pending.alive = true;
 						a_pending.aliveFor += a_elapsed;
 					}
 					return false;
 				}
-				switch (TryTold(a_pending.index, a_pending.change, a_world)) {
+				switch (TryHeld(a_pending, a_world)) {
 				case Applied::kDone:
 					return true;
 				case Applied::kNotYetDead:
@@ -708,7 +787,15 @@ namespace LootSync
 						return true;  // it never died here: what waits behind it goes on
 					}
 					break;
+				case Applied::kApart:
+					a_pending.apart = true;
+					KeepLeft(a_pending);
+					return false;
 				case Applied::kNotLoaded:
+					KeepLeft(a_pending);
+					if (a_pending.apart) {
+						return false;
+					}
 					break;
 				}
 				blocked.insert(container);
@@ -727,22 +814,30 @@ namespace LootSync
 			std::size_t applied = 0;
 			bool        blocked = false;
 			bool        alive = false;
-			std::erase_if(pending, [&](Pending& a_pending) {
+			Round([&](Pending& a_pending) {
 				if (a_pending.change.container != a_container) {
 					return false;
 				}
-				if (blocked) {
+				if (blocked && !a_pending.apart) {
 					a_pending.alive = a_pending.alive || alive;
 					return false;
 				}
-				switch (TryTold(a_pending.index, a_pending.change, a_world, a_menuOpen)) {
+				switch (TryHeld(a_pending, a_world, a_menuOpen)) {
 				case Applied::kDone:
 					++applied;
 					return true;
 				case Applied::kNotYetDead:
 					a_pending.alive = alive = true;
 					break;
+				case Applied::kApart:
+					a_pending.apart = true;
+					KeepLeft(a_pending);
+					return false;
 				case Applied::kNotLoaded:
+					KeepLeft(a_pending);
+					if (a_pending.apart) {
+						return false;
+					}
 					break;
 				}
 				blocked = true;
@@ -802,7 +897,8 @@ namespace LootSync
 		// so claims it): its shared stacks, with the changes still waiting to go into it, as of the first numbered change our
 		// world lacks (the server counts the friends' changes from there in). Nothing while our world still waits for an
 		// answer from the server (a hello's, a load's, a gap's), nor for a container whose inventory the game hasn't made
-		// (it would list as empty): listed once it has come.
+		// (it would list as empty): listed once it has come. Nor for one whose weapons and armor can't all be said (World::Gear): a
+		// kind left out reads as taken by the host, and what is missing can come off a friend's share.
 		std::optional<Protocol::StorageListing> Listing(std::uint32_t a_container, World& a_world)
 		{
 			if (receiver.Numbers().Asking() || !a_world.Stocked(a_container)) {
@@ -820,16 +916,31 @@ namespace LootSync
 					held[stack.item] += stack.count;
 				}
 			}
+			const auto gear = a_world.Gear(a_container);
+			if (!gear) {
+				return std::nullopt;
+			}
+			for (const auto& [item, count] : *gear) {
+				if (shared(item, false, LootScope::Direction::kTake)) {
+					held[item] += count;
+				}
+			}
 			for (const auto& entry : pending) {
 				const auto& change = entry.change;
 				if (change.container == a_container && change.item != Protocol::CONTAINER_EMPTIED &&
-					shared(change.item, false, change.count < 0 ? LootScope::Direction::kTake : LootScope::Direction::kPut)) {
+					(Protocol::IsGearNumber(change.item) || shared(change.item, false, change.count < 0 ? LootScope::Direction::kTake : LootScope::Direction::kPut))) {
 					held[change.item] += change.count;
 				}
 			}
 			Protocol::StorageListing listing{ a_container, receiver.Numbers().Next(), {}, a_world.UsedByUs(a_container) ? Protocol::StorageListing::kHostUsed : std::uint8_t{ 0 } };
+			std::erase_if(held, [](const auto& a_entry) { return a_entry.second <= 0; });
+			if (held.size() > Protocol::MAX_STORAGE_STACKS && std::ranges::any_of(held, [](const auto& a_entry) { return Protocol::IsGearNumber(a_entry.first); })) {
+				// One left out reads as taken, and may be the friend's gun that is one of a kind: the container stays as it was last told.
+				a_world.TooManyKinds(a_container);
+				return std::nullopt;
+			}
 			for (const auto& [item, count] : held) {
-				if (count > 0 && listing.stacks.size() < Protocol::MAX_STORAGE_STACKS) {
+				if (listing.stacks.size() < Protocol::MAX_STORAGE_STACKS) {
 					listing.stacks.push_back({ item, static_cast<std::int32_t>((std::min<std::int64_t>)(count, Protocol::MAX_ITEM_COUNT)) });
 				}
 			}
@@ -1059,8 +1170,9 @@ namespace LootSync
 		enum class Applied
 		{
 			kDone,        // in our world, or never will be
-			kNotLoaded,   // try again when the container is here
+			kNotLoaded,   // try again when the container is here (what is `left` of it, if that isn't 0)
 			kNotYetDead,  // a living NPC here: try again once it has died
+			kApart,       // weapons or armor of which `left` can't go in (yet): they wait, and nothing waits for them
 		};
 
 		// Another player's change, judged by the same rule the sender's game used (a joiner's build from
@@ -1192,6 +1304,9 @@ namespace LootSync
 
 		static std::int64_t CountOf(std::uint32_t a_holder, std::uint32_t a_item, World& a_world)
 		{
+			if (Protocol::IsGearNumber(a_item)) {
+				return a_world.GearHere(a_holder, a_item).value_or(0);  // (for the log and our own moves: a friend's change asks itself, TryGear)
+			}
 			std::int64_t count = 0;
 			for (const auto& stack : a_world.Stacks(a_holder)) {
 				if (stack.item == a_item) {
@@ -1275,10 +1390,14 @@ namespace LootSync
 			// bring back what was left out meanwhile. Judged only once the holder is here and ready, as everything below (the
 			// owner table that says who keeps it may still be on its way while we load), and by what every game knows alike
 			// (PerPlayerHolder). With the rule off nothing is read for it.
-			const bool back = !a_built && (a_change.count < 0 || a_index == Protocol::NO_CHANGE) && a_world.PileBack(a_index);
+			const bool ownShare = !a_built && a_change.count < 0 && a_index != Protocol::NO_CHANGE && (heldShare || a_world.OwnShare(a_index));
+			const bool back = ownShare || (!a_built && (a_change.count < 0 || a_index == Protocol::NO_CHANGE) && a_world.PileBack(a_index));
 			if (!back && PerPlayerHolder(a_world, a_change.container, a_built)) {
 				++counts.keptApplied[static_cast<std::size_t>(LootScope::Scope::kPerPlayer)];
 				return Applied::kDone;
+			}
+			if (ownShare && !a_world.PlayerHere()) {
+				return Applied::kNotLoaded;  // out of the container only as it goes into their inventory
 			}
 			const auto keeper = back ? StorageView::Keeper::kUs : a_world.Keeper(a_change.container);
 			if (a_change.item == Protocol::CONTAINER_EMPTIED) {
@@ -1292,6 +1411,9 @@ namespace LootSync
 			if (!a_built && keeper == StorageView::Keeper::kUs && direction == LootScope::Direction::kTake && !a_world.Stocked(a_change.container)) {
 				// Our storage's inventory isn't made yet: it would count as empty, and the take as short. It waits.
 				return Applied::kNotLoaded;
+			}
+			if (!a_built && Protocol::IsGearNumber(a_change.item) && keeper != StorageView::Keeper::kFriend) {
+				return TryGear(a_index, a_change, keeper, ownShare, a_world);
 			}
 			auto       item = a_world.Item(a_change.item);
 			// Everyone takes their own quest item (and doesn't get a copy of one someone else put in).
@@ -1318,7 +1440,8 @@ namespace LootSync
 				// the inventory ahead of the roll, and the takes and the emptying behind it would then go into that, not the roll.
 				return Applied::kNotLoaded;
 			}
-			const auto before = CountOf(a_change.container, a_change.item, a_world);
+			const bool viewedGear = keeper == StorageView::Keeper::kFriend && Protocol::IsGearNumber(a_change.item);
+			const auto before = viewedGear ? a_world.GearShown(a_change.container, a_change.item) : CountOf(a_change.container, a_change.item, a_world);
 			// Our player moved the same item there in the same moment (our moves not yet back numbered: the session numbers them
 			// after this change): it goes in as the session orders it (ContainerLedger::FriendBeforeOurs), so the copies agree
 			// and nobody keeps what the other has too. Two players who take the last one at once: the first numbered has it.
@@ -1385,6 +1508,14 @@ namespace LootSync
 					counts.pileShort += static_cast<std::uint32_t>(missing);  // (nobody's take: the listing after it says what there is)
 				}
 			}
+			std::int64_t waits = 0;
+			if (ownShare) {
+				// To the player first: what doesn't get there stays in the container, and waits.
+				const auto held = (std::min)(before, -static_cast<std::int64_t>(change.count));
+				const auto got = held > 0 ? std::clamp(a_world.ChangePlayer(StorageView::PlayerChange{ change.item, held }), std::int64_t{ 0 }, held) : 0;
+				change.count = -static_cast<std::int32_t>(got);
+				waits = held - got;
+			}
 			if (keeper == StorageView::Keeper::kNone) {
 				if (stash) {
 					TakeFromPut(change);  // all of it from what the session put (above)
@@ -1404,7 +1535,11 @@ namespace LootSync
 				++counts.fromAfar;
 			}
 			if (change.count != 0) {
-				a_world.Apply(change);
+				if (viewedGear) {
+					a_world.ShowGear(change);
+				} else {
+					a_world.Apply(change);
+				}
 				a_world.ItemWorked(a_change.container);
 			}
 			if (keeper == StorageView::Keeper::kFriend && before < -static_cast<std::int64_t>(change.count)) {
@@ -1425,7 +1560,100 @@ namespace LootSync
 				corrections.push_back(fix);
 				counts.tookFromPut += static_cast<std::uint32_t>(correction);
 			}
-			return Applied::kDone;
+			left = -static_cast<std::int32_t>(waits);
+			return waits == 0 ? Applied::kDone : Applied::kNotLoaded;
+		}
+
+		// Weapons or armor at a container of ours, the host's: the server's book has it so, and a gun is one of a kind to whoever put
+		// it in. So one that can't go in is never left out: it waits, and is told with what the container holds (Listing), and a take
+		// of that kind has it. A take takes none but that kind.
+		Applied TryGear(std::uint32_t a_index, const Protocol::ContainerChange& a_change, StorageView::Keeper a_keeper, bool a_ownShare, World& a_world)
+		{
+			const bool put = a_change.count > 0;
+			if (a_keeper != StorageView::Keeper::kUs) {
+				if (!a_world.KeepsPile()) {
+					++counts.storageSkipped;  // the host's, and none of ours to have
+					return Applied::kDone;
+				}
+				left = put ? a_change.count : 0;
+				return put ? Applied::kApart : Applied::kNotLoaded;  // (which containers we keep isn't known yet)
+			}
+			const auto want = (std::abs)(static_cast<std::int64_t>(a_change.count));
+			const bool shared = LootScope::Of(a_world.Holder(a_change.container), a_world.Item(a_change.item), put ? LootScope::Direction::kPut : LootScope::Direction::kTake) ==
+			                    LootScope::Scope::kShared;
+			if (put) {
+				const auto made = shared && a_world.CanMake(a_change.item) ? std::clamp(a_world.PutGear(a_change), std::int64_t{ 0 }, want) : 0;
+				if (made > 0) {
+					Worked(a_change.container, a_world);
+				}
+				left = static_cast<std::int32_t>(want - made);
+				return left == 0 ? Applied::kDone : Applied::kApart;
+			}
+			const auto here = shared ? a_world.GearHere(a_change.container, a_change.item) : std::optional{ std::int64_t{ 0 } };
+			if (!here) {
+				return Applied::kNotLoaded;  // not none: the taker would be told to give it back, and it would be in the book no more
+			}
+			const auto   held = std::clamp(*here, std::int64_t{ 0 }, want);
+			std::int64_t took = 0;
+			if (held > 0) {
+				took = std::clamp(a_world.TakeGear({ a_change.container, a_change.item, -static_cast<std::int32_t>(held) }, a_ownShare), std::int64_t{ 0 }, held);
+			}
+			if (took > 0) {
+				a_world.CopyMoved({ a_change.container, a_change.item, -static_cast<std::int32_t>(took) }, replaysOurs);
+				Worked(a_change.container, a_world);
+			}
+			auto missing = static_cast<std::int32_t>(want - held);
+			for (auto& entry : pending) {
+				if (missing > 0 && !a_ownShare && entry.apart && !entry.done && entry.change.container == a_change.container && entry.change.item == a_change.item) {
+					const auto some = (std::min)(missing, entry.change.count);  // one that never went in here
+					entry.change.count -= some;
+					entry.done = entry.change.count == 0;
+					missing -= some;
+				}
+			}
+			if (missing > 0) {
+				if (a_index != Protocol::NO_CHANGE) {
+					a_world.Short(a_index, a_change, missing);
+				} else {
+					counts.pileShort += static_cast<std::uint32_t>(missing);
+				}
+			}
+			left = -static_cast<std::int32_t>(held - took);  // it is there, and didn't come out: it waits
+			return held == took ? Applied::kDone : Applied::kNotLoaded;
+		}
+
+		void Worked(std::uint32_t a_container, World& a_world)
+		{
+			if (!a_world.Loaded(a_container)) {
+				++counts.fromAfar;
+			}
+			a_world.ItemWorked(a_container);
+		}
+
+		// Everything that waits, in order: a_try says whether it is done with. What is done goes at the end, as a take may end a put
+		// that waits too (TryGear).
+		template <class Try>
+		void Round(Try&& a_try)
+		{
+			for (std::size_t i = 0; i < pending.size(); ++i) {
+				if (!pending[i].done) {
+					pending[i].done = a_try(pending[i]);
+				}
+			}
+			DropDone();
+		}
+
+		void DropDone()
+		{
+			std::erase_if(pending, [](const Pending& a_pending) { return a_pending.done; });
+		}
+
+		// What is left of one that waits on, when a part of it is done.
+		void KeepLeft(Pending& a_pending) const
+		{
+			if (left != 0) {
+				a_pending.change.count = left;
+			}
 		}
 
 		// Another player's change at a container our player built: put into the piece itself, as at a plugin's container
@@ -1560,6 +1788,16 @@ namespace LootSync
 			return true;
 		}
 
+		// Our player's share handed back (World::OwnShare) carries their ID: as one by nobody it is put into our world like any other
+		// share, also when a move of theirs just like it is still on its way.
+		static Protocol::IndexedContainerChange NotAnEcho(Protocol::IndexedContainerChange a_change, World& a_world)
+		{
+			if (a_change.playerId != 0 && a_world.OwnShare(a_change.index)) {
+				a_change.playerId = 0;
+			}
+			return a_change;
+		}
+
 		// What we were told of our own piece (Contents), a change at it since.
 		void Told(const Protocol::ContainerChange& a_change)
 		{
@@ -1653,9 +1891,10 @@ namespace LootSync
 			if (SkipStorage(a_change.index, change, a_world)) {
 				return;  // never held: it goes into our copy only while we view it
 			}
-			const auto  first = std::ranges::find(pending, change.container, [](const Pending& a_pending) { return a_pending.change.container; });
+			const bool  ownShare = numbered && a_world.OwnShare(a_change.index);
+			const auto  first = std::ranges::find_if(pending, [&](const Pending& a_pending) { return a_pending.change.container == change.container && !a_pending.apart; });
 			if (first != pending.end()) {
-				Hold({ .index = a_change.index, .change = change, .alive = first->alive });  // waits for the same NPC
+				Hold({ .index = a_change.index, .change = change, .alive = first->alive, .ownShare = ownShare });  // waits for the same NPC
 				TellWaits(a_change.index, change, a_world);
 				return;
 			}
@@ -1664,17 +1903,39 @@ namespace LootSync
 			replaysOurs = numbered && liveId != 0 && a_change.playerId == liveId;
 			const auto applied = TryTold(a_change.index, change, a_world);
 			replaysOurs = false;
+			DropDone();
 			switch (applied) {
 			case Applied::kDone:
 				return;
+			case Applied::kApart:
+				++counts.gearApart;
+				Hold({ .index = a_change.index, .change = { change.container, change.item, left }, .apart = true });
+				TellWaits(a_change.index, change, a_world);
+				return;
 			case Applied::kNotLoaded:
-				Hold({ a_change.index, change });
+				Hold({ .index = a_change.index, .change = { change.container, change.item, left != 0 ? left : change.count, change.builder }, .ownShare = ownShare });
 				TellWaits(a_change.index, change, a_world);
 				return;
 			case Applied::kNotYetDead:
-				Hold({ .index = a_change.index, .change = change, .alive = true });
+				Hold({ .index = a_change.index, .change = change, .alive = true, .ownShare = ownShare });
 				TellWaits(a_change.index, change, a_world);
 				return;
+			}
+		}
+
+		// One that waited: whose share it is may be known from our save alone.
+		Applied TryHeld(const Pending& a_pending, World& a_world, bool a_menuOpen = false)
+		{
+			heldShare = a_pending.ownShare;
+			const auto applied = TryTold(a_pending.index, a_pending.change, a_world, a_menuOpen);
+			heldShare = false;
+			return applied;
+		}
+
+		void MarkShares()
+		{
+			for (auto& entry : pending) {
+				entry.ownShare = entry.ownShare || (entry.index != Protocol::NO_CHANGE && std::ranges::find(loadedShares, entry.index) != loadedShares.end());
 			}
 		}
 
@@ -1683,6 +1944,7 @@ namespace LootSync
 		// for again: the log has to say so.
 		Applied TryTold(std::uint32_t a_index, const Protocol::ContainerChange& a_change, World& a_world, bool a_menuOpen = false)
 		{
+			left = 0;
 			if (a_index != Protocol::NO_CHANGE) {
 				return TryApply(a_index, a_change, a_world, a_menuOpen);
 			}
@@ -1824,6 +2086,9 @@ namespace LootSync
 		std::uint64_t             live = 0;    // the session we are welcomed into (0: none, or the connection went)
 		std::uint32_t             liveId = 0;  // our player ID in it
 		std::uint32_t             asked = 0;   // world states asked for on this connection (the hello first): see Asked
+		std::vector<std::uint32_t> loadedShares;   // the loaded save's (LoadShares)
+		bool                      heldShare = false;  // TryHeld: the one tried is our player's share
+		std::int32_t              left = 0;           // how many of the last one tried (Applied); 0: all of it
 		std::vector<Pending>      pending;
 		// Holders reported emptied (CONTAINER_EMPTIED) and not stocked with anything shared since: what ours held then, each
 		// item's count, moved on by our player's moves since (see Restocked).

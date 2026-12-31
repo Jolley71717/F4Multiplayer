@@ -16,6 +16,7 @@
 namespace LootSync
 {
 	class Loot;
+	struct Pending;
 }
 
 // Shared world state: things that happen in one player's world are replayed in everyone's.
@@ -53,6 +54,7 @@ namespace WorldSync
 	// order with the loot's.
 	[[nodiscard]] LootScope::HolderFacts                  HolderFactsOf(std::uint32_t a_ref);
 	[[nodiscard]] std::map<std::uint32_t, std::int64_t>   SharedIn(std::uint32_t a_container);
+	[[nodiscard]] std::optional<std::map<std::uint32_t, std::int64_t>> GearIn(std::uint32_t a_container);  // (LootSync::World::Gear)
 	[[nodiscard]] std::set<std::uint32_t>                 AliasedIn(std::uint32_t a_container);
 	// Whether the session shares a_item held in a_container (LootScope's kShared for a take of it, its quest alias aside).
 	[[nodiscard]] bool                                    Shares(std::uint32_t a_container, std::uint32_t a_item);
@@ -235,6 +237,11 @@ namespace WorldSync
 	void LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
 	void ResyncPointUnread();  // the save has one that can't be read
 	void RevertResyncPoint();
+	// Which of those that wait are our own player's share handed back (ShareRecord.h).
+	[[nodiscard]] std::vector<std::uint8_t> SaveShares();
+	void                                    LoadShares(std::span<const std::uint8_t> a_bytes);
+	void                                    RevertShares();
+	void                                    AddWaiting(std::uint64_t a_session, const std::vector<LootSync::Pending>& a_waiting);  // the weapons and armor among them (Storage::JoinGear)
 
 	// True when remote changes can be applied (in the world, no loading screen).
 	[[nodiscard]] bool InWorld();

@@ -52,8 +52,8 @@
 // builder's chest and in every friend's copy of it, wherever the piece is moved; when the piece goes for everyone (scrapped,
 // or lost from its builder's world) the server lays its gifts loose where it stood, and the same drop is Drops' from then on.
 //
-// Only weapons and armor: shared storage and the container loot never share them (LootScope's kWeaponArmor), so a gift
-// never meets their copies. Items of one class (base, mods, name, condition to the percent) are the same thing: a copy
+// Only weapons and armor: the container loot never shares them (LootScope's kWeaponArmor), and where shared storage does, a put is no
+// gift (HolderFacts::pileGear), and a listing leaves out our copies of gifts (CopiesAmong). Items of one class (base, mods, name, condition to the percent) are the same thing: a copy
 // and our player's own of that class are told apart by count alone. Kept free of the game so it can be tested; Gifts.cpp
 // is its engine.
 namespace GiftBook
@@ -77,10 +77,11 @@ namespace GiftBook
 
 	// What our player puts there is given. Not where the container's own script acts on what is put in it: a weapon rack
 	// takes the gun out of itself as the menu closes and hangs it up, and a gift, gone from it by then, left it nothing to
-	// hang. A gift an older version laid in one is still shown there, to be taken.
+	// hang. A gift an older version laid in one is still shown there, to be taken. Nor where shared storage has the weapons and
+	// armor too: it goes into the pile, or stays its player's.
 	constexpr bool GivesWhatIsPut(const LootScope::HolderFacts& a_holder)
 	{
-		return GiftPlace(a_holder) && !a_holder.ownPuts;
+		return GiftPlace(a_holder) && !a_holder.ownPuts && !a_holder.pileGear;
 	}
 
 	constexpr bool GiftKind(LootScope::Item a_kind)
@@ -496,6 +497,62 @@ namespace GiftBook
 			}
 			Open(a_holder);
 			return view && view->holder == a_holder;
+		}
+
+		// Whether a gift of that kind has to do with a_holder now: a copy of one lies there, our player's take of one from there isn't
+		// answered, or copies went out of memory with it.
+		[[nodiscard]] bool Touches(std::uint32_t a_holder, const Class& a_class) const
+		{
+			if (std::ranges::any_of(strays, [&](const Stray& a_stray) { return a_stray.holder == a_holder && a_stray.cls == a_class; })) {
+				return true;
+			}
+			if (!view || view->holder != a_holder) {
+				return false;
+			}
+			return std::ranges::any_of(view->copies, [&](const auto& a_copy) { return a_copy.second == a_class; }) ||
+			       std::ranges::any_of(claims, [&](const auto& a_claim) { return a_claim.second.cls == a_class; });
+		}
+
+		// Our copies of gifts among a_stacks, all of a_holder's as read now: the class of each. None: it can't be told which are
+		// copies yet (our view hasn't seen the last change there, or copies went out of memory with the container).
+		[[nodiscard]] std::optional<std::vector<Class>> CopiesAmong(std::uint32_t a_holder, const std::vector<Stack>& a_stacks) const
+		{
+			if (std::ranges::contains(strays, a_holder, &Stray::holder)) {
+				return std::nullopt;
+			}
+			std::vector<Class> out;
+			if (!view || view->holder != a_holder) {
+				return out;
+			}
+			Counts known;
+			for (const auto& [id, cls] : view->copies) {
+				++known[cls];
+				out.push_back(cls);
+			}
+			const auto have = Count(a_stacks);
+			for (const auto& [cls, n] : known) {
+				if (CountOf(have, cls) != n + CountOf(view->real, cls)) {
+					return std::nullopt;
+				}
+			}
+			return out;
+		}
+
+		// How many of a_class there are our copies among a_stacks, all of that base a_holder has. None: it can't be told now, for that
+		// class; what isn't known of another doesn't matter here.
+		[[nodiscard]] std::optional<std::int64_t> CopiesOf(std::uint32_t a_holder, const Class& a_class, const std::vector<Stack>& a_stacks) const
+		{
+			if (std::ranges::any_of(strays, [&](const Stray& a_stray) { return a_stray.holder == a_holder && a_stray.cls == a_class; })) {
+				return std::nullopt;
+			}
+			if (!view || view->holder != a_holder) {
+				return 0;
+			}
+			const auto copies = std::ranges::count_if(view->copies, [&](const auto& a_copy) { return a_copy.second == a_class; });
+			if (copies != 0 && CountOf(Count(a_stacks), a_class) != copies + CountOf(view->real, a_class)) {
+				return std::nullopt;
+			}
+			return copies;
 		}
 
 		// The menu closed (or a save or a load is about to be made, or the session ends): our copies leave the container.

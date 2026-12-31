@@ -295,6 +295,9 @@ public:
 	// (kSessionRules). Shared storage turned on: each game is given the owner table and settles its moves, as a welcome
 	// does; turned off: views of others' storage close. The book of who keeps what is kept either way, as a run with the rule
 	// off keeps it. The answer is in the log. Never from the console or a player's packet. Any thread.
+	//
+	// "storageGear" puts weapons and armor in shared storage too (Options::storageGear), until this server stops. Only on: off again,
+	// what is a friend's could not be told of any more. No game is told: each turns its own half on, the host's once DevGearOn says so.
 	void DevRule(std::string a_rule, bool a_on)
 	{
 		std::lock_guard lock{ consoleMutex };
@@ -302,6 +305,9 @@ public:
 			devRules.emplace_back(std::move(a_rule), a_on);
 		}
 	}
+
+	[[nodiscard]] bool DevGearOn() const { return devGear; }
+	void               SetDevGearOn() { devGear = true; }  // the server thread's, as it is on
 
 	// The server's clock, which a test can move on (AdvanceClock) or stop (HoldClock). Nanoseconds.
 	struct ClockControl
@@ -403,6 +409,7 @@ private:
 	std::mutex                                    consoleMutex;
 	std::vector<std::string>                      consoleLines;
 	std::vector<std::pair<std::string, bool>>     devRules;
+	std::atomic<bool>                             devGear{ false };
 	std::vector<CopyRequest>                      copyRequests;
 	std::optional<BackCheck>                      backCheck;
 	std::optional<SessionBack::Behind> backAnswer;

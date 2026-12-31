@@ -24,6 +24,19 @@ namespace Gifts
 	// Any thread: whether one was lent (Stack::lent) is left out, which only the main thread knows (FrameLoans::IsLentItem).
 	[[nodiscard]] std::optional<std::vector<GiftBook::Stack>> ReadStacks(RE::TESObjectREFR* a_ref, std::uint32_t a_base);
 
+	// Main thread: a_holder's weapons and armor without our copies of gifts, and with what a friend lent marked. None: it has no
+	// inventory to read, or which are copies can't be told yet.
+	[[nodiscard]] std::optional<std::vector<GiftBook::Stack>> OwnStacks(std::uint32_t a_holder);
+
+	// Main thread: all of a_holder's stacks of a base (0: every base) in the engine's order, copies of gifts too.
+	[[nodiscard]] std::optional<std::vector<GiftBook::Stack>> AllStacks(std::uint32_t a_holder, std::uint32_t a_base);
+
+	// Main thread: how many of that kind a_holder has without our copies of gifts. None: it can't be told now.
+	[[nodiscard]] std::optional<std::int64_t> OwnCount(std::uint32_t a_holder, const Protocol::GearEntry& a_entry);
+
+	// Main thread: GiftBook::Client::Touches.
+	[[nodiscard]] bool Touches(std::uint32_t a_holder, const GiftBook::Class& a_class);
+
 	// ---- the session (Session.cpp) ------------------------------------------------------------------------
 
 	// We were welcomed as a_playerId in a_sessionId; a_rule: the host's bContainerGifts.

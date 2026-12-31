@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include "game/GearWire.h"
 #include "game/SavedIds.h"
 #include "game/StorageView.h"
 
@@ -84,6 +85,31 @@ namespace Storage
 	// friend's storage among them is undone, as it never went.
 	void Unsent(std::span<const std::uint8_t> a_packet);
 
+	// Whether weapons and armor are in the one pile too. Nothing turns it on but the dev channel (`storage gear on`), for one session.
+	void               SetGear(bool a_on);
+	[[nodiscard]] bool GearOn();
+	// The host's container has a weapon or armor there is no number for, so it isn't listed: said once for each.
+	void GearUncounted(std::uint32_t a_container);
+
+	// The numbers weapons and armor have in our game, for its messages (Session) and for what counts them. The main thread.
+	[[nodiscard]] GearWire::Wire& Gear();
+	// Main thread: our player or our game moved a weapon or armor there and nobody can say which one. The host's game lists the container
+	// again, a friend's asks for its contents if it shows them.
+	void                       GearUnknown(std::uint32_t a_container);
+	// Main thread: another player's change of weapons or armor in our copy of a friend's storage, which our menu shows, and how many of
+	// a kind there are the session's (StorageView::Client).
+	void                       ShowGear(const Protocol::ContainerChange& a_change);
+	[[nodiscard]] std::int64_t GearShown(std::uint32_t a_container, std::uint32_t a_item);
+	// ... and what the session does with them at the host's own (LootSync::World).
+	[[nodiscard]] bool                        KeepsPile();
+	void                                      TooManyKinds(std::uint32_t a_container);
+	[[nodiscard]] std::optional<std::int64_t> GearHere(std::uint32_t a_container, std::uint32_t a_item);
+	[[nodiscard]] bool                        CanMake(std::uint32_t a_item);
+	std::int64_t                              PutGear(const Protocol::ContainerChange& a_change);
+	std::int64_t                              TakeGear(const Protocol::ContainerChange& a_change, bool a_toPlayer);
+	// One of our messages has a weapon or armor there is no number for, and doesn't go: said once for each container.
+	void GearUnsent(std::span<const std::uint8_t> a_packet);
+
 	// Before a save or a load, between WorldSync::FlushLoot (the player's last moves) and sending what WorldSync queued:
 	// no save keeps the session's things in a friend's copy. Then a load's world is a save's (OnGameLoaded).
 	void BeforeSaveOrLoad();
@@ -97,6 +123,11 @@ namespace Storage
 		std::uint32_t             version = 0;
 		std::vector<std::uint8_t> bytes;
 	};
+	// The weapons and armor of all shared storage's records, in one of their own (GearRecord.h). JoinGear: every record of the save is
+	// read, and before anything asks what it had.
+	[[nodiscard]] std::vector<std::uint8_t> SaveGear();
+	void                                    LoadGear(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
+	void                                    JoinGear();
 	[[nodiscard]] SavedRecord SaveRecord();
 	void                      LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
 	void                      RevertRecord();
@@ -182,6 +213,7 @@ namespace Storage
 	[[nodiscard]] std::uint32_t                 KeptSince(std::uint32_t a_container);
 	[[nodiscard]] bool                          Aliased(std::uint32_t a_container, std::uint32_t a_item);
 	[[nodiscard]] bool                          Reporting(const Protocol::ContainerChange& a_change);
+	[[nodiscard]] std::int32_t                  OwnTaken(const Protocol::ContainerChange& a_change);
 	void                                        OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking);
 	// Another player's take found our copy, while it shows a friend's container, holding fewer (Client::CopyShort).
 	void CopyShort(std::uint32_t a_container);
@@ -195,6 +227,8 @@ namespace Storage
 	// LootSync::World's part of the one pile.
 	[[nodiscard]] bool PileChange(const Protocol::IndexedContainerChange& a_change);
 	[[nodiscard]] bool PileBack(std::uint32_t a_index);
+	[[nodiscard]] bool OwnShare(std::uint32_t a_index);
+	[[nodiscard]] bool PlayerHere();
 	void               Rewound(std::uint32_t a_next);
 	void               CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours);
 	[[nodiscard]] std::int64_t PutThere(std::uint32_t a_container, std::uint32_t a_item);

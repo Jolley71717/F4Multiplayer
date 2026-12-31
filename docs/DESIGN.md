@@ -4034,14 +4034,44 @@ counts every item across the host's chest and the players' inventories in each s
     291). A gun or armor whose mods the host's game lacks stays out. A gift that lies in a container of the pile goes in as one of its
     things. In a container a player built, a move of a weapon or armor is refused: the session has no count of them there.
     A game tells which one moved from its stacks of the base before and after, summed by kind, since the engine's event has only a base
-    and a count; when the two don't fit together it says so and doesn't guess. It takes one out by its kind alone, condition and name
+    and a count; when the two don't fit together it says so and doesn't guess: the move isn't told, and the container is listed again, or a
+    friend's game asks for its contents again (`src/game/GearMoves.h`). At worst there are two of that gun. It takes one out by its kind alone, condition and name
     too, or none (`src/game/GearStacks.h`, game-free). Its moves are asked about first (`src/game/StorageGate.h`).
+    Inside a game each kind has one number for as long as it runs, whatever the connection or session, and everything counts by that:
+    the loot, the views, what waits to be sent. Only as a message leaves or arrives does it become the game's own for this connection, or
+    come from the session's (`src/game/GearWire.h`, in `Session`'s `SendOut` and `Receive`), and a kind is named right before the first message
+    that has it. So a move kept while the link was down is named afresh as it goes. Names start over with each hello, as on the server, and not
+    with a load. A listing with a gun there is no number for doesn't go at all: left out, it would read as taken.
+    The host's listing leaves out the copies that stand for gifts, and waits while it can't tell which those are. A container with
+    more kinds than a listing holds, weapons or armor among them, isn't listed either, and the host is told once (`LootSync::Loot::Listing`).
+    What the server says went into or out of the host's container is done for that very kind (`LootSync::Loot::TryGear`). How many there are is
+    counted for that kind alone, and "can't be told now" waits: read as none, the friend would give back a gun that lies in the chest. One
+    the host's game can't make waits too, listed with the rest, and holds nothing else up; a take of that kind has it. The host's own share
+    goes from the container to their hands as the piece it is, and what doesn't get there stays in the container and waits.
+    A move the server refuses is undone on the player's side by kind too: a gun put in is made again for them with its mods, name and
+    condition, one taken out goes again, what is worn last and never another of its base. Where they no longer have it both have one. While
+    their inventory can't be changed it waits (`StorageView::Client::HandsFrame`), in and out of a session.
+    What anybody else takes out of the host's containers the engine tells by its base alone. The host's game knows what each held when it
+    last looked (at a listing, a change made there, a load), and what is missing since, less our player's own moves, says which it was
+    (`src/game/PileStacks.h`). An NPC's is told by its kind before the container is listed again (`kReportOthersTook`, 297), so a friend's
+    share is put back; a companion's is a take of its player's. Where more than one could be meant, or what is missing isn't what the
+    events add up to, nothing is paid: it is logged and counted (`net status`, `npcGuns=` known+unknown), and the container is listed again.
+    A friend's view counts the weapons and armor it put into their copy, and takes out no others as it ends or its contents come again:
+    one nobody could tell stays where it is. Their own are set aside meanwhile, unless their game couldn't make them again. One their game
+    can't make, or makes as another kind, isn't shown (`StorageView::Client::ChangeView`, `Storage`'s `MoveGear`).
+    A kind's number means nothing in the next run of the game, so a save has the kinds themselves, in a co-save record of its own
+    (`src/game/GearRecord.h`, 'STGR'): our unanswered moves with weapons and armor, our stash on its way into the pile and what the pile's
+    changes did here, changes and stash that wait for their container, what the session put into our copies, and what refused moves still
+    owe the player. It is written only when there is some. The other records of shared storage have none of it, so a build without this one
+    still reads what they have of ammo and the rest.
   - *A container for some players only.* Its owner says who may use it (`kSetStorageAccess`, 292: everyone, those chosen, or its owner
     alone); the owner is the host for a container without a rule. The server keeps the rule by identity (`common/StorageAccess.h`, in
     layout 62), tells each player whether they may as they join and at each change (`kStorageAccess`, 293; the rule and who is chosen to
     the owner alone), and decides at each view, move, stash and gift (`common/server/ServerAccess.cpp`), never as the container was
     opened. Whoever may not is refused (`kNoAccess`), and their share is handed out as if they left: a friend's once they are here and
-    settled, the host's player's in one change that is out of the container and into their hands. They get the numbers of the others' changes there
+    settled, the host's player's in one change that is out of the container and into their hands. That change carries the host's own
+    player ID, as an echo of their move does: its mark (`kPileMarks`) tells the host's game it is none (`LootSync::Loot::NotAnEcho`),
+    also while it waits for the container, in the co-save's `SHAR` record (`src/game/ShareRecord.h`). They get the numbers of the others' changes there
     blank, but their own whole. Gifts that lie in it are hidden from them, but for those they gave. With shared storage off the rules are
     kept and do nothing. Their own game refuses a take or a put before it is made (`src/game/StorageGuard.h`: the container menu, the quick
     list, and a companion told to loot, who finds the container empty), so there is rarely one to undo; the server decides all the same.
@@ -4596,7 +4626,7 @@ So players give each other items by dropping them, and the server decides who ha
   while the plugin is there, so one save made with ours switched off, or a lost `.f4se` file, says nothing of the items shared. Read
   as a world that never shared any, what the player gave left the session (lost), what they took lay there again (doubled), and with
   no session point (`CONT`) every change to a container was made in it a second time, in the host's game too. So each game keeps
-  the records of its last 256 saves (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`; 4 MB at most), in a
+  the records of its last 256 saves (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`, `SHAR`; 4 MB at most), in a
   file per character beside the sessions (`F4Multiplayer.<ID>.saves`), with the save's time, the player's name, the game's days
   passed, the game's own counts of what the player did (`Counts`: the Pip-Boy's statistics, which only go up) and the load order. A save loaded with the mod goes in at the time it was written. A loaded save with none of the
   records gets those of its past: of the saves before it whose player has the same name and that can have become this one (no more
@@ -8000,7 +8030,10 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   it from there, and a joiner's welcome carries it. Shared storage turned on is a welcome's storage part for everyone (the
   owner table and bench links, then the catch-up their game settles against; `Storage::OnRuleChanged` takes our side out of
   the old rule and into the new as a rejoin does); turned off, it closes friends' views (the book is kept, as a run with the
-  rule off keeps it). The ini is left as it is (tests/DevRulesTests.cpp). Who may build at the host's settlements
+  rule off keeps it). `rules set storageGear on` puts weapons and
+  armor in shared storage until that server stops, never off again as it runs (what is a friend's in there could not be told of any
+  more); no game is told, each turns its own half on with `storage gear on` for the session it is in, the host's only once its server
+  has (names sent before that would be left out) (tests/StorageDevTests.cpp). The ini is left as it is (tests/DevRulesTests.cpp). Who may build at the host's settlements
   (`SessionRules::whoBuilds`, 0.37.0: a byte after `creatureKillMoves`, everyone unless the host says otherwise, an unknown
   value read as everyone) changes as the session runs too, by the host's own game alone (kSetBuilders 243: the rule, and the
   friends chosen or no longer chosen, by player id; one it doesn't name stays as they were). The server keeps the chosen
@@ -11352,7 +11385,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kReportPileDone` | the hosting game | the server's local player only; no further than the log goes; at most 1024 takes that wait, ascending | - | no |
 | `kLeaving` | a friend's game | once; its share goes out within the time limit | - | yes (`kGoodbye`) |
 | `kNameGear` (290) | any game, of its own numbers for weapons and armor | the switch for gear on (`Server::gearOn`; no game sends it yet); outside the event budget, as one left out would shift every later number of the sender's; it must go on from the sender's last number; 1 to 64 entries, 8192 a game, each of forms every game could have (a blank one keeps its number); a friend adds at most 2048 new kinds in a run of the server, the host's game any | - | the kinds, as `kGearTable` |
-| `kGearTable` (291) | the server alone | sent to a player before the first message that has the number, each number once a connection | not read yet | yes (layout 62) |
+| `kGearTable` (291) | the server alone | sent to a player before the first message that has the number, each number once a connection | what later messages call a weapon or armor (`src/game/GearWire.h`) | yes (layout 62) |
 | `kSetStorageAccess` (292) | the container's owner: the host, for one without a rule (no game sends it yet) | the event budget; a reference every game shares, a known rule, at most 64 changes, each a player the session keeps an identity of (others are skipped); from anyone else it does nothing and is logged once; one that doesn't fit (too many containers with a rule, or too many chosen) changes nothing, and the owner is told how it stands | - | the rule, by identity (layout 62) |
 | `kStorageAccess` (293) | the server alone | as a player joins, for each container with a rule, and at each change of it for those it is about; the rule and who is chosen to its owner alone | the game refuses moves there (`src/game/StorageGuard.h`) | no (made from the rule) |
 | `kReportDrop` | any game, of an item its player dropped | the giver's welcome first; a known base and count 1..32767, mods and name within the wire's caps, the place in the world; within 16384 units of where the giver is, in the same space, or was before they last changed place (a door, a load, a fast travel) in the 30 s before (`nearLately`; a giver who never said where they are is near nothing; refused to the giver only, logged once a connection); 1024 lying in the session, 256 a player (past them refused to the giver only), one report per nonce | a copy only of an item whose base and every mod this game has, and only what a drop gives (`DropBook::Receivable`: an inventory item, not a key, a note, a book or a bobblehead, never an NPC, a projectile or an explosion; `ItemCopies::InventoryObject`), within 5000 units of our player, 2 a frame; it can't be picked up without the server's grant | yes |

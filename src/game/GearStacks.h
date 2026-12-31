@@ -20,7 +20,7 @@
 // change. So a holder's stacks of the base are read before and after, and compared by how many there are of each class. A stack's
 // number is good only until the inventory next changes: never keep one across frames.
 //
-// Kept free of the game so it can be tested (tests/GearStacksTests.cpp). Nothing uses it yet.
+// Kept free of the game so it can be tested (tests/GearStacksTests.cpp).
 namespace GearStacks
 {
 	using Entry = Protocol::GearEntry;
@@ -41,6 +41,50 @@ namespace GearStacks
 	[[nodiscard]] inline bool Shareable(const Stack& a_stack)
 	{
 		return GiftBook::Givable(a_stack) && GearTable::Valid(EntryOf(a_stack));
+	}
+
+	// a_stacks without the copies that stand for gifts (GiftBook::Client::CopiesAmong). None: one of them isn't there.
+	[[nodiscard]] inline std::optional<std::vector<Stack>> WithoutCopies(std::vector<Stack> a_stacks, const std::vector<GiftBook::Class>& a_copies)
+	{
+		for (const auto& cls : a_copies) {
+			const auto stack = std::ranges::find_if(a_stacks, [&](const Stack& a_stack) { return a_stack.count > 0 && Shareable(a_stack) && GiftBook::ClassOf(a_stack) == cls; });
+			if (stack == a_stacks.end()) {
+				return std::nullopt;
+			}
+			--stack->count;
+		}
+		return a_stacks;
+	}
+
+	// The same class as gifts have it.
+	[[nodiscard]] inline GiftBook::Class GiftClassOf(const Entry& a_entry)
+	{
+		auto key = GearTable::KeyOf(a_entry);
+		return { .base = key.base, .mods = std::move(key.mods), .name = std::move(key.name), .health = key.percent };
+	}
+
+	// How many of a_entry's class a_stacks hold that the session may have.
+	[[nodiscard]] inline std::int64_t CountOf(const std::vector<Stack>& a_stacks, const Entry& a_entry)
+	{
+		std::int64_t count = 0;
+		const auto   wanted = GearTable::KeyOf(a_entry);
+		for (const auto& stack : a_stacks) {
+			count += stack.count > 0 && Shareable(stack) && GearTable::KeyOf(EntryOf(stack)) == wanted ? stack.count : 0;
+		}
+		return count;
+	}
+
+	// What our game makes one of a_entry from.
+	[[nodiscard]] inline Protocol::DroppedItem ItemOf(const Entry& a_entry)
+	{
+		Protocol::DroppedItem item;
+		item.base = a_entry.base;
+		item.count = 1;
+		item.templateIndex = a_entry.templateIndex;
+		item.mods = a_entry.mods;
+		item.health = a_entry.percent < 0 ? -1.0f : static_cast<float>(a_entry.percent) / 100.0f;
+		item.name = a_entry.name;
+		return item;
 	}
 
 	// ---- which gun moved -----------------------------------------------------------------------------------
@@ -227,6 +271,9 @@ namespace GearStacks
 			const auto it = session.find(a_session);
 			return it != session.end() ? &it->second : nullptr;
 		}
+
+		// What a number of our own stands for on this connection; null: we never named it.
+		[[nodiscard]] const Entry* FindOwn(std::uint32_t a_own) const { return own.Find(a_own); }
 
 		// The session's number for a gun; 0: we weren't told of one.
 		[[nodiscard]] std::uint32_t SessionOf(const Entry& a_entry) const

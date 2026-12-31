@@ -36,6 +36,7 @@ namespace LootScope
 		Item kind = Item::kOther;
 		bool featured = false;    // the FeaturedItem keyword: bobbleheads and magazines
 		bool questAlias = false;  // the holder's stack of it fills a quest alias (only known for a take, and only on the receiver)
+		bool numbered = false;    // a weapon or armor by its class's number (GearWire.h), so mods, name and condition go with it
 	};
 
 	// What the item moved into or out of.
@@ -60,6 +61,7 @@ namespace LootScope
 		bool   knownDead = false;    // an actor the session says is dead (its kill may still be on its way here)
 		bool   storage = false;      // a container that keeps what the player puts in it (IsStorage): a stash, not a roll of loot
 		bool   ownPuts = false;      // its own script acts on what is put in it (a weapon rack, a display stand): asked for gifts only (Gifts)
+		bool   pileGear = false;     // shared storage keeps it, weapons and armor too: asked for gifts only (Gifts)
 	};
 
 	enum class Direction : std::uint8_t
@@ -121,7 +123,7 @@ namespace LootScope
 		if (IsPersonal(a_item, a_direction)) {
 			return Scope::kPersonal;
 		}
-		if (a_item.kind == Item::kWeapon || a_item.kind == Item::kArmor) {
+		if ((a_item.kind == Item::kWeapon || a_item.kind == Item::kArmor) && !a_item.numbered) {
 			return Scope::kWeaponArmor;
 		}
 		if (a_holder.kind == Holder::kActor && a_holder.alive && !a_holder.knownDead) {
