@@ -267,8 +267,8 @@ namespace Protocol
 	// (kReportSettlerJobs 294, kSettlerJobs 295, SettlerJobs). New message ids only, no welcome bytes, no session layout change.
 	//
 	// After 0.46.0 (the release that takes it is a new minor version): who last used each power armor frame a plugin placed
-	// (kFrameUsed 296, FrameUses), and such a frame in a loan by its own id (FrameBorrow, FrameLending, FrameReturn). A new message
-	// id only, no welcome bytes; session layout 63, only once somebody used such a frame.
+	// (kFrameUsed 296, FrameUses), and such a frame in a loan by its own id (FrameBorrow, FrameLending, FrameReturn). Its pieces (FrameKit)
+	// name its base and whether it is worn, last, for such a frame alone. A new message id only, no welcome bytes; session layout 63, only once somebody used such a frame.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.

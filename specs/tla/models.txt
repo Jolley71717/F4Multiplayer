@@ -407,3 +407,9 @@ PileBalance_NoPast.cfg            PileBalance    2   violates NoLoss
 PileReplay_Kept.cfg               PileReplay     3   pass
 PileReplay_NoUntaken.cfg          PileReplay     2   violates NeverShort
 PileReplay_NoNet.cfg              PileReplay     2   violates SameChest
+
+# PlacedSuit (README.md, "PlacedSuit"): a placed power armor frame two players each hold as their own suit
+PlacedSuit_Two.cfg                PlacedSuit     15  pass
+PlacedSuit_Both.cfg               PlacedSuit     15  pass
+PlacedSuit_Three.cfg              PlacedSuit     60  pass
+PlacedSuit_NoWait.cfg             PlacedSuit     2   violates NeverMoved

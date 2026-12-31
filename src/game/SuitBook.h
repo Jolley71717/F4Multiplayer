@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -199,5 +200,16 @@ namespace SuitBook
 	constexpr bool MineByPlace(const Standing& a_frame)
 	{
 		return !a_frame.copy && a_frame.holdsItems && a_frame.ownSettlement;
+	}
+
+	// Another game's word of where a frame stands can come before its word that the frame is its player's own suit (sent within
+	// 2 s of their game running it: twice FrameKit::READ_INTERVAL and the second a suit's pieces take to be back on it). Ours
+	// is moved for theirs only once that word has had the time to come.
+	constexpr auto SUIT_WORD_WAIT = std::chrono::seconds(5);
+
+	template <class Duration>
+	constexpr bool MayStillBeSuit(Duration a_since)
+	{
+		return a_since < SUIT_WORD_WAIT;
 	}
 }

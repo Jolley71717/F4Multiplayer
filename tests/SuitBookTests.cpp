@@ -5,6 +5,8 @@
 
 #include "game/SuitBook.h"
 
+#include <chrono>
+
 using namespace SuitBook;
 
 namespace
@@ -82,6 +84,13 @@ TEST("suit book: a suit parked before the book was kept is ours only with pieces
 	CHECK(!MineByPlace({ .holdsItems = true, .ownSettlement = false }));  // a raider's in the wild
 	CHECK(!MineByPlace({ .holdsItems = false, .ownSettlement = true }));  // a bare one an older version may have left
 	CHECK(!MineByPlace({ .copy = true, .holdsItems = true, .ownSettlement = true }));
+}
+
+TEST("suit book: a frame a friend's game runs moves ours only once their word that it is their suit had time to come")
+{
+	CHECK(MayStillBeSuit(std::chrono::milliseconds(0)));
+	CHECK(MayStillBeSuit(std::chrono::milliseconds(4999)));
+	CHECK(!MayStillBeSuit(std::chrono::seconds(5)));
 }
 
 TEST("suit book: when a suit was used last is kept with it, only forward, and goes with it")

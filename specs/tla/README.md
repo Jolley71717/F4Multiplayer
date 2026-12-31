@@ -19,6 +19,7 @@ for the rig.
 | `NpcAttack.tla` | An NPC's blows on the players, two games: each game's copy acting (its own AI) or a puppet, the blows on a game's own player and on the friend's stand-in passed on as a PlayerHit, the server's relay, who runs it changing by claims, takeovers and releases, a stalled link and the copy let go to its own AI (`src/game/WorldSync.cpp`, `src/game/NpcSync.cpp`, `src/game/NpcPlace.h`, `src/game/Puppets.cpp`, `src/net/Session.cpp`, `src/net/PlayerHitRules.h`, `common/Server.cpp`). |
 | `NpcDown.tla` | Who runs an NPC while it is down (a protected or essential NPC knocked down, a companion downed): the runner's states saying down, the server's owner table and its takeovers, offers and releases, the copies lying down with the runner's and getting up with it, the engine's own get-up, a copy down of its own (`common/Server.cpp`, `src/game/NpcSync.cpp`, `src/game/CopyDown.h`, `src/game/WorldSync.cpp`, `src/game/Puppets.cpp`). |
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
+| `PlacedSuit.tla` | A power armor frame a plugin placed, one reference in every game, held by several players as their own suit: who used it last (the server's book), the word that it is a suit and the states that may come before it, the copy each other game shows, whose own reference is moved or not drawn (`common/FrameUseBook.h`, `common/server/ServerNpcs.cpp`, `src/game/ParkedSuits.cpp`, `src/game/FrameShare.h`, `src/game/Spawns.cpp`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
 | `PileFold.tla` | When the one pile's changes may leave the session's log: a friend's stash in and out of the host's chest, saves of both games made at any time and loaded at any time, folding by threes or with each world's own balance (`common/StoragePile.h`) |
@@ -4891,3 +4892,23 @@ Results (a CI run on GitHub's ubuntu-24.04 runner; the traces in `traces/` are t
 | `RigSaves_FixGuard` | setini failing, faults, fix `readback` | pass | pass | 1,965 | 27 | 1 s |
 | `RigSaves_FixPrefs` | Prefs written, faults, fix `prefs` | pass | pass | 4,169 | 27 | 1 s |
 | `RigSaves_Fixed` | everything at once, every fix | pass | pass | 232,304 | 34 | 4 s |
+
+## PlacedSuit: what is modelled
+
+One power armor frame a plugin placed. Every game has its own reference of it, under the same id, and each player's save may
+hold it as their own suit, standing where that player left it. The last player known to have used it has it run by their game
+(`FrameUseBook::Book::Told`, `ServerRun::useFrames`); that game says it is its player's suit (`ParkedSuits`' kits, reliable)
+and where it stands (NPC states, which may be lost or overtake the kit). The others show a copy there (`Spawns::PlacedSuit`)
+and leave their own reference where it is, not drawn only while the copy stands on it and nobody there ever touched it
+(`FrameShare::Hides`). A frame that is nobody's suit is the world's: ours follows the game that runs it.
+
+What must hold: a friend's suit never moves our reference (`NeverMoved`), our own suit is always drawn (`OwnSuitDrawn`), a
+reference not drawn has a copy in its place (`HiddenHasCopy`), and in the end every game shows the runner's suit where it
+stands (`EndsRight`).
+
+`PlacedSuit_NoWait.cfg` is the client as first written: a state heard before the word that the frame is a suit moved our own
+reference to the friend's. So `ParkedSuits::TakesState` now holds such a state back for `SuitBook::SUIT_WORD_WAIT` (5 s),
+which is longer than that word takes; `PlacedSuit_Two.cfg`, `PlacedSuit_Both.cfg` and `PlacedSuit_Three.cfg` have it.
+
+Not modelled: a loan of the frame (`FrameLoan.tla`), the short wait before a frame changes hands again, a reliable message
+slower than a walk away from the frame and out of it, players who join or leave, saves loaded.
