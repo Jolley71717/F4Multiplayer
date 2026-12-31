@@ -2619,28 +2619,17 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   placed goes too. Their 255 is the owner's (`OWNER_STAGES`): REScript's clean-up sets it once the actors its aliases
   registered are dead or unloaded, which in a friend's game (copies, unloaded as the friend goes elsewhere) would end the
   owner's job mid-fight. The enemy side's faction association is rolled in each game, and the 11 turns the crime faction
-  of one of the enemies (`EnemyCrimeFaction`) on the player (`MakeEnemyCrimeFactionAngry`: SetPlayerEnemy). The owner's
-  enemies stand in every game, so the faction is the owner's: the owner's game sends it with the run
-  (`Protocol::RadiantStart::enemyFaction`, since 0.48.0; FormTranslate leaves one the other side lacks out), and a friend's
-  game writes it into its own script (`RadiantSync::FactionFrame`), kept by quest and run (`RadiantRules::FactionBook`):
-  only the faction of the friend's run this game follows and shares is written, never one of a run merely heard, turned
-  down (two raiders each with their own job), or another friend's start of the same quest meanwhile. The variable holds
-  the crime faction of the placed enemy (GetCrimeFaction), never the association's own faction: none for the raiders,
-  Gunners and super mutants, CrimeRailroadHQ for the Railroad's agents, CrimeInstituteExterior for the Institute's synths,
-  and the main faction itself for the Brotherhood and the Minutemen (`FACTION_CRIMES`, read from DLCNukaWorld.esm's lists
-  and seen on the rig). It is taken only when it is the crime faction of one of the RQ manager's enemy associations in
-  this game (`DLC04_RQ_ManagerScript.FactionAssociations`, no Nuka-World gang) and never the player's, a companion's, a
-  main faction's or a gang's (`FACTION_REFUSED`, `TakesFaction`): SetPlayerEnemy is for good in the save. So the
-  Railroad's and the Institute's jobs hand theirs over, the Brotherhood's and the Minutemen's are written as None. The friend's own roll never stands in a run it follows: a
-  run sent with no faction (the owner's raiders have no crime faction), one left out on the way, or one not taken is
-  written as None (`FactionTarget`), so its 11 turns nobody on its player, as the owner's turned nobody on theirs (the
-  rig, at the first test: the host's raiders had none and the friend's own roll, the Brotherhood, stood). Its 11, and
-  any later stage of the run that comes meanwhile (under a new number too), wait until the variable has held that value
-  for `FACTION_SETTLE` with its 0 done, or `FACTION_LIMIT` at most (then written once more and set, with a warning).
-  The value is written back every frame while the run is followed (`FactionWriteOf`): a roll of the friend's own 0 is
-  written over at once, and a faction with no script object here is written as None, for as long as the variable
-  exists. The owner sends its run again when its faction changes after the start went out (`ResendsFaction`: one sent
-  before its 0 rolled went out as none). A run of ours that gave way to a friend's reports none of the owner's stages
+  of one of the enemies (`EnemyCrimeFaction`) on the player (`MakeEnemyCrimeFactionAngry`: SetPlayerEnemy), for good in the
+  save. That is for the player whose job it is alone: a friend's save never gets an enemy from it. So nothing of the faction
+  is sent, and a friend's game keeps the variable at None in its own script of the run it follows (`RadiantSync::FactionFrame`;
+  kept by quest and run, `RadiantRules::FactionBook`), never in its own job, a run turned down, or another friend's of the same
+  quest. The variable holds the crime faction of the placed enemy (GetCrimeFaction): none for the raiders, Gunners and super
+  mutants, CrimeRailroadHQ for the Railroad's agents, CrimeInstituteExterior for the Institute's synths, and the main faction
+  itself for the Brotherhood and the Minutemen (seen on the rig, where a friend's own roll, the Brotherhood, stood in a run whose
+  owner had raiders). A friend's 11, and any later stage of the run that comes meanwhile (under a new number too), wait until
+  None has stood for `FACTION_SETTLE` with its 0 done, or `FACTION_LIMIT` at most (then written once more and set, with a
+  warning). None is written back every frame while the run is followed (`FactionWriteOf`): a roll of the friend's own 0 is
+  written over at once. A run of ours that gave way to a friend's reports none of the owner's stages
   (`ReportsAsOwner`), its 255 among them. The 150 pays `RewardPlayer` in each game, the chooser's outcome for both.
   The 255 is the jobs' shutdown stage: the game runs it as the quest stops, and no script of theirs sets it (only 9, a
   refusal, and 250, a failure, call Stop; their REScript stops nothing). Set as a stage it leaves the quest running, its
@@ -2674,8 +2663,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   - The cache's item is put in each game's container by its own 10.
   - The start-up gap: the friend's own script sets its 11 itself as its player comes to the cache, without waiting for
     the hold. If that happens while its own 0 is still placing its enemies (before the next frame writes the value
-    back), the 11 reads the friend's own roll. The friend's game warns when its 11 ran with any value but the one it
-    follows (`FactionMisread`).
+    back), the 11 reads the friend's own roll. The friend's game warns when its 11 ran with a faction there
+    (`FactionMisread`).
   - The same class of problem waits for the Nuka-World raids: WipeOut and Subdue call
     `SetPlayerEnemy(MinutemenFaction)` at their stage 50, for good in the save, so sharing them must decide whose
     game that runs in.

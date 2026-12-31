@@ -4504,10 +4504,7 @@ namespace Protocol
 	// that game picks (a radiant runs again and again). stages: those done already, ascending. playerId is ignored
 	// client -> server (the server stamps the sender, who is the origin). intro: how the job was given in the owner's
 	// game (RADIANT_INTRO_*: what a Minutemen settlement job's script keeps from its story event; 0 for every other
-	// quest, and until that script's handler has run: the run is sent again then). enemyFaction (since 0.48.0): the faction a
-	// Nuka-World cache job's script turns on its player in the owner's game (its EnemyCrimeFaction, rolled in each game:
-	// RadiantRules' FACTION_*), which a friend's game writes into its own; 0 for every other quest, and for one the
-	// receiver's game doesn't have (FormTranslate leaves it out).
+	// quest, and until that script's handler has run: the run is sent again then).
 	inline constexpr std::uint8_t RADIANT_INTRO_PRESTON = 1;  // Preston offers the job (MinRecruitQuestScript.PrestonIntroOn)
 	inline constexpr std::uint8_t RADIANT_INTRO_RADIO = 2;    // Radio Freedom sends the player (RadioIntroOn)
 	inline constexpr std::uint8_t RADIANT_INTRO_MASK = RADIANT_INTRO_PRESTON | RADIANT_INTRO_RADIO;
@@ -4522,7 +4519,6 @@ namespace Protocol
 		std::vector<std::uint16_t> stages;
 		std::uint8_t               intro = 0;
 		bool                       fresh = false;  // its game saw it start: a new run for sure, not one taken up again after a load
-		std::uint32_t              enemyFaction = 0;  // a Nuka-World cache job's (RadiantRules::SendsFaction); 0: none
 
 		bool operator==(const RadiantStart&) const = default;
 	};
@@ -11659,7 +11655,6 @@ namespace Protocol
 			w.U16(a_msg.stages[i]);
 		}
 		w.U8(static_cast<std::uint8_t>(a_msg.intro | (a_msg.fresh ? RADIANT_FRESH : 0)));
-		w.U32(a_msg.enemyFaction);
 		return w.Data();
 	}
 
@@ -11698,9 +11693,7 @@ namespace Protocol
 		const auto intro = r.U8();
 		msg.intro = static_cast<std::uint8_t>(intro & ~RADIANT_FRESH);
 		msg.fresh = (intro & RADIANT_FRESH) != 0;
-		msg.enemyFaction = r.U32();
-		// A faction is a plugin's form, as a location is.
-		if (!r.Ok() || !r.AtEnd() || (msg.intro & ~RADIANT_INTRO_MASK) != 0 || (msg.enemyFaction != 0 && !IsShareableRef(msg.enemyFaction))) {
+		if (!r.Ok() || !r.AtEnd() || (msg.intro & ~RADIANT_INTRO_MASK) != 0) {
 			return std::nullopt;
 		}
 		return msg;

@@ -144,7 +144,6 @@ namespace RadiantSync
 		RadiantRules::Followed                                             followed;
 		std::map<std::uint32_t, std::vector<Encounters::AliasForce>>       forced;
 		std::map<std::uint32_t, std::vector<Protocol::RadiantFill>>        sentFills;
-		std::map<std::uint32_t, std::uint32_t>                             sentFactions;  // our runs' enemy faction as last sent (ResendChangedFills)
 		RadiantRules::HollowClock                                          hollow;
 		constexpr std::uint32_t                                            LOGGED = 20;
 		std::uint32_t                                                      refilled = 0, refillsFailed = 0, resentFills = 0, unfollowed = 0, hollowRestarted = 0;
@@ -2171,50 +2170,9 @@ namespace RadiantSync
 			return FactionIdOf(RE::BSScript::get<RE::BSScript::Object>(*variable).get());
 		}
 
-		// What our run of a cache job sends of its enemy faction (Protocol::RadiantStart::enemyFaction): 0 for any other quest.
-		std::uint32_t EnemyFactionToSend(RE::TESQuest* a_quest)
-		{
-			const auto entry = a_quest ? RadiantSync::EntryOf(a_quest->GetFormID()) : nullptr;
-			return entry && RadiantRules::SendsFaction(entry->file, entry->quest) ? EnemyFactionHere(a_quest) : 0u;
-		}
-
-		// The RQ manager's enemy associations in this game (RadiantRules::TakesFaction's a_associations): the AssociatedFaction
-		// of each of DLC04_RQ_ManagerScript's FactionAssociations that is no Nuka-World gang, by file and form ID, reached
-		// through the cache job's own script (its DLC04_RQ_Manager property). Empty when any of it can't be read.
-		std::vector<RadiantRules::Filed> AssociationsHere(RE::TESQuest* a_quest)
-		{
-			std::vector<RadiantRules::Filed> out;
-			const auto                 script = ScriptOf(a_quest, RadiantRules::FACTION_SCRIPT);
-			const auto                 managerVar = script ? Papyrus::Variable(*script, "DLC04_RQ_Manager") : nullptr;
-			if (!managerVar || !managerVar->is<RE::BSScript::Object>()) {
-				return out;
-			}
-			const auto manager = RE::BSScript::get<RE::BSScript::Object>(*managerVar);
-			const auto listVar = manager ? Papyrus::Variable(*manager, "FactionAssociations") : nullptr;
-			if (!listVar || !listVar->is<RE::BSScript::Array>()) {
-				return out;
-			}
-			const auto list = RE::BSScript::get<RE::BSScript::Array>(*listVar);
-			for (std::uint32_t i = 0; list && i < list->size(); ++i) {
-				const auto& element = (*list)[i];
-				const auto  entry = element.is<RE::BSScript::Struct>() ? RE::BSScript::get<RE::BSScript::Struct>(element) : nullptr;
-				const auto  faction = entry ? Papyrus::Field(*entry, "AssociatedFaction") : nullptr;
-				const auto  gang = entry ? Papyrus::Field(*entry, "isNukaWorldGang") : nullptr;
-				if (!faction || !faction->is<RE::BSScript::Object>() || (gang && gang->is<bool>() && RE::BSScript::get<bool>(*gang))) {
-					continue;
-				}
-				const auto id = FactionIdOf(RE::BSScript::get<RE::BSScript::Object>(*faction).get());
-				const auto form = id != 0 ? RE::TESForm::GetFormByID<RE::TESFaction>(id) : nullptr;
-				if (const auto local = form ? LocalOf(form) : std::nullopt) {
-					out.push_back(RadiantRules::Filed{ local->first, local->second });
-				}
-			}
-			return out;
-		}
-
 		// A cache job's enemy faction by quest and run (RadiantRules::FactionBook): only the run this game follows is written.
 		RadiantRules::FactionBook factions;
-		std::uint32_t             factionsWritten = 0, factionStagesHeld = 0, factionStagesLate = 0, factionsRefused = 0, factionsMisread = 0;
+		std::uint32_t             factionsWritten = 0, factionStagesHeld = 0, factionStagesLate = 0, factionsMisread = 0;
 
 		// The friend's run of the quest this game follows (its actors standing for the quest's own here), if any.
 		std::optional<Run> FollowedRunOf(std::uint32_t a_quest)
@@ -2225,16 +2183,6 @@ namespace RadiantSync
 			const auto& entries = followed.Entries();
 			const auto  it = entries.find(a_quest);
 			return it != entries.end() ? std::optional<Run>{ it->second.run } : std::nullopt;
-		}
-
-		// A friend's run of a cache job heard (OnStart: before it is started, joined or turned down here), with the faction it
-		// names, none too (written as None): kept for that run alone, written only once this game follows it (FactionFrame).
-		void NoteFaction(const Protocol::RadiantStart& a_start)
-		{
-			const auto entry = RadiantSync::EntryOf(a_start.quest);
-			if (entry && RadiantRules::SendsFaction(entry->file, entry->quest)) {
-				factions.Heard(a_start.quest, Run{ a_start.playerId, a_start.serial }, a_start.enemyFaction, Clock::now());
-			}
 		}
 
 		// Whether a friend's stage of the run is held here for its faction (and held: Take), or set as any.
@@ -2254,79 +2202,35 @@ namespace RadiantSync
 			return holding;
 		}
 
-		// The want's target (RadiantRules::FactionTarget), decided once: the owner's faction where this game takes it
-		// (RadiantRules::TakesFaction), else None. Never this game's own roll.
-		void CheckFaction(RE::TESQuest* a_quest, RadiantRules::FactionBook::Want& a_want)
-		{
-			if (std::exchange(a_want.checked, true)) {
-				return;
-			}
-			if (a_want.faction == 0) {
-				a_want.target = 0;
-				REX::INFO("RadiantSync: {:08X} '{}': player {}'s run {} has no enemy faction (their job's variable is empty): None is written here, not this game's own roll",
-					a_want.quest, QuestName(a_quest), a_want.run.origin, a_want.run.serial);
-				return;
-			}
-			const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_want.faction);
-			const auto local = faction ? LocalOf(faction) : std::nullopt;
-			const auto associations = AssociationsHere(a_quest);
-			const auto filed = local ? std::optional<RadiantRules::Filed>{ RadiantRules::Filed{ local->first, local->second } } : std::nullopt;
-			const bool takes = RadiantRules::TakesFaction(filed, associations);
-			a_want.target = RadiantRules::FactionTarget(a_want.faction, takes);
-			if (!takes) {
-				++factionsRefused;
-				REX::WARN("RadiantSync: {:08X} '{}': player {}'s enemy faction {:08X} isn't taken here ({}): None is written, not this game's own roll", a_want.quest,
-					QuestName(a_quest), a_want.run.origin, a_want.faction,
-					!filed                                                       ? "no faction of an official file by that id" :
-					std::ranges::contains(RadiantRules::FACTION_REFUSED, *filed) ? "a faction never written by a friend's run" :
-					associations.empty()                                         ? "the RQ manager's faction associations can't be read here" :
-					                                                               std::format("not the crime faction of any of the RQ manager's {} enemy association(s) here", associations.size()));
-			}
-		}
-
-		// Writes the want's target into our script of the quest where it holds anything else (RadiantRules::FactionWriteOf):
-		// every frame, so a roll of this game's own (its 0 run again) is written over at once. A faction with no script
-		// object here is written as None from then on. False: the variable isn't there, so the want is marked unwritable.
+		// Writes None into our script of the quest where it holds a faction (RadiantRules::FactionWriteOf): every frame, so a roll of
+		// this game's own (its 0 run again) is written over at once. False: the variable isn't there, so the want is marked unwritable.
 		bool WriteFaction(RE::TESQuest* a_quest, RadiantRules::FactionBook::Want& a_want, Clock::time_point a_now)
 		{
 			const auto                                here = EnemyFactionHere(a_quest);
 			RE::BSTSmartPointer<RE::BSScript::Object> script;
 			const auto                                variable = EnemyFactionVariable(a_quest, script);
-			// Its script object is looked up only to be written: not at every look while it stands there.
-			const bool                                stands = variable && here == a_want.target;
-			const auto                                faction = !stands && a_want.target != 0 ? RE::TESForm::GetFormByID<RE::TESFaction>(a_want.target) : nullptr;
-			const auto                                object = faction ? Papyrus::BoundObject(faction, "Faction", true, false) : nullptr;
-			const auto                                write = RadiantRules::FactionWriteOf(here, a_want.target, variable != nullptr, stands || object != nullptr);
+			const auto                                write = RadiantRules::FactionWriteOf(here, variable != nullptr);
 			if (write.unwritable) {
 				a_want.unwritable = true;
-				REX::WARN("RadiantSync: {:08X} '{}': player {}'s enemy faction {:08X} can't be written here (no {}.{}): its stages read none", a_want.quest, QuestName(a_quest),
-					a_want.run.origin, a_want.target, RadiantRules::FACTION_SCRIPT, RadiantRules::FACTION_VARIABLE);
+				REX::WARN("RadiantSync: {:08X} '{}': no {}.{} here to keep empty for player {}'s run {}: its stages read none", a_want.quest, QuestName(a_quest),
+					RadiantRules::FACTION_SCRIPT, RadiantRules::FACTION_VARIABLE, a_want.run.origin, a_want.run.serial);
 				return false;
-			}
-			if (write.fellBack) {
-				REX::WARN("RadiantSync: {:08X} '{}': player {}'s enemy faction {:08X} has no script object here: None is written instead, not this game's own roll", a_want.quest,
-					QuestName(a_quest), a_want.run.origin, a_want.target);
-				a_want.target = write.value;
 			}
 			if (!write.write) {
 				return true;
 			}
-			if (write.value != 0) {
-				*variable = object;
-			} else {
-				*variable = nullptr;  // None
-			}
+			*variable = nullptr;  // None
 			a_want.since = a_now;
 			++factionsWritten;
 			if (!std::exchange(a_want.logged, true)) {
-				REX::INFO("RadiantSync: {:08X} '{}': {}.{} set to {:08X} for player {}'s run {} (theirs {:08X}; this game's roll was {:08X})", a_want.quest, QuestName(a_quest),
-					RadiantRules::FACTION_SCRIPT, RadiantRules::FACTION_VARIABLE, write.value, a_want.run.origin, a_want.run.serial, a_want.faction, here);
+				REX::INFO("RadiantSync: {:08X} '{}': {}.{} emptied for player {}'s run {}: only the job's owner makes an enemy of its enemy faction (this game's roll was {:08X})", a_want.quest,
+					QuestName(a_quest), RadiantRules::FACTION_SCRIPT, RadiantRules::FACTION_VARIABLE, a_want.run.origin, a_want.run.serial, here);
 			}
 			return true;
 		}
 
 		// Warns once if this game's own stage reading the faction (its 11, set by its own script as its player comes to the
-		// cache, not by the hold) ran with something other than what this game follows (RadiantRules::FactionMisread).
+		// cache, not by the hold) ran with a faction there (RadiantRules::FactionMisread).
 		void WarnMisread(RE::TESQuest* a_quest, RadiantRules::FactionBook::Want& a_want)
 		{
 			const auto entry = RadiantSync::EntryOf(a_want.quest);
@@ -2336,19 +2240,18 @@ namespace RadiantSync
 			}
 			const bool done = QuestStageLayout::IsStageDone(a_quest, *stage);
 			const auto here = EnemyFactionHere(a_quest);
-			if (RadiantRules::FactionMisread(done, a_want.readDone, a_want.seen, here, a_want.target)) {
+			if (RadiantRules::FactionMisread(done, a_want.readDone, a_want.seen, here)) {
 				++factionsMisread;
-				REX::WARN("RadiantSync: {:08X} '{}': this game's stage {} ran with enemy faction {:08X} (before it {:08X}), not {:08X} for player {}'s run {}: SetPlayerEnemy may have "
-						  "taken this game's own roll",
-					a_want.quest, QuestName(a_quest), *stage, here, a_want.seen.value_or(here), a_want.target, a_want.run.origin, a_want.run.serial);
+				REX::WARN("RadiantSync: {:08X} '{}': this game's stage {} ran with enemy faction {:08X} (before it {:08X}) in player {}'s run {}: SetPlayerEnemy may have taken this "
+						  "game's own roll",
+					a_want.quest, QuestName(a_quest), *stage, here, a_want.seen.value_or(here), a_want.run.origin, a_want.run.serial);
 			}
 			a_want.readDone = done;
 			a_want.seen = here;
 		}
 
-		// Every frame: our script of each cache job this game follows from a friend's run holds what that run's owner's does:
-		// their enemy faction where this game takes it, else None (never this game's own roll); and the stages held for it
-		// are set once it has held that steadily (or at the limit, written once more first).
+		// Every frame: our script of each cache job this game follows from a friend's run holds no enemy faction (only the job's owner
+		// makes one an enemy); and the stages held for it are set once None has stood steadily (or at the limit, written once more first).
 		void FactionFrame(Clock::time_point a_now)
 		{
 			const auto heard = [&](std::uint32_t a_quest, const Run& a_run) {
@@ -2361,12 +2264,12 @@ namespace RadiantSync
 				REX::INFO("RadiantSync: {:08X} '{}': {} stage(s) of player {}'s run {} held for its enemy faction are dropped: the run isn't shared here any more", hold.quest,
 					QuestName(RE::TESForm::GetFormByID<RE::TESQuest>(hold.quest)), hold.stages.size(), hold.run.origin, hold.run.serial);
 			}
-			// The runs this game follows of the quests that carry a faction: each made a want (none if its start named none) and
-			// written. A pointer each into the book, which nothing adds to below.
+			// The runs this game follows of the quests that roll a faction: each made a want and written. A pointer each into the book,
+			// which nothing adds to below.
 			std::vector<std::uint32_t> quests;
 			for (const auto& [id, entry] : followed.Entries()) {
 				const auto radiant = RadiantSync::EntryOf(id);
-				if (radiant && RadiantRules::SendsFaction(radiant->file, radiant->quest)) {
+				if (radiant && RadiantRules::RollsFaction(radiant->file, radiant->quest)) {
 					quests.push_back(id);
 				}
 			}
@@ -2383,13 +2286,12 @@ namespace RadiantSync
 				if (!want || want->unwritable) {
 					continue;
 				}
-				CheckFaction(quest, *want);
 				WarnMisread(quest, *want);
 				if (WriteFaction(quest, *want, a_now)) {
 					writing[id] = want;
 				}
 			}
-			// The holds: set once what is written holds steadily, or nothing can be written, or at the limit.
+			// The holds: set once None stands steadily, or nothing can be written, or at the limit.
 			const auto released = factions.Release([&](const RadiantRules::FactionBook::Hold& a_hold) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_hold.quest);
 				if (!quest || !(quest->data.flags & QUEST_RUNNING)) {
@@ -2398,7 +2300,7 @@ namespace RadiantSync
 				const auto it = writing.find(a_hold.quest);
 				const auto want = it != writing.end() ? it->second : nullptr;
 				const bool ready = !want || RadiantRules::FactionReady(QuestStageLayout::IsStageDone(quest, RadiantRules::FACTION_ROLLED),
-												EnemyFactionHere(quest) == want->target, a_now - want->since);
+												EnemyFactionHere(quest) == 0, a_now - want->since);
 				const auto release = RadiantRules::FactionReleaseOf(ready, a_now - a_hold.since);
 				if (!release.due) {
 					return false;
@@ -2406,10 +2308,9 @@ namespace RadiantSync
 				if (release.rewrite) {
 					++factionStagesLate;
 					const auto had = EnemyFactionHere(quest);
-					WriteFaction(quest, *want, a_now);  // once more, so the stage reads the owner's (or None), not a roll of this game's own
-					REX::WARN("RadiantSync: {:08X} '{}': player {}'s stage {} is set after {} s without {:08X} holding here steadily (this game's {:08X}, written again)", a_hold.quest,
-						QuestName(quest), a_hold.run.origin, a_hold.stages.front().first, std::chrono::duration_cast<std::chrono::seconds>(a_now - a_hold.since).count(),
-						want->target, had);
+					WriteFaction(quest, *want, a_now);  // once more, so the stage doesn't read a roll of this game's own
+					REX::WARN("RadiantSync: {:08X} '{}': player {}'s stage {} is set after {} s without its enemy faction staying empty here (this game's {:08X}, emptied again)", a_hold.quest,
+						QuestName(quest), a_hold.run.origin, a_hold.stages.front().first, std::chrono::duration_cast<std::chrono::seconds>(a_now - a_hold.since).count(), had);
 				}
 				return true;
 			});
@@ -2446,7 +2347,7 @@ namespace RadiantSync
 						++taken;
 						continue;
 					}
-					// A cache job's stage that reads the enemy faction: held until the owner's holds here (FactionFrame).
+					// A cache job's stage that reads the enemy faction: held until there is none here (FactionFrame).
 					if (HoldForFaction(a_quest, a_run, stage, a_from, a_live)) {
 						++taken;
 						continue;
@@ -3195,8 +3096,7 @@ namespace RadiantSync
 			if (Spawned(id)) {
 				sentFills[id] = fills;  // sent again as they change (ResendChangedFills)
 			}
-			Protocol::RadiantStart start{ 0, id, run.serial, std::move(fills), done, IntroToSend(a_quest), fresh, EnemyFactionToSend(a_quest) };
-			sentFactions[id] = start.enemyFaction;
+			Protocol::RadiantStart start{ 0, id, run.serial, std::move(fills), done, IntroToSend(a_quest), fresh };
 			outgoing.push_back(Protocol::Encode(start, Protocol::MessageType::kReportRadiantStart));
 			++begun;
 			REX::INFO("RadiantSync: sharing our run {} of {:08X} '{}' ({} fills, {} stage(s) done)", run.serial, id, QuestName(a_quest), start.fills.size(), done.size());
@@ -3216,9 +3116,7 @@ namespace RadiantSync
 			if (Spawned(a_quest)) {
 				sentFills[a_quest] = fills;
 			}
-			const auto faction = EnemyFactionToSend(quest);
-			sentFactions[a_quest] = faction;
-			outgoing.push_back(Protocol::Encode(Protocol::RadiantStart{ 0, a_quest, a_run.serial, std::move(fills), done, IntroToSend(quest), book.Fresh(a_quest), faction },
+			outgoing.push_back(Protocol::Encode(Protocol::RadiantStart{ 0, a_quest, a_run.serial, std::move(fills), done, IntroToSend(quest), book.Fresh(a_quest) },
 				Protocol::MessageType::kReportRadiantStart));
 		}
 
@@ -3258,16 +3156,6 @@ namespace RadiantSync
 			for (const auto& [id, run] : book.Ours(self)) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
 				if (!quest || !(quest->data.flags & QUEST_RUNNING)) {
-					continue;
-				}
-				// Our enemy faction changed since it was sent (sent before the job's 0 rolled it, or rolled again): sent again,
-				// so a friend writes ours, not the none sent before (RadiantRules::FactionTarget).
-				const auto faction = sentFactions.find(id);
-				const auto before = faction != sentFactions.end() ? std::optional<std::uint32_t>{ faction->second } : std::nullopt;
-				if (RadiantRules::ResendsFaction(before, EnemyFactionToSend(quest))) {
-					SendAgain(id, run);
-					REX::INFO("RadiantSync: our run {} of {:08X} '{}': its enemy faction changed to {:08X} (sent {:08X}), so it is sent again", run.serial, id, QuestName(quest),
-						EnemyFactionToSend(quest), *before);
 					continue;
 				}
 				const auto fills = sentFills.find(id);
@@ -3815,7 +3703,6 @@ namespace RadiantSync
 				Unfollow(id);
 				reloadMarks.Ended(id);
 				sentFills.erase(id);
-				sentFactions.erase(id);
 				introSent.Forget(id);
 				intros.Forget(id);
 				stopped.erase(id);
@@ -4059,7 +3946,6 @@ namespace RadiantSync
 		// (Process waits while another start runs, or the player is paused or in a menu), so the re-send window (OrphanDue)
 		// never runs out on a send that came in time.
 		reloadMarks.Sent(a_start.quest, run, Clock::now());
-		NoteFaction(a_start);  // a cache job's enemy faction, written here while the run is shared (FactionFrame)
 		if (waits.Heard(a_start, Clock::now())) {
 			return;  // refused here before, and asked again in its time with what this send brings
 		}
@@ -4077,9 +3963,6 @@ namespace RadiantSync
 			starting->stages = std::move(kept.stages);
 			starting->newerFills = std::move(kept.fills);
 			starting->start.intro |= kept.intro;  // how the job was given, set there since the first send (FinishStart sets it here)
-			if (a_start.enemyFaction != 0) {
-				starting->start.enemyFaction = a_start.enemyFaction;
-			}
 			return;
 		}
 		for (auto& waiting : pending) {
@@ -4472,7 +4355,6 @@ namespace RadiantSync
 			Unfollow(id);
 			reloadMarks.Ended(id);  // the copy's mark goes with it (RadiantRules::ReloadMarks)
 			sentFills.erase(id);
-			sentFactions.erase(id);
 			introSent.Forget(id);
 			intros.Forget(id);
 			REX::INFO("RadiantSync: {:08X} '{}' stopped here; its shared run is over", id, QuestName(quest));
@@ -4605,7 +4487,6 @@ namespace RadiantSync
 		forced.clear();
 		placeBook.Clear();
 		sentFills.clear();
-		sentFactions.clear();
 		stopped.clear();
 		introSent.Clear();
 		gaveWay.clear();  // followed no more: the holds are let go (HeldFrame)
@@ -4626,7 +4507,6 @@ namespace RadiantSync
 		forced.clear();
 		placeBook.Clear();
 		sentFills.clear();
-		sentFactions.clear();
 		stopped.clear();
 		introSent.Clear();  // intros: cleared in the scripts by the next poll, the book knowing no run now (SweepIntros)
 		scriptsOwed.Clear();
@@ -4661,7 +4541,6 @@ namespace RadiantSync
 		forced.clear();
 		placeBook.Clear();
 		sentFills.clear();
-		sentFactions.clear();
 		hollow.Clear();  // counted from the load
 		introSent.Clear();
 		scriptsOwed.Clear();  // the loaded world's scripts are past their starts, and theirs send their runs again
@@ -4745,8 +4624,8 @@ namespace RadiantSync
 						   "ownersSet={} ownersOwed={} ownersReleased={} ownersLate={} ownersAdopted={} ownersRepaired={} triggerRebooked={} triggerStoppedDirect={} triggerGivenUp={} triggerRearmedDirect={} holdersStopped={}; ",
 				   triggerYields, triggerKept, triggerStops.size(), triggerStopped, triggerRearms, triggerSwept, onRadiantCleared, stagesHeld, holds.size(), heldSet, owed.size(),
 				   heldReleased, heldLate, heldAdopted, heldRepaired, triggerRebooked, triggerStoppedDirect, triggerGivenUp, triggerRearmedDirect, holdersStopped) +
-		       std::format("factionsWritten={} factionStagesHeld={} factionStagesLate={} factionsRefused={} factionsMisread={} factionHolds={}; ", factionsWritten, factionStagesHeld,
-				   factionStagesLate, factionsRefused, factionsMisread, factions.HoldCount()) + std::format("shutStopped={} shutStoppedDirect={} supersededStopped={} orphansStopped={} orphanRerollsDeclined={}; ", shutStopped, shutStoppedDirect, supersededStopped, orphansStopped, orphanRerollsDeclined) +
+		       std::format("factionsWritten={} factionStagesHeld={} factionStagesLate={} factionsMisread={} factionHolds={}; ", factionsWritten, factionStagesHeld,
+				   factionStagesLate, factionsMisread, factions.HoldCount()) + std::format("shutStopped={} shutStoppedDirect={} supersededStopped={} orphansStopped={} orphanRerollsDeclined={}; ", shutStopped, shutStoppedDirect, supersededStopped, orphansStopped, orphanRerollsDeclined) +
 		       QuestStart::Describe();
 	}
 

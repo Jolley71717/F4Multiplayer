@@ -302,9 +302,9 @@ namespace RadiantRules
 		// (the assault begun) turns EnemyCrimeFaction on the player (MakeEnemyCrimeFactionAngry); its 150 pays the reward
 		// (RewardPlayer) in each game, the chooser's outcome for both; its 255 deletes what it placed, resets the container
 		// and arms the trigger again (ReArmTrigger). Shared as the spawned radiants are, with the owner's actors standing in
-		// every game, and as a trigger family (CACHE_JOBS: one run per trigger, 255 before any stop of ours). The owner's
-		// EnemyCrimeFaction goes with the run (Protocol::RadiantStart::enemyFaction) and is written into a friend's script
-		// before its 11 is set there (FACTION_*), so its 11 turns the same faction on its player. A friend's own untaken job
+		// every game, and as a trigger family (CACHE_JOBS: one run per trigger, 255 before any stop of ours). Only the
+		// owner makes an enemy of that faction: a friend's script holds None before its 11 is set there (FACTION_*), so its 11
+		// turns nobody on its player. A friend's own untaken job
 		// at its giver is replaced (stopped through its 255, so what its 0 placed goes too). Never started again here.
 		Entry{ 3, 0x01B170, "DLC04_RQ_StealCache", Share::kShared, true, true, false, false, true },   // a cache to take from its defenders
 		Entry{ 3, 0x02191C, "DLC04_RQ_DefendCache", Share::kShared, true, true, false, false, true },  // a cache to hold against its attackers
@@ -508,7 +508,7 @@ namespace RadiantRules
 	struct Filed
 	{
 		std::uint8_t  file;
-		std::uint32_t quest;  // a form ID there (FACTION_REFUSED's are factions)
+		std::uint32_t quest;
 
 		bool operator==(const Filed&) const = default;
 	};
@@ -571,23 +571,17 @@ namespace RadiantRules
 		return a_overboss && a_kickedOut == 0.0f;
 	}
 
-	// ---- A cache job's enemy faction (Protocol::RadiantStart::enemyFaction) -----------------------------
+	// ---- A cache job's enemy faction ---------------------------------------------------------------------
 	//
 	// A cache job's 0 rolls the enemy side's faction association in each game (DLC04_RQ_ManagerScript.PickFactionAssociation:
 	// at random among those that aren't Nuka-World's gangs) and keeps the crime faction of an enemy it placed in its script's
-	// EnemyCrimeFaction; its 11 turns that faction on the player (MakeEnemyCrimeFactionAngry: SetPlayerEnemy). The owner's
-	// enemies stand in every game, so the faction they fight for is the owner's: the owner's game sends it with the run, and
-	// a friend's game that shares the run writes it into its own script (FACTION_SCRIPT, FACTION_VARIABLE) for as long as it
-	// shares it, so its 11 turns the same faction on its player: the chooser's outcome for both, as a faction's outcome is.
-	// Its own 0 rolls again as the run starts there (the start-up stage, queued by the start, writes the variable more than
-	// once as it places its enemies), so a friend's 11 (FACTION_STAGES) is held until the variable has held the owner's
-	// faction for FACTION_SETTLE with its 0 done (FactionReady), or FACTION_LIMIT at most (then set all the same, warned): a
-	// run joined after its 11 comes with its 0 and 11 at once. The friend's own roll never wins in a run it follows: a run
-	// sent with no faction (the owner's variable empty: plain raiders, whose crime faction is none; or one this game can't
-	// name, left out on the way), or with one this game doesn't take (TakesFaction), writes None into the friend's variable
-	// (FactionTarget), so its 11 turns nobody on its player, as the owner's 11 turned nobody on theirs. The rig saw it
-	// (2026-12-10): the host's raiders with no faction, the friend's own roll the Brotherhood, its attackers removed, and
-	// its 11 would have turned the Brotherhood on the friend's player for good.
+	// EnemyCrimeFaction; its 11 turns that faction on the player (MakeEnemyCrimeFactionAngry: SetPlayerEnemy), for good in the
+	// save. That is for the player whose job it is alone: in the game of a friend who follows the run the variable holds None
+	// (FACTION_SCRIPT, FACTION_VARIABLE), so its 11 turns nobody on them, neither the owner's enemy nor one their own game rolled.
+	// Its own 0 rolls as the run starts there (the start-up stage, queued by the start, writes the variable more than once as it
+	// places its enemies), so None is written back whenever anything else is there, and a friend's 11 (FACTION_STAGES) is held
+	// until None has stood for FACTION_SETTLE with its 0 done (FactionReady), or FACTION_LIMIT at most (then written once more and
+	// set, with a warning): a run joined after its 11 comes with its 0 and 11 at once.
 	inline constexpr std::string_view FACTION_SCRIPT = "DLC04:DLC04_RQ_QuestScript";
 	inline constexpr std::string_view FACTION_VARIABLE = "EnemyCrimeFaction";
 	inline constexpr std::uint16_t    FACTION_ROLLED = 0;  // the cache jobs' start-up stage, which rolls it
@@ -598,115 +592,48 @@ namespace RadiantRules
 		Untaken{ 0x02191C, 11, 3 },  // DLC04_RQ_DefendCache
 	};
 
-	// Whether the quest's run carries its owner's enemy faction (the cache jobs), by its file and form ID there.
-	inline bool SendsFaction(std::uint8_t a_file, std::uint32_t a_quest)
+	// Whether the quest's script rolls an enemy faction (the cache jobs), by its file and form ID there.
+	inline bool RollsFaction(std::uint8_t a_file, std::uint32_t a_quest)
 	{
 		return std::ranges::any_of(FACTION_STAGES, [&](const Untaken& a_row) { return a_row.file == a_file && a_row.quest == a_quest; });
 	}
 
-	// Whether a friend's stage of the run reads the enemy faction (held until it is the owner's here: FactionReady).
+	// Whether a friend's stage of the run reads the enemy faction (held until there is none here: FactionReady).
 	inline bool ReadsFaction(std::uint8_t a_file, std::uint32_t a_quest, std::uint16_t a_stage)
 	{
 		return std::ranges::any_of(FACTION_STAGES, [&](const Untaken& a_row) { return a_row.file == a_file && a_row.quest == a_quest && a_row.stage == a_stage; });
 	}
 
-	// Whether this game's script holds the owner's faction steadily: its start-up stage done (a_rolled), the variable the
-	// owner's now (a_matches), and unchanged since this game last found it otherwise (and wrote it) for FACTION_SETTLE
-	// (a_steady).
-	inline bool FactionReady(bool a_rolled, bool a_matches, std::chrono::steady_clock::duration a_steady)
+	// Whether this game's script holds None steadily: its start-up stage done (a_rolled), None there now (a_none), and unchanged
+	// since this game last found something else (and wrote it over) for FACTION_SETTLE (a_steady).
+	inline bool FactionReady(bool a_rolled, bool a_none, std::chrono::steady_clock::duration a_steady)
 	{
-		return a_rolled && a_matches && a_steady >= FACTION_SETTLE;
+		return a_rolled && a_none && a_steady >= FACTION_SETTLE;
 	}
 
-	// Whether a friend's held faction stage is set now: the faction is ready, or it has waited FACTION_LIMIT.
+	// Whether a friend's held faction stage is set now: None stands, or it has waited FACTION_LIMIT.
 	inline bool FactionStageDue(bool a_ready, std::chrono::steady_clock::duration a_waited)
 	{
 		return a_ready || a_waited >= FACTION_LIMIT;
 	}
 
-	// The factions a friend's run never names here, whatever it sends: SetPlayerEnemy on one is for good in this player's
-	// save. The player's own and its companions', the four factions of the main story, and Nuka-World's three gangs (the
-	// enemy side is rolled with ShouldIgnoreGangs; the gang a raider sides with is the friendly side). By file and form ID
-	// there (Fallout4.esm 1.11.240, DLCNukaWorld.esm).
-	inline constexpr std::array FACTION_REFUSED{
-		Filed{ 0, 0x01C21C },  // PlayerFaction
-		Filed{ 0, 0x023C01 },  // CurrentCompanionFaction
-		Filed{ 0, 0x0A1B85 },  // HasBeenCompanionFaction
-		Filed{ 0, 0x106C30 },  // PlayerAllyFaction (the friendly side's: SpawnAliasesIfNeeded adds it)
-		Filed{ 0, 0x068043 },  // MinutemenFaction
-		Filed{ 0, 0x0994F6 },  // RailroadFaction
-		Filed{ 0, 0x05DE41 },  // BrotherhoodofSteelFaction
-		Filed{ 0, 0x05E558 },  // InstituteFaction
-		Filed{ 3, 0x00F438 },  // DLC04GangDisciplesFaction
-		Filed{ 3, 0x00F439 },  // DLC04GangOperatorsFaction
-		Filed{ 3, 0x00F43A },  // DLC04GangPackFaction
-	};
-
-	// The crime faction each of the RQ manager's enemy associations puts in its job's EnemyCrimeFaction. The job's 0 places
-	// the association's AssociatedLeveledActor (or ...Boss) and reads GetCrimeFaction of what it placed; it never reads the
-	// association's AssociatedFaction. So the variable holds the crime faction of the association's actors, which is
-	// another faction than the association's own, or none. By file and form ID there, from DLCNukaWorld.esm's
-	// DLC04_RQ_Manager FactionAssociations and the CRIF of every actor its DLC04_RQ_Lvl* lists reach (Fallout4.esm
-	// 1.11.240, DLCNukaWorld.esm; the rig saw the same three, 2026-12-10). The raiders', Gunners' and super mutants' have
-	// none (their jobs send none).
-	struct FactionCrime
-	{
-		Filed association;  // AssociatedFaction
-		Filed crime;        // its actors' crime faction
-	};
-
-	inline constexpr std::array FACTION_CRIMES{
-		FactionCrime{ Filed{ 0, 0x068043 }, Filed{ 0, 0x068043 } },  // MinutemenFaction: MinutemenFaction (refused)
-		FactionCrime{ Filed{ 0, 0x05DE41 }, Filed{ 0, 0x05DE41 } },  // BrotherhoodofSteelFaction: BrotherhoodofSteelFaction (refused)
-		FactionCrime{ Filed{ 0, 0x0994F6 }, Filed{ 0, 0x0BDAAA } },  // RailroadFaction: CrimeRailroadHQ
-		FactionCrime{ Filed{ 0, 0x05E558 }, Filed{ 0, 0x24903B } },  // InstituteFaction: CrimeInstituteExterior
-	};
-
-	// Whether a friend's enemy faction is written here: a faction of an official file (a_local: its file and form ID there;
-	// none for a mod's, or no faction), never one of FACTION_REFUSED, and the crime faction (FACTION_CRIMES) of one of
-	// the RQ manager's enemy associations in this game (a_associations: the AssociatedFaction of each of
-	// DLC04_RQ_ManagerScript's FactionAssociations that is no Nuka-World gang, by file and form ID; empty when it couldn't
-	// be read, and then none is taken). One not taken is written as None (FactionTarget), never left to this game's own roll.
-	inline bool TakesFaction(std::optional<Filed> a_local, std::span<const Filed> a_associations)
-	{
-		return a_local && !std::ranges::contains(FACTION_REFUSED, *a_local) && std::ranges::any_of(FACTION_CRIMES, [&](const FactionCrime& a_row) {
-			return a_row.crime == *a_local && std::ranges::contains(a_associations, a_row.association);
-		});
-	}
-
-	// What a friend's game writes into its script for the owner's faction it follows (a_sent: the run's, 0 for none): the
-	// owner's where this game takes it (a_taken: TakesFaction), else None (0). Never this game's own roll.
-	inline std::uint32_t FactionTarget(std::uint32_t a_sent, bool a_taken)
-	{
-		return a_sent != 0 && a_taken ? a_sent : 0u;
-	}
-
-	// What a friend's game does each frame (twice a second) with a want's target (FactionTarget) where its variable holds
-	// a_here (0: None): writes it back whenever anything else is there (its own stage 0 rolling again too), for as long
-	// as the variable exists (a_variable; without it the want is unwritable: the script has none, nothing reads one). A
-	// faction it can't make a script object for (a_object false) is written as None instead (fellBack: the target becomes
-	// None for good), never left to this game's own roll.
+	// What a friend's game does at each look where its variable holds a_here (0: None): None is written over anything else (its own
+	// stage 0 rolling again too), for as long as the variable exists (a_variable; without it the run is unwritable: the script has
+	// none, nothing reads one).
 	struct FactionWrite
 	{
-		bool          unwritable = false;
-		bool          write = false;  // a_here isn't value: write it
-		std::uint32_t value = 0;      // what the variable must hold
-		bool          fellBack = false;
+		bool unwritable = false;
+		bool write = false;
 	};
 
-	inline FactionWrite FactionWriteOf(std::uint32_t a_here, std::uint32_t a_target, bool a_variable, bool a_object)
+	inline FactionWrite FactionWriteOf(std::uint32_t a_here, bool a_variable)
 	{
-		if (!a_variable) {
-			return FactionWrite{ true, false, 0, false };
-		}
-		const bool fellBack = a_target != 0 && !a_object;
-		const auto value = fellBack ? 0u : a_target;
-		return FactionWrite{ false, a_here != value, value, fellBack };
+		return FactionWrite{ !a_variable, a_variable && a_here != 0 };
 	}
 
-	// What becomes of a friend's held faction stage (FactionBook::Hold): due once the value holds steadily (a_ready:
-	// FactionReady) or at FACTION_LIMIT (FactionStageDue); set at the limit without it, the value is written once more
-	// first (rewrite), so the stage reads the owner's faction or None, not a roll of this game's own.
+	// What becomes of a friend's held faction stage (FactionBook::Hold): due once None stands steadily (a_ready:
+	// FactionReady) or at FACTION_LIMIT (FactionStageDue); set at the limit without it, None is written once more
+	// first (rewrite), so the stage doesn't read a roll of this game's own.
 	struct FactionRelease
 	{
 		bool due = false;
@@ -719,14 +646,6 @@ namespace RadiantRules
 		return FactionRelease{ due, due && !a_ready };
 	}
 
-	// Whether the owner sends its run again for its faction (RadiantSync's ResendChangedFills): what its variable holds
-	// now (a_now) isn't what its start sent (a_sent: none before it was sent). A start sent before the job's 0 rolled it
-	// went out as none; sent again, a friend's game writes the real one (FactionBook::Heard takes it afresh).
-	inline bool ResendsFaction(std::optional<std::uint32_t> a_sent, std::uint32_t a_now)
-	{
-		return a_sent && *a_sent != a_now;
-	}
-
 	// The stage of a cache job that reads the enemy faction (its 11: MakeEnemyCrimeFactionAngry), by file and form ID.
 	inline std::optional<std::uint16_t> FactionStageOf(std::uint8_t a_file, std::uint32_t a_quest)
 	{
@@ -734,15 +653,14 @@ namespace RadiantRules
 		return row != FACTION_STAGES.end() ? std::optional<std::uint16_t>{ row->stage } : std::nullopt;
 	}
 
-	// Whether a friend's game warns that its stage reading the faction (FactionStageOf) ran with something other than
-	// what it follows (a_target): the stage is done now (a_done) and wasn't at the last look (a_wasDone), and the
-	// variable held otherwise then (a_before) or does now (a_here). Never on the first look (a_before none): a stage done by
-	// then ran before this game followed the run (in a save loaded inside it, or as our own run). Its own script sets it as its
-	// player comes to the cache, without waiting for the hold: while its own 0 still places its enemies it may read a
-	// roll of this game's own (a known limit, docs/DESIGN.md).
-	inline bool FactionMisread(bool a_done, bool a_wasDone, std::optional<std::uint32_t> a_before, std::uint32_t a_here, std::uint32_t a_target)
+	// Whether a friend's game warns that its stage reading the faction (FactionStageOf) ran with a faction there: the stage is done
+	// now (a_done) and wasn't at the last look (a_wasDone), and the variable held one then (a_before) or does now (a_here). Never on
+	// the first look (a_before none): a stage done by then ran before this game followed the run (in a save loaded inside it, or as
+	// our own run). Its own script sets it as its player comes to the cache, without waiting for the hold: while its own 0 still
+	// places its enemies it may read a roll of this game's own (a known limit, docs/DESIGN.md).
+	inline bool FactionMisread(bool a_done, bool a_wasDone, std::optional<std::uint32_t> a_before, std::uint32_t a_here)
 	{
-		return a_done && !a_wasDone && a_before && (*a_before != a_target || a_here != a_target);
+		return a_done && !a_wasDone && a_before && (*a_before != 0 || a_here != 0);
 	}
 
 	// A stage done here is reported as the run's owner's (a_ours: the run is this game's) only while this game doesn't
@@ -2562,10 +2480,9 @@ namespace RadiantRules
 		return facts;
 	}
 
-	// A cache job's enemy faction in a friend's game (FACTION_*), by quest AND run: what each friend's start said (Heard),
-	// which of them is written into this game's script (Writes: only the run this game follows, shared here; never a run
-	// merely heard, started, turned down or our own, nor another friend's start of the same quest that comes meanwhile),
-	// and the friend's stages held until it holds there (Hold). RadiantSync keeps one and asks it every frame.
+	// The cache jobs whose enemy faction this game keeps at None (FACTION_*), by quest AND run: only the run this game follows, shared
+	// here, is written (Writes), never a run merely heard, started, turned down or our own; and the friend's stages held until None
+	// stands there (Hold). RadiantSync keeps one and asks it every frame.
 	class FactionBook
 	{
 	public:
@@ -2576,10 +2493,7 @@ namespace RadiantRules
 		{
 			std::uint32_t quest = 0;
 			Run           run;
-			std::uint32_t faction = 0;  // the owner's, as their start sent it: 0 for none
-			Time          since{};      // heard, or last found otherwise here and written
-			bool          checked = false;     // TakesFaction asked (once, as it is first to be written): target set
-			std::uint32_t target = 0;          // what is written here (FactionTarget): the owner's, or None
+			Time          since{};             // followed, or last found otherwise here and written over
 			bool          unwritable = false;  // no such variable here: nothing to write, nothing of it read here either
 			bool          logged = false;
 			std::optional<std::uint32_t> seen;     // the variable at the last look (FactionMisread)
@@ -2595,32 +2509,13 @@ namespace RadiantRules
 			std::vector<std::pair<std::uint16_t, bool>> stages;  // in the order they came, each with whether it came live
 		};
 
-		// A friend's start of a quest that carries its faction (SendsFaction) heard, with the faction it names (0: none, which
-		// is kept too: written as None). Kept for that run alone: another run's of the quest (the one this game follows) is
-		// never touched. The same faction heard again keeps its time; another is checked and written afresh, but what this
-		// game's own stage was last seen at stays (FactionMisread): one that ran before is no news.
-		void Heard(std::uint32_t a_quest, const Run& a_run, std::uint32_t a_faction, Time a_now)
-		{
-			if (const auto want = Find(a_quest, a_run)) {
-				if (want->faction != a_faction) {
-					Want afresh{ a_quest, a_run, a_faction, a_now };
-					afresh.seen = want->seen;
-					afresh.readDone = want->readDone;
-					*want = afresh;
-				}
-				return;
-			}
-			wants.push_back(Want{ a_quest, a_run, a_faction, a_now });
-		}
-
-		// The want of a run this game follows, made as none (written as None) where its start was never heard with one (a
-		// save's run taken back before its start came again): the friend's own roll never stands in a run it follows.
+		// The want of a run this game follows, made as it is first asked for.
 		Want& Ensure(std::uint32_t a_quest, const Run& a_run, Time a_now)
 		{
 			if (const auto want = Find(a_quest, a_run)) {
 				return *want;
 			}
-			return wants.emplace_back(Want{ a_quest, a_run, 0, a_now });
+			return wants.emplace_back(Want{ a_quest, a_run, a_now });
 		}
 
 		// The want written into this game's script of the quest: that of the run this game follows (a_followed: none when
@@ -2636,8 +2531,8 @@ namespace RadiantRules
 		// Whether a friend's stage of a run shared here is held (and held now: set later, in order, by Release): behind a
 		// hold of the same quest whose run the book shares with this one (a_sameInstance: Book::RunsOf, the run sent again
 		// under a new number among them), or, as a stage that reads the faction (a_readsFaction) of the run this game
-		// follows (a_followed), held for that run's want (made as none if its start named none: Ensure) until what it writes
-		// holds here: the owner's faction or None, never this game's own roll. Not where the variable can't be written here
+		// follows (a_followed), held for that run's want (Ensure) until None stands
+		// here, not this game's own roll. Not where the variable can't be written here
 		// (unwritable: the script has none, so its stage reads none either).
 		bool HoldStage(std::uint32_t a_quest, const Run& a_run, std::uint16_t a_stage, bool a_live, std::uint32_t a_from, bool a_readsFaction,
 			bool a_followed, std::span<const Run> a_sameInstance, Time a_now)
@@ -3711,9 +3606,6 @@ namespace RadiantRules
 		}
 		a_pending.fills = a_newer.fills;
 		a_pending.intro |= a_newer.intro;
-		if (a_newer.enemyFaction != 0) {
-			a_pending.enemyFaction = a_newer.enemyFaction;  // a cache job's, read there since the first send
-		}
 		for (const auto stage : a_newer.stages) {
 			if (std::ranges::find(a_pending.stages, stage) == a_pending.stages.end()) {
 				a_pending.stages.push_back(stage);

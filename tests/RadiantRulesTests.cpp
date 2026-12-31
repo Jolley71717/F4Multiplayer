@@ -2166,31 +2166,25 @@ TEST("radiants: our Minutemen job sent before its script knew how it was given i
 	CHECK((sent.Due(t0) == std::vector<std::uint32_t>{ MIN_OWNED01 }));
 }
 
-TEST("radiants: how the job was given and a cache job's enemy faction end a run's start, and a start without them or with a bit unknown is refused")
+TEST("radiants: how the job was given is the last byte of a run's start, and a start without it or with a bit unknown is refused")
 {
 	using MT = Protocol::MessageType;
 	const Protocol::RadiantStart start{ 2, MIN_RECRUIT01, 7, { { 20, 0, TENPINES_WORKSHOP } }, { 10 }, Protocol::RADIANT_INTRO_PRESTON };
-	constexpr std::size_t        FACTION_BYTES = 4;  // the enemy faction after the intro (since 0.48.0)
 	for (const auto type : { MT::kReportRadiantStart, MT::kRadiantStarted }) {
 		auto       packet = Protocol::Encode(start, type);
 		const auto back = Protocol::DecodeRadiantStart(packet);
 		REQUIRE(back.has_value());
 		CHECK((*back == start));
 		CHECK(back->intro == Protocol::RADIANT_INTRO_PRESTON);
-		CHECK(back->enemyFaction == 0);
-		REQUIRE(packet.size() > FACTION_BYTES);
-		auto& intro = packet[packet.size() - FACTION_BYTES - 1];
-		CHECK(intro == Protocol::RADIANT_INTRO_PRESTON);
-		intro = Protocol::RADIANT_INTRO_MASK;
+		REQUIRE(!packet.empty());
+		CHECK(packet.back() == Protocol::RADIANT_INTRO_PRESTON);
+		packet.back() = Protocol::RADIANT_INTRO_MASK;
 		CHECK(Protocol::DecodeRadiantStart(packet).has_value());
-		intro |= Protocol::RADIANT_FRESH;
+		packet.back() |= Protocol::RADIANT_FRESH;
 		const auto fresh = Protocol::DecodeRadiantStart(packet);
 		CHECK(fresh && fresh->fresh && !back->fresh && fresh->intro == Protocol::RADIANT_INTRO_MASK);
 		CHECK((Protocol::Encode(*fresh, type) == packet));
-		intro = 4;  // no such way
-		CHECK(!Protocol::DecodeRadiantStart(packet).has_value());
-		intro = Protocol::RADIANT_INTRO_PRESTON;
-		packet.resize(packet.size() - FACTION_BYTES);  // an older start, without the faction
+		packet.back() = 4;  // no such way
 		CHECK(!Protocol::DecodeRadiantStart(packet).has_value());
 		packet.pop_back();  // protocol 77's start
 		CHECK(!Protocol::DecodeRadiantStart(packet).has_value());
@@ -2199,22 +2193,6 @@ TEST("radiants: how the job was given and a cache job's enemy faction end a run'
 	const auto plain = Protocol::DecodeRadiantStart(Protocol::Encode(Protocol::RadiantStart{ 2, RRR03, 7, {}, {} }, MT::kRadiantStarted));
 	REQUIRE(plain.has_value());
 	CHECK(plain->intro == 0);
-	CHECK(plain->enemyFaction == 0);
-	// A cache job's enemy faction: a plugin's form, never the player or a form made at runtime.
-	Protocol::RadiantStart cache{ 2, 0x0401B170, 7, {}, { 0, 10 }, 0, false, 0x0001B5A1 };
-	const auto             withFaction = Protocol::DecodeRadiantStart(Protocol::Encode(cache, MT::kRadiantStarted));
-	REQUIRE(withFaction.has_value());
-	CHECK(withFaction->enemyFaction == 0x0001B5A1u);
-	for (const auto bad : { Protocol::PLAYER_REF_ID, 0xFF000801u }) {
-		cache.enemyFaction = bad;
-		CHECK(!Protocol::DecodeRadiantStart(Protocol::Encode(cache, MT::kRadiantStarted)).has_value());
-	}
-	// A run sent again with the faction read since keeps it; one sent without keeps the first's.
-	Protocol::RadiantStart pending{ 2, 0x0401B170, 7, {}, { 0 } };
-	CHECK(Supersedes(pending, Protocol::RadiantStart{ 2, 0x0401B170, 7, {}, { 10 }, 0, false, 0x0001B5A1 }));
-	CHECK(pending.enemyFaction == 0x0001B5A1u);
-	CHECK(Supersedes(pending, Protocol::RadiantStart{ 2, 0x0401B170, 7, {}, { 11 } }));
-	CHECK(pending.enemyFaction == 0x0001B5A1u);
 }
 
 TEST("radiants: a run's start sent again keeps how the job was given from both sends")
@@ -3305,8 +3283,8 @@ TEST("radiants: Nuka-World's cache jobs are a raider's runs with the owner's pla
 		CHECK(family->off == 10);
 		CHECK(!IsTriggered(TRIGGERED_FILE, quest));
 		CHECK(FamilyOf(0, quest) == nullptr);
-		// The faction its 11 turns on the player is the owner's.
-		CHECK(SendsFaction(CACHE_FILE, quest));
+		// The faction its 11 turns on the player: rolled in each game, kept empty in a friend's.
+		CHECK(RollsFaction(CACHE_FILE, quest));
 		CHECK(ReadsFaction(CACHE_FILE, quest, 11));
 		CHECK(!ReadsFaction(CACHE_FILE, quest, 10));
 		CHECK(!ReadsFaction(0, quest, 11));
@@ -3333,7 +3311,7 @@ TEST("radiants: Nuka-World's cache jobs are a raider's runs with the owner's pla
 		CHECK(family->onRadiant);
 		CHECK(family->rearm == STOP_REARM);
 		CHECK(family->off == NO_STAGE);
-		CHECK(!SendsFaction(TRIGGERED_FILE, quest));
+		CHECK(!RollsFaction(TRIGGERED_FILE, quest));
 	}
 	// Only a placed-by-script radiant is marked so, and only one whose actors are followed.
 	std::size_t placed = 0;
@@ -3345,7 +3323,7 @@ TEST("radiants: Nuka-World's cache jobs are a raider's runs with the owner's pla
 	// No raid is listed yet.
 	for (const auto quest : { 0x00DB37u, 0x014352u, 0x016E18u, 0x019088u }) {
 		CHECK(FamilyOf(CACHE_FILE, quest) == nullptr);
-		CHECK(!SendsFaction(CACHE_FILE, quest));
+		CHECK(!RollsFaction(CACHE_FILE, quest));
 	}
 }
 
@@ -3660,196 +3638,89 @@ TEST("radiants: the stops at the owner's 255 are kept by quest and run, so a nex
 	CHECK(stops.Size() == 0);
 }
 
-TEST("radiants: a cache job's enemy faction is written only for the friend's run this game follows, never for a run heard, turned down or another friend's")
+TEST("radiants: a cache job's enemy faction is kept empty only in the friend's run this game follows, never in a run turned down, another friend's or our own")
 {
 	using Time = FactionBook::Time;
 	constexpr std::uint32_t QUEST = 0x0401B170;
-	constexpr std::uint32_t OURS_FACTION = 0x0001A001;
-	constexpr std::uint32_t TWO_FACTION = 0x0001A002;
-	constexpr std::uint32_t THREE_FACTION = 0x0001A003;
 	const Time              t0{};
 	const Run               ours{ 1, 4 };   // this game's own run (player 1)
 	const Run               two{ 2, 7 };    // player 2's run
 	const Run               three{ 3, 9 };  // player 3's run
 
-	// Two owners, each with their own job taken: player 2's start is heard here and turned down (its targets aren't ours).
-	// It is kept for its run, but never written: this game follows no friend's run of the quest, and shares only its own.
+	// Our own job, or a friend's we turned down: no run followed, so our script keeps what it rolled, and nothing is held.
 	{
 		FactionBook book;
-		book.Heard(QUEST, two, TWO_FACTION, t0);
-		REQUIRE(book.Find(QUEST, two) != nullptr);
+		book.Ensure(QUEST, two, t0);
 		const std::vector<Run> shared{ ours };
 		CHECK(book.Writes(QUEST, std::nullopt, shared) == nullptr);
 		CHECK(book.Writes(QUEST, std::nullopt, std::vector<Run>{ ours, two }) == nullptr);  // even were it in the book: not followed
-		// Its stage 11 is never held here (it isn't set here at all: the run isn't shared).
 		CHECK(!book.HoldStage(QUEST, two, 11, true, 2, true, false, shared, t0));
 		CHECK(book.HoldCount() == 0);
 		// The turned-down run is heard no more: forgotten.
 		CHECK(book.Forget([&](std::uint32_t, const Run& a_run) { return std::ranges::contains(shared, a_run); }).empty());
 		CHECK(book.Find(QUEST, two) == nullptr);
-		// And player 2's game is told of ours the same way: its book never writes ours over its own.
 	}
-
-	// A turned-down run sent again on a join (Resend): heard again, kept for that run alone, and still never written.
+	// Three players: this game follows player 2's run, not player 3's of the same quest.
 	{
-		FactionBook book;
-		book.Heard(QUEST, two, TWO_FACTION, t0);
-		book.Heard(QUEST, two, TWO_FACTION, t0 + std::chrono::seconds{ 60 });
-		CHECK(book.Find(QUEST, two)->since == t0);  // the same faction again: its time kept
-		CHECK(book.Writes(QUEST, std::nullopt, std::vector<Run>{ ours }) == nullptr);
-		CHECK(book.Wants().size() == 1);
-	}
-
-	// Three players: this game follows player 2's run; player 3's start of the same quest comes and waits. Player 2's
-	// faction stays the one written; player 3's is kept apart for player 3's run.
-	{
-		FactionBook book;
-		book.Heard(QUEST, two, TWO_FACTION, t0);
+		FactionBook            book;
 		const std::vector<Run> shared{ two };
-		const auto             written = book.Writes(QUEST, two, shared);
-		REQUIRE(written != nullptr);
-		CHECK(written->faction == TWO_FACTION);
-		book.Heard(QUEST, three, THREE_FACTION, t0 + std::chrono::seconds{ 1 });
-		CHECK(book.Wants().size() == 2);
-		const auto still = book.Writes(QUEST, two, shared);
-		REQUIRE(still != nullptr);
-		CHECK(still->faction == TWO_FACTION);
-		CHECK(still->run == two);
-		CHECK(book.Find(QUEST, three)->faction == THREE_FACTION);
-		// Player 3's never written while it isn't the run followed and shared here.
+		auto&                  made = book.Ensure(QUEST, two, t0);
+		CHECK(book.Writes(QUEST, two, shared) == &made);
 		CHECK(book.Writes(QUEST, three, shared) == nullptr);
-		// A player 3 stage 11 (were it ever taken) is not held for player 2's run.
 		CHECK(!book.HoldStage(QUEST, three, 11, true, 3, true, false, std::vector<Run>{ three }, t0));
-		// Player 2 sends a new faction for the same run: it replaces that run's alone.
-		book.Heard(QUEST, two, OURS_FACTION, t0 + std::chrono::seconds{ 2 });
-		CHECK(book.Writes(QUEST, two, shared)->faction == OURS_FACTION);
-		CHECK(book.Find(QUEST, three)->faction == THREE_FACTION);
-	}
-
-	// A run followed but not shared (yet): nothing written.
-	{
-		FactionBook book;
-		book.Heard(QUEST, two, TWO_FACTION, t0);
+		CHECK(book.Find(QUEST, three) == nullptr);
+		// Asked again: the same one, its time kept.
+		CHECK(book.Ensure(QUEST, two, t0 + std::chrono::seconds{ 2 }).since == t0);
+		CHECK(book.Wants().size() == 1);
+		// Followed but not shared (yet): nothing written.
 		CHECK(book.Writes(QUEST, two, {}) == nullptr);
 	}
-	// A start with no faction (the owner's raiders have none) is kept too: None is what the run followed writes.
-	{
-		FactionBook book;
-		book.Heard(QUEST, two, 0, t0);
-		REQUIRE(book.Wants().size() == 1);
-		const auto written = book.Writes(QUEST, two, std::vector<Run>{ two });
-		REQUIRE(written != nullptr);
-		CHECK(written->faction == 0u);
-		// Its 11 is held until None holds here, as any faction's.
-		CHECK(book.HoldStage(QUEST, two, 11, true, 2, true, true, std::vector<Run>{ two }, t0));
-	}
-}
-
-TEST("radiants: a friend's game following a cache job never lets its own roll stand: the owner's faction where taken, else None")
-{
-	using Time = FactionBook::Time;
-	constexpr std::uint32_t QUEST = 0x0401B170;
-	constexpr std::uint32_t GUNNERS = 0x00058303;
-	const Time              t0{};
-	const Run               two{ 2, 7 };
-	// What is written: the owner's faction where this game takes it; None where the owner's had none, or this game doesn't
-	// take it (refused, not among the manager's, a mod's): never a roll of this game's own.
-	CHECK(FactionTarget(GUNNERS, true) == GUNNERS);
-	CHECK(FactionTarget(GUNNERS, false) == 0u);
-	CHECK(FactionTarget(0, false) == 0u);
-	CHECK(FactionTarget(0, true) == 0u);
-	// The rig's case: the host's raiders with no crime faction, the friend's own roll the Brotherhood: None is written.
-	CHECK(FactionTarget(0, TakesFaction(std::nullopt, std::vector<Filed>{ Filed{ 0, 0x05DE41 } })) == 0u);
-	// A faction refused (the Brotherhood is a main faction, FACTION_REFUSED) is written as None, not left to the roll.
-	CHECK(FactionTarget(0x0005DE41, TakesFaction(Filed{ 0, 0x05DE41 }, std::vector<Filed>{ Filed{ 0, 0x05DE41 } })) == 0u);
-	// The Railroad's job sends its agents' crime faction, CrimeRailroadHQ, which is taken.
-	CHECK(FactionTarget(0x000BDAAA, TakesFaction(Filed{ 0, 0x0BDAAA }, std::vector<Filed>{ Filed{ 0, 0x0994F6 } })) == 0x000BDAAAu);
-
-	// A run followed whose start was never heard here (a save's run taken back first): a none want is made for it.
-	{
-		FactionBook book;
-		auto&       made = book.Ensure(QUEST, two, t0);
-		CHECK(made.faction == 0u);
-		CHECK(!made.checked);
-		CHECK(book.Writes(QUEST, two, std::vector<Run>{ two }) == &made);
-		// Heard later with the owner's faction: that one, checked afresh.
-		book.Heard(QUEST, two, GUNNERS, t0 + std::chrono::seconds{ 1 });
-		CHECK(book.Find(QUEST, two)->faction == GUNNERS);
-		// Ensure never overwrites what was heard.
-		book.Find(QUEST, two)->checked = true;
-		CHECK(book.Ensure(QUEST, two, t0 + std::chrono::seconds{ 2 }).faction == GUNNERS);
-		CHECK(book.Find(QUEST, two)->checked);
-		CHECK(book.Wants().size() == 1);
-	}
-	// The 11 of a run followed is held even with nothing heard: a want for None is made on the way.
+	// The 11 of a run followed is held even before a frame has looked at it.
 	{
 		FactionBook book;
 		CHECK(book.HoldStage(QUEST, two, 11, true, 2, true, true, std::vector<Run>{ two }, t0));
-		REQUIRE(book.Find(QUEST, two) != nullptr);
-		CHECK(book.Find(QUEST, two)->faction == 0u);
-		// Not for a run not followed: nothing made, nothing held.
-		CHECK(!book.HoldStage(QUEST, Run{ 3, 9 }, 11, true, 3, true, false, std::vector<Run>{ Run{ 3, 9 } }, t0));
-		CHECK(book.Find(QUEST, Run{ 3, 9 }) == nullptr);
+		CHECK(book.Find(QUEST, two) != nullptr);
 	}
 }
 
-TEST("radiants: a friend's cache job faction is written back over its own roll, written as None without a script object, and again at the limit")
+TEST("radiants: a friend's game writes None over any enemy faction of a cache job it follows, whenever one is rolled, and again at the limit")
 {
 	using namespace std::chrono_literals;
-	constexpr std::uint32_t GUNNERS = 0x00058303;
 	constexpr std::uint32_t BOS = 0x0005DE41;
-	// Written where anything else is there: this game's own roll (the Brotherhood) is written over.
-	{
-		const auto w = FactionWriteOf(BOS, GUNNERS, true, true);
-		CHECK(!w.unwritable);
-		CHECK(w.write);
-		CHECK(w.value == GUNNERS);
-		CHECK(!w.fellBack);
+	constexpr std::uint32_t RAILROAD_HQ = 0x000BDAAA;  // CrimeRailroadHQ: what the owner's game may have, and ours may roll too
+	for (const auto rolled : { BOS, RAILROAD_HQ }) {
+		CHECK(FactionWriteOf(rolled, true).write);
+		CHECK(!FactionWriteOf(rolled, true).unwritable);
 	}
-	// Holding it already: nothing written.
-	CHECK(!FactionWriteOf(GUNNERS, GUNNERS, true, true).write);
-	// None followed: this game's own roll is written over with None; None there already is left.
-	CHECK(FactionWriteOf(BOS, 0, true, false).write);
-	CHECK(FactionWriteOf(BOS, 0, true, false).value == 0u);
-	CHECK(!FactionWriteOf(0, 0, true, false).write);
-	// No script object for the faction: None is written instead, for as long as the variable exists, never the own roll.
-	{
-		const auto w = FactionWriteOf(BOS, GUNNERS, true, false);
-		CHECK(!w.unwritable);
-		CHECK(w.fellBack);
-		CHECK(w.write);
-		CHECK(w.value == 0u);
-	}
+	CHECK(!FactionWriteOf(0, true).write);  // None there already
 	// No variable: unwritable (nothing reads one either).
-	CHECK(FactionWriteOf(BOS, GUNNERS, false, true).unwritable);
-	CHECK(!FactionWriteOf(BOS, GUNNERS, false, true).write);
+	CHECK(FactionWriteOf(BOS, false).unwritable);
+	CHECK(!FactionWriteOf(BOS, false).write);
 
-	// The write-back, frame by frame (twice a second): written, then this game's own 0 rolls again (the Brotherhood), then
-	// written over at the next look; steady only FACTION_SETTLE after the last write.
+	// Look by look: emptied, then this game's own 0 rolls again, then emptied at the next look; steady only FACTION_SETTLE after
+	// the last write.
 	{
-		FactionBook::Want want{ 0x0401B170, Run{ 2, 7 }, GUNNERS };
-		want.target = GUNNERS;
+		FactionBook::Want       want{ 0x0401B170, Run{ 2, 7 } };
 		const FactionBook::Time t0{};
 		std::uint32_t           here = BOS;  // this game's roll
 		const auto              look = [&](FactionBook::Time a_now) {
-			const auto w = FactionWriteOf(here, want.target, true, true);
-			if (w.write) {
-				here = w.value;
+			if (FactionWriteOf(here, true).write) {
+				here = 0;
 				want.since = a_now;
 			}
-			return FactionReady(true, here == want.target, a_now - want.since);
+			return FactionReady(true, here == 0, a_now - want.since);
 		};
 		CHECK(!look(t0));
-		CHECK(here == GUNNERS);
+		CHECK(here == 0u);
 		CHECK(!look(t0 + 3s));
-		here = BOS;  // rolled again by its own script
+		here = RAILROAD_HQ;  // rolled again by its own script
 		CHECK(!look(t0 + 4s));
-		CHECK(here == GUNNERS);
+		CHECK(here == 0u);
 		CHECK(!look(t0 + 8s));  // 4 s since the write-back
 		CHECK(look(t0 + 9s));
 	}
 
-	// At the limit: set without the value holding steadily, written once more first; ready, set at once, nothing rewritten.
+	// At the limit: set without None standing steadily, written once more first; ready, set at once, nothing rewritten.
 	{
 		const auto late = FactionReleaseOf(false, FACTION_LIMIT);
 		CHECK(late.due);
@@ -3863,76 +3734,19 @@ TEST("radiants: a friend's cache job faction is written back over its own roll, 
 	}
 }
 
-TEST("radiants: the owner sends its cache job again when its faction changes after the start, and the friend takes the new one")
+TEST("radiants: a friend's own cache job stage 11 run with an enemy faction there is warned of once")
 {
-	using Time = FactionBook::Time;
-	constexpr std::uint32_t QUEST = 0x0401B170;
-	constexpr std::uint32_t GUNNERS = 0x00058303;
-	// Sent before its 0 rolled (none), rolled since: sent again. Unchanged: not. Never sent: not (Begin sends it).
-	CHECK(ResendsFaction(0u, GUNNERS));
-	CHECK(ResendsFaction(GUNNERS, 0));
-	CHECK(!ResendsFaction(GUNNERS, GUNNERS));
-	CHECK(!ResendsFaction(0u, 0));
-	CHECK(!ResendsFaction(std::nullopt, GUNNERS));
-
-	// The friend's side: the none heard first is checked and written as None; the start sent again with the faction
-	// replaces it, to be checked and written afresh.
-	const Time t0{};
-	const Run  two{ 2, 7 };
-	FactionBook book;
-	book.Heard(QUEST, two, 0, t0);
-	auto* want = book.Writes(QUEST, two, std::vector<Run>{ two });
-	REQUIRE(want != nullptr);
-	want->checked = true;
-	want->target = FactionTarget(want->faction, false);
-	want->logged = true;
-	CHECK(want->target == 0u);
-	book.Heard(QUEST, two, GUNNERS, t0 + std::chrono::seconds{ 2 });
-	want = book.Writes(QUEST, two, std::vector<Run>{ two });
-	REQUIRE(want != nullptr);
-	CHECK(want->faction == GUNNERS);
-	CHECK(!want->checked);
-	CHECK(!want->logged);
-	CHECK(want->since == t0 + std::chrono::seconds{ 2 });
-	CHECK(book.Wants().size() == 1);
-}
-
-TEST("radiants: a friend's own cache job stage 11 run with a faction other than the one followed is warned of once")
-{
-	constexpr std::uint32_t GUNNERS = 0x00058303;
 	constexpr std::uint32_t BOS = 0x0005DE41;
 	CHECK(FactionStageOf(3, 0x01B170) == std::optional<std::uint16_t>{ 11 });
 	CHECK(FactionStageOf(3, 0x02191C) == std::optional<std::uint16_t>{ 11 });
 	CHECK(!FactionStageOf(3, 0x00DB37));
-	// Its 11 done now, the variable this game's own roll at the last look: warned.
-	CHECK(FactionMisread(true, false, BOS, GUNNERS, GUNNERS));
-	// Or now.
-	CHECK(FactionMisread(true, false, GUNNERS, BOS, GUNNERS));
-	CHECK(FactionMisread(true, false, 0u, BOS, 0));
+	CHECK(FactionMisread(true, false, BOS, 0));  // done now, a roll of this game's own there at the last look
+	CHECK(FactionMisread(true, false, 0u, BOS));  // or now
 	// Done already on the first look: it ran before this game followed the run.
-	CHECK(!FactionMisread(true, false, std::nullopt, BOS, GUNNERS));
-	CHECK(!FactionMisread(true, false, std::nullopt, BOS, 0));
-	// The followed value held before and after: not.
-	CHECK(!FactionMisread(true, false, GUNNERS, GUNNERS, GUNNERS));
-	CHECK(!FactionMisread(true, false, 0u, 0, 0));
-	// Seen done already (warned once), or not done: not.
-	CHECK(!FactionMisread(true, true, BOS, BOS, GUNNERS));
-	CHECK(!FactionMisread(false, false, BOS, BOS, GUNNERS));
-
-	// The run sent again with another faction after its 11 ran here: written afresh, and not warned of.
-	const Run   run{ 2, 7 };
-	FactionBook book;
-	book.Heard(0x0401B170, run, 0, {});
-	auto want = book.Find(0x0401B170, run);
-	REQUIRE(want != nullptr);
-	want->checked = true;
-	want->seen = 0u;
-	want->readDone = true;
-	book.Heard(0x0401B170, run, GUNNERS, {});
-	want = book.Find(0x0401B170, run);
-	REQUIRE(want != nullptr);
-	CHECK(!want->checked);
-	CHECK(!FactionMisread(true, want->readDone, want->seen, 0, GUNNERS));
+	CHECK(!FactionMisread(true, false, std::nullopt, BOS));
+	CHECK(!FactionMisread(true, false, 0u, 0));    // none before and after
+	CHECK(!FactionMisread(true, true, BOS, BOS));  // seen done already (warned once)
+	CHECK(!FactionMisread(false, false, BOS, BOS));
 }
 
 TEST("radiants: a friend's cache job stages held for the faction are kept by run, and a later stage of the run sent again under a new number waits behind them")
@@ -3943,7 +3757,6 @@ TEST("radiants: a friend's cache job stages held for the faction are kept by run
 	const Run               first{ 2, 7 };
 	const Run               again{ 2, 8 };  // the same run, sent again under a new number (its game loaded a save inside it)
 	FactionBook             book;
-	book.Heard(QUEST, first, 0x0001A002, t0);
 	// The 11 of the run followed: held.
 	CHECK(book.HoldStage(QUEST, first, 11, true, 2, true, true, std::vector<Run>{ first }, t0));
 	CHECK(book.HoldCount() == 1);
@@ -3967,58 +3780,11 @@ TEST("radiants: a friend's cache job stages held for the faction are kept by run
 	CHECK(!book.HoldStage(QUEST, first, 11, false, 2, true, true, both, t0));
 	// A run heard no more takes its hold with it, given back to say so.
 	FactionBook other;
-	other.Heard(QUEST, first, 0x0001A002, t0);
 	CHECK(other.HoldStage(QUEST, first, 11, false, 2, true, true, std::vector<Run>{ first }, t0));
 	const auto dropped = other.Forget([](std::uint32_t, const Run&) { return false; });
 	CHECK(dropped.size() == 1);
 	CHECK(other.HoldCount() == 0);
 	CHECK(other.Wants().empty());
-}
-
-TEST("radiants: a friend's enemy faction is taken only as the crime faction of the RQ manager's enemy associations, never the player's, a companion's, a main faction's or a gang's")
-{
-	// The rig's ids (2026-12-10) and DLCNukaWorld.esm's: the manager's seven enemy associations (no gang).
-	const std::vector<Filed> associations{
-		Filed{ 0, 0x01CBED },  // RaiderFaction
-		Filed{ 0, 0x058303 },  // GunnerFaction
-		Filed{ 0, 0x058305 },  // SuperMutantFaction
-		Filed{ 0, 0x068043 },  // MinutemenFaction
-		Filed{ 0, 0x05DE41 },  // BrotherhoodofSteelFaction
-		Filed{ 0, 0x0994F6 },  // RailroadFaction
-		Filed{ 0, 0x05E558 },  // InstituteFaction
-	};
-	// The Railroad's job: its agents' crime faction, CrimeRailroadHQ, refused at b14cfbc3e0 as "not among the 7", taken.
-	CHECK(TakesFaction(Filed{ 0, 0x0BDAAA }, associations));
-	// The Institute's: its synths' CrimeInstituteExterior.
-	CHECK(TakesFaction(Filed{ 0, 0x24903B }, associations));
-	// The Brotherhood's and the Minutemen's send their main faction itself: refused.
-	CHECK(!TakesFaction(Filed{ 0, 0x05DE41 }, associations));
-	CHECK(!TakesFaction(Filed{ 0, 0x068043 }, associations));
-	// An association's own faction is never what the job sends: not taken (the Railroad's, the Gunners').
-	CHECK(!TakesFaction(Filed{ 0, 0x0994F6 }, associations));
-	CHECK(!TakesFaction(Filed{ 0, 0x058303 }, associations));
-	// A crime faction whose association this game's manager doesn't list: not taken.
-	CHECK(!TakesFaction(Filed{ 0, 0x0BDAAA }, std::vector<Filed>{ Filed{ 0, 0x058303 } }));
-	CHECK(!TakesFaction(Filed{ 0, 0x0BDAAA }, {}));                // the manager's list unread: none taken
-	CHECK(!TakesFaction(std::nullopt, associations));             // a mod's, or no faction by that id
-	CHECK(!TakesFaction(Filed{ 0, 0x0228A8 }, associations));      // another crime faction (CrimeGoodneighbor)
-	// Each row's association is one of the seven, and the refused rows are exactly the main factions sent as themselves.
-	for (const auto& row : FACTION_CRIMES) {
-		CHECK(std::ranges::contains(associations, row.association));
-		CHECK(std::ranges::contains(FACTION_REFUSED, row.crime) == (row.crime == row.association));
-	}
-	// The refused ones, even should a row name one.
-	for (const auto refused : FACTION_REFUSED) {
-		CHECK(!TakesFaction(refused, std::vector<Filed>{ refused }));
-		CHECK(!TakesFaction(refused, associations));
-	}	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x01C21C }));  // PlayerFaction
-	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x023C01 }));  // CurrentCompanionFaction
-	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x068043 }));  // MinutemenFaction
-	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x0994F6 }));  // RailroadFaction
-	for (const std::uint32_t gang : { 0x00F438u, 0x00F439u, 0x00F43Au }) {  // Nuka-World's three gangs
-		CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 3, gang }));
-	}
-	CHECK(!std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x00F438 }));  // by file: Fallout4.esm's form by that id is another
 }
 
 TEST("radiants: a run of ours that gave way reports none of the owner's stages, a cache job's 255 among them; the placed actors count as the quest's for hollow too")
@@ -4041,14 +3807,14 @@ TEST("radiants: a run of ours that gave way reports none of the owner's stages, 
 	CHECK(!MadeByQuest(false, false, true));   // a runtime actor some other quest's script forced in
 }
 
-TEST("radiants: a friend's cache job's 11 waits until the owner's enemy faction has held here steadily after its 0, or the limit")
+TEST("radiants: a friend's cache job's 11 waits until its enemy faction has stayed empty steadily after its 0, or the limit")
 {
 	using namespace std::chrono_literals;
 	CHECK(FACTION_SCRIPT == "DLC04:DLC04_RQ_QuestScript");
 	CHECK(FACTION_VARIABLE == "EnemyCrimeFaction");
 	CHECK(FACTION_ROLLED == 0);
 	CHECK(FACTION_SETTLE < FACTION_LIMIT);
-	// Its 0 not done (the start-up still queued): never ready, however long the variable has held theirs.
+	// Its 0 not done (the start-up still queued): never ready, however long the variable has been empty.
 	CHECK(!FactionReady(false, true, 1h));
 	// This game's own roll there still (written over a moment ago, or not yet): not ready.
 	CHECK(!FactionReady(true, false, 1h));

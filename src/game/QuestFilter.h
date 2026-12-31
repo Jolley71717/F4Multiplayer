@@ -124,8 +124,8 @@ namespace QuestFilter
 	// made at runtime): DN121 and DN151 (Saugus Ironworks and Weston Water Treatment, the settlement that asked from the
 	// event), and DLC03WorkshopRadiantOwned02 and 04. Nuka-World's gang jobs on one person (Kill and Collar Rival Boss, Kill and
 	// Collar Troublemaker) are RadiantRules's too, a raider's only (RadiantRules::RAIDER_JOBS), and so are the cache jobs
-	// (StealCache, DefendCache: their attackers and defenders placed by script are the owner's in every game, the owner's
-	// enemy faction written into a friend's script, one run per trigger: RadiantRules::CACHE_JOBS). Kept: the raids take
+	// (StealCache, DefendCache: their attackers and defenders placed by script are the owner's in every game, only the
+	// owner makes an enemy of their faction, one run per trigger: RadiantRules::CACHE_JOBS). Kept: the raids take
 	// the raided settlement from the player at their 20 (all four, SetOwnedByPlayer(False)) and set their gang up only
 	// from the story event's value (OnStoryScript), which a run started with forced fills never has. Nine more are RadiantRules's since:
 	// Automatron's Rogue Robot jobs, shared by their run with the owner's robots standing in every game (Entry::spawned)
