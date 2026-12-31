@@ -1,7 +1,7 @@
 {
  "release": "0.46.0",
  "known_issues": [],
- "updated": "2026-12-31T15:29:12+00:00",
+ "updated": "2026-12-31T17:08:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -303,8 +303,9 @@
    "title": "A container's menu stays open after a friend scraps it, and an item stored there is lost",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Half fixed: the menu now closes when the container goes (merged). The guard that keeps an item from being lost is in a new fix."
+   "stage": 5,
+   "note": "Half fixed: the menu now closes when the container goes (merged). The guard that keeps an item from being lost is in a new fix.",
+   "pr": 1474
   },
   {
    "id": "13e5",
@@ -3249,7 +3250,7 @@
    "id": "d2e3x",
    "title": "WorkshopSync.cpp: split into parts",
    "kind": "feature",
-   "priority": 2,
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -3755,14 +3756,6 @@
    "priority": 2,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "eqzxs",
-   "title": "Two Steam accounts on one Windows user share one player.id: the second is refused once PR 912 is in",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.36.0"
   },
   {
    "id": "er6q",
@@ -7016,14 +7009,6 @@
    "pr": 676
   },
   {
-   "id": "sbl8r",
-   "title": "Log: 'is near us and not shown' warns for a player who is known to be loading",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.36.0"
-  },
-  {
    "id": "sc8ek",
    "title": "Check at quit: an enemy held under the crosshair (Skyrim's crash at +1C2280)",
    "kind": "feature",
@@ -7974,6 +7959,14 @@
    "pr": 903
   },
   {
+   "id": "w53kv",
+   "title": "A disintegrated NPC's dropped weapon can lie in one game only (GitHub 727)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "w7kbn",
    "title": "Security: a peer can put any NPC, a companion included, into a hostile faction through vendor-faction reports",
    "kind": "bug",
@@ -8406,15 +8399,6 @@
    "priority": 4,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "ye3y0",
-   "title": "A friend's own turrets, robots and brahmin still stand at the host's settlements beside the host's",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 5,
-   "note": "",
-   "pr": 1478
   },
   {
    "id": "yelua",
