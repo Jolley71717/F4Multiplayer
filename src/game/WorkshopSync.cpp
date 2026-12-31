@@ -3098,7 +3098,7 @@ namespace WorkshopSync
 		{
 			if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) }) {
 				const auto piece = PieceOf(*ref);
-				if (piece.buildable && !piece.copy && !piece.off) {
+				if (piece.bench != 0 && piece.buildable && !piece.copy && !piece.off) {  // built in a settlement: no other wire is touched
 					MendWire(*ref);
 				}
 				if (!SharesBuiltAt(piece.bench)) {
