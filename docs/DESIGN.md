@@ -7836,8 +7836,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   was not the cause: the notices' part lists it among its own (+123F50, ID 2177666). A hook on that part's slot alone
   answers yes in a down of ours; the rest of the HUD stays hidden as the engine has it, and so does everything once the player
   is dead. What only holds while they wait for help ("You're down!", what comes without help, the seconds left) goes as they
-  are helped up (`Hud::Withdraw`). They are given to the HUD one at a time (`Hud::NotifyInTurn`, `NoticeHold::InTurn`,
-  tested), so those not yet given are only taken out of our queue. The one the HUD has is hidden and its clip sent to frame
+  are helped up (`Hud::Withdraw`). They are given to the HUD one at a time, each when it has none up (`Hud::NotifyInTurn`,
+  `NoticeHold::InTurn`, tested), so those not yet given are only taken out of our queue. The one the HUD has is hidden and its clip sent to frame
   80, where `HUDMenu.swf` takes it off itself. Only hidden, two clips played their two seconds each behind an empty shaded
   box. `NoticeHold::MayEnd` (tested) says when that is safe. The game's own line, "You can't continue fighting."
   (`sBleedingOutMessage`, given at +C83D38 in +C83990, ID 2230031), is left out of a down of ours (`Downed::GameLineHook`).

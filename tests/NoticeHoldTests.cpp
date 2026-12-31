@@ -123,53 +123,89 @@ TEST("notice withdrawn: withdrawn twice, it is one, from the later time")
 TEST("notice withdrawn: its clip goes to its end only when the HUD can't be left believing it still moves (#1424)")
 {
 	using NoticeHold::MayEnd;
-	CHECK(MayEnd(true, false, true, 20));    // at full strength, nothing moving
-	CHECK(MayEnd(true, true, false, 20));    // fading out: the HUD takes no new one, but looks again
-	CHECK(!MayEnd(false, false, true, 1));   // not begun
-	CHECK(!MayEnd(true, false, false, 6));   // something still moves
-	CHECK(!MayEnd(true, false, true, NoticeHold::END_FRAME));  // there already
+	CHECK(MayEnd(true, false, true, 1, 20));    // at full strength, nothing moving
+	CHECK(MayEnd(true, true, false, 1, 20));    // fading out: the HUD takes no new one, but looks again
+	CHECK(MayEnd(true, false, false, 2, 13));   // another is sliding in: it keeps the HUD looking
+	CHECK(!MayEnd(false, false, true, 2, 1));   // not begun
+	CHECK(!MayEnd(true, false, false, 1, 6));   // the only one, and it still moves
+	CHECK(!MayEnd(true, false, true, 2, NoticeHold::END_FRAME));  // there already
 }
 
-TEST("notices in turn: the next is given when the one before fades or is gone, not sooner")
+namespace
+{
+	// The HUD free from a_from on: what is given once it has settled.
+	std::optional<std::string> NextOnceSettled(NoticeHold::InTurn& a_turn, NoticeHold::Clock::time_point a_from)
+	{
+		CHECK(!a_turn.Next(a_from, false, true));
+		CHECK(!a_turn.Next(a_from + NoticeHold::SETTLED - 1ms, false, true));
+		return a_turn.Next(a_from + NoticeHold::SETTLED, false, true);
+	}
+}
+
+TEST("notices in turn: the next is given when the HUD has none up, not sooner")
 {
 	NoticeHold::InTurn                  turn;
 	const NoticeHold::Clock::time_point now{ 1000s };
-	CHECK(!turn.Next(now, false, false));
+	CHECK(turn.Idle());
+	CHECK(!turn.Next(now, false, true));
 	turn.Push("down");
 	turn.Push("warning");
-	turn.Push("10 s left");
-	CHECK(turn.Next(now, false, false) == "down");
+	CHECK(!turn.Idle());
+	CHECK(NextOnceSettled(turn, now) == "down");
 	CHECK(turn.Given() == "down");
-	CHECK(!turn.Next(now + 100ms, false, false));  // its clip isn't there yet
-	CHECK(!turn.Next(now + 200ms, true, false));
-	CHECK(!turn.Next(now + 10s, true, false));     // seen, so it is waited for however long it stands
-	CHECK(turn.Next(now + 11s, true, true) == "warning");
-	CHECK(!turn.Next(now + 12s, true, false));
-	CHECK(turn.Next(now + 13s, false, false) == "10 s left");
+	CHECK(!turn.Next(now + 300ms, false, true));  // its clip isn't there yet
+	CHECK(!turn.Next(now + 400ms, true, false));
+	CHECK(!turn.Next(now + 10s, true, false));    // seen, so it is waited for however long it stands
+	CHECK(!turn.Next(now + 11s, false, false));   // gone, but somebody else's is up
+	CHECK(NextOnceSettled(turn, now + 12s) == "warning");
+	CHECK(!turn.Next(now + 13s, true, false));
+	CHECK(!turn.Next(now + 14s, false, true));
+	CHECK(turn.Idle());
 }
 
-TEST("notices in turn: a down over before the first is read leaves nothing to give, and the next down starts afresh (#1424)")
+TEST("notices in turn: helped up at once, only the first was ever given, whatever else the HUD shows (#1424)")
 {
 	NoticeHold::InTurn                  turn;
 	const NoticeHold::Clock::time_point now{ 1000s };
 	turn.Push("down");
 	turn.Push("warning");
-	CHECK(turn.Next(now, false, false) == "down");
+	CHECK(NextOnceSettled(turn, now) == "down");
+	for (auto at = 283ms; at < 1400ms; at += 33ms) {
+		CHECK(!turn.Next(now + at, at > 310ms, false));  // up, and a friend's "joined" beside it
+	}
 	turn.Remove("down");
 	turn.Remove("warning");
-	CHECK(turn.Given().empty());
-	CHECK(!turn.Next(now + 1s, false, false));
-	turn.Push("down");
-	CHECK(turn.Next(now + 2s, false, false) == "down");
+	CHECK(turn.Idle());
+	CHECK(!turn.Next(now + 5s, false, true));
+	turn.Push("down");  // the next down starts afresh
+	CHECK(NextOnceSettled(turn, now + 6s) == "down");
 }
 
-TEST("notices in turn: a HUD that shows none of its clips doesn't hold the next one for ever")
+TEST("notices in turn: one handed to the engine just before isn't on the HUD yet, and none is given behind it (#1424)")
+{
+	NoticeHold::InTurn                  turn;
+	const NoticeHold::Clock::time_point now{ 1000s };
+	turn.Push("down");
+	CHECK(!turn.Next(now, false, true));           // looks free
+	CHECK(!turn.Next(now + 33ms, false, false));   // "left" comes up
+	CHECK(!turn.Next(now + 1s, false, false));
+	turn.Remove("down");                           // helped up: it was never given
+	CHECK(turn.Idle());
+	turn.Push("down");
+	CHECK(NextOnceSettled(turn, now + 3s) == "down");
+}
+
+TEST("notices in turn: a HUD that never shows its clips, or is never free, doesn't hold them for ever")
 {
 	NoticeHold::InTurn                  turn;
 	const NoticeHold::Clock::time_point now{ 1000s };
 	turn.Push("a");
 	turn.Push("b");
-	CHECK(turn.Next(now, false, false) == "a");
-	CHECK(!turn.Next(now + NoticeHold::NOT_SEEN - 1ms, false, false));
-	CHECK(turn.Next(now + NoticeHold::NOT_SEEN, false, false) == "b");
+	CHECK(NextOnceSettled(turn, now) == "a");
+	const auto given = now + NoticeHold::SETTLED;
+	CHECK(!turn.Next(given + NoticeHold::NOT_SEEN - 1ms, false, true));
+	const auto gone = given + NoticeHold::NOT_SEEN;
+	CHECK(!turn.Next(gone, false, false));
+	CHECK(!turn.Next(gone + NoticeHold::MAX_BUSY - 1ms, false, false));
+	CHECK(turn.Next(gone + NoticeHold::MAX_BUSY, false, false) == "b");
 }

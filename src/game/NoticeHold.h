@@ -137,15 +137,20 @@ namespace NoticeHold
 	// Whether a withdrawn notice's clip may be sent to END_FRAME now. Messages takes no new notice while it believes one is
 	// moving (bAnimating), and only looks at that again while it has a clip: the last one gone at the wrong moment leaves it
 	// believing so for good. It is safe once the clip has begun to fade in and Messages either would take a new notice
-	// (a_canAdd, its CanAddMessage) or is fading this one out. a_frame: the clip's own, so it is sent there once.
-	constexpr bool MayEnd(bool a_fadeInStarted, bool a_fadeOutStarted, bool a_canAdd, int a_frame)
+	// (a_canAdd, its CanAddMessage) or is fading this one out, and while it has others (a_shown, its ShownCount): those keep
+	// it looking. A friend's "joined" sliding in beside it kept it there hidden for two seconds more. a_frame: the clip's
+	// own, so it is sent there once.
+	constexpr bool MayEnd(bool a_fadeInStarted, bool a_fadeOutStarted, bool a_canAdd, int a_shown, int a_frame)
 	{
-		return a_fadeInStarted && (a_fadeOutStarted || a_canAdd) && a_frame < END_FRAME;
+		return a_fadeInStarted && (a_fadeOutStarted || a_canAdd || a_shown > 1) && a_frame < END_FRAME;
 	}
 
-	// Notices given to the HUD one at a time (Hud::NotifyInTurn), each when the one before it fades or is gone. What is
-	// withdrawn meanwhile was never given, so at most one clip has to be ended.
+	// Notices given to the HUD one at a time (Hud::NotifyInTurn), each when the HUD has none up. What is withdrawn meanwhile was
+	// never given, so at most one clip has to be ended, and it is the oldest there. One given behind others would wait in the
+	// engine's queue, where it can't be taken back, and come up after it was withdrawn: hidden, with the HUD's box around it.
 	constexpr auto NOT_SEEN = 5s;  // one not seen on the HUD by then isn't waited for (another HUD movie)
+	constexpr auto SETTLED = 250ms;  // free this long: one the engine was just handed isn't on the HUD yet, and would be ahead
+	constexpr auto MAX_BUSY = 4s;  // a HUD that is never free of others' notices is waited for this long
 
 	class InTurn
 	{
@@ -162,27 +167,43 @@ namespace NoticeHold
 		void Remove(std::string_view a_text)
 		{
 			std::erase(waiting, a_text);
+			if (waiting.empty()) {
+				waitsSince.reset();
+				freeSince.reset();
+			}
 			if (given == a_text) {
 				given.clear();
 			}
 		}
 
+		[[nodiscard]] bool Idle() const { return given.empty() && waiting.empty(); }
+
 		// The text to look for on the HUD, or empty.
 		[[nodiscard]] const std::string& Given() const { return given; }
 
-		// Each update of the HUD: whether the given one's clip is there, and whether it fades out. The next to give, if it is due.
-		[[nodiscard]] std::optional<std::string> Next(Clock::time_point a_now, bool a_there, bool a_fading)
+		// Each update of the HUD: whether the given one's clip is there, and whether the HUD has no notice at all. The next to
+		// give, if it is due.
+		[[nodiscard]] std::optional<std::string> Next(Clock::time_point a_now, bool a_there, bool a_free)
 		{
 			if (!given.empty()) {
 				seen = seen || a_there;
-				if (seen ? a_there && !a_fading : a_now - since < NOT_SEEN) {
+				if (seen ? a_there : a_now - since < NOT_SEEN) {
 					return std::nullopt;
 				}
 				given.clear();
 			}
 			if (waiting.empty()) {
+				waitsSince.reset();
+				freeSince.reset();
 				return std::nullopt;
 			}
+			waitsSince = waitsSince.value_or(a_now);
+			freeSince = a_free ? std::optional{ freeSince.value_or(a_now) } : std::nullopt;
+			if ((!freeSince || a_now - *freeSince < SETTLED) && a_now - *waitsSince < MAX_BUSY) {
+				return std::nullopt;
+			}
+			waitsSince.reset();
+			freeSince.reset();
 			given = std::move(waiting.front());
 			waiting.pop_front();
 			since = a_now;
@@ -191,9 +212,11 @@ namespace NoticeHold
 		}
 
 	private:
-		std::deque<std::string> waiting;
-		std::string             given;
-		Clock::time_point       since{};  // when it was given
-		bool                    seen = false;
+		std::deque<std::string>          waiting;
+		std::string                      given;
+		Clock::time_point                since{};  // when it was given
+		std::optional<Clock::time_point> waitsSince;  // the next one, for its turn
+		std::optional<Clock::time_point> freeSince;   // the HUD, while one waits
+		bool                             seen = false;
 	};
 }
