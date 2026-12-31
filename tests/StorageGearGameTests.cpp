@@ -293,13 +293,15 @@ TEST("storage gear: the host's names last through a load, and go as its game res
 		} else {
 			s.f.fake->Deliver(HOST_PEER, Protocol::Encode(s.f.HostHello("Host")));
 		}
-		s.List({ { STIMPAK, 5 }, { OwnGearItem(1), 1 } });
+		const auto before = v.contents;
+		s.List({ { STIMPAK, 5 }, { OwnGearItem(1), 1 } });  // a number of the game that is gone
 		s.View();
 		s.Hear(v);
-		CHECK((v.stacks == std::vector<StorageStack>{ { STIMPAK, 5 } }));
+		CHECK(v.contents == before);
 
 		s.Name(HOST_PEER, 1, { Gun(SIGHT) });  // from 1 again
 		s.List({ { OwnGearItem(1), 1 } });
+		s.View();
 		s.Hear(v);
 		CHECK(v.Count(Gun(SIGHT)) == 1);
 	}
@@ -324,7 +326,7 @@ TEST("storage gear: names that leave a gap, or come twice, change nothing")
 	s.Name(HOST_PEER, 1, { Gun(BARREL) });
 	s.Name(HOST_PEER, 3, { Plain(0) });
 	s.Name(HOST_PEER, 1, { Plain(1) });
-	s.List({ { OwnGearItem(1), 1 }, { OwnGearItem(2), 1 }, { OwnGearItem(3), 1 } });
+	s.List({ { OwnGearItem(1), 1 } });
 	s.View();
 	Viewer v;
 	s.Hear(v);
@@ -338,11 +340,11 @@ TEST("storage gear: names that leave a gap, or come twice, change nothing")
 	CHECK(v.Count(Gun(SIGHT)) == 1);
 }
 
-TEST("storage gear: a number the host never named, or named blank, is left out, and the rest of the chest counts")
+TEST("storage gear: a gun the host named blank is left out, and the rest of the chest counts")
 {
 	Session s;
 	s.Name(HOST_PEER, 1, { Gun(BARREL), GearEntry{}, Gun(SIGHT) });
-	s.List({ { OwnGearItem(1), 1 }, { OwnGearItem(2), 1 }, { OwnGearItem(3), 1 }, { OwnGearItem(9), 1 }, { STIMPAK, 5 } });
+	s.List({ { OwnGearItem(1), 1 }, { OwnGearItem(2), 1 }, { OwnGearItem(3), 1 }, { STIMPAK, 5 } });
 	s.View();
 	Viewer v;
 	s.Hear(v);
@@ -351,6 +353,35 @@ TEST("storage gear: a number the host never named, or named blank, is left out, 
 	CHECK(v.Count(Gun(BARREL)) == 1);
 	CHECK(v.Count(Gun(SIGHT)) == 1);
 	CHECK(v.stacks[0] == (StorageStack{ STIMPAK, 5 }));
+}
+
+TEST("storage gear: a listing with a number the host never named is not used at all, said once, and the next good one is")
+{
+	Session s;
+	s.Name(HOST_PEER, 1, { Gun(BARREL) });
+	s.List({ { STIMPAK, 5 }, { OwnGearItem(1), 1 }, { OwnGearItem(2), 1 } });
+	s.View();
+	Viewer v;
+	s.Hear(v);
+	CHECK(v.contents == 0u);  // (nor is the chest shared yet)
+
+	s.List({ { STIMPAK, 5 }, { OwnGearItem(1), 1 } });
+	s.View();
+	s.Hear(v);
+	CHECK(v.contents == 1u);
+	s.List({ { STIMPAK, 2 }, { OwnGearItem(2), 1 } });
+	s.Hear(v);
+	CHECK(v.contents == 1u);
+	CHECK(s.f.LoggedCount("storage listing with a weapon or armor it never named") == 1u);
+
+	s.Name(HOST_PEER, 2, { Gun(SIGHT) });
+	s.List({ { STIMPAK, 2 }, { OwnGearItem(2), 1 } });
+	s.Hear(v);
+	CHECK(v.contents == 2u);
+	CHECK(v.stacks.size() == 2u);
+	CHECK(v.stacks[0] == (StorageStack{ STIMPAK, 2 }));
+	CHECK(v.Count(Gun(BARREL)) == 0);
+	CHECK(v.Count(Gun(SIGHT)) == 1);
 }
 
 TEST("storage gear: a friend adds no more than their share of the table, coming back or not, and the host still can")
