@@ -31,7 +31,7 @@
 //   took it back first), or a container not loaded now, is kept (kKept): it never lay anywhere. Nothing is ever given
 //   back on a timeout or a link that went: the server keeps a gift's offer until our next record says whether the item
 //   left our world (DropStore::DropOffers).
-// - Showing. While our player has a container's menu open, each gift lying in it shows there as our copy (one item of
+// - Showing. While our player has a container's menu open, or its quick list (Glance), each gift lying in it shows there as our copy (one item of
 //   it, with its mods, condition and name), the giver's own included. A copy goes as the menu closes, as the gift goes,
 //   and before every save and load: no save holds one.
 // - Taking. Fewer in the container than we knew of, of a class a copy is, that went to our player (their take's event
@@ -309,6 +309,7 @@ namespace GiftBook
 		std::uint32_t addUndone = 0;    // items an add that failed left in an inventory anyway, taken out again
 		std::uint32_t copyMissing = 0;  // copies gone from their container but not to our player (not shown again until a load or a rejoin)
 		std::uint32_t taken = 0;        // copies our player took (claimed)
+		std::uint32_t takenByNpc = 0;   // copies someone else in our game took (a companion told to loot it): claimed, theirs to keep
 		std::uint32_t unsignaled = 0;   // of those, seen by their count alone (the move's event never came)
 		std::uint32_t unheld = 0;       // of those, not found in their inventory to hold back until the answer
 		std::uint32_t received = 0;     // takes granted to us
@@ -318,6 +319,8 @@ namespace GiftBook
 		std::uint32_t takenBack = 0;    // a take lost that we couldn't hold back: taken out of our player's inventory after all
 		std::uint32_t dupRisk = 0;      // ... and not there to take: both have it
 		std::uint32_t loosened = 0;     // gifts we knew whose container went for everyone: lying loose now (Drops')
+		std::uint32_t strays = 0;       // copies left in a container that went out of memory with them (kept, to be taken out)
+		std::uint32_t straysOut = 0;    // of those, taken out once it was back
 	};
 
 	// A gift as it reached us may be shown: one weapon or armor of our game's, whose mods are plugins' (a modified game
@@ -425,6 +428,18 @@ namespace GiftBook
 			signal.at = engine.Now();
 		}
 
+		// Someone or something else in our game, not our player, took a_count of a_base out of a_holder: a companion told to loot
+		// it, say, as play goes on under a quick list. The item is real, and in their hands.
+		void MovedAway(std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count)
+		{
+			if (!view || view->holder != a_holder || a_count <= 0) {
+				return;
+			}
+			auto& signal = view->signals[a_base];
+			signal.away += a_count;
+			signal.at = engine.Now();
+		}
+
 		// The container menu shows a_holder.
 		void Open(std::uint32_t a_holder)
 		{
@@ -432,6 +447,7 @@ namespace GiftBook
 				return;
 			}
 			Close();
+			TakeOutStrays();  // before anything in it counts as its own
 			const auto at = localId != 0 ? SessionHolder(a_holder) : std::nullopt;
 			if (!at) {
 				return;
@@ -459,6 +475,25 @@ namespace GiftBook
 			NoteCarried();
 		}
 
+		// The quick list shows a_holder (our player only looks at it): viewed as the menu's is, but only where a gift lies, so
+		// a look at any other container reads no inventory. One whose own script has what is put in it (a weapon rack) shows its
+		// gifts in the menu only: each look would run that script again. True: it is viewed.
+		bool Glance(std::uint32_t a_holder)
+		{
+			if (view && view->holder == a_holder) {
+				return true;
+			}
+			if (lying.empty()) {
+				return false;
+			}
+			const auto at = localId != 0 ? SessionHolder(a_holder) : std::nullopt;
+			if (!at || std::ranges::none_of(lying, [&](const auto& a_entry) { return In(a_entry.second, *at); }) || engine.Holder(a_holder).ownPuts) {
+				return false;
+			}
+			Open(a_holder);
+			return view && view->holder == a_holder;
+		}
+
 		// The menu closed (or a save or a load is about to be made, or the session ends): our copies leave the container.
 		void Close()
 		{
@@ -466,8 +501,29 @@ namespace GiftBook
 				return;
 			}
 			Sync();
+			const bool here = engine.Stacks(view->holder, 0).has_value();
+			if (!here) {
+				// It went out of memory under the view (our player travelled as they looked): what they took is told by the moves alone.
+				const auto now = engine.Now();
+				for (const auto& [id, cls] : std::map{ view->copies }) {
+					const auto signal = view->signals.find(cls.base);
+					if (signal == view->signals.end()) {
+						continue;
+					}
+					if (signal->second.takes > 0) {
+						--signal->second.takes;
+						Taken(id, cls, now);
+					} else if (signal->second.away > 0) {
+						--signal->second.away;
+						Taken(id, cls, now, true);
+					}
+				}
+			}
 			for (const auto& [id, cls] : view->copies) {
-				if (!TakeOut(view->holder, cls)) {
+				if (!here) {
+					strays.push_back({ view->holder, cls, CountOf(view->real, cls) });
+					++stats.strays;
+				} else if (!TakeOut(view->holder, cls)) {
 					++stats.copyMissing;
 				}
 			}
@@ -484,6 +540,9 @@ namespace GiftBook
 					Claim(id, Protocol::DropClaim::kTake);  // asked again: only the server's answer settles it
 					claim.sent = now;
 				}
+			}
+			if (!strays.empty() && !view) {
+				TakeOutStrays();
 			}
 			if (view) {
 				Sync();
@@ -595,7 +654,11 @@ namespace GiftBook
 		// ---- saves, loads and the session -----------------------------------------------------------------------
 
 		// Before a save or a load: no copy is saved.
-		void BeforeSaveOrLoad() { Close(); }
+		void BeforeSaveOrLoad()
+		{
+			Close();
+			TakeOutStrays();
+		}
 
 		// A save was loaded (or a new game started): its world is the save's, and its record says what it holds of the
 		// gifts. Our takes waiting for an answer were the world's before (a grant to one now is given back), and our puts
@@ -607,6 +670,7 @@ namespace GiftBook
 			puts.clear();
 			unplaceable.clear();
 			vanished.clear();
+			strays.clear();
 		}
 
 		// The session ended (or our link went): copies leave the container, and everything but the record is forgotten.
@@ -615,7 +679,9 @@ namespace GiftBook
 		void Reset()
 		{
 			Close();
+			const auto left = std::move(strays);  // still in our world, session or not
 			GameLoaded();
+			strays = left;
 			lying.clear();
 			listing.clear();
 			localId = 0;
@@ -647,6 +713,7 @@ namespace GiftBook
 		{
 			std::int64_t      puts = 0;
 			std::int64_t      takes = 0;
+			std::int64_t      away = 0;  // to someone else than our player (MovedAway)
 			Clock::time_point at{};
 		};
 
@@ -664,11 +731,19 @@ namespace GiftBook
 			std::set<std::uint32_t>         carriedBases;
 		};
 
+		struct Stray
+		{
+			std::uint32_t holder = 0;
+			Class         cls;
+			std::int64_t  own = 0;  // of its class, the container's own as it went out of memory
+		};
+
 		struct TakeClaim
 		{
 			Protocol::DroppedItem item;
 			Class                 cls;
 			bool                  held = false;  // the item came out of our player's inventory until the answer
+			bool                  npc = false;   // someone else in our game has it: nothing to give our player, or to take from them
 			Clock::time_point     sent{};
 		};
 
@@ -697,14 +772,16 @@ namespace GiftBook
 			if (claim != claims.end()) {
 				const auto lost = std::move(claim->second);
 				claims.erase(claim);
-				if (!lost.held) {
+				if (lost.npc) {
+					++stats.dupRisk;  // another player was first, and our companion has theirs already
+				} else if (!lost.held) {
 					if (TakeOut(PLAYER, lost.cls)) {
 						++stats.takenBack;
 					} else {
 						++stats.dupRisk;
 					}
 				}
-				if (a_taker != 0) {
+				if (a_taker != 0 && !lost.npc) {
 					++stats.takenFirst;
 					engine.Notify(Notice::kTakenFirst);
 				}
@@ -726,6 +803,25 @@ namespace GiftBook
 			const auto stacks = engine.Stacks(a_ref, a_class.base);
 			const auto pick = stacks ? Pick(*stacks, a_class) : std::nullopt;
 			return pick && engine.Remove(a_ref, a_class.base, *pick);
+		}
+
+		// Copies left in a container that went out of memory under the view leave it now that it is back.
+		void TakeOutStrays()
+		{
+			std::erase_if(strays, [&](const auto& a_stray) {
+				const auto stacks = engine.Stacks(a_stray.holder, a_stray.cls.base);
+				if (!stacks) {
+					return false;
+				}
+				// No more there than the container's own: the copy has gone some other way (its cell reset, a script), and what is
+				// left is never ours to take.
+				if (CountOf(Count(*stacks), a_stray.cls) > a_stray.own && TakeOut(a_stray.holder, a_stray.cls)) {
+					++stats.straysOut;
+				} else {
+					++stats.copyMissing;
+				}
+				return true;
+			});
 		}
 
 		// What the container holds now against what we knew: an item more than we knew of that our player put in is a gift;
@@ -780,7 +876,10 @@ namespace GiftBook
 					auto        missing = -change;
 					const auto  ids = copiesOf[cls];
 					const auto  copies = static_cast<std::int64_t>(ids.size());
-					const auto  toPlayer = (std::min)(missing, (std::max)(signal.takes, rise(cls)));
+					// Moves are told by base. Our player and somebody else both taking of one: what our player now carries tells whose
+					// this class was, else a companion's could be claimed as our player's.
+					const bool  both = signal.takes > 0 && signal.away > 0 && view->carriedBases.contains(cls.base);
+					const auto  toPlayer = (std::min)(missing, both ? rise(cls) : (std::max)(signal.takes, rise(cls)));
 					const auto  claimed = (std::min)(toPlayer, copies);
 					for (std::int64_t i = 0; i < claimed; ++i) {
 						if (i >= signal.takes) {
@@ -794,19 +893,29 @@ namespace GiftBook
 					CancelPuts(cls, own);
 					signal.takes -= (std::min)(signal.takes, claimed + own);
 					missing -= claimed + own;
+					// Copies someone else took: gifts taken all the same, or the one they carry would lie here still.
+					auto       next = claimed;
+					const auto away = (std::min)({ missing, signal.away, copies - claimed });
+					for (std::int64_t i = 0; i < away; ++i, ++next) {
+						Taken(ids[static_cast<std::size_t>(next)], cls, now, true);
+					}
+					signal.away -= away;
+					missing -= away;
 					// Copies gone elsewhere (another mod's script; or the event lost and the item changed on the way): they no
 					// longer show, and aren't shown again.
-					for (auto i = claimed; missing > 0 && i < copies; ++i, --missing) {
+					for (auto i = next; missing > 0 && i < copies; ++i, --missing) {
 						const auto id = ids[static_cast<std::size_t>(i)];
 						view->copies.erase(id);
 						vanished.insert(id);
 						++stats.copyMissing;
 					}
-					real -= (std::min)(missing, real);  // our player's own, gone elsewhere
+					const auto gone = (std::min)(missing, real);  // our player's own, gone elsewhere
+					real -= gone;
+					signal.away -= (std::min)(signal.away, gone);
 				}
 			}
 			std::erase_if(view->real, [](const auto& a_entry) { return a_entry.second <= 0; });
-			std::erase_if(view->signals, [&](const auto& a_entry) { return now - a_entry.second.at > SIGNAL_KEEP || (a_entry.second.puts <= 0 && a_entry.second.takes <= 0); });
+			std::erase_if(view->signals, [&](const auto& a_entry) { return now - a_entry.second.at > SIGNAL_KEEP || (a_entry.second.puts <= 0 && a_entry.second.takes <= 0 && a_entry.second.away <= 0); });
 			NoteCarried();
 		}
 
@@ -930,20 +1039,21 @@ namespace GiftBook
 		}
 
 		// Our player took our copy of a gift: held back from their inventory until the server's answer, and claimed.
-		void Taken(std::uint32_t a_dropId, const Class& a_class, Clock::time_point a_now)
+		// a_npc: someone else in our game did, and keeps it.
+		void Taken(std::uint32_t a_dropId, const Class& a_class, Clock::time_point a_now, bool a_npc = false)
 		{
 			view->copies.erase(a_dropId);
-			const bool held = TakeOut(PLAYER, a_class);
+			const bool held = !a_npc && TakeOut(PLAYER, a_class);
 			const auto drop = lying.find(a_dropId);
 			if (drop == lying.end()) {
 				// Never (a copy goes before its gift does): a copy of nothing that lies there is in nobody's inventory.
 				++stats.copyMissing;
 				return;
 			}
-			claims[a_dropId] = { drop->second, a_class, held, a_now };
+			claims[a_dropId] = { drop->second, a_class, held, a_npc, a_now };
 			Claim(a_dropId, Protocol::DropClaim::kTake);
-			++stats.taken;
-			if (!held) {
+			++(a_npc ? stats.takenByNpc : stats.taken);
+			if (!held && !a_npc) {
 				++stats.unheld;
 			}
 		}
@@ -1004,6 +1114,7 @@ namespace GiftBook
 		bool                                           rule = false;
 		std::optional<View>                            view;
 		std::vector<Put>                               puts;
+		std::vector<Stray>                             strays;  // our copies in containers not in memory (TakeOutStrays), by container
 		std::map<std::uint32_t, TakeClaim>             claims;
 		std::map<std::uint32_t, Protocol::DroppedItem> lying;
 		std::vector<Protocol::DroppedItem>             listing;

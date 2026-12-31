@@ -18,6 +18,7 @@
 #include "game/FrameLoan.h"
 #include "game/FrameLoans.h"
 #include "game/GameStop.h"
+#include "game/Gifts.h"
 #include "game/GroupHits.h"
 #include "game/HostRules.h"
 #include "game/Hotkeys.h"
@@ -1658,6 +1659,7 @@ namespace Party
 				FadeWatch::Arm("teleported the player to a friend");
 				RemotePlayers::DespawnAll();
 				Rides::WeTravel();
+				Gifts::Travelling();
 				ConsoleQueue::Run(std::format("coc {}", editorId));
 			} else if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(a_worldspace)) {
 				const std::string editorId = world->GetFormEditorID();
@@ -1672,6 +1674,7 @@ namespace Party
 				FadeWatch::Arm("teleported the player to a friend");
 				RemotePlayers::DespawnAll();
 				Rides::WeTravel();
+				Gifts::Travelling();
 				ConsoleQueue::Run(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(position.x), TeleportRules::GridOf(position.y)));
 			} else {
 				REX::INFO("Party: can't teleport to player {}: no cell {:08X} or worldspace {:08X} here", a_id, a_cell, a_worldspace);

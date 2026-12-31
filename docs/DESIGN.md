@@ -3464,6 +3464,12 @@ tests play two and three games through it against a real server (tests/LootGame.
   below), power armor frames.
 - Shared: ammo, chems, food, junk and other loot in containers and on corpses.
 
+What our player's companion takes from such a container or corpse (told to loot it: +C750B0, ID 2229922) is reported as our
+player's takes are, in its place among them (`Move::taker`, `companionTakes=`); before, friends' copies kept it and it could be
+had twice. Only our own companion's, and only while no other game runs them (`CompanionRules::TakesForUs`: two players can have
+the same companion); any other NPC's or script's take stays in our game. When a friend took the item first the companion keeps
+theirs and our player's inventory is left alone: a rare double, never a loss.
+
 The host's `bPerPlayerLoot` (off by default; a session rule, `SessionRules::perPlayerLoot`, in the welcome: see Session
 rules) makes loot each player's own: at a holder that no game keeps for the session and no player built, no game in the
 session reports its player's moves, takes and puts alike, or applies anyone else's moves or emptyings
@@ -4622,7 +4628,7 @@ Our game's half: the rules are game-free (`src/game/TradeBook.h`), the engine's 
 place is that container (`DroppedItem::holder`, a session reference, count 1), and the server does for it what it does
 for any drop (offered to the giver alone, laid down on their kPlaced, the first claim granted, the record after each
 welcome and load making the session agree). Each game shows the gifts lying in a container while its player has that
-container's menu open, and only then.
+container's menu open or looks at it with its quick list up, and only then.
 
 - **Where, and what.** A gift's place is a container (`LootScope::Holder::kContainer`, a session reference, or a
   container a player built: below): not a settlement's workbench (each player's own), a merchant's chest or a
@@ -4640,6 +4646,19 @@ container's menu open, and only then.
   player's own item of its class are told apart by count. Shared storage never carries weapons or armor (LootScope's
   `kWeaponArmor`), and the container loot never shares them, so a gift never meets their copies: with
   `bSharedStorage` on, a gun put in the host's chest is given just the same as with it off.
+- **The quick list.** The list a container shows as the player looks at it draws the container's own inventory, and again
+  on each change event of it (+A09060), so a copy put in shows there and is taken as any item is (+A0A5C0). Which container
+  it shows is read each frame from the copy of its state the game keeps for the favorites' keys
+  (`FavoritesManager::quickContainerMode`, set and cleared with the list), with no hook. `GiftBook::Client::Glance` opens
+  the view only where a gift lies, so a look at any other container reads no inventory, and one that shows none is asked
+  about again every 500 ms. The copies go the frame the list does, and before its cell detaches (kPreDetach) or
+  we teleport our player: play goes on under the list. A copy whose container is out of memory all the same is kept in mind and
+  taken out when it is back (`strays=`). A container whose own script has what is put in it shows gifts in the menu only.
+  A copy a companion loots meanwhile (+C750B0; the container's change event names them) is claimed as taken, and stays theirs.
+  The menu opened on the same container keeps the view.
+  Play goes on under the list, so the container is read on a move of the player's or every 100 ms, not every frame. A list
+  of a companion, a power armor frame, a workbench or a locked container is left alone. `gifts` says `(quick list)` after
+  the container's ID while the view is the list's.
 - **Giving.** WorldSync's event watch posts the player's moves between their inventory and a container
   (`Gifts::OnMoved`, ahead of the barter filter, so a take in a trade's last second isn't lost): only those at the
   container the view watches are kept, summed by container and item (`GiftBook::Inbox`), so a Take All of any number
