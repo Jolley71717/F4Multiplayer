@@ -1,0 +1,75 @@
+# vault81-talk.plan: Vault 81's door opened as players open it. The host talks to the intercom with the pad's answers, agrees to
+# find three fusion cores, and hands them over. The friend stands beside them and does nothing.
+# Set by command: both players in the entrance cave, and the cores in the host's pack.
+# With the cores in the pack from the start the last answer is "I have them" and the door opens on the first visit; played once on
+# 0.40.3 (2026-12-26), it went the same way for the friend.
+title  Vault 81: the intercom talk played, the door opens for both players
+cell   SanctuaryExt
+restore latest
+newsession -- the quest must be untouched
+timeline both '000B8464|000A9B71'
+
+step session
+need vm 'net status' 'status=joined' rejoin
+dc host god on
+dc vm god on
+need host 'stages 000B8464' 'stage=0 '
+need vm 'stages 000B8464' 'stage=0 '
+coc host Vault81Entry
+coc vm Vault81Entry
+wait 8
+need host 'openstate 000A9B71' '3d=true.*r=776' -- the door shut
+need vm 'openstate 000A9B71' '3d=true.*r=776' -- the door shut
+
+step offer
+walkto host 0015076A 0.8 170 40
+walkto vm 0015076A 0.8 260 40
+aim host 0015076A 9
+press host 0015076A pad button a 120 -- the vault door's console
+talk host pick '^vault 111$' 40
+talk host pick '^let me in$'
+wait 4
+dc host turnto 0015076A 250 aim 0 3000 -- the host turns a quarter away from the speaker, which holds the answers back
+wait 15
+dc host dialogue
+expect reply 'dialogueMenu=true.*allowInput=false' -- no answers 15 s on, so the next pick has to turn back first
+talk host pick '^i.m interested$'
+talk host pick '^i.ll do it$'
+talk host over
+wait 15
+need host 'stages 000B8464' 'done\([0-9]+\)=.*100' -- the errand taken
+agree 000B8464 40 -- the errand in both games
+dc vm dialogue
+expect reply 'dialogueMenu=false' -- the friend is not pulled into a talk they never began
+expect vm has 'QuestSync: caught up on 000B8464 .* to stage 100' -- and no stage is left waiting behind one (a second or two is the fix's own wait)
+
+step deliver
+dc host console player.additem 75FE4 3 -- set-up: the cores, as if just found
+wait 5
+aim host 0015076A 9
+press host 0015076A pad button a 120 -- the console again
+talk host pick '^yes$' 40
+talk host over
+wait 30
+dc host openstate 000A9B71
+expect reply 'r=810' -- the door stands open for the host
+dc vm openstate 000A9B71
+expect reply 'r=810' -- and for the friend
+dc vm stages 000B8464
+expect reply 'done\([0-9]+\)=.*300.* waiting=none'
+agree 000B8464 40 -- and the open door
+
+step fight
+dc host console player.additem DF42E 1 -- set-up: a shotgun, its shells, and three ghouls a few steps off
+dc host console player.additem 1F673 200
+dc host console player.equipitem DF42E
+wait 3
+dc host spawnenemies 001D475E 3 700
+wait 3
+fight host 2500 240
+wait 3
+dc vm enemies 2500
+expect reply '^(none|( ?[0-9A-F]{8} .Machine Gun Turret.[^;]*;?)+)$' -- nobody is left for the friend either, but the vault turrets behind the wall
+
+final
+expect vm has 'set 000B8464 .* stage 55'
