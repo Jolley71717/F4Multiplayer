@@ -2,6 +2,7 @@
 #include "game/PutAway.h"
 
 #include <map>
+#include <set>
 #include <vector>
 
 // A friend's own pieces at a settlement the host owns, put away for the session (src/game/PutAway.h): which pieces count,
@@ -276,9 +277,301 @@ TEST("put away settlers: our own runtime settler at the host's settlement goes; 
 	auto brahmin = Recruit();
 	brahmin.commandable = false;  // a brahmin, a turret: no settler (the host's game shares none of them either)
 	CHECK(!PutAway::SettlerEligible(brahmin));
+	auto rack = Recruit();
+	rack.rack = true;  // an armor rack: an actor workshop mode builds
+	CHECK(!PutAway::SettlerEligible(rack));
+}
+
+TEST("put away robots: our own robot from before the session goes; one that was our companion or was made in it stands")
+{
 	auto robot = Recruit();
-	robot.built = true;  // a robot: a piece, the pieces' rule
-	CHECK(!PutAway::SettlerEligible(robot));
+	robot.robot = true;
+	CHECK(PutAway::SettlerEligible(robot));
+	CHECK(PutAway::SettlerAwaits(robot));
+	auto follows = robot;
+	follows.companion = true;
+	CHECK(!PutAway::SettlerEligible(follows));
+	CHECK(!PutAway::SettlerAwaits(follows));
+	auto dismissed = robot;
+	dismissed.wasCompanion = true;  // our player may want it back at any time
+	CHECK(!PutAway::SettlerEligible(dismissed));
+	CHECK(!PutAway::SettlerAwaits(dismissed));  // shared as any companion made at run time
+	auto made = robot;
+	made.madeNow = true;
+	CHECK(!PutAway::SettlerEligible(made));
+	CHECK(!PutAway::SettlerAwaits(made));
+}
+
+TEST("put away: one that dropped something, or switches others with it, is never disabled: a settler and a robot")
+{
+	for (const bool robot : { false, true }) {
+		auto one = Recruit();
+		one.robot = robot;
+		CHECK(PutAway::SettlerEligible(one));
+		auto dropped = one;
+		dropped.dropped = true;  // the disable would delete the weapon it dropped from our world
+		CHECK(!PutAway::SettlerEligible(dropped));
+		CHECK(PutAway::SettlerAwaits(dropped));  // still nothing of the session's: it dropped it in a fight
+		auto switches = one;
+		switches.switches = true;
+		CHECK(!PutAway::SettlerEligible(switches));
+		CHECK(!PutAway::SettlerAwaits(switches));  // never put away: shared as any NPC
+	}
+}
+
+TEST("put away turrets: our own goes only where the host's copy of it stands, and never one with power or made now")
+{
+	auto turret = Recruit();
+	turret.turret = true;
+	turret.commandable = false;
+	turret.covered = true;
+	CHECK(PutAway::SettlerEligible(turret));
+	CHECK(PutAway::SettlerAwaits(turret));
+	auto alone = turret;
+	alone.covered = false;  // as a wall the host's settlement has nothing for
+	CHECK(!PutAway::SettlerEligible(alone));
+	CHECK(!PutAway::SettlerAwaits(alone));
+	auto wired = turret;
+	wired.powered = true;
+	CHECK(!PutAway::SettlerEligible(wired));
+	auto made = turret;
+	made.madeNow = true;  // waits for the host, or was kept as ours while the host was away
+	CHECK(!PutAway::SettlerEligible(made));
+	auto temporary = turret;
+	temporary.persistent = false;  // the game makes it persistent only now and then: we hold it while it is put away
+	CHECK(PutAway::SettlerEligible(temporary));
+	CHECK(PutAway::SettlerAwaits(temporary));
+	temporary.attached = false;
+	CHECK(!PutAway::SettlerEligible(temporary));
+	auto refused = turret;
+	refused.stands = true;  // the engine didn't keep it for us
+	CHECK(!PutAway::SettlerEligible(refused));
+	CHECK(!PutAway::SettlerAwaits(refused));
+}
+
+namespace
+{
+	// References as the engine keeps them: persistent while the game or we hold one, Enable landing at once or later.
+	struct FakeKeeper
+	{
+		std::set<std::uint32_t>      games, ours, off, gone, refuses;
+		std::map<std::uint32_t, int> letGo;
+
+		void Hold(std::uint32_t a_ref)
+		{
+			if (!refuses.contains(a_ref)) {
+				ours.insert(a_ref);
+			}
+		}
+		void LetGo(std::uint32_t a_ref)
+		{
+			CHECK(!off.contains(a_ref) || games.contains(a_ref));
+			ours.erase(a_ref);
+			++letGo[a_ref];
+		}
+		bool Persistent(std::uint32_t a_ref) const { return games.contains(a_ref) || ours.contains(a_ref); }
+		bool Disabled(std::uint32_t a_ref) const { return off.contains(a_ref); }
+		bool Gone(std::uint32_t a_ref) const { return gone.contains(a_ref); }
+	};
+}
+
+TEST("put away turrets: one whose persistent flag comes and goes is put away once and shown once")
+{
+	constexpr std::uint32_t TURRET = 0xFF000F40;
+	Settlers                away;
+	PutAway::Holds          holds;
+	FakeKeeper              engine;
+	int                     putAway = 0;
+	int                     shown = 0;
+	const auto              show = [&](const std::vector<PutAway::SettlerRelease>& a_these) {
+		for (const auto& one : a_these) {
+			engine.off.erase(one.ref);
+			++shown;
+			holds.Release(one.ref, !one.enable, engine);
+		}
+	};
+	for (int look = 0; look < 40; ++look) {
+		look % 3 == 0 ? (void)engine.games.erase(TURRET) : (void)engine.games.insert(TURRET);  // something of the game's own
+		for (const auto ref : away.Refs()) {
+			if (PutAway::Keep(true, false, engine.Persistent(ref), true) != SettlerKeep::kKeep) {
+				if (const auto one = away.Drop(ref)) {
+					show({ *one });
+				}
+			}
+		}
+		away.Begin();
+		if (away.Judge(TURRET, SANCTUARY, engine.Disabled(TURRET), false) == SettlerDo::kPutAway) {
+			CHECK(holds.Take(TURRET, engine));
+			engine.off.insert(TURRET);
+			++putAway;
+		}
+		show(away.End(std::vector<std::uint32_t>{ SANCTUARY }, { SANCTUARY }));
+	}
+	CHECK(putAway == 1);
+	CHECK(shown == 0);
+	engine.games.clear();
+	show(away.All());
+	CHECK(shown == 1);
+	CHECK(engine.letGo[TURRET] == 1);
+	CHECK(!engine.Persistent(TURRET));
+	CHECK(holds.Size() == 0);
+}
+
+TEST("put away turrets: our hold goes exactly once, however one is let go, and only once it is enabled")
+{
+	PutAway::Holds holds;
+	FakeKeeper     engine;
+	const auto     none = [](std::uint32_t) { return false; };
+	for (std::uint32_t ref = 1; ref <= 5; ++ref) {
+		CHECK(holds.Take(ref, engine));
+		engine.off.insert(ref);
+	}
+	// Shown again, its Enable landed at once.
+	engine.off.erase(1);
+	CHECK(holds.Release(1, false, engine));
+	CHECK(!holds.Release(1, false, engine));
+	CHECK(engine.letGo[1] == 1);
+	// Its Enable lands a moment later: held until then.
+	CHECK(!holds.Release(2, false, engine));
+	holds.Check(engine, none);
+	CHECK(holds.Waiting() == 1);
+	CHECK(engine.letGo[2] == 0);
+	engine.off.erase(2);
+	holds.Check(engine, none);
+	holds.Check(engine, none);
+	CHECK(engine.letGo[2] == 1);
+	CHECK(holds.Waiting() == 0);
+	// Left as the game's own disable: still disabled, and let go of at once.
+	engine.games.insert(3);
+	CHECK(holds.Release(3, true, engine));
+	CHECK(engine.letGo[3] == 1);
+	// Gone: nothing to let go of.
+	engine.gone.insert(4);
+	CHECK(!holds.Release(4, false, engine));
+	CHECK(!holds.Has(4));
+	CHECK(engine.letGo[4] == 0);
+	// Its Enable never landed, as the game disabled it again.
+	CHECK(!holds.Release(5, false, engine));
+	engine.games.insert(5);
+	holds.Check(engine, [](std::uint32_t a_ref) { return a_ref == 5; });
+	CHECK(engine.letGo[5] == 1);
+	CHECK(holds.Size() == 0);
+}
+
+TEST("put away turrets: let go while our disable was queued, the hold stays until that has landed and is undone")
+{
+	Settlers       away;
+	PutAway::Holds holds;
+	FakeKeeper     engine;
+	away.Begin();
+	CHECK(away.Judge(7, SANCTUARY, false, false) == SettlerDo::kPutAway);
+	CHECK(holds.Take(7, engine));
+	CHECK(away.All().empty());
+	CHECK(away.Landed(engine).empty());
+	CHECK(holds.Has(7));
+	engine.off.insert(7);
+	const auto landed = away.Landed(engine);
+	REQUIRE(landed.size() == 1);
+	engine.off.erase(7);
+	CHECK(holds.Release(7, !landed[0].enable, engine));
+	CHECK(engine.letGo[7] == 1);
+}
+
+TEST("put away turrets: put away again before its Enable landed, it keeps the hold it has")
+{
+	PutAway::Holds holds;
+	FakeKeeper     engine;
+	CHECK(holds.Take(8, engine));
+	engine.off.insert(8);
+	CHECK(!holds.Release(8, false, engine));
+	CHECK(holds.Take(8, engine));
+	CHECK(holds.Waiting() == 0);
+	CHECK(engine.letGo[8] == 0);
+}
+
+TEST("put away turrets: one the engine doesn't keep stands, and is not asked for again in the session")
+{
+	Settlers       away;
+	PutAway::Holds holds;
+	FakeKeeper     engine;
+	engine.refuses.insert(9);
+	away.Begin();
+	CHECK(away.Judge(9, SANCTUARY, false, false) == SettlerDo::kPutAway);
+	CHECK(!holds.Take(9, engine));
+	away.Refused(9);
+	CHECK(!away.Has(9));
+	CHECK(holds.Size() == 0);
+	CHECK(away.Stands(9));
+	away.Begin();
+	CHECK(away.Judge(9, SANCTUARY, false, false) == SettlerDo::kNone);
+	away.Forget();  // a load in the session
+	CHECK(away.Judge(9, SANCTUARY, false, false) == SettlerDo::kNone);
+	away.Left();  // the next session asks again
+	CHECK(away.Judge(9, SANCTUARY, false, false) == SettlerDo::kPutAway);
+	// One we held that turned temporary all the same (somebody forced it): shown again, and left standing too.
+	CHECK(away.LeaveStanding(9));
+	CHECK(!away.LeaveStanding(9));  // said once
+	away.Begin();
+	CHECK(away.Judge(9, SANCTUARY, true, false) == SettlerDo::kNone);
+	CHECK(away.Drop(9).has_value());
+	CHECK(away.Judge(9, SANCTUARY, false, false) == SettlerDo::kNone);
+}
+
+TEST("put away turrets: one to go gives its spot to the host's copy; one that stays stands for it")
+{
+	auto turret = Recruit();
+	turret.turret = true;
+	turret.commandable = false;  // no copy there yet
+	CHECK(PutAway::Yields(turret));
+	const auto stays = [&](auto a_change) {
+		auto one = turret;
+		a_change(one);
+		return !PutAway::Yields(one);
+	};
+	CHECK(stays([](SettlerFacts& a_one) { a_one.powered = true; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.madeNow = true; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.stands = true; }));
+	CHECK(!stays([](SettlerFacts& a_one) { a_one.persistent = false; }));  // we hold it
+	CHECK(stays([](SettlerFacts& a_one) { a_one.dropped = true; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.switches = true; }));
+	CHECK(stays([](SettlerFacts& a_one) { a_one.hostOwns = false; }));
+	CHECK(!PutAway::Yields(Recruit()));  // no settler stands for a piece
+}
+
+TEST("put away robots: those at a workbench at the first look were there before the session, later ones were made in it")
+{
+	PutAway::RobotsBefore robots;
+	CHECK(!robots.Has(SANCTUARY, 0xFF000001, 11));  // not looked at yet: not judged
+	robots.Look(SANCTUARY, { { 0xFF000001, 11 } });
+	CHECK(robots.Has(SANCTUARY, 0xFF000001, 11));
+	CHECK(!robots.Has(RED_ROCKET, 0xFF000001, 11));
+	robots.Look(SANCTUARY, { { 0xFF000001, 11 }, { 0xFF000002, 12 } });  // the friend made one
+	CHECK(robots.Has(SANCTUARY, 0xFF000001, 11));
+	CHECK(!robots.Has(SANCTUARY, 0xFF000002, 12));
+	// The first look at another workbench (the host claimed it since) takes what stands there then.
+	robots.Look(RED_ROCKET, { { 0xFF000003, 13 } });
+	CHECK(robots.Has(RED_ROCKET, 0xFF000003, 13));
+	// The first one's id on another robot.
+	CHECK(!robots.Has(SANCTUARY, 0xFF000001, 14));
+	// A workbench with none at the first look was looked at all the same.
+	robots.Look(CASTLE, {});
+	robots.Look(CASTLE, { { 0xFF000004, 15 } });
+	CHECK(!robots.Has(CASTLE, 0xFF000004, 15));
+}
+
+TEST("put away robots: a load in the session keeps what was made in it standing; leaving forgets it")
+{
+	PutAway::RobotsBefore robots;
+	robots.Look(SANCTUARY, { { 0xFF000001, 11 } });
+	robots.Look(SANCTUARY, { { 0xFF000001, 11 }, { 0xFF000002, 12 } });
+	robots.Loaded();
+	CHECK(!robots.Has(SANCTUARY, 0xFF000001, 11));
+	robots.Look(SANCTUARY, { { 0xFF000001, 21 }, { 0xFF000002, 22 } });
+	CHECK(robots.Has(SANCTUARY, 0xFF000001, 21));
+	CHECK(!robots.Has(SANCTUARY, 0xFF000002, 22));
+	robots.Left();
+	robots.Look(SANCTUARY, { { 0xFF000001, 21 }, { 0xFF000002, 22 } });  // the next session: from before it
+	CHECK(robots.Has(SANCTUARY, 0xFF000002, 22));
 }
 
 TEST("put away settlers: only a reference that can't be unloaded while held: persistent, in an attached cell")

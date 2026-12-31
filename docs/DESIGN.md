@@ -9918,8 +9918,8 @@ friend's own, not a host rule: no protocol or session file change. The log says 
 each settlement and "shown again" when they come back; the dev command `wsputaway` says the state and, with a reference and
 `cull`, `collision`, `both` or `off`, hides or shows one by hand. Rig: `sharedws-putaway`.
 
-Not covered: our own robots, and turrets the host didn't take over (actors), stand around the host's settlement in the friend's game (our own settlers made
-at run time are put away, below; a plugin's settler is every game's); a loose object
+Our own settlers made at run time, robots and turrets are put away as actors, below (a plugin's settler is every game's). Not covered: our own
+brahmin; a loose object
 resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); the stage 2 rule (one owner per
 settlement, a friend-owned settlement shown to everyone) is not here.
 
@@ -10318,9 +10318,9 @@ class done right already: the job is shared by its run and the friend's own refu
 friend's game in a session whose host is there and whose shared workshop is the rule), every actor our game made at run time
 (0xFF......) that is linked as a workshop's own to a workbench the host's game named as its own (`hostSettlements`),
 alive, with the command keyword on the live actor (a settler: what the host's game shares one by, `SettlerSpawns::BenchToName`;
-a turret, a brahmin or any other creature has none), no robot (a piece), not our player's companion, and no copy of a
-friend's spawn or piece and no stand-in (`PutAway::SettlerOfHost`); and of those, only a persistent reference in an
-attached cell (`PutAway::SettlerEligible`: below, why). A plugin's settler is the same in every game (NpcSync runs it) and
+a brahmin or any other creature has none; robots and turrets: below), no armor rack, not our player's companion, and no copy of a
+friend's spawn or piece and no stand-in (`PutAway::SettlerOfHost`); and of those, only a persistent reference (a turret: any, made
+persistent by us) in an attached cell (`PutAway::SettlerEligible`: below, why). A plugin's settler is the same in every game (NpcSync runs it) and
 stays. They are looked for twice a second in each host workbench's linked children and among the actors in high process
 linked there.
 
@@ -10371,7 +10371,15 @@ pre-save step's reach, and our handle to it dies; a save after that would hold i
 enough alone:
 - *Only a reference that cannot be unloaded while held is put away*: one with the persistent flag (1 << 10: a persistent
   reference stays in memory wherever it goes, its 3D alone unloads), in an attached cell. Every frame, one we hold that is no
-  longer both (its quest's alias let it go, so it is temporary again; its cell detached) is let go at once, shown standing.
+  longer both (its cell detached) is let go at once, shown standing. So that it stays persistent, we hold it ourselves
+  while it is put away (`PutAway::Holds`): the game makes a built turret persistent only now and then, and one was put away and
+  shown again every half second (rig, 2026-12-31). Before our disable the engine is asked to keep it
+  (`BGSDynamicPersistenceManager::PromoteReference`, the reference's own base object as the owner), and to let go
+  (`DemoteReference`, the same owner) once it is enabled again, or at once when the game's own disable is left on it. One that is
+  not persistent after the asking is left standing and not asked for again in the session (`settlersRefused=`); so is one that
+  stops being persistent all the same (a warning in the log). A turret therefore need not be persistent before; a settler or a
+  robot must be. A save in the session may hold our promotion with the reference. The worst of that is one reference
+  kept in memory: nothing is lost, and the next session's let-go takes it off.
 - *Before its cell can go*, at the cell's pre-detach event (`CellAttachDetachEvent`, kPreDetach; a cell detaches before it
   can unload, on fast travel, a door, walking out of the loaded grid), each one we hold in that cell whose disable is ours has
   its flag cleared there and then, and the next frame lets it go (`settlersDetached=`). Whatever the engine stores of it from
@@ -10393,7 +10401,31 @@ put away as they are made, so the host's Defenders' copies are the Castle's only
 that are persistent. MinRecruit09's refugees made settlers at the friend's own 400 are put away by the same rule if any outlived
 the follow.
 
-**Limits.** A friend's own robots and brahmin, and turrets the host didn't take over, there still stand (actors: neither the pieces' nor the settlers' rule).
+**Our own robots and turrets there.** They go the same way: disabled for the session, with the same book, guards and return.
+- *A robot* (its live race's keyword; Automatron's workbench makes them) goes as a recruit does, whether or not the host has
+  one like it. Two stand: one that is or ever was our player's companion (HasBeenCompanionFaction: theirs to fetch at any time,
+  and shared as a companion made at run time), and one made in this session. No event tells of the latter, so the workbench's own
+  list does (`PutAway::RobotsBefore`): a robot listed at our first look at the workbench in the session was there before, one
+  listed later was made in it. A load in the session keeps that; leaving for good forgets it. Any doubt leaves it standing.
+- *A turret* is a piece, so it goes by the pieces' rule: from before the session, and only where the host's copy of the same
+  turret stands at its spot. One of ours at the host's spot used to stand for the host's (`OursAt`), and the copy was never made; one
+  that is to go gives its spot up (`PutAway::Yields`). One with power (wires, a grid, or a need of it) stays: the engine's
+  Disable leaves its links and its grid as they are, and nobody has seen what becomes of the wire.
+
+**What a disable takes with it.** `TESObjectREFR::Disable` (+515FC0, ID 2201151; read in 1.11.240, not run) deletes every
+item on the reference's dropped-item list (extra 0x39), so a settler of the friend's that had dropped its weapon lost it from
+the friend's own world for good. It switches the reference's enable-state children (extra 0x37) too. One with either is never put
+away (`PutAway::Harmless`): settler, robot or turret. One that dropped something is still kept from the session. An item dropped
+in the moment between our call and the queued disable is not covered.
+
+**Limits.** A friend's own brahmin there still stand: the host's own are not shared while they are calm, so putting the friend's
+away would leave none. A supply line's brahmin is linked to its provisioner and to no workbench, so no look finds it, and it stays
+when its provisioner is put away. A robot put away can't be recruited or taken to the robot workbench until the session ends. A robot not
+in the workbench's list at the first look stands. That first look comes when putting away becomes active: with
+`bPutAwayOwnSettlements` turned on in the middle of a session, a robot made earlier in it counts as from before it and is put away.
+A robot made in one session is from before the next, so it is put away in that one and comes back when the friend plays alone. A turret fighting in our player's sight stands beside the host's copy until it is
+done. None of the robots' and turrets' rules was run in a game. One reading there: a turret built in workshop mode, and its workbench
+at Sanctuary, are persistent.
 Not watched: the debug console's `DisableAllActors` (a disable of ours it repeats stays ours, and is undone when we let go).
 A plugin that binds Disable anew between two of the 10 s checks has its calls unwatched until the check sees it. A temporary settler of the friend's own stands (above), and so does one its quest has let go of (the Castle's Defenders after the
 siege, should its aliases clear). Coming back to a settlement, one let go as its cell detached is put away again at the next
@@ -10408,7 +10440,8 @@ calls `BeforeSave` and `AfterSaveSettlers` make, on a fake of the flags); that t
 that the hook sees a script's Disable and that the event comes before every unload are the rig's to show.
 
 **Dev and the rig.** `wsputaway` adds `settlersAway settlersPutAway settlersAgain settlersShown settlersWaits settlersSaved
-settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady settlersScriptWatched`; the log says
+settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady settlersScriptWatched settlersDropped
+settlersSwitches robotsPutAway turretsPutAway settlersHeld settlersRefused` (robots and turrets are part of `settlersPutAway`); the log says
 `our settler <ref> '<name>' (base ..) at workbench <bench> is put away for the session` (the first 16), the count per workbench
 as it changes, how many were let go and why, and each cell that detaches with any of them. Rig recipes (not run; first,
 the VM's `settlersReady=true`):
@@ -10429,6 +10462,11 @@ the VM's `settlersReady=true`):
    by 2, a `disabled by its own game too` line for each (each entry is watched on its own: `cf` reaches only the script
    natives' wrapper, `disable` only the command's hook); the VM leaves the session: both stay disabled
    (`settlersLeftGames=2`), and a save then loaded alone holds both disabled. `settlersGameDisabled=0` in every other step.
+6. The VM's own save has a robot, never recruited, and a machinegun turret at Sanctuary, both from before the session, and the host has the
+   same turret at the same spot. In the session: `robotsPutAway=1 turretsPutAway=1`, and one turret stands there in the VM's game, the
+   host's copy. The VM saves, leaves and loads that save alone: the robot stands and can be talked to and sent to a job, the turret
+   stands and shoots. The settlement's defense in the VM's own world is the same before the session and after that load.
+7. A recruit of the VM's that dropped its weapon before the session: `settlersDropped=1`, it stands, and the weapon still lies there.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
 
