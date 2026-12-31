@@ -1910,7 +1910,7 @@ TEST("storage pile: an NPC's take told by a friend's game, or at a container the
 	CHECK(s.f.LoggedSoon("at a container it doesn't keep: left out"));
 	CHECK(s.host.In(CHEST, WATER) == 2);
 	for (const auto& bad : { Protocol::OthersTook{ CHEST, WATER, 0 }, Protocol::OthersTook{ CHEST, WATER, -2 }, Protocol::OthersTook{ CHEST, 0, 1 }, Protocol::OthersTook{ 0, WATER, 1 },
-			 Protocol::OthersTook{ CHEST, 0xFF00'0001, 1 }, Protocol::OthersTook{ CHEST, WATER, Protocol::MAX_ITEM_COUNT + 1 } }) {
+			 Protocol::OthersTook{ CHEST, Protocol::FIRST_GEAR_NUMBER + static_cast<std::uint32_t>(Protocol::MAX_GEAR_NUMBERS), 1 }, Protocol::OthersTook{ CHEST, WATER, Protocol::MAX_ITEM_COUNT + 1 } }) {
 		CHECK(!Protocol::DecodeOthersTook(Protocol::Encode(bad)));
 	}
 }

@@ -856,7 +856,9 @@ TEST("storage pile: what an NPC takes goes off nobody's, then the host's share, 
 	CHECK(pile.NpcTakes(7) == 6);
 	CHECK(pile.At() == (Shares{ { FRIEND, 4 }, { OTHER, 5 } }));
 	CHECK(pile.Held(STIMPAK) == 3);
+	const auto changes = pile.book.Changes();
 	CHECK(pile.PutBack() == 6);
+	CHECK(pile.book.Changes() != changes);  // a share that waited for it is looked for again
 	CHECK(pile.Held(STIMPAK) == 9);
 	CHECK(pile.At() == (Shares{ { FRIEND, 4 }, { OTHER, 5 } }));
 	CHECK(pile.PutBack() == 0);  // once
