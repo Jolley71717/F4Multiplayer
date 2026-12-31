@@ -618,4 +618,36 @@ namespace RE
 	{
 	};
 	static_assert(sizeof(MovementHandler) == 0x20);
+
+	// The animation graphs whose ragdolls the next physics step works on: the static at +2F3D390 (ID 2665471), whose RTTI name
+	// is GraphPhysicsStepListener in an unnamed namespace (vtable +262E9F0). Read by src/game/ExitAnimation.cpp, as the game closes.
+	struct GraphPhysicsStepListener_F4MP
+	{
+		std::uintptr_t vtable;        // 000
+		std::byte      pad008[8];     // 008
+		std::uint32_t  count;         // 010 how many of `first` are in use: +132F680 (ID 2257028) counts it up, +131ABB0 (ID 2256823) clears it
+		std::byte      pad014[4];     // 014
+		void*          first[30];     // 018 counted graphs: +132F680
+		void**         more;          // 108 the graphs past thirty, a BSTArray: +132F680
+		std::uint32_t  moreRoom;      // 110
+		std::byte      pad114[4];     // 114
+		std::uint32_t  moreCount;     // 118 +131ABB0
+		std::byte      pad11C[4];     // 11C
+		std::uint32_t  lockThread;    // 120 a BSSpinLock, held as a graph is added: +132F680
+		std::uint32_t  lockCount;     // 124
+		void*          results;       // 128 0x30 bytes for each graph, a BSTArray: +131A7D0 (ID 2256822)
+		std::uint32_t  resultsRoom;   // 130
+		std::byte      pad134[4];     // 134
+		std::uint32_t  resultsCount;  // 138 +131A7D0, +131ABB0
+		std::byte      pad13C[4];     // 13C
+	};
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, count) == 0x10);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, first) == 0x18);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, more) == 0x108);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, moreCount) == 0x118);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, lockThread) == 0x120);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, results) == 0x128);
+	static_assert(offsetof(GraphPhysicsStepListener_F4MP, resultsCount) == 0x138);
+	// The size: its deleting destructor (+131AD90, ID 2256824) frees 0x140 bytes.
+	static_assert(sizeof(GraphPhysicsStepListener_F4MP) == 0x140);
 }

@@ -1,7 +1,7 @@
 // Written by F4MPTests with F4MP_WRITE_ENGINE_IDS (docs/HOOKS.md, "Other game versions"), not by hand. Numbers of
 // 1.11.240's only: lengths, fingerprints and places, none of the game's code.
 
-inline constexpr std::array<Row, 928> TABLE{ {
+inline constexpr std::array<Row, 931> TABLE{ {
 	Row{ 5497, Kind::kVtable, 168, 0x3A844193E43FBF0F, 0x1 },
 	Row{ 7077, Kind::kVtable, 24, 0xA2839835380FA15C, 0x1 },
 	Row{ 48089, Kind::kVtable, 32, 0x0E752F23F411A94A, 0x1 },
@@ -307,6 +307,7 @@ inline constexpr std::array<Row, 928> TABLE{ {
 	Row{ 2202567, Kind::kFunction, 720, 0xF9659557DF4128D6, 0x1 },
 	Row{ 2202569, Kind::kFunction, 32, 0x061BDC1C21CB602E, 0x1 },
 	Row{ 2202574, Kind::kFunction, 528, 0x0B0499601E818D91, 0x1 },
+	Row{ 2202575, Kind::kFunction, 432, 0xE6503BD5952F33A8, 0x40000 },
 	Row{ 2202616, Kind::kFunction, 64, 0x62E8042FE4E70AA8, 0x1 },
 	Row{ 2202623, Kind::kFunction, 368, 0xE25E77AC93F458EA, 0x1 },
 	Row{ 2202627, Kind::kFunction, 224, 0x98E30DE79DAD0AB0, 0x1 },
@@ -478,6 +479,7 @@ inline constexpr std::array<Row, 928> TABLE{ {
 	Row{ 2229293, Kind::kFunction, 256, 0x90FE946C1E86A185, 0x1 },
 	Row{ 2229302, Kind::kFunction, 272, 0xE6280040C965925D, 0x1 },
 	Row{ 2229308, Kind::kFunction, 288, 0x020C384E4E762525, 0x1 },
+	Row{ 2229314, Kind::kFunction, 224, 0x8084C8BBE78B7249, 0x40000 },
 	Row{ 2229323, Kind::kFunction, 12530, 0x492CA28E62F7FC2D, 0x5 },
 	Row{ 2229488, Kind::kFunction, 800, 0x3F28C337012F54C0, 0x1 },
 	Row{ 2229568, Kind::kFunction, 784, 0xA682253AAE8BD36B, 0x10000 },
@@ -798,6 +800,7 @@ inline constexpr std::array<Row, 928> TABLE{ {
 	Row{ 2662368, Kind::kData, 52, 0x0000000000000000, 0x1 },
 	Row{ 2664038, Kind::kData, 8, 0x0000000000000000, 0x1 },
 	Row{ 2664613, Kind::kData, 16, 0x0000000000000000, 0x1 },
+	Row{ 2665471, Kind::kData, 264, 0x0000000000000000, 0x40000 },
 	Row{ 2666307, Kind::kData, 4, 0x0000000000000000, 0x1 },
 	Row{ 2666308, Kind::kData, 12, 0x0000000000000000, 0x1 },
 	Row{ 2667999, Kind::kData, 8, 0x0000000000000000, 0x1 },
@@ -893,7 +896,7 @@ inline constexpr std::array<Row, 928> TABLE{ {
 	Row{ 4797403, Kind::kData, 16, 0x0000000000000000, 0x1 },
 	Row{ 4797437, Kind::kData, 8, 0x0000000000000000, 0x1 },
 	Row{ 4797590, Kind::kData, 8, 0x0000000000000000, 0x1 },
-	Row{ 4797733, Kind::kData, 8, 0x0000000000000000, 0x1 },
+	Row{ 4797733, Kind::kData, 8, 0x0000000000000000, 0x40001 },
 	Row{ 4797738, Kind::kData, 8, 0x0000000000000000, 0x1 },
 	Row{ 4798032, Kind::kData, 8, 0x0000000000000000, 0x1 },
 	Row{ 4798157, Kind::kData, 8, 0x0000000000000000, 0x400 },
@@ -932,7 +935,7 @@ inline constexpr std::array<Row, 928> TABLE{ {
 	Row{ 11752899, Kind::kFunction, 448, 0x811581DA7136DAA3, 0x2 },
 } };
 
-inline constexpr std::array<Witness, 315> WITNESSES{ {
+inline constexpr std::array<Witness, 316> WITNESSES{ {
 	Witness{ 474811, 2219450, 0x43E, 1, { 0x80, 0x3D } },
 	Witness{ 474811, 2219457, 0x2C4, 0, { 0x38, 0x2D } },
 	Witness{ 1398770, 2219441, 0x92, 0, { 0x38, 0x35 } },
@@ -948,6 +951,7 @@ inline constexpr std::array<Witness, 315> WITNESSES{ {
 	Witness{ 2664613, 2248315, 0x37, 0, { 0x10, 0x15 } },
 	Witness{ 2664613, 2248456, 0x150, 0, { 0x10, 0x05 } },
 	Witness{ 2664613, 2248475, 0xEE, 0, { 0x59, 0x15 } },
+	Witness{ 2665471, 2256858, 0x3D0, 0, { 0x8D, 0x0D } },
 	Witness{ 2666307, 2195903, 0x50, 0, { 0x10, 0x0D } },
 	Witness{ 2666307, 2224745, 0xF9, 0, { 0x10, 0x05 } },
 	Witness{ 2666307, 2226782, 0x21, 0, { 0x10, 0x15 } },
