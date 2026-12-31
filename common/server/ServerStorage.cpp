@@ -449,8 +449,12 @@ namespace ServerParts
 			touched();
 			storageGivenBack.erase(listing->container);  // kept again: a move at it is checked by the book
 			sendStorageOwners({ { listing->container, a_player.id, storage.Since(listing->container) } }, 0);
-			const auto keeper = std::ranges::find_if(identities, [&](const auto& a_entry) { return keptBy && *keptBy != a_player.id && a_entry.second == *keptBy; });
-			if (keeper != identities.end() && storageAccess.HandOver(listing->container, keeper->first, a_player.helloId)) {
+			// (Several identities may have the old keeper's player ID: a hello under another one on the same link keeps the ID. The rule
+			// goes over from the one that made it, if it is one of them.)
+			const bool handed = keptBy && *keptBy != a_player.id && std::ranges::any_of(identities, [&](const auto& a_entry) {
+				return a_entry.second == *keptBy && storageAccess.HandOver(listing->container, a_entry.first, a_player.helloId);
+			});
+			if (handed) {
 				tellAccess(a_player, listing->container);  // the host's word on it is this host's now
 			}
 			accessChanged();
