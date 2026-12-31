@@ -2,16 +2,17 @@
 # joins later". Run it on the rig:
 #     bash tools/rig/runplan.sh 1520
 # Rotten Landfill's fight (DN119Fight 000BACBC) creates four molerats as it starts (aliases 3, 22, 23 and 24). Here the friend is
-# there alone. The first molerat is killed, the friend's link drops before the game says it died (about 3 s after the blow, at the
-# end of the fall), and the friend's game comes back by itself.
+# there alone. The friend's link drops, the first molerat is killed, and the friend's game comes back by itself.
 # Asserted: it died with the link down and the friend's game told it after the welcome; the alias is on the host's list; the
 # host, coming to the landfill afterwards, finds its own new first molerat killed; the second lives in both games.
 # Set-up by console or the dev channel, said so: the friend's combat AI off (tcai) and its player in the molerats' faction
 # (MoleRatFaction 00031B22), so nobody fights. The quest's stage 40 (doneStage: no respawns). Health for the other three, so the
 # landfill's defenders don't kill them at once. The link is dropped by dev net drop, which ends the session in the friend's game; it is
-# back about 2 s later. The blow is the console's kill 14. No weapon is fired. Both players come by coc.
-# On 2026-12-31 the first run dropped the link before the blow: it was back before the death, which was told the usual way. The
-# landfill's defenders also killed the second molerat 10 s after the host came, so it is looked at as soon as the host's is there.
+# back about 2 s later. The game says a creature died about 3 s after the blow (the end of its fall), so the link is dropped once
+# more as it is back, as a bad link does. The blow is the console's kill 14. No weapon is fired. Both players come by coc.
+# On 2026-12-31 one drop before the blow was too short: the death came after the rejoin and was told the usual way. One drop 2 s
+# after the blow was too late: a shared creature's death is told at the blow, and the server had it already. The landfill's
+# defenders also killed the second molerat 10 s after the host came, so it is looked at as soon as the host's is there.
 # Not asserted: a death told into a link the server had dropped, the host's own game (which tells nothing late), and when a kept
 # death is dropped. The unit tests hold those (tests/QuestAliasDeathsTests.cpp).
 
@@ -47,10 +48,12 @@ dc vm console '$V3.modav health 3000'
 dc vm console '$V4.modav health 3000'
 need vm 'combat $V1' 'dead=false' -- set-up: the first molerat lives
 need vm 'combat $V2' 'dead=false' -- and so does the second
-dc vm console '$V1.kill 14' -- set-up: the blow
-wait 2
 dc vm net drop
-need vm 'net status' 'status=(connecting|disconnected)' -- set-up: the link is down as it dies
+dc vm console '$V1.kill 14' -- set-up: the blow, with the link down
+until vm 'net status' 'status=joined' 30 -- back, about 2 s after the drop
+wait 0.1
+enduntil
+dc vm net drop -- down again as the fall ends
 until vm 'net status' 'status=joined' 20 -- the friend's game comes back by itself
 wait 2
 enduntil
