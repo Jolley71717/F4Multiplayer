@@ -68,7 +68,7 @@ pair)   # pair <name>: that turret against the host's raider (the control, moved
 		FREE=1 FOE_SPOT="$spot" bash ./turret-fight.sh fight "$name-hostRaider" host 30 "$name"
 		engaged && { OK=1; break; }
 	done
-	[ -n "$OK" ] || verdict YES "$name never went for the host's own raider at either spot: no control"
+	[ -n "$OK" ] || verdict VOID "$name never went for the host's own raider at either spot: no control"
 	FREE=1 FOE_SPOT="$spot" bash ./turret-fight.sh fight "$name-friendRaider" vm 45 "$name"
 	_done "$name: control and friend's raider read at $spot" ;;
 setup)
