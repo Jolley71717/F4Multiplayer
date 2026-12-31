@@ -231,6 +231,10 @@ namespace WorldSync
 	void LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
 	void ResyncPointUnread();  // the save has one that can't be read
 	void RevertResyncPoint();
+	// Which of those that wait are our own player's share handed back (ShareRecord.h).
+	[[nodiscard]] std::vector<std::uint8_t> SaveShares();
+	void                                    LoadShares(std::span<const std::uint8_t> a_bytes);
+	void                                    RevertShares();
 
 	// True when remote changes can be applied (in the world, no loading screen).
 	[[nodiscard]] bool InWorld();

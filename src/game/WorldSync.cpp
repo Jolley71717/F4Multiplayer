@@ -73,6 +73,7 @@
 #include "game/RiderStrikes.h"
 #include "game/SaveGuard.h"
 #include "game/ResyncRecord.h"
+#include "game/ShareRecord.h"
 #include "game/Papyrus.h"
 #include "game/ParkedSuits.h"
 #include "game/Party.h"
@@ -2553,6 +2554,8 @@ namespace WorldSync
 			bool PileChange(const Protocol::IndexedContainerChange& a_change) override { return Storage::PileChange(a_change); }
 
 			bool PileBack(std::uint32_t a_index) override { return Storage::PileBack(a_index); }
+			bool OwnShare(std::uint32_t a_index) override { return Storage::OwnShare(a_index); }
+			bool PlayerHere() override { return Storage::PlayerHere(); }
 
 			void CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours) override { Storage::CopyMoved(a_change, a_ours); }
 
@@ -5953,6 +5956,27 @@ namespace WorldSync
 	void RevertResyncPoint()
 	{
 		loot.LoadRecord(0, 0, {});
+	}
+
+	std::vector<std::uint8_t> SaveShares()
+	{
+		return loot.Point().sessionId != 0 ? ShareRecord::Encode(loot.SharesWaiting()) : std::vector<std::uint8_t>{};
+	}
+
+	void LoadShares(std::span<const std::uint8_t> a_bytes)
+	{
+		auto waiting = ShareRecord::Decode(a_bytes);
+		if (!waiting) {
+			REX::WARN("WorldSync: ignoring an unreadable record of our player's shares ({} bytes)", a_bytes.size());
+			return;
+		}
+		REX::INFO("WorldSync: {} of our player's own shares wait in the save for their containers", waiting->size());
+		loot.LoadShares(std::move(*waiting));
+	}
+
+	void RevertShares()
+	{
+		loot.LoadShares({});
 	}
 
 	std::string Describe()

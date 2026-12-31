@@ -15,6 +15,7 @@
 #include "game/RemotePlayers.h"
 #include "game/ResourceMirror.h"
 #include "game/ResyncRecord.h"
+#include "game/ShareRecord.h"
 #include "game/Rolls.h"
 #include "game/SaveHistory.h"
 #include "game/SaveTable.h"
@@ -174,6 +175,11 @@ namespace SaveRecords
 				.save = &Of<&WorldClock::SaveRecord>,
 				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs& a_toOurs) { WorldClock::LoadRecord(a_bytes, a_toOurs); },
 				.revert = &WorldClock::RevertRecord },
+			// Which of the container changes that wait ('CONT') hand our own player's share back to them (ShareRecord.h).
+			Row{ .tag = 'SHAR', .name = "our player's shares that wait", .oldest = ShareRecord::VERSION, .newest = ShareRecord::VERSION, .longest = ShareRecord::MAX_LENGTH, .kept = true,
+				.save = &Of<&WorldSync::SaveShares>,
+				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs&) { WorldSync::LoadShares(a_bytes); },
+				.revert = &WorldSync::RevertShares },
 		};
 
 		static_assert(SaveTable::Whole(ROWS));

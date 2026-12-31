@@ -4000,7 +4000,9 @@ counts every item across the host's chest and the players' inventories in each s
     layout 62), tells each player whether they may as they join and at each change (`kStorageAccess`, 293; the rule and who is chosen to
     the owner alone), and decides at each view, move, stash and gift (`common/server/ServerAccess.cpp`), never as the container was
     opened. Whoever may not is refused (`kNoAccess`), and their share is handed out as if they left: a friend's once they are here and
-    settled, the host's player's in one change that is out of the container and into their hands. They get the numbers of the others' changes there
+    settled, the host's player's in one change that is out of the container and into their hands. That change carries the host's own
+    player ID, as an echo of their move does: its mark (`kPileMarks`) tells the host's game it is none (`LootSync::Loot::NotAnEcho`),
+    also while it waits for the container, in the co-save's `SHAR` record (`src/game/ShareRecord.h`). They get the numbers of the others' changes there
     blank, but their own whole. Gifts that lie in it are hidden from them, but for those they gave. With shared storage off the rules are
     kept and do nothing. Their own game refuses a take or a put before it is made (`src/game/StorageGuard.h`: the container menu, the quick
     list, and a companion told to loot, who finds the container empty), so there is rarely one to undo; the server decides all the same.
@@ -4555,7 +4557,7 @@ So players give each other items by dropping them, and the server decides who ha
   while the plugin is there, so one save made with ours switched off, or a lost `.f4se` file, says nothing of the items shared. Read
   as a world that never shared any, what the player gave left the session (lost), what they took lay there again (doubled), and with
   no session point (`CONT`) every change to a container was made in it a second time, in the host's game too. So each game keeps
-  the records of its last 256 saves (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`; 4 MB at most), in a
+  the records of its last 256 saves (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`, `SHAR`; 4 MB at most), in a
   file per character beside the sessions (`F4Multiplayer.<ID>.saves`), with the save's time, the player's name, the game's days
   passed, the game's own counts of what the player did (`Counts`: the Pip-Boy's statistics, which only go up) and the load order. A save loaded with the mod goes in at the time it was written. A loaded save with none of the
   records gets those of its past: of the saves before it whose player has the same name and that can have become this one (no more

@@ -195,6 +195,8 @@ namespace Storage
 	// LootSync::World's part of the one pile.
 	[[nodiscard]] bool PileChange(const Protocol::IndexedContainerChange& a_change);
 	[[nodiscard]] bool PileBack(std::uint32_t a_index);
+	[[nodiscard]] bool OwnShare(std::uint32_t a_index);
+	[[nodiscard]] bool PlayerHere();
 	void               Rewound(std::uint32_t a_next);
 	void               CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours);
 	[[nodiscard]] std::int64_t PutThere(std::uint32_t a_container, std::uint32_t a_item);

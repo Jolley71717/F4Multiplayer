@@ -1414,6 +1414,14 @@ namespace StorageView
 		// The host's game: whether a change takes a share out of the pile (LootSync::World::PileBack).
 		[[nodiscard]] bool PileBack(std::uint32_t a_index) const { return side.Host() && (a_index == Protocol::NO_CHANGE || stash.IsBack(a_index)); }
 
+		// The host's game: whether that change hands our own player's share back to them, as they may no longer use a friend's container
+		// (LootSync::World::OwnShare). It carries our player's ID, as their own moves do: its mark tells it from the echo of one.
+		[[nodiscard]] bool OwnShare(std::uint32_t a_index) const
+		{
+			const auto whose = side.Host() ? stash.BackOf(a_index) : 0;
+			return whose != 0 && ourId && ourId(whose);
+		}
+
 		// The session's log goes on from a_next without what we have from there on.
 		void Rewound(std::uint32_t a_next) { stash.Rewound(a_next); }
 

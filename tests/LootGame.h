@@ -14,6 +14,7 @@
 #include "game/CompanionRules.h"
 #include "game/LootSync.h"
 #include "game/ResyncRecord.h"
+#include "game/ShareRecord.h"
 #include "game/StashWorld.h"
 #include "game/StorageRecord.h"
 #include "game/StorageView.h"
@@ -79,6 +80,7 @@ namespace LootTest
 		std::vector<std::uint32_t>            supply;
 		SupplyLines::Views                    supplyViews;
 		std::function<void(std::uint32_t)>    whileListing;    // what happens in the game as a container is read, on another thread
+		bool                                  playerHere = true;  // whether our player can be given things now
 		std::set<std::uint32_t>               npcs;            // who IsNpc says yes for
 		std::uint32_t                         listingNow = 0;  // the container being listed (Storage::SharedBench)
 		std::set<std::uint32_t>               lost;  // the host's workbenches whose settlement its player owns no longer (GiveBack)
@@ -112,6 +114,7 @@ namespace LootTest
 			BuiltHolders::Book                     book;  // WorldSync's session record, version 2
 			std::map<std::uint32_t, BuiltHolders::Key> built;
 			std::uint32_t                          version = 0;  // the session record's (ResyncRecord::VersionFor)
+			std::vector<std::uint8_t>              shares = {};    // our player's shares that wait (ShareRecord)
 			StashWorld::Mirrored                   mirrored = {};  // what the session put into our copies (StashWorld::Record)
 		};
 
@@ -156,6 +159,8 @@ namespace LootTest
 		bool Named(std::uint32_t a_item) override { return !untranslatable.contains(a_item); }
 		bool PileChange(const Protocol::IndexedContainerChange& a_change) override { return storage.PileChange(a_change); }
 		bool PileBack(std::uint32_t a_index) override { return storage.PileBack(a_index); }
+		bool OwnShare(std::uint32_t a_index) override { return storage.OwnShare(a_index); }
+		bool PlayerHere() override { return playerHere; }
 		void Rewound(std::uint32_t a_next) override { storage.Rewound(a_next); }
 
 		// Connects and says hello with what our world has, as Session does; returns the player ID.
@@ -798,7 +803,7 @@ namespace LootTest
 			const auto kept = StorageRecord::Decode(StorageRecord::VersionFor(saved), StorageRecord::Encode(saved));
 			REQUIRE(kept);
 			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack, kept->pile, stashLater.Waiting(),
-				std::move(record->book), built, version, mirrored };
+				std::move(record->book), built, version, ShareRecord::Encode(loot.SharesWaiting()), mirrored };
 		}
 
 		// Loads a save while connected: Session::OnBeforeSaveOrLoad, the co-save records (F4SE reverts them
@@ -1085,7 +1090,13 @@ namespace LootTest
 			built = a_save.built;
 			stashLater.Set(a_save.stashLater);  // Storage::LoadWorldRecord
 			mirrored = a_save.mirrored;
+			loot.LoadShares({});
 			loot.LoadRecord(a_save.point.sessionId, a_save.point.containerFrom, a_save.waiting, a_save.book);
+			if (!a_save.shares.empty()) {
+				auto shares = ShareRecord::Decode(a_save.shares);
+				REQUIRE(shares);
+				loot.LoadShares(std::move(*shares));
+			}
 			const auto session = connected ? sessionId : a_save.movesSession;
 			const bool same = a_save.movesSession == session;
 			storage.OnLoad(session, same ? a_save.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0,

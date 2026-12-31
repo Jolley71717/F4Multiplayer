@@ -1220,6 +1220,16 @@ namespace Storage
 		return client.PileBack(a_index);
 	}
 
+	bool OwnShare(std::uint32_t a_index)
+	{
+		return client.OwnShare(a_index);
+	}
+
+	bool PlayerHere()
+	{
+		return Player() != nullptr;
+	}
+
 	void Rewound(std::uint32_t a_next)
 	{
 		client.Rewound(a_next);

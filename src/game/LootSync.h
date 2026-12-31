@@ -158,6 +158,11 @@ namespace LootSync
 		// The host's game: whether a change at a container of ours takes a share out of the one pile. Ours is the true copy for it
 		// even with the rule off, as the shares are handed out then too.
 		virtual bool                         PileBack(std::uint32_t) { return false; }
+		// The host's game: whether that take is our own player's share, handed back to them as they may no longer use a friend's
+		// container. No move of theirs: it goes out of the container here, and what it held of it into their inventory.
+		virtual bool                         OwnShare(std::uint32_t) { return false; }
+		// Whether our player's inventory can be changed now (ChangePlayer). Always, by default.
+		virtual bool                         PlayerHere() { return true; }
 		// The session's log goes on from a_next: what our world has from there on is none of it (Ledger::OnChunk).
 		virtual void                         Rewound(std::uint32_t) {}
 		// The host's game: what became of a correction (Loot::Correct), as it is tried or first has to wait. For the log.
@@ -260,6 +265,7 @@ namespace LootSync
 		Protocol::ContainerChange change;
 		Clock::duration           aliveFor{};     // time in the world spent waiting for a living NPC to die
 		bool                      alive = false;  // a living NPC holds it up (the last try found one, or one ahead of it did)
+		bool                      ownShare = false;  // our player's share handed back (World::OwnShare). In the save too: ShareRecord
 	};
 
 	class Loot
@@ -601,6 +607,26 @@ namespace LootSync
 			builtFlights.clear();  // our moves on their way were made in the world before: the save's has none of them
 			// In session order, whatever order the record holds them in: a container's changes go in in that order.
 			std::ranges::stable_sort(pending, {}, &Pending::index);
+			MarkShares();
+		}
+
+		// The waiting changes that are our player's share handed back, for the save beside them (ShareRecord), and those of a save
+		// that is loaded: its two records come in any order, and with none it is an empty list.
+		[[nodiscard]] std::vector<std::uint32_t> SharesWaiting() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& entry : pending) {
+				if (entry.ownShare) {
+					out.push_back(entry.index);
+				}
+			}
+			return out;
+		}
+
+		void LoadShares(std::vector<std::uint32_t> a_waiting)
+		{
+			loadedShares = std::move(a_waiting);
+			MarkShares();
 		}
 
 		// The save has loaded while we are in session a_session: a save from no session (made alone, or
@@ -646,7 +672,7 @@ namespace LootSync
 		void Live(const Protocol::IndexedContainerChange& a_change, Clock::time_point a_now, World& a_world)
 		{
 			Emptied(a_change);  // (it may wait in the ledger behind a gap, and the changes before it go in first)
-			receiver.Live(a_change, a_now, [&](const Protocol::IndexedContainerChange& a_ready) { ApplyInOrder(a_ready, a_world); }, OwnOf(a_world));
+			receiver.Live(NotAnEcho(a_change, a_world), a_now, [&](const Protocol::IndexedContainerChange& a_ready) { ApplyInOrder(a_ready, a_world); }, OwnOf(a_world));
 			TakeHeld(receiver.Numbers().Next(), a_world);
 		}
 
@@ -658,7 +684,12 @@ namespace LootSync
 			for (const auto& change : a_changes) {
 				Emptied(change);
 			}
-			const auto lost = receiver.CatchUp(a_firstIndex, a_changes, a_now, [&](const Protocol::IndexedContainerChange& a_ready) { ApplyInOrder(a_ready, a_world); }, OwnOf(a_world));
+			std::vector<Protocol::IndexedContainerChange> changes;
+			changes.reserve(a_changes.size());
+			for (const auto& change : a_changes) {
+				changes.push_back(NotAnEcho(change, a_world));
+			}
+			const auto lost = receiver.CatchUp(a_firstIndex, changes, a_now, [&](const Protocol::IndexedContainerChange& a_ready) { ApplyInOrder(a_ready, a_world); }, OwnOf(a_world));
 			if (lost) {
 				// Changes from the lost part of the server's log that still wait for their container go too:
 				// the server gives their numbers to new changes. (A reply that rewinds has no changes, so
@@ -689,7 +720,7 @@ namespace LootSync
 					}
 					return false;
 				}
-				switch (TryTold(a_pending.index, a_pending.change, a_world)) {
+				switch (TryHeld(a_pending, a_world)) {
 				case Applied::kDone:
 					return true;
 				case Applied::kNotYetDead:
@@ -729,7 +760,7 @@ namespace LootSync
 					a_pending.alive = a_pending.alive || alive;
 					return false;
 				}
-				switch (TryTold(a_pending.index, a_pending.change, a_world, a_menuOpen)) {
+				switch (TryHeld(a_pending, a_world, a_menuOpen)) {
 				case Applied::kDone:
 					++applied;
 					return true;
@@ -1260,10 +1291,14 @@ namespace LootSync
 			// bring back what was left out meanwhile. Judged only once the holder is here and ready, as everything below (the
 			// owner table that says who keeps it may still be on its way while we load), and by what every game knows alike
 			// (PerPlayerHolder). With the rule off nothing is read for it.
-			const bool back = !a_built && (a_change.count < 0 || a_index == Protocol::NO_CHANGE) && a_world.PileBack(a_index);
+			const bool ownShare = !a_built && a_change.count < 0 && a_index != Protocol::NO_CHANGE && (heldShare || a_world.OwnShare(a_index));
+			const bool back = ownShare || (!a_built && (a_change.count < 0 || a_index == Protocol::NO_CHANGE) && a_world.PileBack(a_index));
 			if (!back && PerPlayerHolder(a_world, a_change.container, a_built)) {
 				++counts.keptApplied[static_cast<std::size_t>(LootScope::Scope::kPerPlayer)];
 				return Applied::kDone;
+			}
+			if (ownShare && !a_world.PlayerHere()) {
+				return Applied::kNotLoaded;  // out of the container only as it goes into their inventory
 			}
 			const auto keeper = back ? StorageView::Keeper::kUs : a_world.Keeper(a_change.container);
 			if (a_change.item == Protocol::CONTAINER_EMPTIED) {
@@ -1391,6 +1426,9 @@ namespace LootSync
 			if (change.count != 0) {
 				a_world.Apply(change);
 				a_world.ItemWorked(a_change.container);
+				if (const auto held = (std::min)(before, -static_cast<std::int64_t>(change.count)); ownShare && held > 0) {
+					a_world.ChangePlayer(StorageView::PlayerChange{ change.item, held });
+				}
 			}
 			if (keeper == StorageView::Keeper::kFriend && before < -static_cast<std::int64_t>(change.count)) {
 				// Our own take, not answered yet, emptied the copy first: what comes next would go in on top of a count too high.
@@ -1506,6 +1544,16 @@ namespace LootSync
 			return true;
 		}
 
+		// Our player's share handed back (World::OwnShare) carries their ID: as one by nobody it is put into our world like any other
+		// share, also when a move of theirs just like it is still on its way.
+		static Protocol::IndexedContainerChange NotAnEcho(Protocol::IndexedContainerChange a_change, World& a_world)
+		{
+			if (a_change.playerId != 0 && a_world.OwnShare(a_change.index)) {
+				a_change.playerId = 0;
+			}
+			return a_change;
+		}
+
 		// What we were told of our own piece (Contents), a change at it since.
 		void Told(const Protocol::ContainerChange& a_change)
 		{
@@ -1599,9 +1647,10 @@ namespace LootSync
 			if (SkipStorage(a_change.index, change, a_world)) {
 				return;  // never held: it goes into our copy only while we view it
 			}
+			const bool  ownShare = numbered && a_world.OwnShare(a_change.index);
 			const auto  first = std::ranges::find(pending, change.container, [](const Pending& a_pending) { return a_pending.change.container; });
 			if (first != pending.end()) {
-				Hold({ .index = a_change.index, .change = change, .alive = first->alive });  // waits for the same NPC
+				Hold({ .index = a_change.index, .change = change, .alive = first->alive, .ownShare = ownShare });  // waits for the same NPC
 				TellWaits(a_change.index, change, a_world);
 				return;
 			}
@@ -1614,13 +1663,29 @@ namespace LootSync
 			case Applied::kDone:
 				return;
 			case Applied::kNotLoaded:
-				Hold({ a_change.index, change });
+				Hold({ .index = a_change.index, .change = change, .ownShare = ownShare });
 				TellWaits(a_change.index, change, a_world);
 				return;
 			case Applied::kNotYetDead:
-				Hold({ .index = a_change.index, .change = change, .alive = true });
+				Hold({ .index = a_change.index, .change = change, .alive = true, .ownShare = ownShare });
 				TellWaits(a_change.index, change, a_world);
 				return;
+			}
+		}
+
+		// One that waited: whose share it is may be known from our save alone.
+		Applied TryHeld(const Pending& a_pending, World& a_world, bool a_menuOpen = false)
+		{
+			heldShare = a_pending.ownShare;
+			const auto applied = TryTold(a_pending.index, a_pending.change, a_world, a_menuOpen);
+			heldShare = false;
+			return applied;
+		}
+
+		void MarkShares()
+		{
+			for (auto& entry : pending) {
+				entry.ownShare = entry.ownShare || (entry.index != Protocol::NO_CHANGE && std::ranges::find(loadedShares, entry.index) != loadedShares.end());
 			}
 		}
 
@@ -1762,6 +1827,8 @@ namespace LootSync
 		std::uint64_t             live = 0;    // the session we are welcomed into (0: none, or the connection went)
 		std::uint32_t             liveId = 0;  // our player ID in it
 		std::uint32_t             asked = 0;   // world states asked for on this connection (the hello first): see Asked
+		std::vector<std::uint32_t> loadedShares;   // the loaded save's (LoadShares)
+		bool                      heldShare = false;  // TryHeld: the one tried is our player's share
 		std::vector<Pending>      pending;
 		// Holders reported emptied (CONTAINER_EMPTIED) and not stocked with anything shared since: what ours held then, each
 		// item's count, moved on by our player's moves since (see Restocked).
