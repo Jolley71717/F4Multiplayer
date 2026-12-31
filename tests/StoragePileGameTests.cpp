@@ -1852,6 +1852,13 @@ TEST("storage pile: what a script moves to another container is told as no NPC's
 	CHECK(s.host.In(CHEST, WATER) == 1);
 	CHECK(s.host.In(LOOSE, WATER) == 1);
 	CHECK(s.f.LoggedSoon("they come off what friends have there"));
+	// Nor an item the session doesn't share: it is nobody's share.
+	s.host.items[TAPE] = { .kind = LootScope::Item::kWeapon };
+	s.host.holders[CHEST][TAPE] = 1;
+	NpcTakes(s, false, TAPE, 1);
+	s.Settle();
+	CHECK(s.host.In(SETTLER, TAPE) == 1);
+	CHECK(Told(s) == 0);
 	// Nor what goes to nobody: a build's or a script's own use of it.
 	MakeBench(s);
 	s.host.Script(s.f, CHEST, WATER, -1);
@@ -1955,4 +1962,18 @@ TEST("storage pile: an NPC's take from before a load of the host's is told once 
 		CHECK(HandedOut(s.f, { &s.host, &s.guest }, s.guest));
 		CHECK(s.guest.In(CHEST, WATER) == 2);
 	}
+}
+
+TEST("storage pile: a friend who looks sees an NPC's take at once, not only as the chest is listed again")
+{
+	Session s;
+	s.Share();
+	s.guest.OpenMenu(s.f, CHEST);
+	s.Settle(2);
+	REQUIRE(s.guest.In(CHEST, STIMPAK) == 5);
+	const auto listed = s.host.storage.State().Stats().listed;
+	s.f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::OthersTook{ CHEST, STIMPAK, 2 }));  // (the message alone: no listing follows)
+	s.Settle(2);
+	CHECK(s.host.storage.State().Stats().listed == listed);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 3);
 }
