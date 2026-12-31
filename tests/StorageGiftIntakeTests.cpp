@@ -286,6 +286,24 @@ TEST("storage gift intake: the file can't be written: the gift lies there for an
 	}
 }
 
+TEST("storage gift intake: the file can't be written as the chest is listed, and nothing is said after that: the gift goes in at the next try")
+{
+	TempSessionFile file;
+	Play            p{ Saved(file) };
+	p.Gives();  // the chest is nobody's yet
+	const auto blocked = file.path.string() + ".tmp";
+	REQUIRE(p.f.fake->Settle());
+	std::filesystem::create_directory(blocked);
+	p.Ready();
+	CHECK(p.f.LoggedSoon("could not save the session"));
+	CHECK(p.Lying(Gun(BARREL)) == 1);
+	std::filesystem::remove(blocked);
+	p.f.Advance(seconds{ 20 });
+	CHECK(p.f.LoggedSoon("is one of shared storage", seconds{ 5 }));
+	p.Hear();
+	Piled(p, Gun(BARREL), 1, 1);
+}
+
 TEST("storage gift intake: a gift that couldn't be written in leaves nothing behind: an old save then takes nothing out of a friend's share")
 {
 	TempSessionFile file;

@@ -474,6 +474,40 @@ TEST("storage access: their share goes out to them as access goes, what the othe
 	p.Counted(2, 130);
 }
 
+TEST("storage access: long after the last look a share still goes out as access goes, as a share comes about, and as its owner is back")
+{
+	Shared p;
+	p.Stash(2, 30);
+	p.Move(p.other, Gun(SIGHT), -1);
+	p.Say(AccessRule::kChosen, { { p.guest.game.id, true }, { p.other.game.id, true } });
+	p.Hear();
+	CHECK(Shared::May(p.guest));
+	p.Wait();  // each time: nothing is left to look for
+	p.Shut();
+	CHECK(p.Until([&] { return p.Theirs(1, 30); }));
+	p.Wait();
+	p.Move(p.other, Gun(SIGHT), 1);  // the friend's again
+	CHECK(p.Until([&] { return p.Theirs(2, 30); }));
+	p.Open();
+	p.guest.game.Share();
+	p.Hear();
+	CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 2);
+	p.Away();
+	p.SayShut();
+	p.host.Hear();
+	p.other.Hear();
+	for (int i = 0; i < 3; ++i) {
+		p.f.Advance(seconds{ 1 });
+		std::this_thread::sleep_for(std::chrono::milliseconds{ 20 });
+		p.host.Hear();
+	}
+	CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 2);
+	p.Back();
+	CHECK(p.Until([&] { return p.Theirs(2, 30); }));
+	CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 0);
+	p.Counted(2, 130);
+}
+
 TEST("storage access: while they are away their share waits, and is theirs as they are back; by a host who is away or not listed too")
 {
 	for (int state = 0; state < 3; ++state) {

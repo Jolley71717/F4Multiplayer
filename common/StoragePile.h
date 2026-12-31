@@ -219,6 +219,9 @@ namespace StoragePile
 			}
 		}
 
+		// Another number after anything that may have changed whose share of what is how much, or who the host is.
+		[[nodiscard]] std::uint64_t Changes() const { return changes; }
+
 		[[nodiscard]] bool Knows(std::uint32_t a_container) const { return containers.contains(a_container); }
 
 		// ---- moves, once numbered ---------------------------------------------------------------------------------------
@@ -879,6 +882,7 @@ namespace StoragePile
 			tallies.clear();
 			host = 0;
 			friendShares = 0;
+			++changes;
 		}
 
 	private:
@@ -1062,6 +1066,7 @@ namespace StoragePile
 			Shares     out = a_change();
 			friendShares += Friends(a_shares);
 			friendShares -= before;
+			++changes;
 			return out;
 		}
 
@@ -1072,6 +1077,7 @@ namespace StoragePile
 
 		void Recount()
 		{
+			++changes;
 			friendShares = 0;
 			for (const auto& [container, items] : containers) {
 				for (const auto& [item, entry] : items) {
@@ -1105,6 +1111,7 @@ namespace StoragePile
 		std::map<Key, Tally>                                   tallies;     // what they did in all
 		std::set<std::uint32_t>                                pending;     // shares out of the true copy, not handed over yet
 		std::uint32_t                                          host = 0;
+		std::uint64_t                                          changes = 0;  // Changes
 		std::size_t                                            friendShares = 0;  // friends' shares above 0, over every item (Reserved)
 		std::size_t                                            logSize = 0;
 		std::size_t                                            logMost = 0;

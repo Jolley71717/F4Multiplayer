@@ -432,6 +432,7 @@ namespace ServerParts
 			const auto mark = pile.MarkOf(a_index);
 			return mark && mark->kind == Protocol::PileKind::kBack && mark->playerId == a_player.id;
 		});
+		storageShutDue = true;  // (what a closed container holds can go out now)
 		const bool claimed = listed == StorageBook::Listed::kClaimed;
 		switch (listed) {
 		case StorageBook::Listed::kNotHost:
@@ -835,6 +836,7 @@ namespace ServerParts
 				a_player.id));
 		}
 		a_player.storageSettled = !cut;
+		storageShutDue = true;
 		if (cut) {
 			if (!unnamed) {
 				log(std::format("server: player {}'s storage moves can't all be put right ({} changes, past their share of the container table or a full one); "

@@ -93,6 +93,7 @@ namespace ServerParts
 	void ServerRun::accessChanged()
 	{
 		storageShutLook = {};
+		storageShutDue = true;
 		for (auto& [key, player] : players) {
 			if (!player.welcomed) {
 				continue;
@@ -189,12 +190,23 @@ namespace ServerParts
 	// load, the switch). A friend's as if they left (pileWork, handlePileDone); one who is away keeps theirs in it until they are back and
 	// settled, as handing over is a change in their world. The host's player's in one change of their own, which their game does in both
 	// places: out of its container, into their hands.
+	//
+	// Every rule is looked at for every player, so only when one of the things that decide it changed since the last look: whose share is
+	// how much (the pile counts its changes), who is here and settled, room in the log, and what storageShutDue stands for.
 	void ServerRun::handOutShut(Clock::time_point a_now)
 	{
 		if (!storageAccess.Any() || !pileOn() || a_now < storageShutLook) {
 			return;
 		}
 		storageShutLook = a_now + STORAGE_SHUT_LOOK;
+		ShutSeen seen{ .shares = pile.Changes(), .full = logFull(), .noWay = changesUsed() >= maxWorldEntries, .players = {} };
+		for (const auto& [key, player] : players) {
+			seen.players.push_back({ key, player.helloId, player.welcomed && !player.worldStateOwed && player.waitingHello.empty(), player.storageSettled });
+		}
+		if (!std::exchange(storageShutDue, false) && seen == storageShutSeen) {
+			return;
+		}
+		storageShutSeen = std::move(seen);
 		const auto first = containerChanges.size();
 		for (const auto& entry : storageAccess.All()) {
 			if (!pile.Knows(entry.container) || pileReleasing.contains(entry.container)) {

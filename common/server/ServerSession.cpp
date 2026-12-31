@@ -202,6 +202,7 @@ namespace ServerParts
 					gearKept = true;
 				}
 				storageAccess.Restore(saved->access);
+				storageShutDue = true;
 				for (const auto& destruction : saved->destructions) {
 					destructions[destruction.refId] = destruction;
 				}
@@ -561,6 +562,7 @@ namespace ServerParts
 		giftsWait = false;
 		gearFullLogged = false;
 		storageAccess.Clear();
+		storageShutDue = true;
 		pileDone = 0;
 		pileWaiting.clear();
 		pileReleasing.clear();
