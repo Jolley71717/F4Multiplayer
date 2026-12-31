@@ -161,6 +161,9 @@ namespace ServerParts
 		case MessageType::kReportHostSettlements:
 			handleHostSettlements(a_player, a_data);
 			break;
+		case MessageType::kReportOwnSettlements:
+			handleOwnSettlements(a_player, a_data);
+			break;
 		case MessageType::kReportTimeScale:
 			handleTimeScale(a_player, a_data);
 			break;
@@ -676,6 +679,7 @@ namespace ServerParts
 				together.Tick(now, words);
 				sayTogether(words, 0);
 			});
+			step("whose settlement it is", [&] { decideRunners(); });  // (a change may have waited for someone to walk away)
 			step("starting the group again", [&] { startGroupAgain(now); });
 			if (now >= waitingNext) {
 				step("builds waiting for the host", [&] {

@@ -118,21 +118,22 @@ namespace BuiltWalk
 	public:
 		// The cells to look over for what our player built, of a_fresh (attached since the last look) and a_attached (all that
 		// are now, those with them): none while our game doesn't report it (Shares), and all of them once it does. The host may
-		// turn bShareGuestBuilds on while a guest stands in their settlement, whose cells attached long ago.
-		[[nodiscard]] std::vector<std::uint32_t> CellsToLook(bool a_shares, std::span<const std::uint32_t> a_fresh, const std::set<std::uint32_t>& a_attached)
+		// turn bShareGuestBuilds on while a guest stands in their settlement, whose cells attached long ago. a_again: whose
+		// settlement is whose has changed (SettlementRunners.h): all of them too.
+		[[nodiscard]] std::vector<std::uint32_t> CellsToLook(bool a_shares, std::span<const std::uint32_t> a_fresh, const std::set<std::uint32_t>& a_attached, bool a_again = false)
 		{
 			const bool before = std::exchange(shared, a_shares);
 			if (!a_shares) {
 				return {};
 			}
-			return before ? std::vector<std::uint32_t>{ a_fresh.begin(), a_fresh.end() } : std::vector<std::uint32_t>{ a_attached.begin(), a_attached.end() };
+			return before && !a_again ? std::vector<std::uint32_t>{ a_fresh.begin(), a_fresh.end() } : std::vector<std::uint32_t>{ a_attached.begin(), a_attached.end() };
 		}
 
 		// A reference found in a cell, or in a workbench's list: queued to be reported, once a session.
 		// False if it isn't one its player built, or it was offered already.
 		bool Offer(const Piece& a_piece)
 		{
-			if (!Built(a_piece) || queued.size() >= MAX_QUEUED || !seen.insert(a_piece.ref).second) {
+			if (!Built(a_piece) || queued.size() >= MAX_QUEUED || !seen.try_emplace(a_piece.ref, a_piece.bench).second) {
 				return false;
 			}
 			waiting.insert(a_piece.ref);
@@ -148,13 +149,29 @@ namespace BuiltWalk
 			if (!Built(a_piece) || queued.size() >= MAX_QUEUED || !waiting.insert(a_piece.ref).second) {
 				return false;
 			}
-			seen.insert(a_piece.ref);
+			seen[a_piece.ref] = a_piece.bench;
 			queued.push_back(a_piece);
 			return true;
 		}
 
 		// The piece is gone: its ID may be another's next.
 		void Forget(std::uint32_t a_ref) { seen.erase(a_ref); }
+
+		// Whose settlement it is has changed: what was offered of it is offered anew when it is looked over again, should it be
+		// ours to tell, and what is in line of it leaves the line. The pieces it had.
+		std::vector<std::uint32_t> ForgetAt(std::uint32_t a_bench)
+		{
+			std::erase_if(queued, [&](const Piece& a_piece) { return a_piece.bench == a_bench && waiting.erase(a_piece.ref) != 0; });
+			std::vector<std::uint32_t> out;
+			std::erase_if(seen, [&](const auto& a_entry) {
+				if (a_entry.second != a_bench) {
+					return false;
+				}
+				out.push_back(a_entry.first);
+				return true;
+			});
+			return out;
+		}
 
 		// Reports up to a_max of what is queued, in the order found. One that can't be reported now stays
 		// first in line, for the next frame.
@@ -187,7 +204,7 @@ namespace BuiltWalk
 		[[nodiscard]] std::uint32_t Reported() const { return reported; }
 
 	private:
-		std::unordered_set<std::uint32_t> seen;  // offered this session
+		std::unordered_map<std::uint32_t, std::uint32_t> seen;  // offered this session, and at which workbench
 		std::unordered_set<std::uint32_t> waiting;  // in line
 		std::deque<Piece>                 queued;
 		std::uint32_t                     reported = 0;  // ever, for the status line

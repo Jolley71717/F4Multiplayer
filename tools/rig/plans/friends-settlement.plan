@@ -1,0 +1,36 @@
+# friends-settlement.plan: a settlement the friend built alone, in their own save, that the host doesn't own: everybody sees it.
+#
+# FAULT    The host saw nothing of what the friend had built there before the session.
+# ORDER    By worth: the settlement is seen (and what it costs the host in frames), then the host's own save, loaded alone, holds nothing of it.
+#          The change of owner is last but one in worth and needs the session, so it runs before the save.
+# ALONE    Each step runs by itself: its script makes what it needs when no step before it did (joinplans.sh friends-settlement:<step>).
+# SAVES    One quick save on the host, in the saved step: what is tested is that very save. The runner puts both games' saves back.
+#          Play that step on the Intel PC's rig only: no plan saves on the host of the other one. The other two steps run on either.
+# SET-UP   By console and the dev channel, said so in each step's output (repro/friends-settlement.sh names all of it).
+# LOOKS    The host's frame times are "look:" lines, for reading, not checks: alone, with the friend and the pieces, with the pieces alone.
+# It builds 300 pieces first (PIECES), one by one: about an hour in all (an estimate, not timed).
+pr     1489
+title  A settlement the friend built alone stands for everybody
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'WorkshopSync: .*(is run by|our player owns|put away|shown again)'
+
+step show
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true'
+need host rules 'shareGuestBuilds=false' -- the rule that shares every guest's building is off
+run repro/friends-settlement.sh show
+expect exit 0 -- the host's game shows every piece the friend built, also after the friend leaves
+expect vm has 'WorkshopSync: the settlement of workbench 000250FE is run by our game'
+expect host has 'WorkshopSync: the settlement of workbench 000250FE is run by a friend.s game'
+
+step owner
+need vm 'net status' 'status=joined' rejoin
+run repro/friends-settlement.sh owner
+expect exit 0 -- the host who becomes the owner runs it once everyone has left, and the friend's world keeps all of its own
+
+step saved
+need vm 'net status' 'status=joined' rejoin
+run repro/friends-settlement.sh saved
+expect exit 0 -- the host's save made in the session, loaded alone, has none of the friend's pieces

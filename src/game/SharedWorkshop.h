@@ -134,6 +134,13 @@ namespace SharedWorkshop
 			owned.insert(a_bench);
 		}
 
+		// What the answers said there is out of date.
+		void Forget(std::uint32_t a_bench)
+		{
+			owned.erase(a_bench);
+			notOwned.erase(a_bench);
+		}
+
 		[[nodiscard]] bool IsNotOwned(std::uint32_t a_bench) const { return notOwned.contains(a_bench); }
 		[[nodiscard]] bool IsOwned(std::uint32_t a_bench) const { return owned.contains(a_bench); }
 		[[nodiscard]] std::size_t Size() const { return owned.size() + notOwned.size(); }

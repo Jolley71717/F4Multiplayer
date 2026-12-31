@@ -770,6 +770,93 @@ namespace ServerParts
 		broadcast(Protocol::Encode(hostSettlements.Message(), Protocol::MessageType::kHostSettlements), true, a_player.key);
 	}
 
+	// A player's game names every settlement its player owns (common/SettlementRunners.h), after its welcome, after a load and when
+	// that changes. Under the rule, and outside the event budget, as the host's settlements are.
+	void ServerRun::handleOwnSettlements(Player& a_player, std::span<const std::uint8_t> a_data)
+	{
+		if (!a_player.welcomed || !options.rules.sharedWorkshop) {
+			return;
+		}
+		if (const auto report = Protocol::DecodeOwnSettlements(a_data)) {
+			settlementRunners.Report(a_player.id, report->owned);
+			decideRunners();
+		}
+	}
+
+	// Who runs each settlement now, and what follows from a change: what everybody but the new one had built there leaves the
+	// session (it stands on in their own worlds, where it is put away, and each of their games forgets it as it hears of the
+	// change), then everyone is told, and the new one's game tells of theirs.
+	void ServerRun::decideRunners()
+	{
+		if (!options.rules.sharedWorkshop) {
+			return;
+		}
+		const auto host = localHost();
+		// Someone whose place isn't known yet may be there.
+		const auto stands = [&](const Protocol::OwnSettlement& a_at) {
+			return std::ranges::any_of(players, [&](const auto& a_entry) {
+				const auto& player = a_entry.second;
+				return player.welcomed && (!player.hasState || nearPlayer(player, a_at.cell, a_at.worldspace, a_at.x, a_at.y, a_at.z, SettlementRunners::REACH));
+			});
+		};
+		const auto before = settlementRunners.Message();
+		const auto changes = settlementRunners.Decide(options.hostIdentity != 0, host ? host->id : 0, stands,
+			[&](std::uint32_t a_bench, std::uint32_t a_player) { return workshop.OthersBuiltAt(a_player, a_bench); });
+		if (changes.empty()) {
+			return;
+		}
+		for (const auto& change : changes) {
+			if (change.from != 0) {
+				log(std::format("server: player {}'s game runs the settlement of workbench {:08X} now, no longer player {}'s", change.to, change.bench, change.from));
+			}
+			if (settlementRunners.TakesOut(change)) {
+				takeOutPieces(change.to, change.bench);
+			}
+		}
+		if (const auto now = settlementRunners.Message(); now != before) {
+			log(std::format("server: {} settlements are run by friends' games", now.runners.size()));
+			broadcast(Protocol::Encode(now), true, 0);
+			touched();
+		}
+	}
+
+	// Everything anyone but the new runner built at a workbench, out of every game but its builder's. In theirs it stands,
+	// containers and all, so what the session knows of those is kept (unlike builtGone); only gifts lying in one can't be
+	// reached there by the others any more.
+	void ServerRun::takeOutPieces(std::uint32_t a_runner, std::uint32_t a_bench)
+	{
+		std::map<std::uint32_t, std::vector<Protocol::WorkshopItem>> byPlayer;  // a second character's with their player's
+		for (const auto& piece : workshop.TakeOut(a_runner, a_bench)) {
+			byPlayer[WorkshopStore::PlayerOf(piece.playerId)].push_back(piece);
+		}
+		for (const auto& [player, gone] : byPlayer) {
+			takeOutPiecesOf(player, a_bench, gone);
+		}
+	}
+
+	void ServerRun::takeOutPiecesOf(std::uint32_t a_player, std::uint32_t a_bench, const std::vector<Protocol::WorkshopItem>& a_gone)
+	{
+		touched();
+		if (const auto known = workshopBudgets.find(a_player); known != workshopBudgets.end()) {
+			if (const auto budget = budgets.find(known->second); budget != budgets.end()) {
+				auto& added = budget->second.added[kWorkshop];
+				added -= (std::min)(added, a_gone.size());
+			}
+		}
+		const auto builder = std::ranges::find_if(players, [&](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.id == a_player; });
+		Protocol::ForEachChunk(a_gone, Protocol::MAX_ACTORS_PER_PACKET, [&](auto a_first, auto a_last, bool) {
+			broadcast(Protocol::Encode(std::vector<Protocol::WorkshopItem>(a_first, a_last)), true, builder != players.end() ? builder->first : 0);
+		});
+		for (const auto& piece : a_gone) {
+			// One that waited to be built by the host's game (WaitingBuilds) isn't to be built there any more.
+			if (WaitingBuilds::Out out; a_player != hostsPlayerId && waitingBuilds.Lost({ a_player, piece.refId, 0 }, Clock::now(), out)) {
+				carryOut(out);
+			}
+			giftsHolderGone(piece.refId, piece.playerId, std::array<float, 3>{ piece.position[0], piece.position[1], piece.position[2] });
+		}
+		log(std::format("server: {} pieces of player {}'s at workbench {:08X} are out of the session", a_gone.size(), a_player, a_bench));
+	}
+
 	// The open state of a player's own switches and built doors: passed on as theirs, and not kept (their game sends all of
 	// them again when someone joins, and now and then). Their copies in each other game are set so (src/game/BuiltUse.h).
 	void ServerRun::handleBuiltStates(Player& a_player, std::span<const std::uint8_t> a_data)
