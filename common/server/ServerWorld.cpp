@@ -831,7 +831,11 @@ namespace ServerParts
 			tellReloaded(a_player, Clock::now());
 			// A frame lent to them goes back as it was lent: the loaded game no longer wears it (FrameLoan::AfterLoad). Not at a
 			// gap: its game still wears the frame, and an ended loan would leave the frame its owner's no more under them.
-			endLoans([&](const Protocol::FrameLending& a_loan) { return a_loan.borrowerId == a_player.id; });
+			// Nor is a placed frame they lent the lent one any more: their loaded game has it where its save does. (One shared as a
+			// spawn ends with its spawn.)
+			endLoans([&](const Protocol::FrameLending& a_loan) {
+				return a_loan.borrowerId == a_player.id || (a_loan.ownerId == a_player.id && !Protocol::IsSpawnRef(a_loan.spawnId));
+			});
 			// A plugin NPC's vendor factions: what its game said was of the world it threw away (its game tells the loaded
 			// world's afresh, NpcSync::SendVendors), and it forgot the others' word at the load (NpcSync::OnGameLoaded): told
 			// the union again, so a friend's store is on its settler once more.

@@ -145,7 +145,8 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | Pieces with a settler | New, not seen in a game yet | The host's stores, crops, beds and guard posts no longer look unoccupied to a friend when a settler has them. The host's game must have had the settlement loaded. |
 | Settlement goals (beds, food, water, defense) | Synced | Every player reads the same percent. For the Minutemen's jobs that ask for food, water or power: at the host's settlements, with the shared workshop on. |
 | Supply lines and sending settlers | Synced | With the host's Local Leader. |
-| Settlers the host recruited | Partly | Friends see them while the host's game has them loaded (up to 128). |
+| Settlers and animals the host's settlements gained | Partly | Friends see them while the host's game has them loaded (up to 128 together). |
+| Settlers and animals a friend's settlement gained | New, not seen in a game yet | At a settlement of theirs that the host doesn't own, everybody sees them while the friend's game has them loaded. They share the 128 places with the host's. |
 | The settlement's figures | Partly | The workshop bar shows the host's food, water, power, defense, beds and happiness. The Pip-Boy's workshop list still shows your own. |
 | Workbench materials | Synced | One pile at the settlements the host owns (`bSharedStorage`). The host can turn it off as you play, and each player then has their own. |
 | Attacks | Synced | The host's alone (`bSharedAttacks`): one attack, fought together. A friend there while the host is away sees no attackers, and it ends off-screen. |
@@ -163,7 +164,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Conveyor belts | Partly | They run or stop as their builder's game says. What rides on them isn't shared. |
 | Machines (builders, hoppers, storage) | Partly | The game of whoever built one runs it. Friends can put materials in, see what it used, take what it caught in storage, and see it work. Weapons and armor it makes, and what lies on belts, stay in the builder's game. |
 | Elevators you build | Partly | A friend's button press calls it, and it moves in every game. |
-| Building done before the session | Your own | A guest's earlier building stays out of the host's world unless the host turns on `bShareGuestBuilds`. |
+| Building done before the session | Partly | At a settlement the host owns, everyone sees the host's. At one a guest owns and the host doesn't, everyone sees that guest's (building there is still theirs alone). A guest's building anywhere else stays out of the host's world unless the host turns on `bShareGuestBuilds`. |
 | Dedicated server | Not yet | No shared workshop: everyone builds their own pieces, and attacks are each player's own. |
 
 ## Items and trading

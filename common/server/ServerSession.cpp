@@ -41,6 +41,7 @@ namespace ServerParts
 						builders.insert(identity);
 					}
 				}
+				frameUses.Restore(saved->frameUses, saved->framesLeft);
 				deadActors.insert(saved->deadActors.begin(), saved->deadActors.end());
 				for (const auto id : saved->healable) {
 					if (deadActors.contains(id)) {
@@ -202,6 +203,8 @@ namespace ServerParts
 					gearKept = true;
 				}
 				storageAccess.Restore(saved->access);
+				const auto hosting = identities.find(options.hostIdentity);
+				settlementRunners.Restore(saved->settlementRunners, options.hostIdentity != 0 && hosting != identities.end() ? hosting->second : 0);
 				storageShutDue = true;
 				for (const auto& destruction : saved->destructions) {
 					destructions[destruction.refId] = destruction;
@@ -313,6 +316,8 @@ namespace ServerParts
 		}
 		snapshot.wentBack = wentBack;
 		snapshot.wentBackBeyond = wentBackBeyond;
+		snapshot.frameUses = frameUses.All();
+		snapshot.framesLeft = frameUses.AllLeft();
 		for (const auto& [id, trap] : traps) {
 			snapshot.traps.push_back(trap);
 		}
@@ -364,6 +369,7 @@ namespace ServerParts
 			snapshot.giftMarks.push_back({ id, gift.container, gift.item, gift.index });
 		}
 		snapshot.access = storageAccess.All();
+		snapshot.settlementRunners = settlementRunners.Message().runners;
 		for (const auto& [id, destruction] : destructions) {
 			snapshot.destructions.push_back(destruction);
 		}
@@ -534,6 +540,8 @@ namespace ServerParts
 		spawnOrder.clear();
 		questAliasDeaths.Clear();
 		loans.clear();
+		heldReleases.clear();
+		frameUses.Clear();
 		frameKits.clear();
 		npcEquipment.clear();
 		npcSeats.Clear();
@@ -562,6 +570,7 @@ namespace ServerParts
 		giftsWait = false;
 		gearFullLogged = false;
 		storageAccess.Clear();
+		settlementRunners.Clear();
 		storageShutDue = true;
 		pileDone = 0;
 		pileWaiting.clear();

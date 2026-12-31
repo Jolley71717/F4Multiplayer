@@ -664,6 +664,37 @@ TEST("spawns: a copy is placed near us beside its owner, and goes when we leave 
 	CHECK(theirs.Decide(SPAWN, Near(), T0) == Act::kForget);
 }
 
+TEST("spawns: a friend's own suit a plugin placed is copied under its own id, not while they wear it, and takes no absent NPC's place")
+{
+	using SpawnBook::FrameFacts;
+	SpawnBook::Theirs       theirs;
+	constexpr std::uint32_t US = 2, OWNER = 1, COPY = 0xFF000778, FIRST = 0x0003F2B4;
+	const auto              suit = [&](std::uint32_t a_id) { return Protocol::Spawn{ OWNER, a_id, FRAME, 0, WORLD, 1000.0f, 2000.0f, 100.0f, 0.5f, 0, 0, Protocol::SpawnKind::kFrame }; };
+	REQUIRE(theirs.Add(suit(FIRST), US));
+	CHECK(SpawnBook::Theirs::PlacedSuit(theirs.Find(FIRST)->spawn));
+	CHECK(theirs.AbsentCount() == 0);
+	CHECK(!SpawnBook::Theirs::PlacedSuit(Protocol::Spawn{ OWNER, SPAWN, FRAME, 0, WORLD, 0, 0, 0, 0, 0, 0, Protocol::SpawnKind::kFrame }));  // made in their game
+
+	CHECK(theirs.DecideFrame(FIRST, { .inView = true, .worn = true }, T0) == Act::kNone);
+	CHECK(theirs.DecideFrame(FIRST, { .inView = true, .oursThere = true }, T0) == Act::kNone);
+	CHECK(theirs.DecideFrame(FIRST, { .inView = true }, T0) == Act::kPlace);
+	theirs.Placed(FIRST, COPY, T0);
+	CHECK(theirs.IdOf(COPY) == FIRST);
+	const FrameFacts stands{ .inView = true, .copyThere = true, .copyAt = At(1000.0f), .copyHeading = 0.5f };
+	CHECK(theirs.DecideFrame(FIRST, stands, T0 + 1s) == Act::kNone);
+	auto worn = stands;
+	worn.worn = true;  // they got in: it is on their stand-in from now
+	CHECK(theirs.DecideFrame(FIRST, worn, T0 + 1s) == Act::kDiscard);
+
+	// As many of one player's as the server keeps of them, and no more.
+	std::size_t taken = 1;
+	for (std::uint32_t id = FIRST + 1; id < FIRST + 1 + Protocol::MAX_FRAME_USES; ++id) {
+		taken += theirs.Add(suit(id), US) ? 1 : 0;
+	}
+	CHECK(taken == Protocol::MAX_FRAME_USES);
+	CHECK(theirs.Add(suit(FIRST), US));  // one known already is taken again
+}
+
 TEST("spawns: a friend's plugin NPC our game has no reference of is placed from its roll, under its own id")
 {
 	// The Nexus report on 0.9.2: a random encounter (RETravelKMK04) moved its Mr Gutsy, REMisterGutsy01REF, a temporary

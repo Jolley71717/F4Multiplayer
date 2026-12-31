@@ -112,6 +112,11 @@ namespace SaveRecords
 				.save = &Of<&ParkedSuits::SaveRecord>,
 				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs& a_toOurs) { ParkedSuits::LoadRecord(a_bytes, a_toOurs); },
 				.revert = &ParkedSuits::RevertRecord },
+			// When each was used last. After the suits, as it is read onto them.
+			Row{ .tag = 'SUTM', .name = "when our player's power armor was used", .oldest = SuitBook::TIMES_VERSION, .newest = SuitBook::TIMES_VERSION, .longest = SuitBook::MAX_TIMES_RECORD,
+				.save = &Of<&ParkedSuits::SaveTimes>,
+				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs& a_toOurs) { ParkedSuits::LoadTimes(a_bytes, a_toOurs); },
+				.revert = &ParkedSuits::RevertRecord },
 			// The form ids LooksMenu may still keep a friend's looks under in this same save (LooksMenu): cleared after its load.
 			// Ids made at runtime only, which no load order changes. LooksSave::Encode: a count and at most BodyMorphs::MAX_SAVED ids.
 			Row{ .tag = 'LOOK', .name = "the friends' looks", .oldest = 1, .newest = 1, .longest = 2 + 4 * 512,

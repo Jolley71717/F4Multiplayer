@@ -737,7 +737,8 @@ namespace RemoteEdits
 
 	// Whether another player's move or scrap of a piece a settlement came with (a plugin's reference: the same in every
 	// world, so it is our own piece that moves or goes) is made in our world. The host's game's always (its world is the
-	// session's, and it performs friends' requests at its settlements from wherever its player stands), and anyone's at a
+	// session's, and it performs friends' requests at its settlements from wherever its player stands), as that of the friend
+	// whose game runs the settlement (a_lastWord: SettlementRunners::HasLastWord), and anyone's at a
 	// settlement our player doesn't own here, as before. At one our player owns, a friend's live edit is made while their
 	// stand-in is at that settlement (kLiveAt: EditorAt, now or in the EDITOR_GRACE before), as workshop mode edits only
 	// there; one from far away is not (kLiveAway), and neither is the same edit when the session sends it again in this
@@ -754,9 +755,9 @@ namespace RemoteEdits
 		kUnjudged,
 	};
 
-	constexpr bool WorldPieceEditApplies(bool a_fromHost, bool a_ourSettlement, WorldEdit a_edit, bool a_refusedLive)
+	constexpr bool WorldPieceEditApplies(bool a_lastWord, bool a_ourSettlement, WorldEdit a_edit, bool a_refusedLive)
 	{
-		if (a_fromHost || !a_ourSettlement) {
+		if (a_lastWord || !a_ourSettlement) {
 			return true;
 		}
 		return a_edit == WorldEdit::kLiveAt || a_edit == WorldEdit::kUnjudged || (a_edit == WorldEdit::kCatchUp && !a_refusedLive);

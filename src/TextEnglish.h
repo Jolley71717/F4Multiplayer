@@ -347,7 +347,7 @@ namespace Text
 		{ "quest.hostile_companion_unnamed", "{player}'s choice turns a faction on you: {companion} leaves you, as the game's kick-out has it" },
 		{ "quest.a_companion", "your companion" },
 		{ "workshop.rescued", "What you kept in a friend's container is in your inventory" },
-		{ "workshop.putaway", "Your own pieces that the host's settlement already shows are hidden for this session. They come back when it ends." },
+		{ "workshop.putaway", "Your own pieces that this settlement already shows for everyone are hidden for this session. They come back when it ends." },
 		{ "workshop.shared.built", "Built as the host's piece: on their grid, in their settlement" },
 		// Said once at a settlement: a friend builds there while the host is somewhere else.
 		{ "workshop.shared.waits", "The host isn't here: it becomes the host's piece once they come near. Until then it stays yours" },
@@ -367,7 +367,7 @@ namespace Text
 		{ "workshop.shared.wire_already", "Those two are wired already on the host's grid" },
 		{ "workshop.shared.wire_no_end", "One end of that wire takes no wire in the host's game" },
 		{ "workshop.shared.no_grab", "That's the host's piece: you can wire it here, not move it" },
-		{ "workshop.shared.no_settler_trade", "That's the host's settler: only the host can trade with them" },
+		{ "workshop.shared.no_settler_trade", "That settler is another player's: only they can trade with them" },
 		{ "workshop.shared.no_answer", "The host's game didn't answer in time: the piece is your own" },
 		{ "workshop.shared.no_form", "The host's game doesn't have {file}: the piece is your own" },
 		{ "workshop.shared.no_form_here", "The host's game doesn't have {file}: that can't be done here" },

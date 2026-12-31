@@ -8,6 +8,7 @@
 #include <optional>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -228,7 +229,20 @@ namespace PutAway
 	// stays in memory wherever it is), in an attached cell (SettlerFacts). And it is let go (shown again) the moment either
 	// stops: checked every frame (Keep), and at its cell's pre-detach event, before the cell can go, its flag is cleared at
 	// once (Detaching) and it is let go at the next frame. So while it is disabled by us it is persistent, in an attached cell,
-	// and reachable before a save; two guards would have to fail together for a save to hold it disabled. A temporary settler
+	// and reachable before a save; two guards would have to fail together for a save to hold it disabled.
+	//
+	// **We hold it ourselves meanwhile** (Holds). The game makes a reference persistent while something of its own holds it (an
+	// alias, a scene) and lets go again whenever it likes: a built turret's flag came and went, and the turret was put away and
+	// shown again every half second. So before our disable the engine is asked to keep it (BGSDynamicPersistenceManager::
+	// PromoteReference, its own base object as the owner), and asked to let go (DemoteReference, the same owner) once it stands
+	// again. One the engine won't keep is left standing, and not asked for again in the session. So a turret need not be
+	// persistent beforehand. A settler, a robot must be, and is then held the same way.
+	//
+	// A save in the session may hold our promotion with the reference (its disabled flag is cleared as ever). The worst of it is
+	// one reference kept in memory; nothing is lost, and the next session's let-go takes it off (a second promotion by the same
+	// owner adds nothing).
+	//
+	// A temporary settler
 	// (a beacon's recruit may be one: CreateActor places it without forcing it persistent) is left standing, as before:
 	// logged, for the rig to see how many.
 	//
@@ -250,8 +264,22 @@ namespace PutAway
 	// neither puts that settler away nor puts it away again until the flag has come on (the game's) or the note has aged out.
 	//
 	// Which one counts is the same test the host's game shares one by (SettlerSpawns::BenchToName), read on our own: linked as
-	// a workshop's own to the workbench, alive, commandable, no robot, not our player's companion. A plugin's settler is the
+	// a workshop's own to the workbench, alive, commandable, not our player's companion. A plugin's settler is the
 	// same in every game (NpcSync runs it); our copies of a friend's spawns and pieces are theirs.
+	//
+	// **A robot of our own there** (Automatron's workbench) goes the same way, with two of its kind left standing: one that is
+	// or ever was our player's companion (theirs to fetch whenever they like, MadeCompanions.h shares it), and one made in this
+	// session (RobotsBefore), as a piece built in it stands. An armor rack is an actor too, and never one of these.
+	//
+	// **A turret of our own there** is a piece, so it goes as the pieces do: only one from before the session, where the host's
+	// copy of the same turret stands at its spot (Covered). It is disabled as a settler is, since one only hidden would still
+	// shoot and be shot. One wired or on a power grid stays: what a disable leaves of its wires is not known. A turret at the
+	// host's spot keeps the host's copy from being made there, unless it is one to go (Yields).
+	//
+	// **What a disable would take with it.** The engine's Disable (+515FC0, ID 2201151; read in 1.11.240, not run) deletes
+	// every item on the reference's dropped-item list (extra 0x39), so a settler who dropped their weapon would lose it from
+	// our own world for good, and it switches the reference's enable-state children (extra 0x37) with it. One with either is
+	// never put away (Harmless).
 	// Whether a name the engine's string pool gave back is a_want, in any case (the pool keeps the first spelling it saw).
 	[[nodiscard]] inline bool SameNameAnyCase(std::string_view a_name, std::string_view a_want)
 	{
@@ -285,34 +313,131 @@ namespace PutAway
 		bool          hostOwns = false;     // ...which is one of the host's settlements (the host's game said so)
 		bool          alive = false;
 		bool          companion = false;    // our player's companion: the companion handling's, never put away
-		bool          commandable = false;  // our workshop mode would offer Command on it (no turret, brahmin or other creature)
-		bool          built = false;        // a robot: a piece workshop mode builds (the pieces' rule, BuiltWalk)
+		bool          commandable = false;  // our workshop mode would offer Command on it (no turret, brahmin or other animal)
+		bool          animal = false;       // one of the settlement's animals (SettlerSpawns::Animal): goes as a settler does
+		bool          rack = false;         // an armor rack: a piece that is an actor, never one of these
+		bool          robot = false;        // a robot (its live race's keyword)...
+		bool          wasCompanion = false; // ...that has been our player's companion
+		bool          turret = false;       // a turret...
+		bool          covered = false;      // ...at whose spot the host's copy of the same one stands
+		bool          powered = false;      // ...that has to do with power: wires, a grid, or a need of it
+		bool          madeNow = false;      // a robot (RobotsBefore) or a turret made in this session
 		bool          persistent = false;   // the reference's persistent flag: kept in memory wherever it is
+		bool          stands = false;       // the engine didn't keep it for us in this session (Settlers::Stands): left standing
 		bool          attached = false;     // its cell is attached now
+		bool          dropped = false;      // it has a dropped-item list: a disable would delete those items
+		bool          switches = false;     // other references are switched on and off with it
 	};
 
-	// Whether the actor is one of our own settlers at one of the host's settlements, whatever its reference's kind.
-	[[nodiscard]] constexpr bool SettlerOfHost(const SettlerFacts& a_facts)
+	// Whether it is of a kind that goes: a turret by the pieces' rule, a robot from before the session that never was our
+	// companion, a settler, an animal of the settlement's.
+	[[nodiscard]] constexpr bool KindGoes(const SettlerFacts& a_facts)
 	{
-		return a_facts.runtime && !a_facts.theirs && a_facts.bench != 0 && a_facts.hostOwns && a_facts.alive && !a_facts.companion && a_facts.commandable &&
-		       !a_facts.built;
+		if (a_facts.rack) {
+			return false;
+		}
+		if (a_facts.turret) {
+			return a_facts.covered && !a_facts.powered && !a_facts.madeNow;
+		}
+		return (a_facts.commandable || a_facts.animal) && !(a_facts.robot && (a_facts.wasCompanion || a_facts.madeNow));
 	}
 
-	// Whether it may be put away now: one of them (SettlerOfHost), and a reference that can't be unloaded while we hold it.
+	// Whether the actor is one of our own settlers, robots or turrets at one of the host's settlements, whatever its
+	// reference's kind.
+	[[nodiscard]] constexpr bool SettlerOfHost(const SettlerFacts& a_facts)
+	{
+		return a_facts.runtime && !a_facts.theirs && a_facts.bench != 0 && a_facts.hostOwns && a_facts.alive && !a_facts.companion && KindGoes(a_facts);
+	}
+
+	// Whether disabling it changes nothing else in our world.
+	[[nodiscard]] constexpr bool Harmless(const SettlerFacts& a_facts)
+	{
+		return !a_facts.dropped && !a_facts.switches;
+	}
+
+	// Whether the engine keeps it in memory, or may be asked to (Holds): a turret is persistent only now and then.
+	[[nodiscard]] constexpr bool Keepable(const SettlerFacts& a_facts)
+	{
+		return (a_facts.persistent || a_facts.turret) && !a_facts.stands;
+	}
+
+	// Whether it may be put away now: one of them (SettlerOfHost), a reference that can't be unloaded while we hold it, and
+	// one whose disable takes nothing else with it.
 	[[nodiscard]] constexpr bool SettlerEligible(const SettlerFacts& a_facts)
 	{
-		return SettlerOfHost(a_facts) && a_facts.persistent && a_facts.attached;
+		return SettlerOfHost(a_facts) && Keepable(a_facts) && a_facts.attached && Harmless(a_facts);
 	}
 
 	// Whether it is only waiting to be put away: from when it is one of them until it is disabled, whatever it does meanwhile.
 	// The session never hears of it (Spawns::Share). Shared while it fought, the host's game had a second garrison beside its
 	// own (the Castle's siege, 2026-12-21), and its copy's death in another game could have killed it in our world, where its
 	// record's protection lets only our player do that. One shared before it was linked to the workbench is let go. A temporary
-	// reference is never put away, so it is shared as any NPC our game made.
+	// reference is never put away, nor is one that switches others, so either is shared as any NPC our game made. One that
+	// dropped something is still kept from the session: it drops its weapon in the very fight that would share it.
 	[[nodiscard]] constexpr bool SettlerAwaits(const SettlerFacts& a_facts)
 	{
-		return SettlerOfHost(a_facts) && a_facts.persistent;
+		return SettlerOfHost(a_facts) && Keepable(a_facts) && !a_facts.switches;
 	}
+
+	// Whether a turret of ours gives its spot to the host's copy: it would go once the copy stands there. Any other keeps the
+	// copy from being made, and stands for it.
+	[[nodiscard]] constexpr bool Yields(SettlerFacts a_facts)
+	{
+		a_facts.covered = true;
+		return a_facts.turret && SettlerOfHost(a_facts) && Keepable(a_facts) && Harmless(a_facts);
+	}
+
+	// Which of our robots at the host's settlements were there before the session. The robot workbench sends no event of a
+	// robot it makes, and workshop mode's hand-over leaves robots alone, so what tells is the workbench's own list: a robot
+	// listed at our first look at it in the session was there before; one listed later was made in it (or sent there), and
+	// stands. The list names a persistent reference wherever it is, and no other kind is put away. By id and handle: an id
+	// the game gave to another robot since is not the first one's. Any doubt leaves the robot standing.
+	class RobotsBefore
+	{
+	public:
+		struct Seen
+		{
+			std::uint32_t ref = 0;
+			std::uint32_t handle = 0;
+		};
+
+		// A look at a_bench: every robot of ours linked to it.
+		void Look(std::uint32_t a_bench, const std::vector<Seen>& a_robots)
+		{
+			const auto [it, first] = before.try_emplace(a_bench);
+			for (const auto& robot : a_robots) {
+				if (first) {
+					it->second.insert_or_assign(robot.ref, robot.handle);
+				} else if (const auto was = it->second.find(robot.ref); was == it->second.end() || was->second != robot.handle) {
+					made.insert(robot.ref);
+				}
+			}
+		}
+
+		[[nodiscard]] bool Has(std::uint32_t a_bench, std::uint32_t a_ref, std::uint32_t a_handle) const
+		{
+			const auto it = before.find(a_bench);
+			if (it == before.end() || made.contains(a_ref)) {
+				return false;
+			}
+			const auto was = it->second.find(a_ref);
+			return was != it->second.end() && was->second == a_handle;
+		}
+
+		// A load in the session: every handle is another. What was made in the session is still that in the save loaded.
+		void Loaded() { before.clear(); }
+
+		// The session was left for good.
+		void Left()
+		{
+			before.clear();
+			made.clear();
+		}
+
+	private:
+		std::unordered_map<std::uint32_t, std::unordered_map<std::uint32_t, std::uint32_t>> before;  // by workbench: id, handle
+		std::unordered_set<std::uint32_t>                                                   made;
+	};
 
 	// The settlers seen waiting, for the log: each is said once, and once more when one said as calm gets into a fight. The rig
 	// tells by it whether a run had a fight in it at all (repro/castle-siege.sh garrison).
@@ -382,6 +507,74 @@ namespace PutAway
 		return a_persistent && a_attached ? SettlerKeep::kKeep : SettlerKeep::kRelease;
 	}
 
+	// Our own hold on each one put away, so its persistent flag can't go while our disable is on it. Main thread only.
+	// a_engine: Hold(ref), LetGo(ref), Persistent(ref), Disabled(ref), Gone(ref) (deleted, or no such reference any more).
+	class Holds
+	{
+	public:
+		// Before our disable. False: the engine doesn't keep it, nothing of ours is left on it, and it is to stand.
+		template <class Engine>
+		bool Take(std::uint32_t a_ref, Engine& a_engine)
+		{
+			a_engine.Hold(a_ref);  // (one held already, by us or by a save's hold of ours: adds nothing)
+			if (a_engine.Persistent(a_ref)) {
+				held[a_ref] = false;
+				return true;
+			}
+			a_engine.LetGo(a_ref);  // whatever it did take
+			held.erase(a_ref);
+			return false;
+		}
+
+		// It was let go of (shown again, or left as the game's own disable, a_games). Our hold goes once it is enabled: at once,
+		// or at a later Check while the engine's Enable has not landed. True when the hold went now.
+		template <class Engine>
+		bool Release(std::uint32_t a_ref, bool a_games, Engine& a_engine)
+		{
+			const auto it = held.find(a_ref);
+			if (it == held.end()) {
+				return false;
+			}
+			if (a_engine.Gone(a_ref)) {
+				held.erase(it);  // nothing to let go of
+				return false;
+			}
+			if (!a_games && a_engine.Disabled(a_ref)) {
+				it->second = true;
+				return false;
+			}
+			held.erase(it);
+			a_engine.LetGo(a_ref);
+			return true;
+		}
+
+		// Every frame while any waits for its Enable to land (Waiting). a_games(ref): the game has disabled it since.
+		template <class Engine, class Games>
+		void Check(Engine& a_engine, Games a_games)
+		{
+			std::vector<std::uint32_t> waiting;
+			for (const auto& [ref, leaving] : held) {
+				if (leaving) {
+					waiting.push_back(ref);
+				}
+			}
+			for (const auto ref : waiting) {
+				Release(ref, a_games(ref), a_engine);
+			}
+		}
+
+		[[nodiscard]] std::size_t Waiting() const
+		{
+			return static_cast<std::size_t>(std::ranges::count_if(held, [](const auto& a_one) { return a_one.second; }));
+		}
+		[[nodiscard]] bool        Has(std::uint32_t a_ref) const { return held.contains(a_ref); }
+		[[nodiscard]] std::size_t Size() const { return held.size(); }
+		void                      Forget() { held.clear(); }  // their world is gone
+
+	private:
+		std::unordered_map<std::uint32_t, bool> held;  // whether it only waits to be enabled
+	};
+
 	// What a look does with an eligible settler.
 	enum class SettlerDo : std::uint8_t
 	{
@@ -448,6 +641,9 @@ namespace PutAway
 				entry.pendingLooks = 0;
 				return SettlerDo::kAgain;
 			}
+			if (stands.contains(a_ref)) {
+				return SettlerDo::kNone;  // the engine didn't keep it for us
+			}
 			if (a_disabled || a_gameDisabling) {
 				return SettlerDo::kNone;  // its own game switched it off (or is about to): it switches it on, not us
 			}
@@ -457,6 +653,21 @@ namespace PutAway
 			kept.emplace(a_ref, Entry{ .bench = a_bench, .seen = round });
 			return SettlerDo::kPutAway;
 		}
+
+		// The engine didn't keep one for us as we were about to disable it (Holds::Take): it stands, for the session.
+		void Refused(std::uint32_t a_ref)
+		{
+			kept.erase(a_ref);
+			std::erase(detached, a_ref);
+			LeaveStanding(a_ref);
+		}
+
+		// Never put away again in the session. True the first time.
+		bool               LeaveStanding(std::uint32_t a_ref) { return stands.insert(a_ref).second; }
+		[[nodiscard]] bool Stands(std::uint32_t a_ref) const { return stands.contains(a_ref); }
+
+		// The session was left for good (a load in it keeps them standing).
+		void Left() { stands.clear(); }
 
 		// Someone other than us called the engine's Disable on one we hold (the hook): the disable is the game's from now on.
 		// True when we held it.
@@ -636,6 +847,19 @@ namespace PutAway
 		[[nodiscard]] bool        Ours(std::uint32_t a_ref) const { return kept.contains(a_ref) && kept.at(a_ref).ours; }
 		[[nodiscard]] std::size_t Size() const { return kept.size(); }
 
+		// Those at the workbench whose disable is ours: what our own world's recount there leaves out (PutAwayCount.h).
+		[[nodiscard]] std::vector<std::uint32_t> OursAt(std::uint32_t a_bench) const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [ref, entry] : kept) {
+				if (entry.bench == a_bench && entry.ours) {
+					out.push_back(ref);
+				}
+			}
+			std::ranges::sort(out);
+			return out;
+		}
+
 		[[nodiscard]] std::size_t At(std::uint32_t a_bench) const
 		{
 			return static_cast<std::size_t>(std::ranges::count_if(kept, [&](const auto& a_entry) { return a_entry.second.bench == a_bench; }));
@@ -665,6 +889,8 @@ namespace PutAway
 		}
 
 	private:
+		std::unordered_set<std::uint32_t> stands;  // left standing for the session: the engine did not keep them for us
+
 		struct Entry
 		{
 			std::uint32_t bench = 0;

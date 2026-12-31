@@ -51,6 +51,7 @@
 #include "game/MenuMessages.h"
 #include "game/MenuBadges.h"
 #include "game/PlacingPreview.h"
+#include "game/PlayerOutOfWorld.h"
 #include "game/VehicleModels.h"
 #include "game/FriendMap.h"
 #include "game/MenuIcons.h"
@@ -4132,7 +4133,9 @@ namespace DevCommands
 		// wsres: a friend's pieces counted in our settlements (WorkshopResources). wsres av <refHex>: the reference's settlement
 		// values (value, base, modifiers); wsres mod <refHex> <av> base|perm|temp|damage <delta>; wsres pip [text]: the Pip-Boy's
 		// workshop data; wsres find <text>: buildable objects by name; wsres can <refHex>: the engine's CanProduceForWorkshop
-		// on a piece; wsres sum <benchHex>: a workbench's pieces summed as its recount sums them; wsres state: the mirror.
+		// on a piece; wsres sum <benchHex>: a workbench's pieces summed as its recount sums them; wsres state: the mirror;
+		// wsres counted <refHex>: every figure the recount goes through that isn't 0, the population among them; wsres people
+		// <benchHex>: the actors linked to the workbench, disabled or not, ours or copies. Read only, both.
 		std::string WsRes(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -4158,10 +4161,16 @@ namespace DevCommands
 			if (args.size() == 2 && args[0] == "sum") {
 				return WorkshopResources::SumPieces(LookupRef(args[1]));
 			}
+			if (args.size() == 2 && args[0] == "counted") {
+				return WorkshopResources::DescribeCounted(LookupRef(args[1]));
+			}
+			if (args.size() == 2 && args[0] == "people") {
+				return WorkshopResources::DescribePeople(LookupRef(args[1]));
+			}
 			if (args.size() == 1 && args[0] == "state") {
 				return WorkshopSync::DescribeResources();
 			}
-			return "error: usage: wsres av <refHex> | mod <refHex> <av> base|perm|temp|damage <delta> | pip [text] | find <text> | can <refHex> | sum <benchHex> | state";
+			return "error: usage: wsres av <refHex> | mod <refHex> <av> base|perm|temp|damage <delta> | pip [text] | find <text> | can <refHex> | sum <benchHex> | counted <refHex> | people <benchHex> | state";
 		}
 
 		// wsnumbers [<benchHex>]: the host's settlement figures (WorkshopNumbers.h): the counters, and the figures at the
@@ -6766,6 +6775,7 @@ namespace DevCommands
 			Entry{ "scriptvars", ScriptVars },
 			Entry{ "scripts", ScriptsCommand },
 			Entry{ "setpos", SetPos },
+			Entry{ "breakpos", PlayerOutOfWorld::BreakPosition },
 			Entry{ "paclimb", PaClimb },
 			Entry{ "puppet", Puppet },
 			Entry{ "puppetvoice", PuppetVoice },

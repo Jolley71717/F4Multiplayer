@@ -553,6 +553,10 @@ namespace ProtocolSamples
 			s.push_back({ "BenchSettlers(none)", Encode(BenchSettlers{ REF_A, {} }, type), D(DecodeBenchSettlers) });
 			s.push_back({ "BenchSettlers(forget)", Encode(BenchSettlers{}, type), D(DecodeBenchSettlers) });
 		}
+		s.push_back({ "OwnSettlements", Encode(OwnSettlements{ { { REF_A, 0, 0x3C, 1.0f, -2.0f, 3.0f }, { REF_B, 0x1F0, 0, 0.0f, 0.0f, 0.0f } } }), D(DecodeOwnSettlements) });
+		s.push_back({ "OwnSettlements(none)", Encode(OwnSettlements{}), D(DecodeOwnSettlements) });
+		s.push_back({ "SettlementRunners", Encode(SettlementRunners{ { { REF_A, 2 }, { REF_B, 3 } } }), D(DecodeSettlementRunners) });
+		s.push_back({ "SettlementRunners(none)", Encode(SettlementRunners{}), D(DecodeSettlementRunners) });
 		for (const auto type : { MT::kReportHostSettlements, MT::kHostSettlements }) {
 			s.push_back({ "HostSettlements", Encode(HostSettlements{ 1, { REF_A, REF_B } }, type), D(DecodeHostSettlements) });
 			s.push_back({ "HostSettlements(forget)", Encode(HostSettlements{}, type), D(DecodeHostSettlements) });
@@ -579,6 +583,7 @@ namespace ProtocolSamples
 		s.push_back({ "QuestReward(line)", Encode(QuestReward{ 0, 0, RewardKind::kLine, REF_A, REF_B, 0, { { 0x0000000F, 200 }, { 0x00033778, 4 } } }), D(DecodeQuestReward) });
 		s.push_back({ "QuestReward(stage)", Encode(QuestReward{ 7, 2, RewardKind::kStage, REF_A, 30, 150, { { 0x0000000F, 50 } }, 0x5EED0001 }, MT::kQuestReward), D(DecodeQuestReward) });
 		s.push_back({ "QuestReward(xp only)", Encode(QuestReward{ 0, 0, RewardKind::kStage, REF_A, 1000, 300, {} }), D(DecodeQuestReward) });
+		s.push_back({ "OthersTook", Encode(OthersTook{ REF_A, 0x0000000F, 12 }), D(DecodeOthersTook) });
 		s.push_back({ "StorageShort", Encode(StorageShort{ 17, 2 }), D(DecodeStorageShort) });
 		s.push_back({ "StorageSettle", Encode(StorageSettle{ 3, 120, 40, { 41, 57 }, { { REF_A, 0x0000000F, -3 }, { REF_B, 0x0004835D, 2 } } }), D(DecodeStorageSettle) });
 		s.push_back({ "StorageSettle(owed)", Encode(StorageSettle{ 3, 120, 40, {}, {}, { { REF_A, 0x0000000F, 5 }, { REF_B, 0x0004835D, 1 } } }), D(DecodeStorageSettle) });
@@ -619,6 +624,9 @@ namespace ProtocolSamples
 			lent.kit.push_back(LentItem{ .slot = 7, .base = 0x00075FE4, .health = 0.25f, .core = true });
 			s.push_back({ "FrameLending", Encode(lent, type), D(DecodeFrameLending) });
 		}
+		s.push_back({ "FrameUses(live)", Encode(FrameUses{ true, { { REF_A, REF_B, 0 } } }), D(DecodeFrameUses) });
+		s.push_back({ "FrameUses(saved)", Encode(FrameUses{ false, { { REF_A, REF_B, 1'700'000'000 }, { REF_B, REF_A, 0 } } }), D(DecodeFrameUses) });
+		s.push_back({ "FrameUses(none)", Encode(FrameUses{}), D(DecodeFrameUses) });
 		for (const auto type : { MT::kReportFrameKit, MT::kFrameKit }) {
 			FrameKit kit{ 3, RUNTIME_REF, {} };
 			kit.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC, .templateIndex = 1, .mods = { { 0x0018ADA6, 0, 1 }, { REF_B, 1, 0 } }, .health = 0.5f });
@@ -742,6 +750,7 @@ namespace ProtocolSamples
 		case MT::kBorrowFrame:
 		case MT::kLendFrame:
 		case MT::kReturnFrame:
+		case MT::kFrameUsed:
 		case MT::kReportFrameKit:
 		case MT::kReportNpcSeat:
 		case MT::kNpcSeat:
@@ -846,6 +855,7 @@ namespace ProtocolSamples
 		case MT::kViewStorage:
 		case MT::kReleaseStorage:
 		case MT::kReportStorageShort:
+		case MT::kReportOthersTook:
 		case MT::kStorageSettle:
 		case MT::kStorageCaughtUp:
 		case MT::kStorageReversals:
@@ -883,6 +893,8 @@ namespace ProtocolSamples
 		case MT::kSettlerJobs:
 		case MT::kReportTakenPieces:
 		case MT::kTakenPieces:
+		case MT::kReportOwnSettlements:
+		case MT::kSettlementRunners:
 		case MT::kReportHostSettlements:
 		case MT::kHostSettlements:
 		case MT::kReportRackWeapons:
