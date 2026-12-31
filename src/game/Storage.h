@@ -4,6 +4,7 @@
 
 #include "game/GearWire.h"
 #include "game/SavedIds.h"
+#include "game/StorageAccessPage.h"
 #include "game/StorageView.h"
 
 #include <cstdint>
@@ -68,6 +69,11 @@ namespace Storage
 	void Corrected(const LootSync::Corrected& a_told);     // what became of a correction OnTotals asked for: the log's
 	void OnStashRefused(const Protocol::StashRefusal& a_refusal);
 	void OnAccess(const Protocol::StorageAccessRight& a_right);  // whether our player may use a container (StorageGuard.h)
+
+	// The menu's page of who may use the container our player opened last, if it is theirs to say; and their word on it. The server
+	// decides, and the page shows what it says (OnAccess). Main thread.
+	[[nodiscard]] std::optional<StorageAccessPage::Page> AccessPage();
+	bool                                                 SetAccess(const Protocol::SetStorageAccess& a_set);  // false: not in a session
 	void OnGoodbye(const Protocol::Goodbye& a_goodbye);
 	void OnWorldOrigin(const Protocol::WorldOrigin& a_origin);  // what the host's world was made from
 	// Our player wants to leave: their share of the host's containers is handed back first. True when they may go at once; else

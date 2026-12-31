@@ -10,7 +10,8 @@
 #include <string_view>
 #include <system_error>
 
-// The dev channel's words for who may use a container of shared storage (`storage rule`, Storage::Command), until a menu says it.
+// The dev channel's words for who may use a container of shared storage (`storage rule`, Storage::Command), as the
+// menu's page says it (StorageAccessPage.h).
 // Kept free of the game so it can be tested (tests/StorageDevTests.cpp).
 namespace StorageDev
 {

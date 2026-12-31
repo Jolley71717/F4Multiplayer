@@ -568,6 +568,8 @@ namespace Storage
 		std::map<std::uint32_t, Protocol::StorageAccessRight> rights;  // what the session said of who may use a container (OnAccess)
 		bool                hosting = false;
 		std::optional<std::uint32_t> menuOn;  // the container our menu is open on (main thread)
+		std::uint32_t                openedLast = 0;  // ... and was open on last, with its name then: the menu's page of who may use it
+		std::string                  openedName;
 		std::uint64_t       live = 0;  // the session we are welcomed into (0: none)
 		Clock::time_point   scannedAt{};
 		std::unordered_map<std::uint32_t, Clock::time_point> notStorage;  // the host's scan: since when
@@ -1162,6 +1164,7 @@ namespace Storage
 	{
 		const bool a_rule = a_rules.KeepsStorage(), a_shared = a_rules.sharedStorage;
 		rights.clear();  // told again after this
+		openedLast = 0;
 		hosting = a_hosting;
 		live = a_session;
 		mirrored.Play(a_session);
@@ -1478,6 +1481,7 @@ namespace Storage
 	void OnGameLoaded()
 	{
 		StorageGuard::OnLoad();
+		openedLast = 0;
 		// Connected, our world is the session's from here (a save from another adopts it): the save's unanswered moves count
 		// only when they were made in it. Alone, they wait for a welcome into the save's session.
 		if (live != 0) {
@@ -1766,11 +1770,39 @@ namespace Storage
 			if (const auto ref = a_container.get()) {
 				const auto id = ref->GetFormID();
 				menuOn = id;
+				openedLast = id;
+				const char* name = ref->GetDisplayFullName();
+				openedName = name ? name : "";
 				if (ruleOn) {
 					client.Open(id, KeeperOf(id) == Keeper::kFriend);
 				}
 			}
 		});
+	}
+
+	std::optional<StorageAccessPage::Page> AccessPage()
+	{
+		if (openedLast == 0 || live == 0) {
+			return std::nullopt;
+		}
+		const auto right = rights.find(openedLast);
+		const auto ref = Ref(openedLast);
+		return StorageAccessPage::Of({ .container = openedLast,
+			.name = openedName,
+			.shared = side.Shared(),
+			.hosting = hosting,
+			.workbench = ref && WorkshopSync::IsWorkbenchAnchor(ref),
+			.keeper = KeeperOf(openedLast),
+			.right = right != rights.end() ? &right->second : nullptr });
+	}
+
+	bool SetAccess(const Protocol::SetStorageAccess& a_set)
+	{
+		if (live == 0) {
+			return false;
+		}
+		engine.Send(Protocol::Encode(a_set));
+		return true;
 	}
 
 	void OnMenuClosed()
@@ -2095,10 +2127,9 @@ namespace Storage
 			const auto id = ParseHex(args[1]);
 			if (args.size() > 2) {
 				const auto rule = StorageDev::ReadRule(id, std::span{ args }.subspan(2));
-				if (!rule || live == 0) {
+				if (!rule || !SetAccess(*rule)) {
 					return "error: storage rule <ref> everyone | owner | chosen [+<player id>] [-<player id>], in a session";
 				}
-				engine.Send(Protocol::Encode(*rule));
 				return "asked";
 			}
 			const auto right = rights.find(id);

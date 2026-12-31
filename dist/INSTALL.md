@@ -287,6 +287,9 @@ host: choose *Stop hosting*, then *Host a session* again.
     what is left of theirs. On again, everyone's things go into the host's as they next look into it. A session that has used this setting can't be opened by an
     older version of the mod.
   A session on the dedicated server (`F4MPServer.exe`) has no host's game to keep the copy, so it never shares storage.
+  - Who may use a container: open it, close it, and press F1. *Who can use ...* on the main page lets everyone, only the
+    guests you choose, or nobody else use it, at once. A guest who may not gets back what they still have in it. It is
+    kept with the session. A workbench has no such page: *Who can build* is for that.
 - `bSharedRadio` (true; the menu's *Everyone hears the same radio*): a station plays the same song and the same DJ line, at the
   same place, for every player who listens to it, on the Pip-Boy or on a radio near them. Someone who tunes in later hears
   the song from where it is. One listener's game leads: the host's if the host listens, else whoever has listened longest.
