@@ -7927,7 +7927,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   our input blocked. Each step starts from none and each frame takes what the step left, so a key let go, a menu or
   the game in the background ends the crawl by the next frame. The first input of a down is logged ("crawl input
   while down").
-- How the crawl looks (GitHub #1442; `CrawlPose`, its pose and timing tested in `CrawlPoseTests.cpp`; not yet seen in a game). The game has
+- How the crawl looks (GitHub #1442; `CrawlPose`, its pose and timing tested in `CrawlPoseTests.cpp`; seen in a game on a friend and on oneself). The game has
   no crawl for a human, and no way to be given one while they are down. In all three human graphs (MTBehavior.hkx,
   WeaponBehavior.hkx, MeleeBehavior.hkx) the downed pose is state 55 (`EssentialDownState`) of the outermost state machine, and the
   events that play an animation by its file (`dyn_ActivationLoop` and the others `IdleFile` uses) are transitions of a machine
