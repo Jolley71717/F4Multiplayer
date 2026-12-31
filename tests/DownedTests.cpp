@@ -4021,6 +4021,42 @@ TEST("downed: the engine's recovery turned off by somebody else is on again whil
 	CHECK(!DownRules::TakesNoRecovery(false, false, true, false));  // alone
 	CHECK(!DownRules::TakesNoRecovery(true, true, true, false));    // a script's own down
 	CHECK(!DownRules::TakesNoRecovery(true, false, false, false));
+
+	// Taken once, and off again for a save and once the friends are gone: a script may have meant it.
+	DownRules::MarksHeld held;
+	CHECK(!held.TakeNoRecovery(false, false, true, false));
+	CHECK(!held.Any());
+	CHECK(held.TakeNoRecovery(true, false, true, false));
+	CHECK(!held.TakeNoRecovery(true, false, false, false));  // on by now
+	CHECK(!held.TakeNoRecovery(true, false, true, true));    // our own stay-down is never taken for theirs
+	const auto on = held.GiveBack();
+	CHECK(on.noRecovery);
+	CHECK(!on.essential);
+	CHECK(!held.GiveBack().noRecovery);
+	// Our own alone: nothing is given back.
+	CHECK(!held.TakeNoRecovery(true, false, true, true));
+	CHECK(!held.GiveBack().noRecovery);
+}
+
+TEST("downed: a friend who joins as another's mark holds the player down gets a down of ours, essential from that frame on")
+{
+	DownRules::MarksHeld held;
+	DownRules::Self      self;
+	auto                 now = Start();
+	// Alone, down by the mark: theirs, nothing of ours.
+	CHECK(!self.Frame({ .down = true }, now).wentDown);
+	// The friend is here. The mark comes off before the step, and the step asks for ours in the same frame.
+	now += FRAME;
+	CHECK(held.Take(true, false, DownRules::BaseMarks{ .essential = true }).essential);
+	const auto joined = self.Frame({ .enabled = true, .down = true }, now);
+	CHECK(joined.essential == std::optional<bool>{ true });
+	CHECK(!joined.wentDown);
+	// The next one finds ours on, and the down is said, held and waited in like any other.
+	now += FRAME;
+	const auto ours = self.Frame({ .enabled = true, .essential = true, .down = true }, now);
+	CHECK(ours.wentDown);
+	CHECK(ours.stayDown == std::optional<bool>{ true });
+	CHECK(self.WaitsForHelp());
 }
 
 TEST("downed: a help-up is taken only from a friend beside us, never from across the map or another space")

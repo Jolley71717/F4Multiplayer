@@ -217,15 +217,25 @@ namespace DownRules
 	{
 		bool          essential = false;
 		bool          protectedFlag = false;
+		bool          noRecovery = false;  // the recovery turned off (TakesNoRecovery): a script may have meant it, so alone it is off again
 		std::uint32_t taken = 0;
 
-		[[nodiscard]] constexpr bool Any() const { return essential || protectedFlag; }
+		[[nodiscard]] constexpr bool Any() const { return essential || protectedFlag || noRecovery; }
+
+		// Whether to turn the recovery on now.
+		constexpr bool TakeNoRecovery(bool a_enabled, bool a_keptEssential, bool a_noRecovery, bool a_ours)
+		{
+			const bool takes = TakesNoRecovery(a_enabled, a_keptEssential, a_noRecovery, a_ours);
+			noRecovery = noRecovery || takes;
+			return takes;
+		}
 
 		// Before our own flag is asked for. What to turn off now.
 		struct Off
 		{
 			bool essential = false;
 			bool protectedFlag = false;
+			bool noRecovery = false;
 		};
 		constexpr Off Take(bool a_enabled, bool a_keptEssential, const BaseMarks& a_marks)
 		{
@@ -244,8 +254,8 @@ namespace DownRules
 		// What to turn on again. Held no more.
 		constexpr Off GiveBack()
 		{
-			const Off on{ essential, protectedFlag };
-			essential = protectedFlag = false;
+			const Off on{ essential, protectedFlag, noRecovery };
+			essential = protectedFlag = noRecovery = false;
 			return on;
 		}
 	};

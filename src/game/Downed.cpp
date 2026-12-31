@@ -261,7 +261,7 @@ namespace Downed
 			using BaseFlag = RE::ACTOR_BASE_DATA::Flag;
 			const bool kept = EssentialOverrideOf(a_player) == DownRules::EssentialOverride::kEssential;
 			if (const auto npc = a_player->GetNPC()) {
-				const bool held = marksHeld.Any();
+				const bool held = marksHeld.essential || marksHeld.protectedFlag;
 				const auto marks = MarksOf(npc);
 				const auto off = marksHeld.Take(a_enabled, kept, marks);
 				if (DownRules::Cured(marks)) {
@@ -273,11 +273,11 @@ namespace Downed
 				if (off.protectedFlag) {
 					npc->actorData.actorBaseFlags.reset(BaseFlag::kProtected);
 				}
-				if (!held && marksHeld.Any()) {
+				if (!held && (marksHeld.essential || marksHeld.protectedFlag)) {
 					REX::INFO("Downed: our character was unkillable by something that is not ours (essential {}, protected {}): ours stands in for it while friends are here", off.essential, off.protectedFlag);
 				}
 			}
-			if (DownRules::TakesNoRecovery(a_enabled, kept, a_player->boolFlags.all(BoolFlag::kNoBleedoutRecovery), stayDownOurs)) {
+			if (marksHeld.TakeNoRecovery(a_enabled, kept, a_player->boolFlags.all(BoolFlag::kNoBleedoutRecovery), stayDownOurs)) {
 				a_player->boolFlags.reset(BoolFlag::kNoBleedoutRecovery);
 				if (recoveriesBack++ == 0) {
 					REX::INFO("Downed: something had turned off our character's getting up from a down: on again");
@@ -299,6 +299,9 @@ namespace Downed
 			}
 			if (on.protectedFlag) {
 				npc->actorData.actorBaseFlags.set(BaseFlag::kProtected);
+			}
+			if (on.noRecovery) {
+				a_player->boolFlags.set(BoolFlag::kNoBleedoutRecovery);  // somebody else's, not ours (stayDownOurs stays off)
 			}
 		}
 
