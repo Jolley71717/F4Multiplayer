@@ -146,42 +146,63 @@ TEST("gear in play: a container whose guns can't all be told isn't listed, and s
 	CHECK(shown.Of(Ammo()) == 40);
 }
 
-TEST("gear in play: of more kinds than a listing holds, a friend's gun and those listed before stay in it")
+TEST("gear in play: a container with more kinds than a listing holds stays as it was told, a friend's gun too, also after a restart")
 {
 	Listed     s;
 	const auto most = static_cast<std::uint32_t>(Protocol::MAX_STORAGE_STACKS);
-	// (These have the lowest numbers, and come last into the chest.)
-	std::vector<std::uint32_t> later;
-	for (std::uint32_t i = 0; i < 8; ++i) {
-		later.push_back(s.host.Number(Gun(5000 + i)));
-	}
-	auto& chest = s.host.holders[CHEST];
-	for (std::uint32_t i = 1; i < most; ++i) {
-		chest[s.host.Number(Gun(i))] = 1;
-	}
+	s.host.holders[CHEST][AMMO] = 40;
 	s.Start();
-	CHECK(s.Shown().held.size() == most - 1);
-
+	CHECK(s.Shown().held.size() == 1u);
 	s.guest.Name({ Legendary() });
 	s.guest.carried.Add(Legendary(), 1);
 	s.guest.Move(Legendary(), 1);
 	s.host.Receive(s.f);
 	s.guest.Hear();
-	CHECK(s.guest.refused.empty());
 	CHECK(s.host.In(CHEST, s.host.Number(Legendary())) == 1);
 
-	for (const auto item : later) {
-		chest[item] = 1;
+	const auto fill = [&](Game& a_game) {
+		for (std::uint32_t i = 1; i <= most - 1; ++i) {
+			a_game.holders[CHEST][a_game.Number(Gun(i))] = 1;
+		}
+	};
+	fill(s.host);  // with the ammo and the friend's, one too many
+	s.Again();
+	CHECK(!s.host.storage.State().Listed(CHEST));
+	CHECK(!s.host.tooFull.empty());
+	auto shown = s.Shown();
+	CHECK(shown.held.size() == 2u);
+	CHECK(shown.Of(Legendary()) == 1);
+
+	// Their game again, from a save before the friend's put: other numbers, and nothing known of what was listed or who put what in.
+	Game again{ HOST_PEER, HOST_ID };
+	again.host = true;
+	Ready(again, true);
+	fill(again);
+	again.holders[CHEST][AMMO] = 40;
+	again.Join(s.f, "Host");
+	again.Receive(s.f);
+	CHECK(again.In(CHEST, again.Number(Legendary())) == 1);
+	CHECK(!again.storage.State().Listed(CHEST));
+	CHECK(!again.tooFull.empty());
+
+	again.holders[CHEST].erase(again.Number(Gun(1)));
+	again.Receive(s.f);
+	CHECK(again.storage.State().Listed(CHEST));
+	shown = s.Shown();
+	CHECK(shown.held.size() == most);
+	CHECK(shown.Of(Legendary()) == 1);
+	CHECK(shown.Of(Gun(most - 1)) == 1);
+}
+
+TEST("gear in play: with no gun among them, more kinds than a listing holds are cut as ever")
+{
+	Listed s;
+	for (std::uint32_t i = 1; i <= Protocol::MAX_STORAGE_STACKS + 1; ++i) {
+		s.host.holders[CHEST][0x0010'0000 + i] = 1;
 	}
-	for (int i = 0; i < 2; ++i) {
-		s.Again();
-		const auto shown = s.Shown();
-		CHECK(shown.held.size() == most);
-		CHECK(shown.Of(Legendary()) == 1);
-		CHECK(shown.Of(Gun(1)) == 1);
-		CHECK(shown.Of(Gun(most - 1)) == 1);
-		CHECK(shown.Of(Gun(5000)) == 0);
-	}
+	s.Start();
+	CHECK(s.host.storage.State().Listed(CHEST));
+	CHECK(s.host.tooFull.empty());
 }
 
 TEST("gear in play: a full listing made before a friend's put was heard of doesn't put their gun out")
@@ -242,8 +263,8 @@ namespace
 		Game    host{ HOST_PEER, HOST_ID };
 		Game    guest{ FRIEND_PEER, FRIEND_ID };
 
-		Both() :
-			f(GearTest::Options(true))
+		explicit Both(Server::Options a_options = GearTest::Options(true)) :
+			f(std::move(a_options))
 		{
 			f.fake->SetLocal(HOST_PEER);
 			host.host = true;
@@ -326,6 +347,26 @@ TEST("gear in play: a gun nobody could tell stays in the friend's copy when the 
 	s.Close();
 	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
 	CHECK(Both::In(s.guest, Legendary()) == 1);
+}
+
+TEST("gear in play: host and friend take the last one of a kind at once, and the friend's own in the copy isn't touched")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	s.Start();
+	s.Open();
+	s.guest.holders[CHEST][s.guest.Number(Gun(GUN))] += 1;
+	s.f.Advance(std::chrono::seconds{ 2 });
+	s.host.Take(s.f, CHEST, s.host.Number(Gun(GUN)), 1);
+	s.guest.Take(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+	s.Settle();
+	CHECK(s.guest.storage.Stats().copyShorts == 1u);  // the host's came first: what the copy shows is asked for again
+	CHECK(s.host.Carried(s.host.Number(Gun(GUN))) == 1);
+	CHECK(s.guest.Carried(s.guest.Number(Gun(GUN))) == 0);
+	s.Close();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+	CHECK(s.All(Gun(GUN)) == 2);
 }
 
 TEST("gear in play: a view the server closes leaves a gun nobody could tell where it is")
@@ -534,6 +575,9 @@ TEST("gear in play: with every number given, a gun without one isn't told, and t
 	};
 	CHECK(wire.Numbered({ stack(Gun(1)) }));
 	CHECK(!wire.Numbered({ stack(Gun(1)), stack(Gun(2)) }));
+	GearWire::Wire fresh;
+	CHECK(!fresh.Numbered({ stack(Gun(1)) }));
+	CHECK(fresh.Size() == 0u);  // (asked about, not given one)
 	auto quests = stack(Gun(2));
 	quests.quest = true;
 	CHECK(wire.Numbered({ quests }));
@@ -547,4 +591,142 @@ TEST("gear in play: with every number given, a gun without one isn't told, and t
 	const auto none = GearMoves::Of(other, wire, [](const auto&) { return false; });
 	CHECK(none.moves.empty());
 	CHECK(none.again);
+}
+
+// ---- friends' changes in the host's container ----------------------------------------------------------------------------
+
+TEST("gear in play: a friend takes a gun while another there has no number or is a gift's copy: it comes out, and isn't given back")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 }, { s.host.Number(Gun(8)), 1 } };
+	s.Start();
+	s.Open();
+	s.host.gearUntold.insert(CHEST);                          // all of them can't be told
+	s.host.strayGuns.insert({ CHEST, s.host.Number(Gun(8)) });  // and of that kind not either
+	s.guest.Take(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+	s.Settle();
+	CHECK(Both::In(s.host, Gun(GUN)) == 0);
+	CHECK(s.guest.Carried(s.guest.Number(Gun(GUN))) == 1);
+	CHECK(s.host.storage.State().Stats().shorts == 0u);
+
+	// Of the kind that can't be told it waits, and is no less the friend's.
+	s.guest.Take(s.f, CHEST, s.guest.Number(Gun(8)), 1);
+	s.Settle();
+	CHECK(Both::In(s.host, Gun(8)) == 1);
+	CHECK(s.guest.Carried(s.guest.Number(Gun(8))) == 1);
+	CHECK(s.host.storage.State().Stats().shorts == 0u);
+	s.host.strayGuns.clear();
+	s.host.gearUntold.clear();
+	(void)s.host.loot.Retry(CHEST, s.host);
+	s.Settle();
+	CHECK(Both::In(s.host, Gun(8)) == 0);
+	s.Close();
+	CHECK(s.All(Gun(8)) == 1);
+	CHECK(s.All(Gun(GUN)) == 1);
+}
+
+TEST("gear in play: a friend's gun the host's game can't make waits, is listed, holds nothing up, and can be taken out again")
+{
+	for (const bool odd : { false, true }) {  // (known beforehand, or found out as it is made)
+		Both s;
+		s.host.holders[CHEST] = { { AMMO, 40 }, { s.host.Number(Gun(GUN)), 1 } };
+		s.guest.carried = { { s.guest.Number(Legendary()), 2 }, { AMMO, 5 } };
+		(odd ? s.host.odd : s.host.unmade).insert(s.host.Number(Legendary()));
+		s.Start();
+		s.Open();
+		s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 2);
+		s.guest.Put(s.f, CHEST, AMMO, 5);
+		s.Settle();
+		CHECK(Both::In(s.host, Legendary()) == 0);
+		CHECK(s.host.In(CHEST, AMMO) == 45);
+		CHECK(s.host.loot.Stats().gearApart == 1u);
+		(void)s.host.loot.Retry(CHEST, s.host);
+		s.host.loot.Retry(s.host, std::chrono::seconds{ 1 });
+		CHECK(s.host.loot.Waiting().size() == 1u);
+		s.host.storage.State().Unlist(CHEST);
+		s.Settle();
+		s.Close();
+		s.Open();
+		CHECK(Both::In(s.guest, Legendary()) == 2);
+
+		s.guest.Take(s.f, CHEST, s.guest.Number(Legendary()), 1);
+		s.Settle();
+		CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 1);
+		CHECK(s.host.storage.State().Stats().shorts == 0u);
+		REQUIRE(s.host.loot.Waiting().size() == 1u);
+		CHECK(s.host.loot.Waiting().front().change.count == 1);
+		s.host.odd.clear();  // the mod is there again
+		s.host.unmade.clear();
+		(void)s.host.loot.Retry(CHEST, s.host);
+		CHECK(Both::In(s.host, Legendary()) == 1);
+		CHECK(s.host.loot.Waiting().empty());
+		s.guest.Take(s.f, CHEST, s.guest.Number(Legendary()), 1);
+		s.Settle();
+		s.Close();
+		CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 2);
+		CHECK(s.All(Legendary()) == 2);
+	}
+}
+
+TEST("gear in play: a take the host's game can't do just now waits, and only a gun that isn't there is given back")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 2 } };
+	s.Start();
+	s.Open();
+	s.host.stuck = 1;
+	s.guest.Take(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+	s.guest.Receive(s.f);
+	s.host.Receive(s.f);
+	CHECK(s.host.stuck == 0);
+	CHECK(s.host.storage.State().Stats().shorts == 0u);
+	(void)s.host.loot.Retry(CHEST, s.host);
+	s.Settle();
+	CHECK(Both::In(s.host, Gun(GUN)) == 1);
+	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+
+	s.host.holders[CHEST].clear();  // their world lost it
+	s.guest.Take(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+	s.Settle();
+	CHECK(s.host.storage.State().Stats().shorts == 1u);
+	CHECK(s.guest.Carried(s.guest.Number(Gun(GUN))) == 1);
+	s.Close();
+}
+
+TEST("gear in play: a friend shuts the host's player out: their own gun comes into their hands as it is, and the friend's just like it stays")
+{
+	TempSessionFile file;
+	auto            options = GearTest::Options(true);
+	options.sessionFile = file.path.string();
+	{
+		Both s{ options };
+		s.Start();
+	}
+	auto saved = SessionFile::Load(file.path);
+	REQUIRE(saved);
+	saved->access = { { CHEST, FRIEND_ID, SessionFile::AccessMode::kChosen, { HOST_ID } } };
+	REQUIRE(SessionFile::Save(file.path, *saved));
+
+	Both s{ options };
+	s.host.carried[s.host.Number(Legendary())] = 1;
+	s.guest.carried[s.guest.Number(Legendary())] = 1;
+	s.Start();
+	s.Open();
+	s.host.Put(s.f, CHEST, s.host.Number(Legendary()), 1);
+	s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+	s.Settle();
+	REQUIRE(Both::In(s.host, Legendary()) == 2);
+
+	s.host.stuck = 1;
+	s.f.fake->Deliver(FRIEND_PEER, Protocol::Encode(Protocol::SetStorageAccess{ CHEST, Protocol::AccessRule::kChosen, { { s.host.localId, false } } }));
+	s.guest.Receive(s.f);
+	s.host.Receive(s.f);
+	CHECK(s.host.stuck == 0);
+	(void)s.host.loot.Retry(CHEST, s.host);
+	s.Settle();
+	CHECK(s.host.Carried(s.host.Number(Legendary())) == 1);
+	CHECK(Both::In(s.host, Legendary()) == 1);
+	CHECK(s.host.storage.State().Stats().shorts == 0u);
+	s.Close();
+	CHECK(s.All(Legendary()) == 2);
 }

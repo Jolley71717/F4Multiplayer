@@ -538,6 +538,23 @@ namespace GiftBook
 			return out;
 		}
 
+		// How many of a_class there are our copies among a_stacks, all of that base a_holder has. None: it can't be told now, for that
+		// class; what isn't known of another doesn't matter here.
+		[[nodiscard]] std::optional<std::int64_t> CopiesOf(std::uint32_t a_holder, const Class& a_class, const std::vector<Stack>& a_stacks) const
+		{
+			if (std::ranges::any_of(strays, [&](const Stray& a_stray) { return a_stray.holder == a_holder && a_stray.cls == a_class; })) {
+				return std::nullopt;
+			}
+			if (!view || view->holder != a_holder) {
+				return 0;
+			}
+			const auto copies = std::ranges::count_if(view->copies, [&](const auto& a_copy) { return a_copy.second == a_class; });
+			if (copies != 0 && CountOf(Count(a_stacks), a_class) != copies + CountOf(view->real, a_class)) {
+				return std::nullopt;
+			}
+			return copies;
+		}
+
 		// The menu closed (or a save or a load is about to be made, or the session ends): our copies leave the container.
 		void Close()
 		{

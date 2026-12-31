@@ -4001,8 +4001,12 @@ counts every item across the host's chest and the players' inventories in each s
     come from the session's (`src/game/GearWire.h`, in `Session`'s `SendOut` and `Receive`), and a kind is named right before the first message
     that has it. So a move kept while the link was down is named afresh as it goes. Names start over with each hello, as on the server, and not
     with a load. A listing with a gun there is no number for doesn't go at all: left out, it would read as taken.
-    The host's listing leaves out the copies that stand for gifts, and waits while it can't tell which those are. Of more kinds than it
-    holds, those another player put in go first, then those listed before (`LootSync::Loot::Listing`).
+    The host's listing leaves out the copies that stand for gifts, and waits while it can't tell which those are. A container with
+    more kinds than a listing holds, weapons or armor among them, isn't listed either, and the host is told once (`LootSync::Loot::Listing`).
+    What the server says went into or out of the host's container is done for that very kind (`LootSync::Loot::TryGear`). How many there are is
+    counted for that kind alone, and "can't be told now" waits: read as none, the friend would give back a gun that lies in the chest. One
+    the host's game can't make waits too, listed with the rest, and holds nothing else up; a take of that kind has it. The host's own share
+    goes from the container to their hands as the piece it is, and what doesn't get there stays in the container and waits.
     A friend's view counts the weapons and armor it put into their copy, and takes out no others as it ends or its contents come again:
     one nobody could tell stays where it is. Their own are set aside meanwhile, unless their game couldn't make them again. One their game
     can't make, or makes as another kind, isn't shown (`StorageView::Client::ChangeView`, `Storage`'s `MoveGear`).

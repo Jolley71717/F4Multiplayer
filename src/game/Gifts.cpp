@@ -745,6 +745,13 @@ namespace Gifts
 		return copies ? GearStacks::WithoutCopies(std::move(*stacks), *copies) : std::nullopt;
 	}
 
+	std::optional<std::int64_t> OwnCount(std::uint32_t a_holder, const Protocol::GearEntry& a_entry)
+	{
+		const auto stacks = engine.Stacks(a_holder, a_entry.base);
+		const auto copies = stacks ? client.CopiesOf(a_holder, GearStacks::GiftClassOf(a_entry), *stacks) : std::nullopt;
+		return copies ? std::optional{ (std::max)(GearStacks::CountOf(*stacks, a_entry) - *copies, std::int64_t{ 0 }) } : std::nullopt;
+	}
+
 	bool GivesIn(std::uint32_t a_holder)
 	{
 		return client.Gives(a_holder);

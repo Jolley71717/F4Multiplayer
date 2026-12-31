@@ -2088,6 +2088,23 @@ TEST("storage pile: the host's share waits in the chest while their inventory ca
 	CHECK(s.host.Carried(TAPE) == 3);
 }
 
+TEST("storage pile: what of the host's share doesn't get into their hands stays in the chest, and comes later")
+{
+	FriendsChest c;
+	Session      s{ c.With(), c.host, c.guest };
+	s.host.refuseHands = 1;  // refused in between: PlayerHere said yes
+	FriendsChest::Shut(s);
+	Sync(s.f, FRIEND_PEER);
+	s.host.Receive(s.f);
+	CHECK(s.host.refuseHands == 0);
+	CHECK(s.Total(TAPE) == 3);
+	s.Settle(8);
+	(void)s.host.loot.Retry(CHEST, s.host);
+	CHECK(s.host.In(CHEST, TAPE) == 0);
+	CHECK(s.host.Carried(TAPE) == 3);
+	CHECK(s.host.storage.State().Stats().shorts == 0u);
+}
+
 TEST("storage pile: the record of the host's shares that wait reads as it was written, and one that is cut short or too long doesn't")
 {
 	const std::vector<std::uint32_t> waiting{ 3, 70'000, 0xFFFF'FFFE };

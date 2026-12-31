@@ -792,6 +792,40 @@ namespace LootTest
 		}
 		std::int64_t GearShown(std::uint32_t a_holder, std::uint32_t a_item) override { return storage.Showing(a_holder, a_item); }
 
+		// Storage's, at the host's own containers. A kind in `odd` is made as another and taken out again (Storage's MakeGear).
+		std::set<std::uint32_t> odd;
+		int                     stuck = 0;  // takes of guns the engine won't do
+		int                     refuseHands = 0;  // changes of the player's inventory that are refused
+
+		bool KeepsPile() override { return host; }
+		std::optional<std::int64_t> GearHere(std::uint32_t a_holder, std::uint32_t a_item) override
+		{
+			return strayGuns.contains({ a_holder, a_item }) ? std::nullopt : std::optional{ In(a_holder, a_item) };
+		}
+		std::set<std::pair<std::uint32_t, std::uint32_t>> strayGuns;  // a container and a kind a gift's copy of can't be told from there now
+		std::vector<std::uint32_t>                        tooFull;
+		void TooManyKinds(std::uint32_t a_holder) override { tooFull.push_back(a_holder); }
+		std::int64_t PutGear(const Protocol::ContainerChange& a_change) override
+		{
+			if (odd.contains(a_change.item)) {
+				unmade.insert(a_change.item);
+				return 0;
+			}
+			++applied;
+			return Change(holders[a_change.container][a_change.item], a_change.count);
+		}
+		std::int64_t TakeGear(const Protocol::ContainerChange& a_change, bool a_toPlayer) override
+		{
+			if (stuck > 0) {
+				--stuck;
+				return 0;
+			}
+			const auto took = -Change(holders[a_change.container][a_change.item], a_change.count);
+			carried[a_change.item] += a_toPlayer ? took : 0;
+			++applied;
+			return took;
+		}
+
 		std::set<std::uint32_t> Aliased(std::uint32_t a_holder) override { return LootSync::Aliased(*this, a_holder); }
 
 		bool PaysFromStash(std::uint32_t a_holder) override
@@ -813,6 +847,10 @@ namespace LootTest
 
 		std::int64_t ChangePlayer(const StorageView::PlayerChange& a_change) override
 		{
+			if (refuseHands > 0) {
+				--refuseHands;
+				return 0;
+			}
 			const auto done = Change(carried[a_change.Item()], a_change.Count());
 			lacked += done - a_change.Count();  // a take of more than our player had: what they no longer had
 			return done;

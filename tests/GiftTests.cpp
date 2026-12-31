@@ -2221,6 +2221,7 @@ TEST("gifts: which of a chest's guns are copies of gifts is known, but not while
 	REQUIRE(among()->size() == 1u);
 	CHECK(among()->front() == ClassOf(gun));
 	CHECK(bob.gifts.Touches(CHEST, ClassOf(gun)));
+	CHECK(bob.gifts.CopiesOf(CHEST, ClassOf(gun), bob.inventories[CHEST]) == 1);
 	auto other = ClassOf(gun);
 	other.name = "Another";
 	CHECK(!bob.gifts.Touches(CHEST, other));
@@ -2229,6 +2230,8 @@ TEST("gifts: which of a chest's guns are copies of gifts is known, but not while
 	auto chest = bob.inventories[CHEST];
 	--chest.front().count;  // taken, and our view hasn't seen it: which of the two it was isn't known
 	CHECK(!bob.gifts.CopiesAmong(CHEST, chest));
+	CHECK(!bob.gifts.CopiesOf(CHEST, ClassOf(gun), chest));
+	CHECK(bob.gifts.CopiesOf(CHEST, other, chest) == 0);  // (of another kind it is known)
 	bob.Close(f);
 	REQUIRE(among());
 	CHECK(among()->empty());
@@ -2239,6 +2242,9 @@ TEST("gifts: which of a chest's guns are copies of gifts is known, but not while
 	bob.away.erase(CHEST);
 	CHECK(!among());
 	CHECK(bob.gifts.Touches(CHEST, ClassOf(gun)));
+	CHECK(!bob.gifts.CopiesOf(CHEST, ClassOf(gun), bob.inventories[CHEST]));
+	CHECK(bob.gifts.CopiesOf(CHEST, other, bob.inventories[CHEST]) == 0);
+	CHECK(bob.gifts.CopiesOf(CHEST + 1, ClassOf(gun), bob.inventories[CHEST]) == 0);
 	bob.Receive(f);  // back, and taken out
 	REQUIRE(among());
 	CHECK(among()->empty());

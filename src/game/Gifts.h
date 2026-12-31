@@ -31,6 +31,9 @@ namespace Gifts
 	// Main thread: all of a_holder's stacks of a base (0: every base) in the engine's order, copies of gifts too.
 	[[nodiscard]] std::optional<std::vector<GiftBook::Stack>> AllStacks(std::uint32_t a_holder, std::uint32_t a_base);
 
+	// Main thread: how many of that kind a_holder has without our copies of gifts. None: it can't be told now.
+	[[nodiscard]] std::optional<std::int64_t> OwnCount(std::uint32_t a_holder, const Protocol::GearEntry& a_entry);
+
 	// Main thread: GiftBook::Client::Touches.
 	[[nodiscard]] bool Touches(std::uint32_t a_holder, const GiftBook::Class& a_class);
 

@@ -2594,6 +2594,12 @@ namespace WorldSync
 			void CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours) override { Storage::CopyMoved(a_change, a_ours); }
 			void ShowGear(const Protocol::ContainerChange& a_change) override { Storage::ShowGear(a_change); }
 			std::int64_t GearShown(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::GearShown(a_holder, a_item); }
+			bool KeepsPile() override { return Storage::KeepsPile(); }
+			void TooManyKinds(std::uint32_t a_holder) override { Storage::TooManyKinds(a_holder); }
+			std::optional<std::int64_t> GearHere(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::GearHere(a_holder, a_item); }
+			bool CanMake(std::uint32_t a_item) override { return Storage::CanMake(a_item); }
+			std::int64_t PutGear(const Protocol::ContainerChange& a_change) override { return Storage::PutGear(a_change); }
+			std::int64_t TakeGear(const Protocol::ContainerChange& a_change, bool a_toPlayer) override { return Storage::TakeGear(a_change, a_toPlayer); }
 
 			std::optional<std::int64_t> PutThere(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::PutThere(a_holder, a_item); }
 
