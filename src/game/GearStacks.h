@@ -20,7 +20,7 @@
 // change. So a holder's stacks of the base are read before and after, and compared by how many there are of each class. A stack's
 // number is good only until the inventory next changes: never keep one across frames.
 //
-// Kept free of the game so it can be tested (tests/GearStacksTests.cpp). Nothing uses it yet.
+// Kept free of the game so it can be tested (tests/GearStacksTests.cpp).
 namespace GearStacks
 {
 	using Entry = Protocol::GearEntry;
@@ -227,6 +227,9 @@ namespace GearStacks
 			const auto it = session.find(a_session);
 			return it != session.end() ? &it->second : nullptr;
 		}
+
+		// What a number of our own stands for on this connection; null: we never named it.
+		[[nodiscard]] const Entry* FindOwn(std::uint32_t a_own) const { return own.Find(a_own); }
 
 		// The session's number for a gun; 0: we weren't told of one.
 		[[nodiscard]] std::uint32_t SessionOf(const Entry& a_entry) const

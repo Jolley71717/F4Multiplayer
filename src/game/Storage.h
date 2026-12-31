@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include "game/GearWire.h"
 #include "game/SavedIds.h"
 #include "game/StorageView.h"
 
@@ -83,6 +84,11 @@ namespace Storage
 	// A packet we were to send that the session's numbering couldn't carry (FormTranslate dropped it): a move of ours at a
 	// friend's storage among them is undone, as it never went.
 	void Unsent(std::span<const std::uint8_t> a_packet);
+
+	// The numbers weapons and armor have in our game, for its messages (Session) and for what counts them. The main thread.
+	[[nodiscard]] GearWire::Wire& Gear();
+	// One of our messages has a weapon or armor there is no number for, and doesn't go: said once for each container.
+	void GearUnsent(std::span<const std::uint8_t> a_packet);
 
 	// Before a save or a load, between WorldSync::FlushLoot (the player's last moves) and sending what WorldSync queued:
 	// no save keeps the session's things in a friend's copy. Then a load's world is a save's (OnGameLoaded).

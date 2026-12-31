@@ -3995,6 +3995,11 @@ counts every item across the host's chest and the players' inventories in each s
     A game tells which one moved from its stacks of the base before and after, summed by kind, since the engine's event has only a base
     and a count; when the two don't fit together it says so and doesn't guess. It takes one out by its kind alone, condition and name
     too, or none (`src/game/GearStacks.h`, game-free). Its moves are asked about first (`src/game/StorageGate.h`).
+    Inside a game each kind has one number for as long as it runs, whatever the connection or session, and everything counts by that:
+    the loot, the views, what waits to be sent. Only as a message leaves or arrives does it become the game's own for this connection, or
+    come from the session's (`src/game/GearWire.h`, in `Session`'s `SendOut` and `Receive`), and a kind is named right before the first message
+    that has it. So a move kept while the link was down is named afresh as it goes. Names start over with each hello, as on the server, and not
+    with a load. A listing with a gun there is no number for doesn't go at all: left out, it would read as taken.
   - *A container for some players only.* Its owner says who may use it (`kSetStorageAccess`, 292: everyone, those chosen, or its owner
     alone); the owner is the host for a container without a rule. The server keeps the rule by identity (`common/StorageAccess.h`, in
     layout 62), tells each player whether they may as they join and at each change (`kStorageAccess`, 293; the rule and who is chosen to

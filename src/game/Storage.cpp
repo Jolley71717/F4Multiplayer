@@ -28,6 +28,7 @@
 #include <cstring>
 #include <format>
 #include <mutex>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -1439,6 +1440,32 @@ namespace Storage
 		}
 	}
 
+	GearWire::Wire& Gear()
+	{
+		static GearWire::Wire wire;
+		return wire;
+	}
+
+	void GearUnsent(std::span<const std::uint8_t> a_packet)
+	{
+		std::uint32_t container = 0;
+		std::string   what = "message";
+		if (const auto listing = Protocol::DecodeStorageListing(a_packet); listing && Protocol::PeekType(a_packet) == Protocol::MessageType::kReportStorage) {
+			container = listing->container;
+			what = "listing: the session keeps what it was last told of it";
+		} else if (const auto move = Protocol::DecodeContainerChange(a_packet); move && Protocol::PeekType(a_packet) == Protocol::MessageType::kReportContainer) {
+			container = move->container;
+			what = "move";
+		} else if (const auto took = Protocol::DecodeOthersTook(a_packet); took && Protocol::PeekType(a_packet) == Protocol::MessageType::kReportOthersTook) {
+			container = took->container;
+			what = "NPC's take: no friend's share is paid for it";
+		}
+		static std::set<std::uint32_t> logged;
+		if (logged.size() < 256 && logged.insert(container).second) {
+			REX::WARN("Storage: {:08X} has a weapon or armor there is no number for ({} kinds came up in this run of the game); not sent: its {}", container, Gear().Size(), what);
+		}
+	}
+
 	void OnMenuShown(RE::ObjectRefHandle a_container)
 	{
 		// The container our menu is open on is remembered with the rule off too: it may come on (or the owners arrive) with the menu open.
@@ -1731,7 +1758,7 @@ namespace Storage
 						   "unanswered={} unsent={} overflow={} lacking={} lacksDropped={} settles={} late={} settlingClosed={} corrected={} takenBack={} usedUp={} outAgain={} copyShorts={} "
 						   "givenBack={} closedByHost={} unmatched={} listed={} shorts={} listPutOff={} ownRefused={} bench={}:{:08X} benches={} localKept={} localUnpaid={} stashPaid={} "
 						   "supply={} linkedHeard={} linkedSent={} linkReports={} supplyGathers={} released={} buildsFollowed={} buildsTakenBack={} buildsKept={} "
-						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} mirrored={} related={}",
+						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} mirrored={} related={} gearKinds={} gearNamed={} gearTold={} gearUnnamed={} gearUnknown={} gearUnsent={}",
 			side.Rule() ? "on" : "off", hosting ? "(host)" : "", side.OwnerCount(), side.Viewing() ? std::format("{:08X}", *side.Viewing()) : "-", side.InFlight(),
 			side.Settling() ? 1 : 0, side.Lacks(), c.setAside, s.views, c.shown, s.refusedTakes, s.refusedPuts, s.shortTakes, s.unanswered, s.unsent, s.overflow, s.lacking,
 			s.lacksDropped, s.settles, s.late, s.settlingClosed, s.corrected, c.takenBack, c.usedUp, c.outAgain, c.copyShorts, c.givenBack, s.closedByHost, s.unmatched, s.listed, s.shorts, counts.listFailed,
@@ -1742,7 +1769,8 @@ namespace Storage
 			}(),
 			c.localKept, c.localUnpaid, c.stashPaid, bench.supply.size(), heard.Benches(), reporter.Benches(), reporter.Reports(), gathered.load(), counts.released,
 			c.buildsFollowed, c.buildsTakenBack, c.buildsKept, c.buildsUnsettled, c.stashIn, c.stashBack, c.stashAgain, c.sharesBack, c.owed, stashLater.Waiting().size(), untouched.All().size(), mirrored.All().size(),
-			hosting ? "-" : engine.Related() ? "yes" : "no");
+			hosting ? "-" : engine.Related() ? "yes" : "no", Gear().Size(), Gear().Stats().named, Gear().Stats().told, Gear().Stats().unnamed, Gear().Stats().unknown,
+			Gear().Stats().dropped);
 	}
 
 	std::string Command(std::string_view a_args)
