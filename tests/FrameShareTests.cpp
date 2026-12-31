@@ -17,7 +17,6 @@ using namespace std::chrono_literals;
 namespace
 {
 	using Clock = std::chrono::steady_clock;
-	using FrameShare::Move;
 	using FrameShare::Ours;
 	using FrameShare::Share;
 	using FrameShare::Spot;
@@ -353,64 +352,6 @@ TEST("frame share: a frame's state goes once a second, and at once when it moved
 	CHECK(Moved(true, SANCTUARY_STATION, 1.0f, { MUSEUM_CELL, 0, SANCTUARY_STATION.x, SANCTUARY_STATION.y, SANCTUARY_STATION.z }, 1.0f));
 }
 
-TEST("frame share: ours is moved to where its owner's game has it: in place when near, through the console when far, unloaded or elsewhere")
-{
-	using FrameShare::Decide;
-	// The 2026-10-12 report: the host's suit in a Sanctuary station, the joiner's copy of that reference still on
-	// the museum roof, in the same world but in a cell the joiner has not loaded.
-	Ours ours{ .found = true, .frame = true, .loaded = false, .at = MUSEUM_ROOF };
-	CHECK(Decide(ours, SANCTUARY_STATION, 1.0f, true) == Move::kBring);
-	// Loaded far off in the same world (the joiner stands between the two): brought too.
-	ours.loaded = true;
-	CHECK(Decide(ours, SANCTUARY_STATION, 1.0f, true) == Move::kBring);
-	// Loaded near (the frame they got out of, enabled some units from where they got in): moved in place.
-	auto near = Standing();
-	near.at.x += 76.0f;
-	CHECK(Decide(near, SANCTUARY_STATION, 1.0f, true) == Move::kNudge);
-	near.at.x = SANCTUARY_STATION.x + FrameShare::NUDGE_LIMIT;
-	CHECK(Decide(near, SANCTUARY_STATION, 1.0f, true) == Move::kNudge);
-	near.at.x += 1.0f;
-	CHECK(Decide(near, SANCTUARY_STATION, 1.0f, true) == Move::kBring);
-	// There already: nothing, in or out of our sight. Turned: moved in place.
-	CHECK(Decide(Standing(), SANCTUARY_STATION, 1.0f, true) == Move::kThere);
-	CHECK(Decide(Standing(), SANCTUARY_STATION, 1.0f, false) == Move::kThere);
-	CHECK(Decide(Standing(), SANCTUARY_STATION, 1.5f, true) == Move::kNudge);
-	// In another place (theirs stands in an interior), in view (we are in that interior): brought.
-	const Spot inside{ MUSEUM_CELL, 0, 100.0f, 200.0f, 0.0f };
-	CHECK(Decide(Standing(), inside, 1.0f, true) == Move::kBring);
-	// Out of our sight: left where it is, whatever it would take.
-	CHECK(Decide(ours, SANCTUARY_STATION, 1.0f, false) == Move::kOutOfView);
-	CHECK(Decide(near, SANCTUARY_STATION, 1.0f, false) == Move::kOutOfView);
-	// Not ours to move: none here, another kind of reference, disabled (our player wears it), a quest's, in use.
-	CHECK(Decide({}, SANCTUARY_STATION, 1.0f, true) == Move::kMissing);
-	auto facts = Standing();
-	facts.created = true;
-	CHECK(Decide(facts, SANCTUARY_STATION, 1.0f, true) == Move::kMissing);
-	facts = Standing();
-	facts.frame = false;
-	CHECK(Decide(facts, SANCTUARY_STATION, 1.0f, true) == Move::kNotFrame);
-	facts = ours;
-	facts.off = true;
-	CHECK(Decide(facts, SANCTUARY_STATION, 1.0f, true) == Move::kOff);
-	facts = ours;
-	facts.quest = true;
-	CHECK(Decide(facts, SANCTUARY_STATION, 1.0f, true) == Move::kQuest);
-	facts = ours;
-	facts.inUse = true;
-	CHECK(Decide(facts, SANCTUARY_STATION, 1.0f, true) == Move::kInUse);
-}
-
-TEST("frame share: our player's own suit never moves on another game's word, wherever theirs stands")
-{
-	auto suit = Standing();
-	suit.mine = true;
-	CHECK(Decide(suit, MUSEUM_ROOF, 1.0f, true) == Move::kOwnSuit);
-	CHECK(Decide(suit, MUSEUM_ROOF, 1.0f, false) == Move::kOwnSuit);
-	CHECK(Decide(suit, SANCTUARY_STATION, 1.0f, true) == Move::kOwnSuit);
-	suit.off = true;
-	CHECK(Decide(suit, MUSEUM_ROOF, 1.0f, true) == Move::kOwnSuit);
-}
-
 TEST("frame share: ours is not drawn only while a friend's copy stands on it and nobody here ever touched it")
 {
 	using FrameShare::Double;
@@ -476,68 +417,35 @@ TEST("frame share: the grid cell of a spot outdoors counts from the cell's lower
 
 TEST("frame share: a frame is moved in place only within the cell it is kept in, and brought over a cell's edge")
 {
-	using FrameShare::Decide;
 	using FrameShare::KeepsCell;
 	// Kept in the cell the station is in (-20, 21).
 	auto ours = Standing();
 	ours.grid = std::pair{ -20, 21 };
 	CHECK(KeepsCell(ours, SANCTUARY_STATION));
-	CHECK(Decide(ours, SANCTUARY_STATION, 1.5f, true) == Move::kNudge);
 	// A little way off, in the same cell: moved in place.
 	auto there = SANCTUARY_STATION;
 	there.x += 100.0f;
 	CHECK(KeepsCell(ours, there));
-	CHECK(Decide(ours, there, 1.0f, true) == Move::kNudge);
 	// As near, but past the cell's edge (x -77824 starts cell -19): brought, so it is kept in that cell and loads,
 	// unloads and saves with it. Moved in place it would stay kept in the cell it left.
 	ours.at.x = -77900.0f;
 	there.x = -77700.0f;
 	CHECK(RemoteEdits::Within(RemoteEdits::Distance(ours.at, there), FrameShare::NUDGE_LIMIT));
 	CHECK(!KeepsCell(ours, there));
-	CHECK(Decide(ours, there, 1.0f, true) == Move::kBring);
 	there.y = 21.0f * FrameShare::CELL_SIZE - 10.0f;  // and past the y edge too
 	CHECK(!KeepsCell(ours, there));
-	// Already standing outside the cell it is kept in (left so by an older version): brought into the right one.
+	// Already standing outside the cell it is kept in (left so by an older version).
 	ours.at = SANCTUARY_STATION;
 	ours.grid = std::pair{ -19, 21 };
-	CHECK(Decide(ours, SANCTUARY_STATION, 1.0f, true) == Move::kThere);  // there already: nothing to move
-	CHECK(Decide(ours, SANCTUARY_STATION, 1.5f, true) == Move::kBring);
+	CHECK(!KeepsCell(ours, SANCTUARY_STATION));
 	// Its cell not known (indoors, or the engine said none): moved in place as before.
 	ours.grid.reset();
 	CHECK(KeepsCell(ours, there));
-	there.x = SANCTUARY_STATION.x + 100.0f;
-	there.y = SANCTUARY_STATION.y;
-	CHECK(Decide(ours, there, 1.0f, true) == Move::kNudge);
 	// Indoors: the same interior.
 	const Spot inside{ MUSEUM_CELL, 0, 100.0f, 200.0f, 0.0f };
 	Ours in{ .found = true, .frame = true, .loaded = true, .at = inside };
 	CHECK(KeepsCell(in, Spot{ MUSEUM_CELL, 0, 150.0f, 200.0f, 0.0f }));
 	CHECK(!KeepsCell(in, Spot{ MUSEUM_CELL + 1, 0, 150.0f, 200.0f, 0.0f }));
-	CHECK(Decide(in, Spot{ MUSEUM_CELL, 0, 150.0f, 200.0f, 0.0f }, 0.0f, true) == Move::kNudge);
-}
-
-TEST("frame share: a frame another game runs that leans here is stood up in place, even at their spot and heading")
-{
-	using FrameShare::Decide;
-	using FrameShare::Upright;
-	// A console move (moveto player) turns ours as our player is, their look down too: it leans past what the engine
-	// lets anyone get into, and the owner's game sends no tilt.
-	auto leaning = Standing();
-	leaning.upright = false;
-	CHECK(Decide(leaning, SANCTUARY_STATION, 1.0f, true) == Move::kNudge);
-	// Upright at their spot and heading: there.
-	CHECK(Decide(Standing(), SANCTUARY_STATION, 1.0f, true) == Move::kThere);
-	// Out of our sight, or not loaded: left as it is, or brought.
-	CHECK(Decide(leaning, SANCTUARY_STATION, 1.0f, false) == Move::kOutOfView);
-	leaning.loaded = false;
-	CHECK(Decide(leaning, SANCTUARY_STATION, 1.0f, true) == Move::kBring);
-	// Upright: within a hundredth of a turn of no tilt either way; a look down of 0.5 radians is not, nor an angle
-	// that is not a number.
-	CHECK(Upright(0.0f, 0.0f));
-	CHECK(Upright(-FrameShare::TURNED, FrameShare::TURNED));
-	CHECK(!Upright(0.5f, 0.0f));
-	CHECK(!Upright(0.0f, -0.2f));
-	CHECK(!Upright(std::numeric_limits<float>::quiet_NaN(), 0.0f));
 }
 
 TEST("frame share: the host's game runs a frame nobody used, and only its word on where it stands reaches the others")

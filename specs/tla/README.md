@@ -4900,15 +4900,15 @@ hold it as their own suit, standing where that player left it. The last player k
 (`FrameUseBook::Book::Told`, `ServerRun::useFrames`); that game says it is its player's suit (`ParkedSuits`' kits, reliable)
 and where it stands (NPC states, which may be lost or overtake the kit). The others show a copy there (`Spawns::PlacedSuit`)
 and leave their own reference where it is, not drawn only while the copy stands on it and nobody there ever touched it
-(`FrameShare::Hides`). A frame that is nobody's suit is the world's: ours follows the game that runs it.
+(`FrameShare::Hides`). No word of another game ever moves our own reference.
 
-What must hold: a friend's suit never moves our reference (`NeverMoved`), our own suit is always drawn (`OwnSuitDrawn`), a
+What must hold: our own reference never moves by a friend's word, touched here or not (`NeverMoved`), our own suit is always drawn (`OwnSuitDrawn`), a
 reference not drawn has a copy in its place (`HiddenHasCopy`), and in the end every game shows the runner's suit where it
 stands (`EndsRight`).
 
-`PlacedSuit_NoWait.cfg` is the client as first written: a state heard before the word that the frame is a suit moved our own
-reference to the friend's. So `ParkedSuits::TakesState` now holds such a state back for `SuitBook::SUIT_WORD_WAIT` (5 s),
-which is longer than that word takes; `PlacedSuit_Two.cfg`, `PlacedSuit_Both.cfg` and `PlacedSuit_Three.cfg` have it.
+`PlacedSuit_Follows.cfg` is the client as first written: a state heard before the word that the frame is a suit moved our own
+reference to the friend's. Now no state moves it, so a late or lost word only leaves the friend's suit undrawn for that
+while; `PlacedSuit_Two.cfg`, `PlacedSuit_Both.cfg` and `PlacedSuit_Three.cfg` have that.
 
-Not modelled: a loan of the frame (`FrameLoan.tla`), the short wait before a frame changes hands again, a reliable message
-slower than a walk away from the frame and out of it, players who join or leave, saves loaded.
+Not modelled: a loan of the frame (`FrameLoan.tla`), the short wait before a frame changes hands again, players who join or
+leave, saves loaded.

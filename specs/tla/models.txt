@@ -412,4 +412,4 @@ PileReplay_NoNet.cfg              PileReplay     2   violates SameChest
 PlacedSuit_Two.cfg                PlacedSuit     15  pass
 PlacedSuit_Both.cfg               PlacedSuit     15  pass
 PlacedSuit_Three.cfg              PlacedSuit     60  pass
-PlacedSuit_NoWait.cfg             PlacedSuit     2   violates NeverMoved
+PlacedSuit_Follows.cfg            PlacedSuit     2   violates NeverMoved

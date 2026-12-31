@@ -412,7 +412,6 @@ namespace NpcSync
 		RE::TESObjectREFR*                   FrameRef(std::uint32_t a_id);
 		void                                 ScanFrames(Clock::time_point a_now, std::unordered_set<std::uint32_t>& a_loaded, std::vector<Protocol::ActorClaim>& a_claims);
 		std::optional<Protocol::ActorState> FrameState(std::uint32_t a_id, Clock::time_point a_now);
-		void                                 ApplyFrameState(RE::TESObjectREFR* a_frame, const Protocol::ActorState& a_state, std::uint32_t a_owner, Clock::time_point a_now);
 
 		// Who the player is talking to: the speaker of the conversation the engine has open (an NPC that started it, a
 		// forced greeting or a scene's, is the speaker too), else the NPC they activated, else the nearest NPC.
@@ -552,8 +551,6 @@ namespace NpcSync
 			Clock::time_point sentAt{};
 		};
 		std::unordered_map<std::uint32_t, SentFrame> sentFrames;  // owned frames: where each was last reported
-		RetryBudget::Budget                          frameBrings{ 10s };  // a frame moved through the console: three tries
-		std::unordered_map<std::uint32_t, int>       frameChoices;       // the last FrameShare::Move logged for each
 		std::uint32_t                                framesNudged = 0;   // moved in place to where their owner's game has them
 		std::uint32_t                                framesBrought = 0;  // moved there through the console (from an unloaded cell, or far)
 		std::uint32_t                                frameStates = 0;    // states sent for frames we run
@@ -1463,7 +1460,6 @@ namespace NpcSync
 			commanding.clear();
 			commandBench = 0;
 			sentFrames.clear();
-			frameBrings.Clear();
 			SendList(released, [](const std::vector<std::uint32_t>& a) { return Protocol::EncodeRelease(a); }, true);
 		}
 
@@ -2811,7 +2807,6 @@ namespace NpcSync
 			ours.at = SpotOf(a_frame);
 			ours.grid = GridOf(a_frame->GetParentCell());
 			ours.heading = a_frame->data.angle.z;
-			ours.upright = FrameShare::Upright(a_frame->data.angle.x, a_frame->data.angle.y);
 			return ours;
 		}
 
@@ -3134,33 +3129,6 @@ namespace NpcSync
 			return cell ? cell->GetFormID() : 0;
 		}
 
-		const char* MoveText(FrameShare::Move a_move)
-		{
-			switch (a_move) {
-			case FrameShare::Move::kThere:
-				return "it stands there";
-			case FrameShare::Move::kMissing:
-				return "no such frame here";
-			case FrameShare::Move::kNotFrame:
-				return "not a power armor frame here";
-			case FrameShare::Move::kOwnSuit:
-				return "our player's own suit, left where it is with their pieces on it";
-			case FrameShare::Move::kOff:
-				return "ours is disabled (worn here), left alone";
-			case FrameShare::Move::kQuest:
-				return "a quest of ours holds it, left alone";
-			case FrameShare::Move::kInUse:
-				return "someone here is in it, left alone";
-			case FrameShare::Move::kOutOfView:
-				return "where theirs stands is out of our sight; ours stays where it is";
-			case FrameShare::Move::kNudge:
-				return "moved there";
-			case FrameShare::Move::kBring:
-				return "brought there";
-			}
-			return "-";
-		}
-
 		// Moves a power armor frame in place as the engine moves a reference, not by writing its data.location and data.angle.
 		// TESObjectREFR::SetLocationOnReference (+513DB0, ID 2201138) first keeps the reference's starting position (+4FFBF0,
 		// which keeps it for power armor furniture among others), then sets the position, marks the reference moved for the save
@@ -3173,62 +3141,6 @@ namespace NpcSync
 			a_frame->SetLocationOnReference(a_position);
 			a_frame->SetAngleOnReference({ 0.0f, 0.0f, a_heading });
 			a_frame->Update3DPosition(true);
-		}
-
-		// A frame another game runs stands somewhere in their world: ours is moved there, in place when it is loaded
-		// near, else through the console as an NPC's copy is brought in (BringIn), a few tries at most (RetryBudget).
-		void ApplyFrameState(RE::TESObjectREFR* a_frame, const Protocol::ActorState& a_state, std::uint32_t a_owner, Clock::time_point a_now)
-		{
-			const auto player = RE::PlayerCharacter::GetSingleton();
-			auto       ours = FrameOursOf(a_frame);
-			const auto theirs = RemoteEdits::SpotOf(a_state);
-			ours.mine = ParkedSuits::Mine(a_frame);
-			const auto move = FrameShare::Decide(ours, theirs, a_state.heading, InView(theirs, player));
-			const auto id = a_state.refId;
-			// Each choice but the quiet ones once, as it changes: the states come every second.
-			if (auto& logged = frameChoices[id]; logged != static_cast<int>(move) && move != FrameShare::Move::kNudge && move != FrameShare::Move::kBring) {
-				logged = static_cast<int>(move);
-				REX::INFO("NpcSync: player {}'s game has frame {:08X} at ({:.0f},{:.0f},{:.0f}) in {:08X}; ours is {} (cell {:08X} ws {:08X}): {}", a_owner, id, theirs.x, theirs.y, theirs.z, theirs.cell ? theirs.cell : theirs.worldspace,
-					ours.loaded ? "loaded" : "not loaded", ours.at.cell, ours.at.worldspace, MoveText(move));
-			}
-			switch (move) {
-			case FrameShare::Move::kThere:
-				frameBrings.Forget(id);
-				break;
-			case FrameShare::Move::kNudge:
-				{
-					const float distance = RemoteEdits::Distance(ours.at, theirs);
-					if (distance > 10.0f) {
-						REX::INFO("NpcSync: frame {:08X} is moved {:.0f} units to ({:.0f},{:.0f},{:.0f}), where player {}'s game has it", id, distance, theirs.x, theirs.y, theirs.z, a_owner);
-					}
-					if (!ours.upright) {
-						REX::INFO("NpcSync: frame {:08X} leans here (angle x {:.2f} y {:.2f}); stood up, as player {}'s game has it", id, a_frame->data.angle.x, a_frame->data.angle.y, a_owner);
-					}
-					PlaceFrame(a_frame, { theirs.x, theirs.y, theirs.z }, a_state.heading);
-					++framesNudged;
-					frameChoices[id] = static_cast<int>(move);
-				}
-				break;
-			case FrameShare::Move::kBring:
-				{
-					const auto verdict = frameBrings.Ask(id, a_now);
-					if (!RetryBudget::Go(verdict)) {
-						break;
-					}
-					if (verdict == RetryBudget::Verdict::kFirst) {
-						REX::INFO("NpcSync: frame {:08X} is brought to ({:.0f},{:.0f},{:.0f}) in {:08X}, where player {}'s game has it; ours was {} (cell {:08X} ws {:08X})", id, theirs.x, theirs.y, theirs.z, theirs.cell ? theirs.cell : theirs.worldspace, a_owner,
-							ours.loaded ? "loaded elsewhere" : "in an unloaded cell", ours.at.cell, ours.at.worldspace);
-					} else if (verdict == RetryBudget::Verdict::kLast) {
-						REX::INFO("NpcSync: bringing frame {:08X} for the last time; after {} tries it stays where it is here", id, RetryBudget::TRIES);
-					}
-					BringFrame(id, theirs, a_state.heading, AnchorFor(theirs, id).value_or(0));
-					++framesBrought;
-					frameChoices[id] = static_cast<int>(move);
-				}
-				break;
-			default:
-				break;
-			}
 		}
 
 		// Our copy of the NPC as one of its owner's states finds it: what RetryBudget::Plan decides the fix-ups on.
@@ -4008,13 +3920,9 @@ namespace NpcSync
 			if (spawn) {
 				Spawns::OnState(state);
 			}
-			// A friend's own suit: a copy of it stands where their game has it, whether ours is loaded or not (ParkedSuits).
-			if (!spawn && ParkedSuits::TakesState(state, owner)) {
-				continue;
-			}
-			// Another power armor frame their game runs: ours is moved to where theirs stands (FrameShare), nothing mirrored.
-			if (const auto frame = spawn ? nullptr : FrameRef(state.refId)) {
-				ApplyFrameState(frame, state, owner, now);
+			// A power armor frame: ours never moves on another game's word. A friend's own suit is shown as a copy where their
+			// game has it, whether ours is loaded or not (ParkedSuits).
+			if (!spawn && (ParkedSuits::TakesState(state, owner) || FrameRef(state.refId))) {
 				continue;
 			}
 			// A plugin's NPC our game has no reference of (a temporary one their quest took out of a cell we have not loaded:
@@ -4731,8 +4639,6 @@ namespace NpcSync
 		}
 		wornFrame = 0;
 		sentFrames.clear();
-		frameBrings.Clear();
-		frameChoices.clear();
 		nextFrameWalk = {};
 	}
 
@@ -4896,10 +4802,9 @@ namespace NpcSync
 		if (const auto frame = FrameRef(a_refId)) {
 			const auto space = SpaceOf(frame);
 			const auto sent = sentFrames.find(a_refId);
-			const auto choice = frameChoices.find(a_refId);
-			return std::format("frame owner={} owned={} standing={} used={} loaded={} off={} created={} ours=({:.0f},{:.0f},{:.0f}) heading={:.2f} cell={:08X} ws={:08X} sent={} lastMove={}", OwnerOf(a_refId), owned.contains(a_refId),
+			return std::format("frame owner={} owned={} standing={} used={} loaded={} off={} created={} ours=({:.0f},{:.0f},{:.0f}) heading={:.2f} cell={:08X} ws={:08X} sent={}", OwnerOf(a_refId), owned.contains(a_refId),
 				standingFrames.contains(a_refId), usedFrames.contains(a_refId), frame->Get3D() != nullptr, frame->IsDisabled(), frame->IsCreated(), frame->data.location.x, frame->data.location.y, frame->data.location.z, frame->data.angle.z,
-				space.first, space.second, sent != sentFrames.end(), choice != frameChoices.end() ? choice->second : -1);
+				space.first, space.second, sent != sentFrames.end());
 		}
 		const auto it = mirrors.find(a_refId);
 		const auto actor = LoadedActor(a_refId);

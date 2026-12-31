@@ -1788,7 +1788,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   friend's pieces drawn on it. Now:
   - The server keeps who used each placed frame last (`kFrameUsed`: told live as a player gets in, gets out or puts a piece
     on it, and as a list from their save when they join or load). That player's game runs it. It is kept with the session.
-  - A frame in our player's own book is never moved by another game's word (`FrameShare::Move::kOwnSuit`).
+  - Our own reference of a placed frame is never moved or filled by another game's word, whoever's it is there and whether
+    the word that it is a suit has come or not. A late or lost word leaves the friend's suit undrawn for that while.
   - The game that runs one its player calls theirs tells what it holds in the pieces' message (`kReportFrameKit`, under the
     frame's own id, with its base), and says it is worn, without pieces, as they get in. That message makes it their
     suit everywhere else: a copy of it stands where their game has it (`Spawns::PlacedSuit`), as one of a frame their game

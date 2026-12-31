@@ -46,12 +46,6 @@ namespace ParkedSuits
 			FrameKit::Kit kit;
 		};
 		std::unordered_map<std::uint32_t, FrameKit::Kit>     sent;
-		struct Unsaid
-		{
-			std::uint32_t     owner = 0;
-			Clock::time_point since{};
-		};
-		std::unordered_map<std::uint32_t, Unsaid>            unsaid;    // who runs a frame, and since when, with no word that it is their suit
 		std::unordered_set<std::uint32_t>                    sentWorn;  // told as worn, with no pieces told since
 		std::unordered_map<std::uint32_t, Heard>             heard;     // the friends' suits a plugin placed, by the frame
 		std::unordered_map<std::uint32_t, RE::ObjectRefHandle> hidden;  // our own frames not drawn now, and the friend's copy on each
@@ -349,13 +343,8 @@ namespace ParkedSuits
 		const auto told = heard.find(a_state.refId);
 		if (told == heard.end() || told->second.player != a_owner) {
 			Spawns::DropPlacedSuit(a_state.refId);  // another's by now, and not told as a suit of theirs
-			auto& wait = unsaid[a_state.refId];
-			if (wait.owner != a_owner) {
-				wait = { a_owner, Clock::now() };
-			}
-			return SuitBook::MayStillBeSuit(Clock::now() - wait.since);
+			return false;
 		}
-		unsaid.erase(a_state.refId);
 		if (!Equipment::IsPowerArmorFrame(RE::TESForm::GetFormByID(told->second.base))) {
 			return false;
 		}
@@ -408,7 +397,6 @@ namespace ParkedSuits
 
 	void Reset()
 	{
-		unsaid.clear();
 		ShowAll();
 		heard.clear();
 		sent.clear();

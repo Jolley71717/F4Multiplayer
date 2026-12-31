@@ -28,7 +28,7 @@ namespace ParkedSuits
 	void OnFrameKit(const Protocol::FrameKit& a_kit);
 
 	// A friend's game's word of where a frame a plugin placed stands: taken when it is that friend's own suit, which is shown as
-	// a copy there (Spawns::PlacedSuit). False: a frame of the world's, and ours follows theirs (FrameShare).
+	// a copy there (Spawns::PlacedSuit). False: not told as a suit of theirs (yet), or no frame at all. Ours is moved for neither.
 	bool TakesState(const Protocol::ActorState& a_state, std::uint32_t a_owner);
 
 	// Whether our own frame of that id stands at a_spot and is not to be hidden: no copy goes into it (FrameShare::KeepsSpot).

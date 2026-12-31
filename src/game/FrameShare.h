@@ -60,8 +60,6 @@ namespace FrameShare
 		// stays in that cell wherever it is put, and is drawn, unloaded and saved with it. None indoors, or not known.
 		std::optional<std::pair<std::int32_t, std::int32_t>> grid;
 		float heading = 0.0f;
-		bool  upright = true;    // not leaning (its x and y angles within TURNED of none): one leaning past
-		                         // fFurnitureUprightAngle cannot be got into (FrameUse.h)
 	};
 
 	// Whether our reference is a copy of a friend's frame rather than a frame of our world: one the session placed (copy),
@@ -290,24 +288,9 @@ namespace FrameShare
 		return a_double.ours.found && !a_double.ours.off && !Untouched(a_double) && RemoteEdits::Within(RemoteEdits::Distance(a_double.ours.at, a_spot), SAME_SPOT);
 	}
 
-	// ---- A frame another game runs: ours is moved to where theirs stands ---------------------------------------
+	// ---- Where a frame stands ----------------------------------------------------------------------------------
 
-	enum class Move
-	{
-		kThere,      // ours stands where theirs does: nothing to do
-		kMissing,    // not here (or made here): nothing to move
-		kNotFrame,   // another kind of reference by that ID (another plugin in that slot)
-		kOwnSuit,    // our player's own suit, in their save with their pieces on it: no friend's word moves it. A friend whose
-		             // save holds the same placed frame has a suit of their own there, somewhere else
-		kOff,        // disabled here (our player wears it): never moved, never switched on by a friend's word
-		kQuest,      // a quest of ours holds it: our player may have to find it or get into it where our story put it
-		kInUse,      // an actor of ours is in it
-		kOutOfView,  // where theirs stands is not in the area our engine draws: ours stays where it is for now
-		kNudge,      // loaded in that cell or world, near: moved in place
-		kBring,      // elsewhere, far, or not loaded: moved through the console, as an NPC's copy is brought in
-	};
-
-	// Nearer than this to where theirs stands, loaded in the same cell or world, ours is moved in place; farther, or
+	// Nearer than this to where it is to stand, loaded in the same cell or world, a frame is moved in place; farther, or
 	// in another place, it is moved as a reference is between cells.
 	constexpr float NUDGE_LIMIT = 256.0f;
 
@@ -337,45 +320,5 @@ namespace FrameShare
 			return a_ours.at.cell == a_to.cell;
 		}
 		return !a_ours.grid || (a_ours.grid->first == CellIndex(a_to.x) && a_ours.grid->second == CellIndex(a_to.y));
-	}
-
-	// Whether a frame's x and y angles leave it standing up (FrameOursOf's upright): the owner's game parks its frames
-	// upright and sends no tilt, so ours leaning (left so by a console move, or by a save) is not there yet. An angle
-	// that is not a number is not upright.
-	inline bool Upright(float a_angleX, float a_angleY)
-	{
-		return std::abs(a_angleX) <= TURNED && std::abs(a_angleY) <= TURNED;
-	}
-
-	// a_theirs: where the owner's game has it. a_inView: that spot is in the area our engine draws around our player
-	// (our interior, or an exterior cell attached around ours). Ours leaning is not there, and is stood up in place.
-	inline Move Decide(const Ours& a_ours, const Spot& a_theirs, float a_theirHeading, bool a_inView)
-	{
-		if (!a_ours.found || a_ours.created) {
-			return Move::kMissing;
-		}
-		if (!a_ours.frame) {
-			return Move::kNotFrame;
-		}
-		if (a_ours.mine) {
-			return Move::kOwnSuit;
-		}
-		if (a_ours.off) {
-			return Move::kOff;
-		}
-		if (a_ours.quest) {
-			return Move::kQuest;
-		}
-		if (a_ours.inUse) {
-			return Move::kInUse;
-		}
-		const float distance = RemoteEdits::Distance(a_ours.at, a_theirs);  // NaN in another place
-		if (a_ours.loaded && a_ours.upright && RemoteEdits::Within(distance, MOVED) && StandInHold::AngleBetween(a_ours.heading, a_theirHeading) <= TURNED) {
-			return Move::kThere;
-		}
-		if (!a_inView) {
-			return Move::kOutOfView;
-		}
-		return a_ours.loaded && RemoteEdits::Within(distance, NUDGE_LIMIT) && KeepsCell(a_ours, a_theirs) ? Move::kNudge : Move::kBring;
 	}
 }
