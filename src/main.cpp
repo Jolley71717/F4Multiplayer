@@ -1161,7 +1161,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1396 of 2048 bytes used: ninety 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1424 of 2048 bytes used: ninety-two 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallTaken's one (the workshop card's question of an owner) and InstallJobs' one (of a settler's job);
@@ -1180,7 +1180,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
 	// FriendBot::Install's two share one (dev channel only), AutoSave::Install's nine share five (the save gate, the three kinds of save it tells apart, and the exit save's name),
 	// Storage::InstallGather's two share one, StorageGuard::Install's one,
-	// VatsTargets::Install's four share one, BoneStrengths::Install's eight share three, Downed::Install's ten share one and its one more, Sneaking::Install's eight share four, EventTap::Install's two share one), HavokGuard::Install's
+	// VatsTargets::Install's four share one, BoneStrengths::Install's eight share three, Downed::Install's ten share one and its one more, Sneaking::Install's eight share four, EventTap::Install's two share one, HavokGuard::Install's clip sync's one), its
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).
 	// The engine trace (src/trace) takes none of it: its stubs are in 64 KB of its own near the game's code.
