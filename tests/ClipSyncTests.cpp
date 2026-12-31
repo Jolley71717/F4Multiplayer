@@ -86,6 +86,8 @@ TEST("clip sync: a length or a time no loop can end on")
 	CHECK(Stuck(Clip(1e-30f, 0.0f, 0.0f), BeforeItsFirst(0.1f, 0.5f)) == 0.0f);  // adding it changes nothing
 	CHECK(Stuck(Clip(1.0f, 0.0f, -INF), BeforeItsFirst(0.1f, 0.5f)) == 0.0f);
 	CHECK(Stuck(Clip(1.0f, INF, 0.3f), PastItsLast(0.9f, 0.5f)) == 0.3f);
-	// A time that isn't a number passes every test of the engine's, so its loops end at once.
-	CHECK(!Stuck(Clip(1.0f, 0.0f, NOT_A_NUMBER), BeforeItsFirst(0.1f, 0.5f)));
+	// A time that isn't a number: the second loop's test (comiss, jb) takes it for below 0 each round, the first is never entered.
+	CHECK(Stuck(Clip(1.0f, 0.0f, NOT_A_NUMBER), BeforeItsFirst(0.1f, 0.5f)) == 0.0f);
+	CHECK(!Stuck(Clip(1.0f, NOT_A_NUMBER, 0.3f), PastItsLast(0.9f, 0.5f)));
+	CHECK(!Stuck(Clip(0.0f, 0.0f, 0.0f), BeforeItsFirst(NOT_A_NUMBER, 0.5f)));  // the leader's: the engine finds it another way
 }
