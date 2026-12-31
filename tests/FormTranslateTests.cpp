@@ -636,6 +636,25 @@ TEST("form translate: the host's settlers of a settlement leave out an NPC the o
 	CHECK((list->settlers == std::vector<std::uint32_t>{ SHARED, RUNTIME_REF }));
 }
 
+TEST("form translate: the host's settlers and their jobs leave out one the other side lacks, in the other side's order")
+{
+	using Protocol::SettlerJobs;
+	const auto packet = After(Encode(SettlerJobs{ SHARED, { { 0x0001'2345, 1 }, { MINE, 2 }, { RUNTIME_REF, 3 } } }, MT::kReportSettlerJobs), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	CHECK((DecodeSettlerJobs(*packet) == SettlerJobs{ SESSION_SHARED, { { 0x0001'2345, 1 }, { RUNTIME_REF, 3 } } }));
+	CHECK((!After(Encode(SettlerJobs{ MINE, { { SHARED, 1 } } }, MT::kReportSettlerJobs), MISSING, Way::kToSession)));
+	// P1's settler comes after P2's in the other order: each keeps its own job.
+	const FormIds::Mapper moved(Every(false), Every(true));
+	const auto            turned = After(Encode(SettlerJobs{ 0x0001'2345, { { MINE, 4 }, { SHARED, 5 } } }, MT::kReportSettlerJobs), moved, Way::kToSession);
+	REQUIRE(turned);
+	const auto list = DecodeSettlerJobs(*turned);
+	REQUIRE(list);
+	REQUIRE(list->settlers.size() == 2);
+	CHECK(list->settlers[0].settler == SESSION_SHARED);
+	CHECK(list->settlers[0].job == 5);
+	CHECK(list->settlers[1].job == 4);
+}
+
 TEST("form translate: the host's pieces with a settler leave out one the other side lacks, in the other side's order")
 {
 	const auto packet = After(Encode(TakenPieces{ SHARED, { 0x0001'2345, MINE, RUNTIME_REF } }, MT::kReportTakenPieces), MISSING, Way::kToSession);

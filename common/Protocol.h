@@ -258,6 +258,9 @@ namespace Protocol
 	// 0.45.0 too: kReportWorkshopPower and kWorkshopPower may name a piece the
 	// plugins placed (IsPoweredRef), and a piece's worth has a seventh value, its artillery (RESOURCE_KINDS). No new message ids, no
 	// welcome bytes, no session layout change.
+	//
+	// After 0.45.1 (the release that takes it is a new minor version): the host's settlers and the job each does
+	// (kReportSettlerJobs 294, kSettlerJobs 295, SettlerJobs). New message ids only, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -462,6 +465,7 @@ namespace Protocol
 	//   286       what the pile's changes did in all, after a world state (kPileTotals)
 	//   287       which saves a world was made from (kWorldOrigin, the same number both ways)
 	//   288       what the session had put into a viewer's own copy of storage before anybody kept it (kStorageEarlier)
+	//   294, 295  the host's settlers and their jobs (kReportSettlerJobs, kSettlerJobs)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -683,6 +687,8 @@ namespace Protocol
 		kReportRackGear = 271,    // (client -> server) the armor the sender's own armor racks wear now (RackGears)
 		kRackGear = 272,          // the armor another player's armor racks wear in their game: their copies here show it, nobody takes it (RackGears)
 		kPlayerFactions = 273,    // both ways: the factions the sender's player is in, or another player's (PlayerFactions; a joiner gets everyone's)
+		kReportSettlerJobs = 294,  // the host's game: the settlers of one of its settlements, loaded or not, with their jobs, when they change (SettlerJobs; workbench 0: forget them all)
+		kSettlerJobs = 295,       // the same, as the host's game said (SettlerJobs; a joiner gets them all)
 		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
 		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
 		kReportNpcSeat = 276,     // the furniture an NPC the sender runs sits or lies in now, or that it is in none any more (NpcSeat)
@@ -9145,6 +9151,69 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.settlers.push_back(settler);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// The settlers of one of the host's settlements, loaded or not, and the job each does (common/SettlerJobs.h).
+	struct SettlerJob
+	{
+		// The workshop card's names, in the game's order (+2F2E6B0): Unassigned, Food, Safety, Provisioner, Scavenger, a vendor of
+		// general goods, a clinic, clothing, armor, weapons or drinks, Miscellaneous.
+		static constexpr std::uint8_t JOBS = 12;
+		static constexpr std::uint8_t JOB_UNKNOWN = 0xFF;  // its settlement hasn't been loaded since the host's game began
+
+		std::uint32_t settler = 0;  // as the session knows it (IsActorRef)
+		std::uint8_t  job = JOB_UNKNOWN;
+
+		bool operator==(const SettlerJob&) const = default;
+	};
+
+	struct SettlerJobs
+	{
+		std::uint32_t           bench = 0;  // the settlement's workbench (a plugin's reference); 0, with no settlers: forget them all
+		std::vector<SettlerJob> settlers;   // at most MAX_BENCH_SETTLERS, ascending, each once
+
+		bool operator==(const SettlerJobs&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const SettlerJobs& a_msg, MessageType a_type = MessageType::kReportSettlerJobs)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.settlers.size(), MAX_BENCH_SETTLERS);
+		w.U32(a_msg.bench);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.settlers[i].settler);
+			w.U8(a_msg.settlers[i].job);
+		}
+		return w.Data();
+	}
+
+	// None if the workbench is no plugin's reference (or 0 with settlers), a settler is no NPC the session can name, a job is
+	// none of the game's, or the settlers don't ascend.
+	inline std::optional<SettlerJobs> DecodeSettlerJobs(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		SettlerJobs msg;
+		msg.bench = r.U32();
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_BENCH_SETTLERS || (msg.bench != 0 && !IsShareableRef(msg.bench)) || (msg.bench == 0 && count != 0)) {
+			return std::nullopt;
+		}
+		msg.settlers.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			const auto settler = r.U32();
+			const auto job = r.U8();
+			if (!r.Ok() || !IsActorRef(settler) || settler == msg.bench || (job >= SettlerJob::JOBS && job != SettlerJob::JOB_UNKNOWN) ||
+				(!msg.settlers.empty() && settler <= msg.settlers.back().settler)) {
+				return std::nullopt;
+			}
+			msg.settlers.push_back({ settler, job });
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;

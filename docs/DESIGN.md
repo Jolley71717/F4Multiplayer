@@ -9927,6 +9927,28 @@ ID 2225003, at +0x1040), whose answer it compares with nothing at all.
 If the call isn't where 1.11.240 has it, nothing is patched and the card warns as before. With 0.42.0 on either side too.
 `takenHook=`, `takenBenches=`, `takenHere=`, `takenYes=` and `takenSent=` in `wsmode`. **Not seen in a game yet.**
 
+### The host's settlers and their jobs (common/SettlerJobs.h, WorkshopSync.cpp)
+
+Two things only the scripts of the host's game know, both reported by players. The workshop card called every one of the host's
+settlers "Unassigned" to a friend. And Sheffield, recruited by the host, went on asking the friend to be taken in: the measured
+run had him in `WorkshopNPCFaction` (000337F3) in the host's game and in no such faction in the friend's, though quest stage 100
+had arrived.
+
+- The host's game looks every 2 s, while it serves the rule, at its player's loaded settlements, and every 10 s at all of them.
+  It tells each one's living settlers with their jobs (`kReportSettlerJobs` 294) when they change: the actors linked to the
+  workbench that are in the settlers' faction. A job is the game's own answer (+37D4F0, ID 2194878), read only while the
+  settlement is loaded. Elsewhere the last one told stays, or it is unknown.
+- The server keeps and hands on the lists as it does the taken pieces' (`kSettlerJobs` 295).
+- A friend's card (+B309E0 at +0x988) is answered with the host's word for the host's settlers at the open settlement. The hook
+  runs on the card's thread and compares addresses under a lock.
+- A friend's `GetInFaction` condition (+59DF90, ID 2203813) about `WorkshopNPCFaction` is answered yes for a plugin's NPC among
+  them, wherever that NPC is. An NPC of the companions' kind is left out. The faction itself is given to nobody, so the friend's
+  save holds none of it, and alone the friend can still recruit Sheffield.
+
+`wsmode` says `jobHook jobBenches jobsHere jobsYes jobsSent recruitHook recruited recruitedYes`. **Not seen in a game yet.** Not known
+is whether a workbench that isn't loaded still lists its settlers in every save. Where it doesn't, a recruit is told once the
+host has been at that settlement.
+
 ### A settler's store: its vendor faction is the friend's game's too (src/game/NpcRoll.h, Rolls.cpp, NpcSync.cpp)
 
 **What went wrong.** A settler given a store's job (WorkshopParentScript's assignment from the store's WorkshopObjectScript,

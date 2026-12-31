@@ -534,6 +534,10 @@ namespace ProtocolSamples
 			s.push_back({ "BenchNumbers", Encode(BenchNumbers{ { BenchFigures{ REF_A, BenchFigures::kHosts | BenchFigures::kFoodShort, 5, 3, 2, 6, 8, 2, 3, 55, 50, 81, 0, 1 }, BenchFigures{ .bench = REF_B } } }, type), D(DecodeBenchNumbers) });
 			s.push_back({ "BenchNumbers(forget)", Encode(BenchNumbers{}, type), D(DecodeBenchNumbers) });
 		}
+		for (const auto type : { MT::kReportSettlerJobs, MT::kSettlerJobs }) {
+			s.push_back({ "SettlerJobs", Encode(SettlerJobs{ REF_A, { { REF_B, 2 }, { RUNTIME_REF, SettlerJob::JOB_UNKNOWN } } }, type), D(DecodeSettlerJobs) });
+			s.push_back({ "SettlerJobs(forget)", Encode(SettlerJobs{}, type), D(DecodeSettlerJobs) });
+		}
 		for (const auto type : { MT::kReportTakenPieces, MT::kTakenPieces }) {
 			s.push_back({ "TakenPieces", Encode(TakenPieces{ REF_A, { REF_B, RUNTIME_REF } }, type), D(DecodeTakenPieces) });
 			s.push_back({ "TakenPieces(forget)", Encode(TakenPieces{}, type), D(DecodeTakenPieces) });
@@ -858,6 +862,8 @@ namespace ProtocolSamples
 		case MT::kBenchNumbers:
 		case MT::kReportSettlers:
 		case MT::kSettlers:
+		case MT::kReportSettlerJobs:
+		case MT::kSettlerJobs:
 		case MT::kReportTakenPieces:
 		case MT::kTakenPieces:
 		case MT::kReportHostSettlements:

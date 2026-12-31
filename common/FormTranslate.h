@@ -617,6 +617,18 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportSettlerJobs:
+		case MessageType::kSettlerJobs:
+			// The workbench, or not at all; a settler the other side can't name is left out.
+			Apply<SettlerJobs>(a_packet, ctx, DecodeSettlerJobs, [&](SettlerJobs& m) {
+				if (!ctx.Key(m.bench)) {
+					return false;
+				}
+				ctx.Entries(m.settlers, [&](SettlerJob& a_entry) { return ctx.Key(a_entry.settler); });
+				std::ranges::sort(m.settlers, {}, &SettlerJob::settler);
+				return true;
+			}, typed);
+			break;
 		case MessageType::kReportTakenPieces:
 		case MessageType::kTakenPieces:
 			// The workbench, or not at all; a piece of the settlement's own the other side can't name is left out.

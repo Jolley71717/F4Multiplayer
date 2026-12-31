@@ -39,6 +39,7 @@
 #include "game/SettlerRequests.h"
 #include "game/Spawns.h"
 #include "game/Companions.h"
+#include "SettlerJobs.h"
 #include "SettlerRoster.h"
 #include "TakenPieces.h"
 #include "game/SettlerSpawns.h"
@@ -11430,6 +11431,177 @@ namespace WorkshopSync
 			nextTakenRound = {};
 		}
 
+		// ---- The host's settlers and their jobs (SettlerJobs.h) ----
+		//
+		// The workshop card (CARD) names a settler's job: +37D4F0 (ID 2194878), its only caller, at +0x988. It answers from the
+		// actor's caravan value and the workbench's pieces it owns, 0 to 11 (Protocol::SettlerJob). And the talk of an NPC who can
+		// be recruited asks whether they are in WorkshopNPCFaction, by the game's GetInFaction condition (+59DF90, ID 2203813),
+		// which the recruiter's scripts alone put them in. Both are answered here in a friend's game, for the host's settlers;
+		// nothing is given to the actors, which the friend's save would keep.
+		constexpr std::ptrdiff_t CARD_JOB_CALL = 0x988;
+		constexpr REL::ID        SETTLER_JOB{ 2194878 };
+		constexpr REL::ID        IN_FACTION_CONDITION{ 2203813 };
+		constexpr std::uint32_t  WORKSHOP_NPC_FACTION = 0x000337F3;
+		constexpr int            ALL_BENCHES_EVERY = 5;  // rounds: the settlements that aren't loaded are looked at this seldom
+
+		using SettlerJobFn = std::uint8_t (*)(RE::Actor*);
+		SettlerJobFn                                               originalSettlerJob = nullptr;
+		RE::SCRIPT_FUNCTION::ConditionFunction_t*                  originalInFaction = nullptr;
+		SettlerJobs::Book                                          hostsJobs;  // a friend's game: as the server told them (main thread)
+		SettlerJobs::Reporter                                      jobsSent;   // the host's game (main thread)
+		Clock::time_point                                          nextJobsRound{};
+		Clock::time_point                                          nextJobsLook{};
+		int                                                        jobsRounds = 0;
+		std::mutex                                                 jobsLock;       // the two below, which the hooks read on any thread
+		std::vector<std::pair<const RE::Actor*, std::uint8_t>>     jobsHere;       // the open settlement's, ascending: only ever compared
+		std::vector<std::uint32_t>                                 recruitedHere;  // our game's form ids, ascending
+		std::atomic<const void*>                                   recruitFaction{ nullptr };  // WorkshopNPCFaction while there are any
+		std::atomic<std::uint32_t>                                 jobsYes{ 0 };
+		std::atomic<std::uint32_t>                                 recruitedYes{ 0 };
+
+		// On the thread that draws the card: no lookup of a form.
+		std::uint8_t CardJobHook(RE::Actor* a_settler)
+		{
+			const auto                  engine = originalSettlerJob(a_settler);
+			std::optional<std::uint8_t> host;
+			{
+				std::scoped_lock l{ jobsLock };
+				const auto       it = std::ranges::lower_bound(jobsHere, a_settler, std::less<>{}, &std::pair<const RE::Actor*, std::uint8_t>::first);
+				if (it != jobsHere.end() && it->first == a_settler) {
+					host = it->second;
+				}
+			}
+			const auto job = SettlerJobs::CardJob(engine, host);
+			if (job != engine) {
+				++jobsYes;
+			}
+			return job;
+		}
+
+		bool InFactionHook(RE::ConditionCheckParams& a_params, void* a_first, void* a_second, float& a_result)
+		{
+			const bool handled = originalInFaction(a_params, a_first, a_second, a_result);
+			const auto faction = recruitFaction.load(std::memory_order_acquire);
+			if (faction && a_first == faction && a_result == 0.0f && a_params.actionRef) {
+				const auto       id = a_params.actionRef->GetFormID();
+				std::scoped_lock l{ jobsLock };
+				if (std::ranges::binary_search(recruitedHere, id)) {
+					a_result = 1.0f;
+					++recruitedYes;
+				}
+			}
+			return handled;
+		}
+
+		// The host's recruits, for the condition: the plugins' own NPCs, since the runtime ones' copies are in the faction by
+		// the roll (NpcRoll::Shared). Not one of the companions' kind: a friend's own may be travelling with them.
+		void ShowRecruited()
+		{
+			std::vector<std::uint32_t> here;
+			for (const auto settler : hostsJobs.Recruited()) {
+				const auto local = NpcSync::LocalRef(settler);
+				const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
+				if (actor && !Spawns::IsCompanionKind(actor)) {
+					here.push_back(local);
+				}
+			}
+			std::ranges::sort(here);
+			const void* faction = here.empty() ? nullptr : RE::TESForm::GetFormByID<RE::TESFaction>(WORKSHOP_NPC_FACTION);
+			{
+				std::scoped_lock l{ jobsLock };
+				recruitedHere = std::move(here);
+			}
+			recruitFaction.store(faction, std::memory_order_release);
+		}
+
+		// The host's game: the living settlers of each settlement of our player's, the ones that aren't loaded when a_all.
+		std::unordered_map<std::uint32_t, SettlerJobs::List> OurJobs(bool a_all)
+		{
+			static REL::Relocation<SettlerJobFn>                 jobOf{ SETTLER_JOB };
+			std::unordered_map<std::uint32_t, SettlerJobs::List> out;
+			const auto                                           settlers = RE::TESForm::GetFormByID<RE::TESFaction>(WORKSHOP_NPC_FACTION);
+			if (!settlers) {
+				return out;
+			}
+			for (const auto& bench : AllBenches()) {
+				const bool loaded = bench && bench->Get3D();
+				if (!bench || !(loaded || a_all) || !OwnBench(bench.get()) || !Protocol::IsShareableRef(bench->GetFormID())) {
+					continue;
+				}
+				auto&      list = out[bench->GetFormID()];
+				const auto children = bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+				if (!children) {
+					continue;
+				}
+				for (const auto& child : children->linkedChildren) {
+					const auto ref = child.keyword && child.keyword->GetFormID() == WORKSHOP_ITEM_KEYWORD ? child.REFR.get() : nullptr;
+					const auto actor = ref ? ref->As<RE::Actor>() : nullptr;  // (a turret is one too: not in the faction)
+					if (!actor || actor->IsDeleted() || actor->IsDead(false) || Puppets::IsPuppet(actor) || !actor->IsInFaction(settlers)) {
+						continue;
+					}
+					if (const auto session = NpcSync::SessionId(actor->GetFormID()); session != 0) {
+						list.push_back({ session, loaded ? jobOf(actor) : Protocol::SettlerJob::JOB_UNKNOWN });
+					}
+				}
+			}
+			return out;
+		}
+
+		// A friend's game, in workshop mode at a settlement the host's game runs: the host's settlers there, as our actors.
+		void LookJobs()
+		{
+			const auto                                             open = OpenBench();
+			std::vector<std::pair<const RE::Actor*, std::uint8_t>> here;
+			if (open != 0 && HostRunsSettlement(open)) {
+				for (const auto& entry : hostsJobs.Of(open)) {
+					const auto local = NpcSync::LocalRef(entry.settler);
+					if (const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr) {
+						here.emplace_back(actor, entry.job);
+					}
+				}
+			}
+			std::ranges::sort(here, std::less<>{}, &std::pair<const RE::Actor*, std::uint8_t>::first);
+			std::scoped_lock l{ jobsLock };
+			jobsHere = std::move(here);
+		}
+
+		void JobsFrame(Clock::time_point a_now)
+		{
+			if (Serves()) {
+				if (a_now >= nextJobsRound) {
+					nextJobsRound = a_now + ROSTER_EVERY;
+					for (const auto& list : jobsSent.Round(OurJobs(jobsRounds++ % ALL_BENCHES_EVERY == 0))) {
+						REX::INFO("WorkshopSync: our settlers and their jobs at workbench {:08X} told to friends: {}", list.bench, list.settlers.size());
+						PushShared(Protocol::Encode(list, Protocol::MessageType::kReportSettlerJobs));
+					}
+				}
+			} else {
+				jobsSent.Forget();  // the rule off, or out of the session: the server forgets ours as the host leaves
+				jobsRounds = 0;
+			}
+			if (originalSettlerJob && a_now >= nextJobsLook) {
+				nextJobsLook = a_now + OFFER_EVERY;
+				LookJobs();
+			}
+		}
+
+		void JobsForget(bool a_leaving)
+		{
+			{
+				std::scoped_lock l{ jobsLock };
+				jobsHere.clear();
+			}
+			if (a_leaving) {
+				hostsJobs.Clear();
+			}
+			ShowRecruited();
+			if (jobsSent.Forget() && !a_leaving && Serves()) {
+				PushShared(Protocol::Encode(Protocol::SettlerJobs{}, Protocol::MessageType::kReportSettlerJobs));  // the old world's
+			}
+			nextJobsRound = {};
+			jobsRounds = 0;
+		}
+
 		// The workbench of the settlement at that location, if any.
 		RE::NiPointer<RE::TESObjectREFR> BenchAt(const RE::BGSLocation* a_location)
 		{
@@ -12476,6 +12648,7 @@ namespace WorkshopSync
 			}
 			OfferFrame(a_now);
 			TakenFrame(a_now);
+			JobsFrame(a_now);
 			PublishHookView();
 		}
 
@@ -12483,6 +12656,7 @@ namespace WorkshopSync
 		{
 			Offer({});
 			TakenForget(a_leaving);
+			JobsForget(a_leaving);
 			{
 				std::scoped_lock l{ hookViewLock };
 				hookView.Clear();
@@ -13271,6 +13445,42 @@ namespace WorkshopSync
 		REX::INFO("WorkshopSync: the workshop card's question of an owner hooked: the host's pieces that have a settler aren't shown as unoccupied");
 	}
 
+	void InstallJobs()
+	{
+		const auto where = HookChain::Site(CARD.id(), CARD_JOB_CALL, SETTLER_JOB.address());
+		const auto found = HookChain::AtCall(where, SETTLER_JOB.address());
+		auto&      trampoline = REL::GetTrampoline();
+		if (!originalSettlerJob) {
+			if (!HookChain::Note(found, "WorkshopSync: the workshop card's question of a settler's job") || trampoline.free_size() < CALL_STUB) {
+				REX::WARN("WorkshopSync: the workshop card doesn't ask for a settler's job where 1.11.240 does (another plugin's patch?), or there is no room for the hook; the host's settlers read as unassigned to a friend");
+			} else {
+				originalSettlerJob = reinterpret_cast<SettlerJobFn>(found.target);  // first: the card may be drawn as the call is written
+				trampoline.write_call<5>(where, reinterpret_cast<void*>(&CardJobHook));
+			}
+		}
+		if (!originalInFaction) {
+			const auto function = RE::SCRIPT_FUNCTION::LocateScriptCommand("GetInFaction");
+			if (!function || !function->conditionFunction) {
+				REX::WARN("WorkshopSync: the game's GetInFaction condition wasn't found; an NPC the host recruited can still ask a friend to be taken in");
+				return;
+			}
+			const auto slot = reinterpret_cast<std::uintptr_t>(std::addressof(function->conditionFunction));
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), IN_FACTION_CONDITION.address()), "WorkshopSync: the GetInFaction condition");
+			originalInFaction = function->conditionFunction;  // set before the patch, so the hook never finds none
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&InFactionHook));
+		}
+	}
+
+	void OnSettlerJobs(const Protocol::SettlerJobs& a_list)
+	{
+		MainThread::Assert("WorkshopSync::OnSettlerJobs");
+		if (hostsJobs.Take(a_list)) {
+			nextJobsLook = {};
+			ShowRecruited();
+			REX::INFO("WorkshopSync: the host's settlers and their jobs at workbench {:08X}: {}", a_list.bench, a_list.settlers.size());
+		}
+	}
+
 	void OnTakenPieces(const Protocol::TakenPieces& a_list)
 	{
 		MainThread::Assert("WorkshopSync::OnTakenPieces");
@@ -13377,12 +13587,19 @@ namespace WorkshopSync
 			std::scoped_lock l{ takenLock };
 			return takenHere.size();
 		}();
-		return std::format("settlers: assignHook={} assignOpen={:08X} assignHostRuns={} assignCommanded={:08X} assignsAsked={} assignsNotAsked={} assignsApplied={} assignsRefused={} assignsServed={} assignsTurnedDown={} assignsPaced={} offerHook={} rosterBenches={} rosterHere={} rosterTaken={} offered={} offeredIds={} offeredYes={} rosterSent={} rosterReports={} transferHooks={} transfersAsked={} transfersNotAsked={} transfersApplied={} transfersRefused={} transfersServed={} transfersTurnedDown={} hostSettlements={} hostLeader={} hostRunsOpen={:08X} listedAnswers={} perkAnswers={} settlementsTold={} settlementsReports={} settlerPosted={} settlerDropped={} settlerLate={} theirsKept={} takenHook={} takenBenches={} takenHere={} takenYes={} takenSent={}",
+		// jobsHere: the host's settlers of the open settlement, found here; jobsYes: the card's questions answered with the host's
+		// word; recruited: the host's recruits a condition is answered for, recruitedYes: how often.
+		const auto [jobs, recruited] = [] {
+			std::scoped_lock l{ jobsLock };
+			return std::pair{ jobsHere.size(), recruitedHere.size() };
+		}();
+		return std::format("settlers: assignHook={} assignOpen={:08X} assignHostRuns={} assignCommanded={:08X} assignsAsked={} assignsNotAsked={} assignsApplied={} assignsRefused={} assignsServed={} assignsTurnedDown={} assignsPaced={} offerHook={} rosterBenches={} rosterHere={} rosterTaken={} offered={} offeredIds={} offeredYes={} rosterSent={} rosterReports={} transferHooks={} transfersAsked={} transfersNotAsked={} transfersApplied={} transfersRefused={} transfersServed={} transfersTurnedDown={} hostSettlements={} hostLeader={} hostRunsOpen={:08X} listedAnswers={} perkAnswers={} settlementsTold={} settlementsReports={} settlerPosted={} settlerDropped={} settlerLate={} theirsKept={} takenHook={} takenBenches={} takenHere={} takenYes={} takenSent={} jobHook={} jobBenches={} jobsHere={} jobsYes={} jobsSent={} recruitHook={} recruited={} recruitedYes={}",
 			originalGiveCommand != nullptr, OpenBench(), OpenBench() != 0 && HostRunsSettlement(OpenBench()), commanded ? commanded->GetFormID() : 0, assignsAsked, assignsNotAsked, assignsApplied,
 			assignsRefused, assignsServed, assignsTurnedDown, assignsPaced, originalActorHasKeyword != nullptr, roster.Benches(), roster.Of(OpenBench()).size(), rosterTaken, offeredHere.size(),
 			ids.empty() ? std::string{ "none" } : ids, offeredYes.load(), rosterSent.Benches(), rosterSent.Reports(), originalTransferEvent != nullptr, transfersAsked, transfersNotAsked,
 			transfersApplied, transfersRefused, transfersServed, transfersTurnedDown, hostSettlements.Owned().size(), hostRank.load(), hostRunsOpen.load(), listedAnswers.load(),
-			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate, theirsKept, originalActorOwner != nullptr, hostsTaken.Benches(), here, takenYes.load(), takenSent.Benches());
+			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate, theirsKept, originalActorOwner != nullptr, hostsTaken.Benches(), here, takenYes.load(), takenSent.Benches(),
+			originalSettlerJob != nullptr, hostsJobs.Benches(), jobs, jobsYes.load(), jobsSent.Benches(), originalInFaction != nullptr, recruited, recruitedYes.load());
 	}
 
 	void OnWelcome(std::uint32_t a_hostId, std::uint32_t a_ourId, bool a_sameSession)
