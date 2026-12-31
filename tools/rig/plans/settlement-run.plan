@@ -1,0 +1,65 @@
+# settlement-run.plan: the friend's own settlement under the host's, all of it in one session: the friend's own save owns Sanctuary too,
+# with recruits, a beacon that is on, a robot, a turret and a brahmin of its own there. For PRs 1484 (those put away still count in
+# their own world), 1478 (robots and turrets are put away), 1474 (a put at a container the host scraps) and 1483 (animals).
+#
+# FAULT    Theirs were put away for the session and no longer counted in the friend's own world: its daily update saw an empty
+#          settlement and brought another settler every day, past the cap, for good. Before 1478 the friend's robot and turret stood beside
+#          the host's; before 1483 each game's brahmins did; before 1474 Stimpaks put in as the host scrapped the container were lost.
+# ORDER    By worth, in case time runs out: the population and the daily update, the save made in the session, the robot and the turret, the
+#          Stimpaks, the animals. The one save holds all of the friend's own, put away as it is made, so its check covers the later parts too.
+# ALONE    Each step runs by itself: its script makes what it needs when no step before it did (joinplans.sh settlement-run:<step>).
+# SAVES    Nothing is saved on the host. The friend's one quick save is put back by the runner.
+# SET-UP   By console and the dev channel, said so in each step's output (repro/settlement-run.sh names all of it).
+# NOT HIT  The stimpaks step passes when no put came after a scrap in ten tries, and says "not hit": read its REPRO line. The robot spoken to
+#          and the raider hit are looks ("look:" lines), not checks.
+# It needs Automatron in both games, and about an hour (an estimate, not timed).
+title  One settlement run: a settlement both games own, put away, counted, saved and whole again
+pr     1485
+cell   SanctuaryExt
+restore latest
+newsession
+timeline vm 'WorkshopSync: .*(is put away for the session|are let go)'
+
+step population
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true'
+need vm wsputaway 'switch=true' -- the friend's own settlements are put away (bPutAwayOwnSettlements)
+run repro/settlement-run.sh population
+expect exit 0 -- the friend's own figures are the same alone, in the session and alone again, and those put away were counted in
+expect vm has 'WorkshopSync: our settler [0-9A-F]{8} .* at workbench 000250FE is put away for the session'
+expect trace vm REFR_DisableRun >= 3 -- the engine's own disable ran for them
+
+step daily
+need vm 'net status' 'status=joined' rejoin
+run repro/settlement-run.sh daily
+expect exit 0 -- the friend's daily updates bring no settler at the cap, where one came below it
+report vm 'WorkshopSync: our settler .* is put away for the session'
+
+step saved
+need vm 'net status' 'status=joined' rejoin
+run repro/settlement-run.sh saved
+expect exit 0 -- the save made in the session, loaded alone: all of the friend's own stand, with the same figures and no copy
+expect vm has 'Save: .* written \('
+expect vm order 'Save: .* written \(' 'Save: loading '
+expect host none 'Save: .* written \(' -- the host saved nothing
+
+step robot-turret
+need vm 'net status' 'status=joined' rejoin
+run repro/settlement-run.sh robot
+expect exit 0 -- the robot and the turret put away, one turret, the host's copy, and the same defense
+
+step stimpaks
+need vm 'net status' 'status=joined' rejoin
+run repro/settlement-run.sh stimpaks
+expect exit 0 -- the Stimpaks add up at each try, and the friend's menu closes by itself
+report host 'WorldSync: a friend.s move of .* came after their container was scrapped here'
+
+step animals
+need vm 'net status' 'status=joined' rejoin
+run repro/settlement-run.sh animals
+expect exit 0 -- one brahmin in the session, the host's, and the friend's own again after it
+report host 'our animal of workbench 000250FE'
+
+final
+expect host none 'Save: .* written \(' -- no save on the host in the whole run
+report vm 'WorkshopSync: .* of our own settlers put away at the host.s settlements are let go'

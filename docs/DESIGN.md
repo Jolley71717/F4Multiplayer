@@ -10506,7 +10506,7 @@ the VM's `settlersReady=true`):
    host's copy. The VM saves, leaves and loads that save alone: the robot stands and can be talked to and sent to a job, the turret
    stands and shoots. The settlement's defense in the VM's own world is the same before the session and after that load.
 7. A recruit of the VM's that dropped its weapon before the session: `settlersDropped=1`, it stands, and the weapon still lies there.
-8. The VM's figures at Sanctuary's workbench (`wsres av 000250FE`, and the population by the console's `getav`), alone before the join, in the
+8. The VM's figures at Sanctuary's workbench (`wsres counted 000250FE`, the population among them; `wsres people 000250FE` lists who is linked there), alone before the join, in the
    session after a recount, and alone again after leaving: the same three times, with `settlersCounted` above 0 in the session.
 9. A brahmin made at Sanctuary in each game (`cqf WorkshopParent "WorkshopParentScript.CreateActor" 000250FE 1`): `wsinfo` says each is
    persistent; the host's log shares it as `our animal of workbench 000250FE (calm)`; in the VM's game `animalsPutAway=1` and one brahmin
