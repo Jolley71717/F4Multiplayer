@@ -243,7 +243,7 @@ namespace ParkedSuits
 				for (auto stack = entry.object ? entry.stackData.get() : nullptr; stack; stack = stack->nextStack.get()) {
 					const auto extra = stack->extra.get();
 					const auto level = extra ? extra->GetByType<RE::ExtraLeveledItem>() : nullptr;
-					out.push_back({ .base = entry.object->GetFormID(), .count = stack->GetCount(), .list = level ? level->levItem : 0, .plain = !extra });
+					out.push_back({ .base = entry.object->GetFormID(), .count = stack->GetCount(), .list = level ? level->levItem : 0, .plain = !extra, .armor = entry.object->Is(RE::ENUM_FORM_ID::kARMO) });
 				}
 			}
 			return out;
@@ -280,7 +280,12 @@ namespace ParkedSuits
 			if (const auto left = leftSpots.find(id); flags != EnableChain::CHANGES_UNKNOWN && left != leftSpots.end() && RemoteEdits::Within(RemoteEdits::Distance(out.ours.at, left->second), FrameShare::SAME_SPOT)) {
 				flags &= ~FrameShare::PLACE_CHANGED;
 			}
-			out.changed = flags == EnableChain::CHANGES_UNKNOWN || ((flags & FrameShare::ITEMS_CHANGED) != 0 && FrameShare::ChangedHere(flags, HeldBy(a_frame), GivenBy(a_frame)));
+			out.changed = false;
+			if (flags == EnableChain::CHANGES_UNKNOWN || (flags & FrameShare::ITEMS_CHANGED) != 0) {
+				const auto held = HeldBy(a_frame);
+				out.changed = flags == EnableChain::CHANGES_UNKNOWN || FrameShare::ChangedHere(flags, held, GivenBy(a_frame));
+				out.bare = FrameShare::Bare(held);
+			}
 			out.parented = a_frame->extraList && a_frame->extraList->HasType(RE::EXTRA_DATA_TYPE::kEnableStateParent);
 			return out;
 		}
@@ -379,7 +384,7 @@ namespace ParkedSuits
 				}
 				if (!hidden.contains(copy.id)) {
 					++hides;
-					REX::INFO("ParkedSuits: our frame {:08X}, which nobody here ever used, is not drawn while our copy {:08X} of player {}'s suit stands on it", copy.id, ref->GetFormID(), copy.owner);
+					REX::INFO("ParkedSuits: our frame {:08X}, which nobody here used in this session, is not drawn while our copy {:08X} of player {}'s suit stands on it", copy.id, ref->GetFormID(), copy.owner);
 				}
 			}
 			for (const auto& [id, copy] : hidden) {
@@ -626,7 +631,7 @@ namespace ParkedSuits
 		}
 		const auto held = HeldBy(a_frame).value_or(std::vector<FrameShare::Held>{});
 		const auto rolled = std::ranges::count_if(held, [](const FrameShare::Held& a_one) { return a_one.list != 0; });
-		return std::format("stacks={} rolled={} changed={} changes={:08X} untouched={} mine={} usedHere={} lent={} drawn={} hidden={} copy={:08X}", held.size(), rolled, facts.changed, EnableParents::ChangeFlags(a_frame), FrameShare::Untouched(facts), facts.ours.mine, facts.usedHere, facts.lent,
+		return std::format("stacks={} rolled={} changed={} bare={} changes={:08X} untouched={} mine={} usedHere={} lent={} drawn={} hidden={} copy={:08X}", held.size(), rolled, facts.changed, facts.bare, EnableParents::ChangeFlags(a_frame), FrameShare::Untouched(facts), facts.ours.mine, facts.usedHere, facts.lent,
 			root && !root->GetAppCulled(), hidden.contains(id), copy);
 	}
 

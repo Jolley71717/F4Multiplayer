@@ -1812,7 +1812,10 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
     change. A piece taken out is not seen by this (a list may give none), nor one from another frame of the same list, nor a
     better mod our player put on a piece at a power armor station without ever getting in (the piece keeps its list's id):
     ours is only not drawn meanwhile, and all in it is there when the copy has gone.
-    A press on it goes to the copy. Any other frame of ours at that spot stays, and the copy is not placed there.
+    One that was changed goes undrawn too while no armor is on it and all else of this holds (`FrameShare::MayHide`): up to 0.46
+    ours was brought to where a friend's stood, and a bare one there would keep their copy away. What is in it stays in it.
+    A press on it goes to the copy. Any other frame of ours at that spot stays, and the copy is not placed there: with pieces
+    of its own on it, or a suit of our player's, we see ours, not the friend's, until they leave theirs somewhere else.
   - A friend borrows such a suit as they do one a game made (below), under the placed frame's own id.
   `net status`: `suits: own= usesSent= told= kitsSent= kitsHeard= hides= hiddenNow= shownAgain= npcLeftSent= npcLeftHeard= npcLeftMoved=`.
 - A friend may borrow a frame another game made and parked (`FrameLoans.cpp`; the rules in `FrameLoan.h`, game-free and

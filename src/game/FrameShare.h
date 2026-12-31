@@ -268,6 +268,7 @@ namespace FrameShare
 		bool usedHere = false;  // our player used it in this session
 		bool lent = false;      // to a friend (FrameLoans): hidden by that already
 		bool changed = true;    // our save keeps a change of what it holds, or that can't be read (ChangedHere)
+		bool bare = false;      // no piece of armor is in it (Bare): only its frame, and what else was left in it
 		bool parented = false;  // another reference switches it on and off (an enable parent)
 	};
 
@@ -294,6 +295,7 @@ namespace FrameShare
 		std::uint32_t count = 0;
 		std::uint32_t list = 0;      // the leveled list it came from, 0: none
 		bool          plain = true;  // no other data of its own on it (a mod, a name, a charge)
+		bool          armor = false; // a piece of armor
 	};
 
 	// Whether all that is held is what the base gives: from one of its own lists, or its plain entry, no more of it than that.
@@ -324,6 +326,11 @@ namespace FrameShare
 		return (a_flags & LEVELED_ITEMS) == 0 || (a_flags & PLACE_CHANGED) != 0 || !a_held || !AsFilled(*a_held, a_given);
 	}
 
+	inline bool Bare(const std::optional<std::vector<Held>>& a_held)
+	{
+		return a_held && std::ranges::none_of(*a_held, [](const Held& a_one) { return a_one.armor && a_one.count > 0; });
+	}
+
 	// Whether ours is one nobody here ever touched, that nothing of our world waits for.
 	constexpr bool Untouched(const Double& a_double)
 	{
@@ -332,16 +339,26 @@ namespace FrameShare
 		       !a_double.usedHere && !a_double.lent && !a_double.changed && !a_double.parented;
 	}
 
+	// Whether ours may go undrawn under a friend's copy: an untouched one, or one changed that has no armor on it. A bare frame
+	// is drawn over theirs otherwise, or keeps their copy away (0.45 brought ours to where theirs stood, and it stands there
+	// in the save, stripped). What is left in it stays in it.
+	constexpr bool MayHide(const Double& a_double)
+	{
+		auto facts = a_double;
+		facts.changed = a_double.changed && !a_double.bare;
+		return Untouched(facts);
+	}
+
 	// Whether ours is hidden: a_copy is where a friend's copy of the same frame stands now, if one does.
 	inline bool Hides(const Double& a_double, const std::optional<Spot>& a_copy)
 	{
-		return a_copy && Untouched(a_double) && RemoteEdits::Within(RemoteEdits::Distance(a_double.ours.at, *a_copy), SAME_SPOT);
+		return a_copy && MayHide(a_double) && RemoteEdits::Within(RemoteEdits::Distance(a_double.ours.at, *a_copy), SAME_SPOT);
 	}
 
 	// Whether ours keeps a friend's copy from being placed at a_spot: it stands there and is not to be hidden.
 	inline bool KeepsSpot(const Double& a_double, const Spot& a_spot)
 	{
-		return a_double.ours.found && !a_double.ours.off && !Untouched(a_double) && RemoteEdits::Within(RemoteEdits::Distance(a_double.ours.at, a_spot), SAME_SPOT);
+		return a_double.ours.found && !a_double.ours.off && !MayHide(a_double) && RemoteEdits::Within(RemoteEdits::Distance(a_double.ours.at, a_spot), SAME_SPOT);
 	}
 
 	// ---- One an NPC walked off in ---------------------------------------------------------------------------------

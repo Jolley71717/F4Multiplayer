@@ -426,6 +426,43 @@ TEST("frame share: a frame its base filled from a leveled list counts as untouch
 	CHECK(ChangedHere(FILLED, fill, {}));                                                                   // a base with nothing to give
 }
 
+TEST("frame share: a changed frame of ours with no armor on it gives way to a friend's copy, and only then")
+{
+	using FrameShare::Bare;
+	using FrameShare::Double;
+	using FrameShare::Held;
+	using FrameShare::Hides;
+	using FrameShare::KeepsSpot;
+	const Double bare{ .ours = Standing(), .changed = true, .bare = true };
+	CHECK(Hides(bare, SANCTUARY_STATION));
+	CHECK(!KeepsSpot(bare, SANCTUARY_STATION));
+	CHECK(!Hides(bare, MUSEUM_ROOF));
+	CHECK(!FrameShare::FollowsNpc(bare, false));  // not drawn is all: it is never moved for being bare
+
+	const auto kept = [&](auto a_with) {
+		auto one = bare;
+		a_with(one);
+		CHECK(!Hides(one, SANCTUARY_STATION));
+		CHECK(KeepsSpot(one, SANCTUARY_STATION));
+	};
+	kept([](Double& a_one) { a_one.bare = false; });  // pieces of its own
+	kept([](Double& a_one) { a_one.ours.mine = true; });
+	kept([](Double& a_one) { a_one.ours.lastUsed = true; });
+	kept([](Double& a_one) { a_one.usedHere = true; });
+	kept([](Double& a_one) { a_one.ours.owned = true; });
+	kept([](Double& a_one) { a_one.ours.wornHere = true; });
+	kept([](Double& a_one) { a_one.ours.inUse = true; });
+	kept([](Double& a_one) { a_one.ours.quest = true; });
+	kept([](Double& a_one) { a_one.lent = true; });
+	kept([](Double& a_one) { a_one.parented = true; });
+
+	const auto held = [](std::vector<Held> a_held) { return std::optional{ std::move(a_held) }; };
+	CHECK(Bare(held({})));
+	CHECK(Bare(held({ { .base = 0x75FE4, .count = 1 } })));  // a core left in it
+	CHECK(!Bare(held({ { .base = 0x75FE4, .count = 1 }, { .base = 0x154ABD, .count = 1, .armor = true } })));
+	CHECK(!Bare(std::nullopt));  // can't be read
+}
+
 TEST("frame share: the grid cell of a spot outdoors counts from the cell's lower edge, below zero too")
 {
 	using FrameShare::CellIndex;
