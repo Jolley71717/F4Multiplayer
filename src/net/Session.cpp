@@ -1805,8 +1805,20 @@ namespace Session
 			}
 			lastPosition = pos;
 			lastPositionTime = at;
+			// On a friend's vehicle (VehicleRide): their own way is the one they went on it, not the vehicle's.
+			std::optional<Protocol::VehicleRide> onVehicle;
+			if (welcomed) {
+				if (const auto said = VehicleModels::SayRide(*player, { pos.x, pos.y, pos.z })) {
+					onVehicle = said->ride;
+					const bool walked = said->walked && seconds > 0.0f;
+					vx = walked ? (*said->walked)[0] / seconds : 0.0f;
+					vy = walked ? (*said->walked)[1] / seconds : 0.0f;
+					speed = std::hypot(vx, vy);
+				}
+			}
 
 			Protocol::PlayerState state;
+			state.ride = onVehicle;
 			state.sequence = ++sequence;
 			state.cell = cell->IsInterior() ? cell->GetFormID() : 0;
 			state.worldspace = !cell->IsInterior() && cell->worldSpace ? cell->worldSpace->GetFormID() : 0;
@@ -3038,6 +3050,9 @@ namespace Session
 						if (const auto player = RE::PlayerCharacter::GetSingleton()) {
 							const auto said = VehicleModels::Say(*player, { state->x, state->y, state->z });
 							state->vehicle = said.state;
+							if (state->vehicle) {
+								state->ride.reset();
+							}
 							if (!state->IsFinite()) {
 								state->vehicle.reset();
 							}

@@ -885,3 +885,22 @@ TEST("built walk: a piece that comes late under a used ID is offered again, but 
 	off.off = true;
 	CHECK(!walk.OfferLate(off));
 }
+
+TEST("bench compare: a piece that lost its link is still known by the workbench it was built at, by its own handle and base only")
+{
+	World world;
+	world.Build(0xFF001000);
+	const auto handle = world.pieces[0xFF001000].handle;
+	CHECK(world.compare.BenchTold(0xFF001000, handle, WALL) == 0);  // not reported yet
+	world.compare.Reported(world.ItemOf(0xFF001000, Protocol::WorkshopOp::kPlaced), handle);
+	world.pieces[0xFF001000].off = true;  // unlinked, and stays so
+	world.Run(60s);
+	CHECK(world.compare.BenchTold(0xFF001000, handle, WALL) == BENCH);
+	CHECK(world.compare.BenchTold(0xFF001000, handle + 1, WALL) == 0);  // another reference under the ID
+	CHECK(world.compare.BenchTold(0xFF001000, handle, FLOOR) == 0);     // another object
+	CHECK(world.compare.BenchTold(0xFF001000, 0, WALL) == 0);
+	CHECK(world.compare.BenchTold(0xFF001001, handle, WALL) == 0);
+	world.pieces[0xFF001000].deleted = true;
+	world.Run(60s);
+	CHECK(world.compare.BenchTold(0xFF001000, handle, WALL) == 0);
+}

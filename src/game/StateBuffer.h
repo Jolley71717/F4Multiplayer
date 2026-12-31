@@ -229,7 +229,8 @@ namespace StateBuffer
 				return std::nullopt;
 			}
 			// In the air the fall is not a line: only the way across is carried on.
-			const bool                 inAir = !driven && (b.state.flags & Protocol::kInAir) != 0;
+			// (A driver's is no fall: they go up and down with the hill. A rider's is, when they hop.)
+			const bool                 inAir = !(driven && b.state.vehicle) && (b.state.flags & Protocol::kInAir) != 0;
 			const std::array<float, 3> v{ (b.state.x - a.state.x) / span, (b.state.y - a.state.y) / span, inAir ? 0.0f : (b.state.z - a.state.z) / span };
 			const float most = driven ? EXTRAPOLATE_SPEED_DRIVEN : EXTRAPOLATE_SPEED;
 			if (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > most * most) {
@@ -427,6 +428,13 @@ namespace StateBuffer
 					for (std::size_t axis = 0; axis < 3; ++axis) {
 						out.vehicle->offset[axis] = std::lerp(a.state.vehicle->offset[axis], b.state.vehicle->offset[axis], t);
 						out.vehicle->rotation[axis] = LerpAngle(a.state.vehicle->rotation[axis], b.state.vehicle->rotation[axis], t);
+					}
+				}
+
+				// On the same friend's in both (VehicleRide): their place on it.
+				if (a.state.ride && out.ride && a.state.ride->driver == out.ride->driver) {
+					for (std::size_t axis = 0; axis < 3; ++axis) {
+						out.ride->at[axis] = std::lerp(a.state.ride->at[axis], b.state.ride->at[axis], t);
 					}
 				}
 

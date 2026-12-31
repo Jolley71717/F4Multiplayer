@@ -69,6 +69,7 @@
 #include "game/RackDisplays.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
+#include "game/RiderStrikes.h"
 #include "game/SaveGuard.h"
 #include "game/ResyncRecord.h"
 #include "game/Papyrus.h"
@@ -1860,7 +1861,9 @@ namespace WorldSync
 						// holds to its cap per hit. One that is no number fails the test and is not sent.
 						const float damage = (std::min)(a_event.hitData.healthDamage > 0.0f ? a_event.hitData.healthDamage : a_event.hitData.totalDamage,
 							std::numeric_limits<float>::max());
-						if (damage > 0.0f) {
+						// (Our own vehicle's strike at the friend who rides on it: RiderStrike.h.)
+						const auto weaponForm = a_event.hitData.weapon.object ? a_event.hitData.weapon.object->GetFormID() : 0;
+						if (damage > 0.0f && !RiderStrikes::Struck(victim->GetFormID(), byPlayer, weaponForm, a_event.projectileFormID, damage)) {
 							StandInHit hit{ victim->GetFormID(), damage, byPlayer, attacker, CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event) };
 							if (!byPlayer) {
 								DescribeHit(a_event.hitData, hit);
@@ -4536,10 +4539,6 @@ namespace WorldSync
 			REX::WARN("WorldSync: the session's shared history is {}% full", percent);
 			Hud::Notify(Text::Format("world.history_full", { { "percent", (std::min)(percent, std::size_t{ 100 }) } }));
 		}
-
-		constexpr std::uint32_t RESYNC_RECORD = 'CONT';
-		// The most a session record is read from: far above any real one (each waiting change is 20 bytes).
-		constexpr std::uint32_t RESYNC_MAX_LENGTH = 64u << 20;
 	}
 
 	bool InWorld()
@@ -5894,7 +5893,7 @@ namespace WorldSync
 		outgoing.clear();
 	}
 
-	SavedPoint SaveResyncPoint()
+	std::pair<std::vector<std::uint8_t>, std::uint32_t> SaveResyncPoint()
 	{
 		const auto point = loot.Point();
 		// With no session, still written while our copies of built containers hold the session's loot (BuiltHolders::Book):
@@ -5904,16 +5903,22 @@ namespace WorldSync
 		}
 		// Version 1 while nothing in it needs 2 (ResyncRecord.h): a save from this build still loads in one from before.
 		const auto version = ResyncRecord::VersionFor(loot.Waiting(), loot.Built());
-		return { version, ResyncRecord::Encode(point, loot.Waiting(), loot.Built(), version) };
+		return { ResyncRecord::Encode(point, loot.Waiting(), loot.Built(), version), version };
 	}
 
-	void LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_toOurs)
+	void ResyncPointUnread()
 	{
 		RevertResyncPoint();
-		auto record = a_bytes.size() <= RESYNC_MAX_LENGTH ? ResyncRecord::Decode(a_version, a_bytes) : std::nullopt;
+		loot.BuiltUnsure();  // our copies of built containers may hold the session's loot: none of it is our player's
+	}
+
+	void LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs)
+	{
+		RevertResyncPoint();
+		auto record = ResyncRecord::Decode(a_version, a_bytes);
 		if (!record) {
 			REX::WARN("WorldSync: ignoring an unreadable session record (version {}, {} bytes)", a_version, a_bytes.size());
-			loot.BuiltUnsure();  // our copies of built containers may hold the session's loot: none of it is our player's
+			ResyncPointUnread();
 			return;
 		}
 		if (!record->bookRead) {
