@@ -1365,6 +1365,11 @@ namespace Session
 					WorkshopSync::OnSettlers(*msg);  // the host's settlers: workshop mode offers Command on them there
 				}
 				break;
+			case MessageType::kSettlerJobs:
+				if (const auto msg = Protocol::DecodeSettlerJobs(a_data)) {
+					WorkshopSync::OnSettlerJobs(*msg);  // the host's settlers: the workshop card names their jobs, and a recruit asks nobody again
+				}
+				break;
 			case MessageType::kTakenPieces:
 				if (const auto msg = Protocol::DecodeTakenPieces(a_data)) {
 					WorkshopSync::OnTakenPieces(*msg);  // the host's pieces with a settler: the workshop card doesn't warn of those
