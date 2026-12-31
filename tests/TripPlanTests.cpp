@@ -213,3 +213,52 @@ TEST("travelto: a target that walks gets a new package, and a load's jump is not
 	trip.Step(START + 4s, f);
 	CHECK(trip.Status(START + 4s).find(" 40 walked") != std::string::npos);
 }
+
+TEST("travelto: a player the engine took out of the world ends the trip in ten seconds, and says what they were doing")
+{
+	auto trip = Begun();
+	auto f = Outside(10000.0f);
+	trip.Step(START, f);
+	f.player.inGame = false;
+	const auto out = trip.Step(START + 1s, f);
+	CHECK(out.action == Action::kRelease);
+	CHECK(out.describe);
+	CHECK(!trip.Step(START + 10s, f).describe);
+	CHECK(trip.On());
+	const auto ended = trip.Step(START + 11s, f);
+	CHECK(ended.log.starts_with("our player is in no cell"));
+	CHECK(ended.describe);
+	CHECK(!trip.On());
+}
+
+TEST("travelto: a loading screen, however long, is not out of the world, and a short gap starts the count again")
+{
+	auto trip = Begun();
+	auto f = Outside(10000.0f);
+	trip.Step(START, f);
+	f.player.inGame = false;
+	f.player.loading = true;
+	CHECK(!trip.Step(START + 1s, f).describe);
+	trip.Step(START + 60s, f);
+	CHECK(trip.On());
+	f.player.loading = false;
+	trip.Step(START + 61s, f);
+	f.player.inGame = true;
+	trip.Step(START + 70s, f);
+	f.player.inGame = false;
+	trip.Step(START + 71s, f);
+	trip.Step(START + 80s, f);
+	CHECK(trip.On());
+}
+
+TEST("travelto: standing still says what the player is doing, at each new package and at the end")
+{
+	auto trip = Begun();
+	auto f = Outside(10000.0f);
+	CHECK(!trip.Step(START, f).describe);
+	CHECK(trip.Step(START + 8s, f).describe);
+	CHECK(trip.Step(START + 16s, f).describe);
+	const auto ended = trip.Step(START + 24s, f);
+	CHECK(ended.log.starts_with("stuck"));
+	CHECK(ended.describe);
+}

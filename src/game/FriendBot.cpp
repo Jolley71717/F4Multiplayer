@@ -488,6 +488,24 @@ namespace FriendBot
 			}
 		}
 
+		// What our player is doing, for a trip that doesn't get on: read before the trip lets go of them.
+		std::string DescribePlayer(RE::PlayerCharacter* a_player)
+		{
+			if (!a_player) {
+				return "no player";
+			}
+			const auto& at = a_player->data.location;
+			const auto  cell = a_player->GetParentCell();
+			const auto& state = static_cast<const RE::ActorState&>(*a_player);
+			const auto  process = a_player->currentProcess;
+			const auto  package = process ? process->currentPackage.package : nullptr;
+			return std::format("our player at {:.0f} {:.0f} {:.0f}, cell {:08X}, 3d={} disabled={} deleted={} package={:08X} (ours {:08X}) aiDriven={} knock={} life={} sit={} interacting={} staggered={} syncAnim={} moveMode={:X}",
+				at.x, at.y, at.z, cell ? cell->GetFormID() : 0, a_player->Get3D() != nullptr, a_player->IsDisabled(), a_player->IsDeleted(), package ? package->GetFormID() : 0,
+				madePackage, aiDriven.load(), static_cast<std::uint32_t>(state.knockState), static_cast<std::uint32_t>(state.lifeState),
+				static_cast<std::int32_t>(state.GetSitSleepState()), static_cast<std::uint32_t>(state.GetInteractingState()), static_cast<std::uint32_t>(state.staggered),
+				static_cast<std::uint32_t>(state.inSyncAnim), static_cast<std::uint32_t>(state.moveMode));
+		}
+
 		// One frame of `travelto`, on what Frame read.
 		void StepTrip(Clock::time_point a_now, RE::PlayerCharacter* a_player, const FriendBotPlan::Facts& a_facts)
 		{
@@ -500,6 +518,9 @@ namespace FriendBot
 			}
 			const auto decision = trip.Step(a_now, facts);
 			LogTrip(decision.log);
+			if (decision.describe) {
+				LogTrip(DescribePlayer(a_player));
+			}
 			switch (decision.action) {
 			case TripPlan::Action::kNone:
 				break;

@@ -41,6 +41,9 @@ namespace TripPlan
 	// One enemy is fought this long on a trip, all its fights together. One that still stands then (it can't be hurt, or our
 	// shots don't reach it) is passed over from there on, so a trip never spends all its time on it.
 	inline constexpr auto FIGHT_LONGEST = std::chrono::seconds(60);
+	// Our player in no cell, with no loading screen up: the engine took them out of the world (seen once in a long walk, cause not
+	// known), and nothing brings them back. The trip ends then instead of waiting out its time.
+	inline constexpr auto OUT_LONGEST = std::chrono::seconds(10);
 
 	struct Command
 	{
@@ -118,6 +121,7 @@ namespace TripPlan
 	{
 		Action      action = Action::kNone;
 		std::string log;  // a line for the plugin log, or "" for none
+		bool        describe = false;  // say in the log what our player is doing: they stand still or are out of the world
 	};
 
 	class Trip
@@ -185,6 +189,15 @@ namespace TripPlan
 					away = FriendBotPlan::Distance(me.us, a_facts.goalAt);
 				}
 			}
+			if (me.inGame || me.loading) {
+				outSince.reset();
+			} else if (!outSince) {
+				outSince = a_now;
+			} else if (a_now - *outSince >= OUT_LONGEST) {
+				auto ended = Ended("our player is in no cell");
+				ended.describe = true;
+				return ended;
+			}
 			if (a_now - started >= command.timeout) {
 				return Ended("timed out");
 			}
@@ -200,7 +213,7 @@ namespace TripPlan
 					return {};
 				}
 				pause = why;
-				return { Action::kRelease, std::format("waiting: {}", pause) };
+				return { Action::kRelease, std::format("waiting: {}", pause), !me.inGame && !me.loading };
 			}
 			holdUntil.reset();
 			pause.clear();
@@ -246,11 +259,15 @@ namespace TripPlan
 				if (away <= NEAR_ENOUGH) {
 					return Ended("arrived as near as the ground goes");
 				}
+				Decision decision;
 				if (++tries >= STILL_TRIES) {
-					return Ended("stuck");
+					decision = Ended("stuck");
+				} else {
+					still = a_now;
+					decision = Go(a_facts, std::format("stood still for {} s, a new package (try {} of {})", STILL.count(), tries + 1, STILL_TRIES));
 				}
-				still = a_now;
-				return Go(a_facts, std::format("stood still for {} s, a new package (try {} of {})", STILL.count(), tries + 1, STILL_TRIES));
+				decision.describe = true;
+				return decision;
 			}
 			if (!driving) {
 				return Go(a_facts, std::format("on the way, {:.0f} to go", away));
@@ -281,6 +298,7 @@ namespace TripPlan
 		Clock::time_point                   started{};
 		Clock::time_point                   lastTargetAt{};
 		std::optional<Clock::time_point>    holdUntil;
+		std::optional<Clock::time_point>    outSince;  // since when our player is in no cell with no load on
 		std::optional<Clock::time_point>    still;    // since when no STILL_MOVE from stillAt
 		FriendBotPlan::Point                stillAt;
 		int                                 tries = 0;
