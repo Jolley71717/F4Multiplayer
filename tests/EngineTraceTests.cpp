@@ -11,6 +11,9 @@
 #include "trace/Stub.h"
 
 #include <cctype>
+#if defined(_MSC_VER)
+#	include <intrin.h>
+#endif
 #include <tuple>
 
 #if defined(_WIN32) && defined(_M_X64)
@@ -202,6 +205,21 @@ TEST("EngineTrace: the 5-byte jump and call reach 2 GB either way, and a call's 
 	CHECK(Trace::Stub::Jump(0x140001000, 0x140001000 + 0x7FFFFFFFull + 5));
 }
 
+TEST("EngineTrace: a caller is named by its place in the game's image, and 0 outside it")
+{
+	CHECK(Trace::Stub::CallerRva(0x140513DB5, 0x140000000, 0x144000000) == 0x513DB5);
+	CHECK(Trace::Stub::CallerRva(0x140000000, 0x140000000, 0x144000000) == 0);
+	CHECK(Trace::Stub::CallerRva(0x13FFFFFFF, 0x140000000, 0x144000000) == 0);
+	CHECK(Trace::Stub::CallerRva(0x144000000, 0x140000000, 0x144000000) == 0);
+	CHECK(Trace::Stub::CallerRva(0x7FF912345678, 0x140000000, 0x144000000) == 0);
+	// Only a stub that saves and jumps on leaves the caller where it is read: a wrap's return has another frame.
+	for (const auto& p : PROBES) {
+		if (p.tag.from == Trace::Probes::From::kCaller || p.extra.from == Trace::Probes::From::kCaller) {
+			CHECK(p.kind == Kind::kEntry);
+		}
+	}
+}
+
 #if defined(_WIN32) && defined(_M_X64)
 namespace
 {
@@ -209,6 +227,7 @@ namespace
 	{
 		std::uint32_t              probe = 0xFFFFFFFF;
 		std::uint64_t              rcx = 0, rdx = 0, r8 = 0;
+		std::uint64_t              caller = 0;  // where the probed call returns to (Stub::CALLER_SLOT)
 		int                        calls = 0;
 		std::vector<std::uint32_t> probes;
 		std::uintptr_t             stubFrom = 0, stubTo = 0;  // where the stub is, for the stack walk
@@ -260,6 +279,7 @@ namespace
 		seen.rcx = a_rcx;
 		seen.rdx = a_rdx;
 		seen.r8 = a_r8;
+		seen.caller = static_cast<const std::uint64_t*>(_AddressOfReturnAddress())[Trace::Stub::CALLER_SLOT];
 		++seen.calls;
 		seen.probes.push_back(a_probe);
 		if (seen.stubFrom != 0) {
@@ -339,6 +359,12 @@ TEST("EngineTrace: an entry probe's stub, run: the function gets its five argume
 	CHECK(seen.rdx == 20);
 	CHECK(seen.r8 == 300);
 	CHECK(seen.walked);  // a stack walk inside the recorder steps over the stub to this test
+	// The caller read off the stack is this test's own code, not the stub's nor the probed function's.
+	HMODULE self = nullptr;
+	HMODULE from = nullptr;
+	GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&Walk), &self);
+	GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(seen.caller), &from);
+	CHECK(from != nullptr && from == self);
 
 	// Off: the same answer, and nothing recorded.
 	on = 0;

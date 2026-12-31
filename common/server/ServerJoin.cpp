@@ -110,6 +110,10 @@ namespace ServerParts
 				if (settlerRoster.Clear()) {
 					broadcast(Protocol::Encode(Protocol::BenchSettlers{}, Protocol::MessageType::kSettlers), true, a_player.key);
 				}
+				// ... and who its settlers are, with their jobs.
+				if (settlerJobs.Clear()) {
+					broadcast(Protocol::Encode(Protocol::SettlerJobs{}, Protocol::MessageType::kSettlerJobs), true, a_player.key);
+				}
 				// ... and which of its pieces have a settler.
 				if (takenPieces.Clear()) {
 					broadcast(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kTakenPieces), true, a_player.key);
@@ -678,6 +682,10 @@ namespace ServerParts
 			for (const auto& list : settlerRoster.All()) {
 				send(a_player.key, Protocol::Encode(list, Protocol::MessageType::kSettlers), true);
 			}
+			// ... and all of its settlers, loaded or not, with their jobs (a friend's workshop card and an NPC's talk go by them).
+			for (const auto& list : settlerJobs.All()) {
+				send(a_player.key, Protocol::Encode(list, Protocol::MessageType::kSettlerJobs), true);
+			}
 			// ... and which of its pieces have a settler (a friend's workshop card warns of the others alone).
 			for (const auto& list : takenPieces.All()) {
 				send(a_player.key, Protocol::Encode(list, Protocol::MessageType::kTakenPieces), true);
@@ -725,6 +733,12 @@ namespace ServerParts
 		for (const auto& [ref, seat] : npcSeats.All()) {
 			if (const auto owner = actorOwners.find(ref); owner != actorOwners.end()) {
 				send(a_player.key, Protocol::Encode(Protocol::NpcSeat{ owner->second.playerId, ref, seat }, Protocol::MessageType::kNpcSeat), true);
+			}
+		}
+		// ... and the vehicles players drive or left standing.
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && key != a_player.key && other.ShowsVehicle(Clock::now())) {
+				send(a_player.key, Protocol::Encode(*other.vehicle), true);
 			}
 		}
 		// ... and the names players gave NPCs, run now or not.

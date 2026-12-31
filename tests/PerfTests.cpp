@@ -19,6 +19,24 @@ TEST("perf: parts are named once, part 0 is the frame, the last part takes the o
 	CHECK(r.Zone("one too many") == Perf::MAX_ZONES - 1);
 }
 
+TEST("perf: a part too short to measure is named all the same, and one can be asked for by itself")
+{
+	Perf::Recorder r;
+	const auto     busy = r.Zone("Busy");
+	const auto     quick = r.Zone("Quick");
+	for (int i = 0; i < 10; ++i) {
+		r.Add(busy, 7us);
+		r.Add(quick, 400ns);
+		r.EndFrame(1ms, 16ms);
+	}
+	const auto all = r.Describe();
+	CHECK(all.find(" | Busy ") != std::string::npos);
+	CHECK(all.ends_with(" | under 0.001: Quick"));
+	CHECK(r.DescribePart("Busy") == "Busy frames=10 p50=7 p99=7 max=7us");
+	CHECK(r.DescribePart("Quick").starts_with("Quick frames=10 p50=0"));
+	CHECK(r.DescribePart("Nobody").empty());
+}
+
 TEST("perf: median, 99th percentile and worst of each part")
 {
 	Perf::Recorder r;

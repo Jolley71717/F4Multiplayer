@@ -1,14 +1,22 @@
 #include "game/CombatReactions.h"
 
 #include "game/CombatReaction.h"
+#include "game/Companions.h"
 #include "game/HookChain.h"
+#include "game/NpcSync.h"
+#include "game/Puppets.h"
+#include "game/Spawns.h"
 #include "game/TextureFlush.h"
 #include "trace/Mark.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <format>
+#include <mutex>
+#include <vector>
 
 namespace CombatReactions
 {
@@ -17,14 +25,70 @@ namespace CombatReactions
 		// 1.11.240, by Address Library ID (CombatReaction.h: how each was read).
 		constexpr REL::ID     TASK_UNPACK{ 2229323 };  // the task queue's unpack (+C4D320): resolves a task's handles, calls the reaction at +0x2DAA
 		constexpr REL::ID     REACT{ 2231180 };        // the victim's reaction to an attacker (+CD6F70): (Actor* victim, Actor* attacker, const BGSObjectInstance*, a fourth word)
+		constexpr REL::ID     HIT{ 2231148 };          // Actor::DoHitMe (+CD2CA0): calls the reaction at +0x2298, on whichever thread the hit is handled
 		constexpr std::size_t CALL_STUB = 14;          // what a write_call<5> takes of the trampoline
 
 		using ReactFn = void (*)(RE::Actor*, RE::Actor*, const void*, std::uintptr_t);
 		ReactFn originalReact = nullptr;
+		ReactFn originalHitReact = nullptr;
 
 		// The hook runs on whichever thread runs the task queue (a job thread in UpdateNonRenderSafeAITasks).
 		std::atomic<bool>          installed{ false };
 		std::atomic<std::uint32_t> skipped{ 0 };
+		std::atomic<bool>          hitInstalled{ false };
+		std::atomic<std::uint32_t> keptCalm{ 0 };
+
+		// The friends' companions as the main thread last found them (Frame), for the hooks on any thread.
+		constexpr auto                        COMPANION_LOOK = std::chrono::milliseconds(500);
+		std::mutex                            companionsLock;
+		std::vector<std::uint32_t>            friendsCompanions;
+		std::chrono::steady_clock::time_point lastLook{};  // main thread
+
+		CombatReaction::Side SideOf(RE::Actor* a_actor)
+		{
+			using enum CombatReaction::Side;
+			if (a_actor->IsPlayerRef()) {
+				return kUs;
+			}
+			if (Puppets::IsPuppet(a_actor)) {
+				return kFriend;
+			}
+			{
+				std::scoped_lock l{ companionsLock };
+				if (std::ranges::contains(friendsCompanions, a_actor->GetFormID())) {
+					return kFriendsCompanion;
+				}
+			}
+			return NpcSync::IsOurCompanion(a_actor) ? kOurCompanion : kNobody;
+		}
+
+		// Whether this hit leaves its victim as it was (CombatReaction::KeepsCalm). Out of a session nobody is a friend's.
+		bool KeptCalm(RE::Actor* a_victim, RE::Actor* a_attacker)
+		{
+			if (!a_victim || !a_attacker || a_victim == a_attacker || !a_attacker->currentProcess) {
+				return false;
+			}
+			const auto victim = SideOf(a_victim);
+			if (victim != CombatReaction::Side::kOurCompanion && victim != CombatReaction::Side::kFriendsCompanion) {
+				return false;
+			}
+			const auto attacker = SideOf(a_attacker);
+			if (!CombatReaction::KeepsCalm(victim, attacker, false) || !CombatReaction::KeepsCalm(victim, attacker, a_victim->GetHostileToActor(a_attacker))) {
+				return false;  // asked of the engine only for a pair it matters for
+			}
+			if (keptCalm.fetch_add(1, std::memory_order_relaxed) < CombatReaction::LOGGED) {
+				REX::INFO("CombatReactions: {:08X}, {} companion, was hit by {:08X} and stays calm", a_victim->GetFormID(),
+					victim == CombatReaction::Side::kOurCompanion ? "our" : "a friend's", a_attacker->GetFormID());
+			}
+			return true;
+		}
+
+		void HitReactHook(RE::Actor* a_victim, RE::Actor* a_attacker, const void* a_weapon, std::uintptr_t a_extra)
+		{
+			if (!a_victim || !a_victim->currentProcess || !KeptCalm(a_victim, a_attacker)) {
+				originalHitReact(a_victim, a_attacker, a_weapon, a_extra);
+			}
+		}
 
 		CombatReaction::Victim FactsOf(RE::Actor* a_victim)
 		{
@@ -38,6 +102,9 @@ namespace CombatReactions
 		{
 			const auto verdict = CombatReaction::Judge(FactsOf(a_victim));
 			if (verdict == CombatReaction::Verdict::kReact) {
+				if (KeptCalm(a_victim, a_attacker)) {
+					return;
+				}
 				originalReact(a_victim, a_attacker, a_weapon, a_extra);
 				return;
 			}
@@ -49,11 +116,47 @@ namespace CombatReactions
 		}
 	}
 
+	namespace
+	{
+		void InstallHit()
+		{
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("CombatReactions: no room for the hit's hook ({} bytes free); a friend's stray shot can turn a companion on them", trampoline.free_size());
+				return;
+			}
+			const auto site = HookChain::Site(HIT.id(), CombatReaction::HIT_CALL, REACT.address());
+			if (!HookChain::Note(HookChain::AtCall(site, REACT.address()), "CombatReactions: a hit's reaction")) {
+				REX::WARN("CombatReactions: a hit doesn't call the victim's reaction where 1.11.240 does (another plugin's patch?); a friend's stray shot can turn a companion on them");
+				return;
+			}
+			originalHitReact = reinterpret_cast<ReactFn>(trampoline.write_call<5>(site, &HitReactHook));
+			hitInstalled = true;
+		}
+	}
+
+	void Frame(bool a_inSession)
+	{
+		const auto now = std::chrono::steady_clock::now();
+		if (a_inSession && now - lastLook < COMPANION_LOOK) {
+			return;
+		}
+		lastLook = a_inSession ? now : std::chrono::steady_clock::time_point{};
+		std::vector<std::uint32_t> found;
+		if (a_inSession) {
+			found = Companions::FriendsCompanions();
+			found.append_range(Spawns::CompanionCopies());  // built ones (a robot): in no list of the server's, our copy of it is
+		}
+		std::scoped_lock l{ companionsLock };
+		friendsCompanions = std::move(found);
+	}
+
 	bool Install()
 	{
 		if (installed) {
 			return true;
 		}
+		InstallHit();
 		auto& trampoline = REL::GetTrampoline();
 		if (trampoline.free_size() < CALL_STUB) {
 			REX::WARN("CombatReactions: no room for the hook ({} bytes free); a hit reaction queued for an actor disabled since can still crash the game", trampoline.free_size());
@@ -164,7 +267,7 @@ namespace CombatReactions
 
 	std::string Describe()
 	{
-		return std::format("reactionGuard={} reactionsSkipped={} friendsBlowsReacted={} friendsBlowsSkipped={}", installed ? "on" : "off", skipped.load(std::memory_order_relaxed),
-			friendsBlowsReacted, friendsBlowsSkipped);
+		return std::format("reactionGuard={} reactionsSkipped={} friendsBlowsReacted={} friendsBlowsSkipped={} hitGuard={} companionsKeptCalm={}", installed ? "on" : "off",
+			skipped.load(std::memory_order_relaxed), friendsBlowsReacted, friendsBlowsSkipped, hitInstalled ? "on" : "off", keptCalm.load(std::memory_order_relaxed));
 	}
 }

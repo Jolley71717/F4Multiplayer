@@ -45,7 +45,7 @@ actors): counted, not in the default ring, so a plan names them with `ring` and 
 +CA2550, `AIProcess_Update3dModel` +D02600, `ReleaseList_4C18D0` +4C18D0, `TaskQueue_Drain` +C45150,
 `JobList_MainStep` +BD7240 (wrap), `JobList_Wait` +16884A0, `Actor_Update` (slot 0xCF), `VM_DispatchMethodCall` +211D030 (a
 method queued on a script object, counted only), `Actor_MoveStep` +C66910,
-`Actor_ApplyMovementDelta` +CAB070, `Actor_SetPosition` +C60B50, `Actor_Swim` +CA5F90, `Actor_Subgraph_CB3560`,
+`Actor_ApplyMovementDelta` +CAB070, `Actor_SetPosition` +C60B50 and `REFR_SetLocation` +513DB0 (ID 2201138, the write every placing ends in; their extra is who called, an RVA of the game's in decimal, 0 for one of our hooks), `Actor_Swim` +CA5F90, `Actor_Subgraph_CB3560`,
 `Actor_WeaponSubgraph_CB37A0`, `Actor_PerformAction` +CD6C60, `LoopingActivate_Handle` +E00360 (a drink's sip), `Anim_ReevaluateGraphState` +E00390,
 `TESQuest_SetStage` +66B550, `TESQuest_SetCompleted` +66ACE0, `ExtraDataList_SetOwner` +27AC00 (a reference's owner set: a settler's assignment lands there; counted only), `QuestEvent_668260`,
 `Sky_ForceWeather` +6BFCE0, `Sky_SetWeather` +6BFB60, `Regions_Pick_DA6DD0` +DA6DD0 (the regions over a position picked,

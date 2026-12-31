@@ -1,0 +1,18 @@
+# recruit-seen.plan: somebody one player sends to a settlement (Sheffield) is a settler for the other player too.
+#
+# CLAIM    Sent to Sanctuary by one player, he is a settler in both games.
+# SCENE    Sanctuary, the host's settlement. Sheffield starts in Diamond City.
+# ORDER    His quest's stage and the scene's own script call by console, with the settlement named as the menu's answer.
+# CHECK    WorkshopNPCFaction holds him in both games: without it either player says "come to work for me" to him again.
+# NOT HERE The menu itself, and his place in Diamond City once he has left it.
+
+title  A recruited character is recruited for both players
+cell   SanctuaryExt
+restore latest
+newsession
+trace  Actor_AddToFaction Actor_RemoveFromFaction
+
+step host
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/recruit-seen.sh host
+expect exit 0 -- check: he is a settler in the host's game, who sent him, and in the friend's
