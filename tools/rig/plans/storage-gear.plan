@@ -10,7 +10,7 @@
 # BACK     Raiders and guns gone, the box open to everybody. Nothing is saved on the host.
 # NOT HERE A link lost between the names and the move, a load, a full table (tests/GearAtTheWireTests.cpp, tests/StorageGearPlayTests.cpp).
 #
-# Give MODS (two mods that fit GUN, one of them legendary) before the run, or rename a gun of the friend's by hand and give OWN=1.
+# A custom name is compared only when a gun of the friend's was renamed by hand at a workbench first, with OWN=1.
 
 title  Weapons and armor in shared storage, and a container shut to a friend
 pr     1496

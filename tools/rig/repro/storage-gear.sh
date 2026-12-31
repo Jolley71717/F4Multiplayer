@@ -4,7 +4,8 @@
 #   friend   the friend's modded gun goes in by the menu's transfer; the host sees that very gun, takes it, and has it as it was
 #   takeall  guns and ammo in the box: the friend's X (Take all) takes the lot, then the host's does; shut to the friend, X takes none
 #   quick    the friend's A on the quick list takes a gun; shut to them, A takes nothing and says so
-#   npc      a raider without a weapon, in a fight beside the box with a gun in it, takes none; with the gun on the ground, takes it
+#   npc      a raider with an empty hand, in a fight beside the box with a gun and its rounds in it, looks at that gun and takes none;
+#            with one on the ground, takes it. (An NPC looks for a weapon with rounds within 384 units of it, so the box has both.)
 #   off      shared storage off: a gun in the friend's box is only theirs, and Take all takes it
 #   clean    the raiders, the guns and the rule gone
 # The modded gun: placed at the friend's feet, given its mods by console and picked up. OWN=1: the friend already carries one of GUN,
@@ -14,7 +15,7 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 run_cap 900
-STEP=${1:-}; BOX=${BOX:-00086214}; BENCH=${BENCH:-000250FE}; GUN=${GUN:-00004822}; AMMO=${AMMO:-0001F278}; MODS=${MODS:-}
+STEP=${1:-}; BOX=${BOX:-00086214}; BENCH=${BENCH:-000250FE}; GUN=${GUN:-00004822}; AMMO=${AMMO:-0001F276}; MODS=${MODS:-001CC2AB 001483E4}   # 10mm: its round, a legendary mod, a muzzle
 RAIDER=${RAIDER:-001AE38D}; SETTLE=${SETTLE:-6}
 void() { say "GEAR: $STEP VOID: $*"; exit 2; }
 bad() { say "GEAR: $STEP WRONG: $*"; dc host "storage rule $BOX"; dc vm "storage rule $BOX"; exit 1; }
@@ -53,11 +54,18 @@ placed() {   # placed <who>: one of GUN on the ground at their feet; REF
 	local before; before=$(loose "$1"); dc "$1" "console player.placeatme $GUN 1" >/dev/null; sleep 2
 	REF=$(comm -13 <(sort <<<"$before") <(loose "$1" | sort) | grep . | head -1); [ -n "$REF" ] || void "no gun at the $1's feet after placeatme"
 }
-raider() {   # one without a weapon, beside the box, in a fight with the host; R
+ai() { dc host "console $R.tai" >/dev/null; sleep 0.5; }   # off, or on again
+_empty_hand() { dc host "equipped $R" | grep -q 'held: nothing'; }
+raider() {   # one with nothing in their hand beside the box, their AI off; R
 	R=$(dc host "spawnenemies $RAIDER 1 400" | grep -oE 'ids=[0-9A-F]{8}' | cut -d= -f2); [ -n "$R" ] || void "no raider was made"
-	dc host "console $R.removeallitems" >/dev/null; dc host "console $R.moveto $BOX 60 0 0" >/dev/null; sleep 1; dc host "console $R.startcombat player" >/dev/null
-	wait_for 15 eval "dc host 'combat $R' | grep -q 'inCombat=true'" || void "the raider is in no fight: $(dc host "combat $R")"
+	dc host "console $R.setav confidence 4" >/dev/null   # with their own they may never go for a gun
+	ai; dc host "console $R.moveto $BOX 60 0 0" >/dev/null; dc host "console $R.removeallitems" >/dev/null; ai
+	# the gun in their hand stays there after removeallitems, until something comes into their pockets
+	dc host "console $R.additem 0001F276 1" >/dev/null; wait_for 8 _empty_hand || { gone; void "the raider still holds something: $(dc host "equipped $R" | cut -c1-160)"; }
+	dc host "console $R.removeitem 0001F276 5" >/dev/null; ai
 }
+passed() { dc host 'net status' | grep -oE ' passed=[0-9]+ noted=' | grep -oE '[0-9]+'; }   # looks of a fighting NPC at a gun in shared storage
+_looked() { [ "$(passed)" -gt "$1" ]; }
 gone() { [ -z "${R:-}" ] || { dc host "console $R.kill" >/dev/null; dc host "console $R.disable" >/dev/null; }; }
 has_gun() { [ "$(dc host "contents $R" | grep -oE " ${GUN}x[0-9]+" | cut -dx -f2)" -ge 1 ] 2>/dev/null; }
 
@@ -98,12 +106,15 @@ quick)
 	rule owner; look vm; sleep 2; dc vm 'pad button a 100' >/dev/null; sleep "$SETTLE"
 	say "GEAR: quick shut: the friend has $(n_has vm), the box $(n_box host); the HUD: $(rhud vm | cut -c1-120)"; [ "$(n_has vm)" = 1 ] && _holds host 1 || bad "something moved"; rule everyone ;;
 npc)
-	empty; stock 1; raider; sleep "${FIGHT:-40}"
-	dc host "combat $R" | grep -q 'inCombat=true target=.*dead=false' || { gone; void "the fight ended by itself"; }
-	has_gun && { gone; bad "the raider took the gun out of the box ($(n_box host) left)"; }; _holds host 1 || { gone; bad "the box holds $(n_box host)"; }
-	say "GEAR: npc: ${FIGHT:-40} s in a fight beside it: the gun is still in the box"
-	placed host; dc host "console $REF.moveto $R" >/dev/null; wait_for "${FIGHT:-40}" has_gun || { gone; void "the raider never picked the loose one up either, so the box proves nothing"; }
-	say "GEAR: npc: they picked the loose one up; the box holds $(n_box host)"; _holds host 1 || { gone; bad "the box changed"; }; gone ;;
+	empty; raider; stock 1 30; step_aside host "$BOX" 550; p0=$(passed); is_int "$p0" || { gone; void "net status has no guard: is this the build with it?"; }
+	ai; dc host "console $R.startcombat player" >/dev/null
+	wait_for 15 eval "dc host 'combat $R' | grep -q 'inCombat=true'" || { gone; void "the raider is in no fight: $(dc host "combat $R")"; }
+	wait_for "${FIGHT:-40}" eval "_looked $p0 || has_gun"; sleep 10
+	if has_gun || ! _holds host 1; then n=$(n_box host); gone; bad "the raider took the gun out of the box ($n left)"; fi
+	_looked "$p0" || { gone; void "the raider never looked at the gun in the box: $(dc host "combat $R")"; }
+	say "GEAR: npc: in a fight beside the box they looked at its gun $(($(passed) - p0)) times and left it there"
+	placed host; dc host "console $REF.moveto $BOX 60 0 0" >/dev/null; wait_for "${FIGHT:-40}" has_gun || { gone; void "the raider never picked the loose one up either, so the box proves nothing: $(dc host "combat $R")"; }
+	n=$(n_box host); say "GEAR: npc: they picked the loose one up; the box holds $n"; gone; [ "$n" = 1 ] || bad "the box changed" ;;
 off)
 	empty; dc host 'rules set sharedStorage off' >/dev/null; sleep 8; dc vm rules | grep -q 'sharedStorage=false' || void "the rule did not reach the friend"
 	h=$(n_box host); v=$(n_box vm); dc vm "console $BOX.additem $GUN 1" >/dev/null; sleep 2; opened vm; dc vm 'pad button x 100' >/dev/null; sleep "$SETTLE"; shut vm
