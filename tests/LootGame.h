@@ -12,6 +12,7 @@
 #include "ServerFixture.h"
 
 #include "game/CompanionRules.h"
+#include "game/GearMoves.h"
 #include "game/GearWire.h"
 #include "game/LootSync.h"
 #include "game/ResyncRecord.h"
@@ -216,11 +217,77 @@ namespace LootTest
 		// at once; a frame reports it (a_frame false: the frame never comes before the next save or load).
 		void Take(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count, bool a_frame = true)
 		{
+			const auto before = GunStacks(a_holder);
 			auto&      have = holders[a_holder][a_item];
 			const auto n = (std::min)(have, a_count);
 			have -= n;
 			carried[a_item] += n;
+			if (Protocol::IsGearNumber(a_item) && gear) {
+				GunMoved(a_f, a_holder, a_item, -static_cast<std::int32_t>(n), before, a_frame);
+				return;
+			}
 			Moved(a_f, { a_holder, a_item, -static_cast<std::int32_t>(n) }, a_frame);
+		}
+
+		// ---- the engine's moves of guns, as StorageGuard notes them -----------------------------------------------
+
+		std::vector<StorageGate::Note> notes;
+		std::set<std::uint32_t>        unreadable;  // containers whose stacks can't be read as something moves
+		std::set<std::uint32_t>        giftsAt;     // guns of which a gift's copy lies in the chest (Gifts::Touches)
+		std::uint32_t                  unknown = 0;
+
+		// A holder's guns, a stack for each class.
+		std::vector<GearStacks::Stack> GunStacks(std::uint32_t a_holder)
+		{
+			std::vector<GearStacks::Stack> out;
+			if (const auto h = holders.find(a_holder); h != holders.end()) {
+				for (const auto& [item, count] : h->second) {
+					if (const auto gun = wire.Find(item); gun && count > 0) {
+						const auto made = GearStacks::ItemOf(*gun);
+						out.push_back({ .base = made.base, .count = static_cast<std::int32_t>(count), .templateIndex = made.templateIndex, .mods = made.mods, .health = made.health, .name = made.name });
+					}
+				}
+			}
+			return out;
+		}
+
+		void GunMoved(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int32_t a_count, const std::vector<GearStacks::Stack>& a_before, bool a_frame)
+		{
+			const auto        base = wire.Find(a_item)->base;
+			StorageGate::Note note{ .container = a_holder, .base = base, .before = a_before, .after = GunStacks(a_holder), .events = { { base, a_count, true } } };
+			if (unreadable.contains(a_holder)) {
+				note.after.reset();
+			}
+			StorageGate::Trim(note);
+			notes.push_back(std::move(note));
+			if (a_frame) {
+				Frame(a_f);
+			}
+		}
+
+		// StorageGuard::Take, and what WorldSync does with it.
+		std::set<std::uint32_t> TakeNotes()
+		{
+			std::set<std::uint32_t> again;
+			for (const auto& note : std::exchange(notes, {})) {
+				const auto told = GearMoves::Of(note, wire, [&](const auto& a_gun) { return giftsAt.contains(wire.Number(a_gun)); });
+				moves.insert(moves.end(), told.moves.begin(), told.moves.end());
+				unknown += static_cast<std::uint32_t>(told.unknown);
+				if (told.again) {
+					again.insert(note.container);
+				}
+			}
+			return again;
+		}
+
+		// Storage::GearUnknown.
+		void GearUnknown(std::uint32_t a_container)
+		{
+			if (host) {
+				storage.State().Unlist(a_container);
+			} else {
+				storage.CopyShort(a_container);
+			}
 		}
 
 		// An NPC of this game takes from a holder (a companion told to loot it, or anyone else): WorldSync's NoteTaken.
@@ -239,10 +306,15 @@ namespace LootTest
 
 		void Put(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count, bool a_frame = true)
 		{
+			const auto before = GunStacks(a_holder);
 			auto&      have = carried[a_item];
 			const auto n = (std::min)(have, a_count);
 			have -= n;
 			holders[a_holder][a_item] += n;
+			if (Protocol::IsGearNumber(a_item) && gear) {
+				GunMoved(a_f, a_holder, a_item, static_cast<std::int32_t>(n), before, a_frame);
+				return;
+			}
 			Moved(a_f, { a_holder, a_item, static_cast<std::int32_t>(n) }, a_frame);
 		}
 
@@ -748,10 +820,14 @@ namespace LootTest
 
 		void FlushLoot() override
 		{
+			const auto again = TakeNotes();
 			for (auto& packet : loot.Report(moves, *this)) {
 				outbox.push_back(std::move(packet));
 			}
 			moves.clear();
+			for (const auto container : again) {
+				GearUnknown(container);
+			}
 			for (const auto& change : std::exchange(local, {})) {
 				storage.Local(change.holder, change.item, change.count);  // Storage's GameEngine::FlushLoot: DrainLocal
 			}

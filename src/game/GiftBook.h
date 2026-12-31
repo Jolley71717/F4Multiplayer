@@ -499,6 +499,20 @@ namespace GiftBook
 			return view && view->holder == a_holder;
 		}
 
+		// Whether a gift of that kind has to do with a_holder now: a copy of one lies there, our player's take of one from there isn't
+		// answered, or copies went out of memory with it.
+		[[nodiscard]] bool Touches(std::uint32_t a_holder, const Class& a_class) const
+		{
+			if (std::ranges::any_of(strays, [&](const Stray& a_stray) { return a_stray.holder == a_holder && a_stray.cls == a_class; })) {
+				return true;
+			}
+			if (!view || view->holder != a_holder) {
+				return false;
+			}
+			return std::ranges::any_of(view->copies, [&](const auto& a_copy) { return a_copy.second == a_class; }) ||
+			       std::ranges::any_of(claims, [&](const auto& a_claim) { return a_claim.second.cls == a_class; });
+		}
+
 		// Our copies of gifts among a_stacks, all of a_holder's as read now: the class of each. None: it can't be told which are
 		// copies yet (our view hasn't seen the last change there, or copies went out of memory with the container).
 		[[nodiscard]] std::optional<std::vector<Class>> CopiesAmong(std::uint32_t a_holder, const std::vector<Stack>& a_stacks) const

@@ -3993,7 +3993,8 @@ counts every item across the host's chest and the players' inventories in each s
     291). A gun or armor whose mods the host's game lacks stays out. A gift that lies in a container of the pile goes in as one of its
     things. In a container a player built, a move of a weapon or armor is refused: the session has no count of them there.
     A game tells which one moved from its stacks of the base before and after, summed by kind, since the engine's event has only a base
-    and a count; when the two don't fit together it says so and doesn't guess. It takes one out by its kind alone, condition and name
+    and a count; when the two don't fit together it says so and doesn't guess: the move isn't told, and the container is listed again, or a
+    friend's game asks for its contents again (`src/game/GearMoves.h`). At worst there are two of that gun. It takes one out by its kind alone, condition and name
     too, or none (`src/game/GearStacks.h`, game-free). Its moves are asked about first (`src/game/StorageGate.h`).
     Inside a game each kind has one number for as long as it runs, whatever the connection or session, and everything counts by that:
     the loot, the views, what waits to be sent. Only as a message leaves or arrives does it become the game's own for this connection, or

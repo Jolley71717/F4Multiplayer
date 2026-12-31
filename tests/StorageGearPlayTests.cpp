@@ -413,3 +413,138 @@ TEST("gear in play: a friend's own guns go into the pile once, with their mods, 
 	CHECK(s.All(Gun(GUN)) == 3);
 	CHECK(s.All(Legendary()) == 1);
 }
+
+// ---- our players' moves ------------------------------------------------------------------------------------------------
+
+TEST("gear in play: a friend takes a named legendary, and the host's game gives up that very one")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 2 }, { s.host.Number(Legendary()), 1 } };
+	s.Start();
+	s.Open();
+	s.guest.Take(s.f, CHEST, s.guest.Number(Legendary()), 1);
+	s.Settle();
+	CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 1);
+	CHECK(Both::In(s.host, Legendary()) == 0);
+	CHECK(Both::In(s.host, Gun(GUN)) == 2);
+	s.Close();
+	CHECK(s.All(Legendary()) == 1);
+	CHECK(s.All(Gun(GUN)) == 2);
+}
+
+TEST("gear in play: a friend puts a gun in, the host takes it out, and it is one gun all the way")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	s.guest.carried[s.guest.Number(Legendary())] = 1;
+	s.Start();
+	s.Open();
+	s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+	s.Settle();
+	CHECK(Both::In(s.host, Legendary()) == 1);
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	s.host.Take(s.f, CHEST, s.host.Number(Legendary()), 1);
+	s.Settle();
+	CHECK(s.host.Carried(s.host.Number(Legendary())) == 1);
+	CHECK(Both::In(s.guest, Legendary()) == 0);
+	s.Close();
+	CHECK(s.All(Legendary()) == 1);
+	CHECK(s.All(Gun(GUN)) == 1);
+}
+
+TEST("gear in play: a friend's take nobody could tell isn't told, and nobody loses a gun")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 2 } };
+	s.Start();
+	s.Open();
+	s.guest.unreadable.insert(CHEST);
+	s.f.Advance(std::chrono::seconds{ 2 });
+	s.guest.Take(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+	s.guest.Frame(s.f);
+	s.Settle();
+	CHECK(s.guest.unknown == 1u);
+	CHECK(s.guest.Carried(s.guest.Number(Gun(GUN))) == 1);
+	CHECK(Both::In(s.host, Gun(GUN)) == 2);   // (two of one: never told)
+	CHECK(Both::In(s.guest, Gun(GUN)) == 2);  // the contents were asked for again
+	s.Close();
+	CHECK(s.All(Gun(GUN)) == 3);
+}
+
+TEST("gear in play: a friend's put nobody could tell stays theirs, in their own copy")
+{
+	Both s;
+	s.guest.carried[s.guest.Number(Legendary())] = 1;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	s.guest.related = true;
+	s.Start();
+	s.Open();
+	s.guest.unreadable.insert(CHEST);
+	s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+	s.Settle();
+	CHECK(Both::In(s.host, Legendary()) == 0);
+	s.Close();
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	CHECK(s.All(Legendary()) == 1);
+}
+
+TEST("gear in play: a move of the host's nobody could tell is made good by the listing")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 2 } };
+	s.host.carried[s.host.Number(Legendary())] = 1;
+	s.Start();
+	s.host.unreadable.insert(CHEST);
+	s.host.Put(s.f, CHEST, s.host.Number(Legendary()), 1);
+	s.host.Take(s.f, CHEST, s.host.Number(Gun(GUN)), 1);
+	s.Settle();
+	CHECK(s.host.unknown == 2u);
+	s.Open();
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+	s.Close();
+}
+
+TEST("gear in play: a take of a kind a gift of lies there isn't told as the pile's")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	s.Start();
+	s.Open();
+	s.guest.giftsAt.insert(s.guest.Number(Gun(GUN)));
+	s.guest.Take(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+	s.Settle();
+	CHECK(s.guest.unknown == 1u);
+	CHECK(Both::In(s.host, Gun(GUN)) == 1);
+}
+
+TEST("gear in play: with every number given, a gun without one isn't told, and the guard can see it beforehand")
+{
+	GearWire::Wire wire;
+	const auto     old = wire.Number(Gun(1));
+	for (std::uint32_t i = 0; wire.Size() < GearTable::MAX_ENTRIES; ++i) {
+		auto gun = Legendary();
+		gun.name = std::format("n{}", i);
+		REQUIRE(wire.Number(gun) != 0);
+	}
+	CHECK(wire.Full());
+	const auto stack = [](const GearEntry& a_gun) {
+		const auto item = GearStacks::ItemOf(a_gun);
+		return GearStacks::Stack{ .base = item.base, .count = 1, .templateIndex = item.templateIndex, .mods = item.mods, .health = item.health, .name = item.name };
+	};
+	CHECK(wire.Numbered({ stack(Gun(1)) }));
+	CHECK(!wire.Numbered({ stack(Gun(1)), stack(Gun(2)) }));
+	auto quests = stack(Gun(2));
+	quests.quest = true;
+	CHECK(wire.Numbered({ quests }));
+	const StorageGate::Note known{ .container = CHEST, .base = Gun(1).base, .before = std::vector{ stack(Gun(1)) }, .after = std::vector<GearStacks::Stack>{}, .events = { { Gun(1).base, -1, true } } };
+	const auto              told = GearMoves::Of(known, wire, [](const auto&) { return false; });
+	REQUIRE(told.moves.size() == 1u);
+	CHECK(told.moves.front().item == old);
+	CHECK(told.moves.front().count == -1);
+	auto other = known;
+	other.before = std::vector{ stack(Gun(2)) };
+	const auto none = GearMoves::Of(other, wire, [](const auto&) { return false; });
+	CHECK(none.moves.empty());
+	CHECK(none.again);
+}

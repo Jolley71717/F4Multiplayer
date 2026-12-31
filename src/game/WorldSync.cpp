@@ -1914,7 +1914,9 @@ namespace WorldSync
 				if (Storage::Applying() || Gifts::Applying() || Trades::Applying() || Trades::IsBox(a_event.oldContainerFormID) || Trades::IsBox(a_event.newContainerFormID)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				StorageGuard::OnChanged(a_event.oldContainerFormID, a_event.newContainerFormID, a_event.baseObjectFormID, a_event.itemCount);
+				// (What the session puts in isn't a move of anybody's here.)
+				const bool gearInPile = applyingRemote == 0 &&
+				                        StorageGuard::OnChanged(a_event.oldContainerFormID, a_event.newContainerFormID, a_event.baseObjectFormID, a_event.itemCount);
 				// Only moves the local player makes. Changes we apply for other players go between a
 				// container and nothing, so they never match and never echo back.
 				using Protocol::PLAYER_REF_ID;
@@ -1934,10 +1936,14 @@ namespace WorldSync
 					// A companion told to loot it (+C750B0, ID 2229922), or a script's move to somebody.
 					Gifts::OnMovedAway(a_event.oldContainerFormID, a_event.baseObjectFormID, count);
 				}
-				NoteTaken(a_event);
+				if (!gearInPile) {
+					NoteTaken(a_event);
+				}
 				// A settlement's workbench kept as shared storage: the engine's own changes there (a build's components out, a scrap's
 				// in) are moves of ours, as the player's are, never a friend's change we apply (Storage.h).
-				OnBenchChanged(a_event);
+				if (!gearInPile) {
+					OnBenchChanged(a_event);
+				}
 				if (a_event.oldContainerFormID == 0 && a_event.newContainerFormID != 0) {
 					// From nothing into a container: in workshop mode, maybe a scrap's components in its workbench (Drops). Never a
 					// friend's put we make (applyingRemote: it comes in the call now, where the console's came a moment later).
@@ -1982,6 +1988,9 @@ namespace WorldSync
 				if (bartering || Clock::now() - closed < BARTER_TAIL) {
 					++barterMoves;  // a trade
 					return RE::BSEventNotifyControl::kContinue;
+				}
+				if (gearInPile) {
+					return RE::BSEventNotifyControl::kContinue;  // told by its kind (TakeGearMoves)
 				}
 				std::scoped_lock l{ inboxLock };
 				lootInbox.push_back(*move);
@@ -2691,6 +2700,17 @@ namespace WorldSync
 					Trace::Mark(Trace::MarkId::kLootSent, change->container, change->item);  // the engine trace's ring, when it records
 				}
 				Queue(std::move(packet));
+			}
+		}
+
+		// ... and with them the weapons and armor moved at containers of the pile (StorageGuard::Take), by our numbers.
+		void ReportWithGear(std::vector<Move> a_moves)
+		{
+			const auto gear = StorageGuard::Take();
+			a_moves.insert(a_moves.end(), gear.moves.begin(), gear.moves.end());
+			ReportMoves(a_moves);
+			for (const auto container : gear.again) {
+				Storage::GearUnknown(container);
 			}
 		}
 
@@ -5313,6 +5333,7 @@ namespace WorldSync
 			std::scoped_lock l{ inboxLock };
 			ownThere = std::ranges::any_of(lootInbox, [&](const Move& a_move) { return a_move.holder == a_change.change.container; });
 		}
+		ownThere = ownThere || StorageGuard::MovedAt(a_change.change.container);
 		if (ownThere) {
 			FlushLoot();
 		}
@@ -5443,7 +5464,7 @@ namespace WorldSync
 		ReportRuntimeDeaths(newRuntimeDeaths);
 		// After the deaths: a corpse looted the frame it died goes out dead first.
 		ShareScripted(newScripted, newMoves, false);
-		ReportMoves(newMoves);
+		ReportWithGear(std::move(newMoves));
 
 		TrackLoads(newLoads);
 		CheckFoundDead(a_hosting);
@@ -5782,6 +5803,9 @@ namespace WorldSync
 
 	bool MovedSince(std::uint32_t a_container)
 	{
+		if (StorageGuard::MovedAt(a_container)) {
+			return true;
+		}
 		std::scoped_lock l{ inboxLock };
 		return std::ranges::any_of(lootInbox, [&](const Move& a_move) { return a_move.holder == a_container; });
 	}
@@ -5808,7 +5832,7 @@ namespace WorldSync
 		ReportDeaths(deaths, killers);
 		ReportRuntimeDeaths(runtimeDeaths);
 		ShareScripted(scripted, moves, true);
-		ReportMoves(moves);
+		ReportWithGear(std::move(moves));
 	}
 
 	std::uint32_t TakePlayerKills()

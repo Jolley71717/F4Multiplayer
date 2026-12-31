@@ -1,10 +1,13 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/LootSync.h"
 
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
+#include <vector>
 
 // StorageGate.h's engine: our player's moves at a container of shared storage are asked about where the engine is about to make
 // them, in the quick list (a hook of ours) and in the container menu (Equipment's MoveItemHook). With shared storage off, or at a
@@ -25,10 +28,21 @@ namespace StorageGuard
 	bool Through(RE::TESObjectREFR* a_container, const std::function<void()>& a_run, const std::function<const RE::TESForm*()>& a_what = {});
 
 	// The engine moved something (WorldSync's ContainerWatcher, on whatever thread): part of the move this thread is making, if it is.
-	void OnChanged(std::uint32_t a_from, std::uint32_t a_to, std::uint32_t a_item, std::int32_t a_count);
+	// True: a weapon or armor at a container of the pile, which we tell of by its kind (Take): never by its base.
+	[[nodiscard]] bool OnChanged(std::uint32_t a_from, std::uint32_t a_to, std::uint32_t a_item, std::int32_t a_count);
+
+	// Main thread: what the moves since the last call were, by our own numbers (GearMoves.h), and the containers where something moved
+	// that nobody can tell: to be looked at again (Storage::GearUnknown).
+	struct Taken
+	{
+		std::vector<LootSync::Move> moves;
+		std::set<std::uint32_t>     again;
+	};
+	[[nodiscard]] Taken Take();
+	// Any thread: whether something moved there that Take hasn't told of yet, or is moving.
+	[[nodiscard]] bool MovedAt(std::uint32_t a_container);
 
 	void Install();  // the quick list's take, what a companion told to loot a container finds there, and the weapons a fighting NPC finds
-	void Frame();    // main thread: says what the noted moves were
 
 	[[nodiscard]] std::string Describe();
 }

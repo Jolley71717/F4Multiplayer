@@ -733,6 +733,11 @@ namespace Gifts
 		return engine.Stacks(a_holder, a_base);
 	}
 
+	bool Touches(std::uint32_t a_holder, const GiftBook::Class& a_class)
+	{
+		return client.Touches(a_holder, a_class);
+	}
+
 	std::optional<std::vector<GiftBook::Stack>> OwnStacks(std::uint32_t a_holder)
 	{
 		auto       stacks = engine.Stacks(a_holder, 0);

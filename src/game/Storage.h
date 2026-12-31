@@ -95,6 +95,9 @@ namespace Storage
 	[[nodiscard]] GearWire::Wire& Gear();
 	// Main thread: another player's change of weapons or armor in our copy of a friend's storage, which our menu shows, and how many of
 	// a kind there are the session's (StorageView::Client).
+	// Main thread: our player or our game moved a weapon or armor there and nobody can say which one. The host's game lists the container
+	// again, a friend's asks for its contents if it shows them.
+	void                       GearUnknown(std::uint32_t a_container);
 	void                       ShowGear(const Protocol::ContainerChange& a_change);
 	[[nodiscard]] std::int64_t GearShown(std::uint32_t a_container, std::uint32_t a_item);
 	// One of our messages has a weapon or armor there is no number for, and doesn't go: said once for each container.

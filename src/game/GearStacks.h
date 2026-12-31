@@ -56,6 +56,13 @@ namespace GearStacks
 		return a_stacks;
 	}
 
+	// The same class as gifts have it.
+	[[nodiscard]] inline GiftBook::Class GiftClassOf(const Entry& a_entry)
+	{
+		auto key = GearTable::KeyOf(a_entry);
+		return { .base = key.base, .mods = std::move(key.mods), .name = std::move(key.name), .health = key.percent };
+	}
+
 	// How many of a_entry's class a_stacks hold that the session may have.
 	[[nodiscard]] inline std::int64_t CountOf(const std::vector<Stack>& a_stacks, const Entry& a_entry)
 	{

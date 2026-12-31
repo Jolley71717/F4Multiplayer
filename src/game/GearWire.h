@@ -79,6 +79,14 @@ namespace GearWire
 			return out;
 		}
 
+		// Whether no new class can get a number any more in this run, and whether all that a_stacks hold of what the session may have
+		// has one already (it gives none).
+		[[nodiscard]] bool Full() const { return inner.Size() >= GearTable::MAX_ENTRIES; }
+		[[nodiscard]] bool Numbered(const std::vector<GearStacks::Stack>& a_stacks)
+		{
+			return std::ranges::all_of(a_stacks, [&](const auto& a_stack) { return a_stack.count <= 0 || !GearStacks::Shareable(a_stack) || inner.Number(GearStacks::EntryOf(a_stack), false) != 0; });
+		}
+
 		// What an inner number stands for; null: nothing. Good until the next Number or FromServer.
 		[[nodiscard]] const GearStacks::Entry* Find(std::uint32_t a_inner) const { return inner.Find(a_inner); }
 

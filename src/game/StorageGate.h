@@ -84,6 +84,7 @@ namespace StorageGate
 		void ForgetKept() { kept.clear(); }
 
 		[[nodiscard]] bool AnyKept() const { return !kept.empty(); }
+		[[nodiscard]] bool IsKept(std::uint32_t a_container) const { return kept.contains(a_container); }
 
 		[[nodiscard]] Facts Of(std::uint32_t a_container, bool a_sharing, bool a_gear) const
 		{

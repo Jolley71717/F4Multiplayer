@@ -1,12 +1,16 @@
 #include "game/StorageGuard.h"
 
 #include "Text.h"
+#include "MainThread.h"
 #include "game/FrameLoans.h"
+#include "game/GearMoves.h"
 #include "game/Gifts.h"
 #include "game/HookChain.h"
 #include "game/Hud.h"
+#include "game/Storage.h"
 #include "game/StorageGate.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -14,6 +18,7 @@
 #include <cstdint>
 #include <format>
 #include <mutex>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -69,6 +74,8 @@ namespace StorageGuard
 		StorageGate::Containers        containers;  // under lock, as the next three
 		StorageGate::Told              told;
 		std::vector<StorageGate::Note> notes;
+		std::set<std::uint32_t>        unnoted;  // containers of the pile where a weapon or armor moved with no note of ours: a script's, an NPC's
+		std::multiset<std::uint32_t>   running;  // where a noted move is being made
 		bool                           fullLogged = false;
 
 		std::atomic<std::uint32_t> refused{ 0 };
@@ -215,6 +222,18 @@ namespace StorageGuard
 			}
 		}
 
+		// Whether each of what may move here has a number, or can get one: said before anything moves. (The numbers are the main thread's, as the
+		// menu's moves are. One elsewhere isn't known, and is told as that.)
+		[[nodiscard]] bool CanName(const StorageGate::Note& a_note, std::uint32_t a_base)
+		{
+			auto& gun = Storage::Gear();
+			if (!MainThread::IsMain() || !gun.Full()) {
+				return true;
+			}
+			const auto carried = a_base != 0 ? Gifts::ReadStacks(RE::PlayerCharacter::GetSingleton(), a_base) : std::nullopt;
+			return a_note.before && gun.Numbered(*a_note.before) && (!carried || gun.Numbered(*carried));
+		}
+
 		[[nodiscard]] bool IsGear(const RE::TESForm* a_form)
 		{
 			return a_form && (a_form->GetFormType() == RE::ENUM_FORM_ID::kWEAP || a_form->GetFormType() == RE::ENUM_FORM_ID::kARMO);
@@ -262,6 +281,7 @@ namespace StorageGuard
 		containers.Clear();
 		NoteWeapons();
 		notes.clear();
+		unnoted.clear();
 	}
 
 	bool Through(RE::TESObjectREFR* a_container, const std::function<void()>& a_run, const std::function<const RE::TESForm*()>& a_what)
@@ -296,6 +316,16 @@ namespace StorageGuard
 				}
 				const auto        base = what ? what->GetFormID() : 0;
 				StorageGate::Note note{ .container = id, .base = base, .before = Gifts::ReadStacks(a_container, base), .after = {}, .events = {} };
+				if (!CanName(note, base)) {
+					refused.fetch_add(1);
+					REX::WARN("StorageGuard: a move at {:08X} refused: more kinds of weapons and armor came up in this run of the game than there are numbers for", id);
+					Hud::Notify(Text::Get("storage.too_many_kinds"));
+					return false;
+				}
+				{
+					std::scoped_lock l{ lock };
+					running.insert(id);
+				}
 				{
 					Moving scope{ note };
 					a_run();
@@ -304,9 +334,11 @@ namespace StorageGuard
 				StorageGate::Trim(note);
 				noted.fetch_add(1);
 				std::scoped_lock l{ lock };
+				running.erase(running.find(id));
 				if (notes.size() < MAX_NOTES) {
 					notes.push_back(std::move(note));
 				} else {
+					unnoted.insert(id);
 					unknown.fetch_add(1);
 					if (!std::exchange(fullLogged, true)) {
 						REX::WARN("StorageGuard: more than {} moves at shared containers in one frame: which weapon or armor the rest took isn't known", MAX_NOTES);
@@ -320,16 +352,30 @@ namespace StorageGuard
 		}
 	}
 
-	void OnChanged(std::uint32_t a_from, std::uint32_t a_to, std::uint32_t a_item, std::int32_t a_count)
+	bool OnChanged(std::uint32_t a_from, std::uint32_t a_to, std::uint32_t a_item, std::int32_t a_count)
 	{
-		if (!moving || a_count <= 0 || a_from == a_to) {
-			return;
+		if (a_count <= 0 || a_from == a_to || !weaponsInPile.load()) {
+			return false;
 		}
-		if (a_to == moving->container) {
-			moving->events.push_back({ a_item, a_count, IsGear(RE::TESForm::GetFormByID(a_item)) });
-		} else if (a_from == moving->container) {
-			moving->events.push_back({ a_item, -a_count, IsGear(RE::TESForm::GetFormByID(a_item)) });
+		const bool is = IsGear(RE::TESForm::GetFormByID(a_item));
+		const auto here = moving ? moving->container : 0;
+		if (here != 0 && (a_to == here || a_from == here)) {
+			moving->events.push_back({ a_item, a_to == here ? a_count : -a_count, is });
 		}
+		if (!is) {
+			return false;
+		}
+		std::scoped_lock l{ lock };
+		bool             ours = false;
+		for (const auto at : { a_from, a_to }) {
+			if (at != 0 && containers.IsKept(at)) {
+				ours = true;
+				if (at != here) {
+					unnoted.insert(at);
+				}
+			}
+		}
+		return ours;
 	}
 
 	void Install()
@@ -339,12 +385,14 @@ namespace StorageGuard
 		InstallWeighWeapon();
 	}
 
-	void Frame()
+	Taken Take()
 	{
 		std::vector<StorageGate::Note> made;
+		Taken                          out;
 		{
 			std::scoped_lock l{ lock };
 			made.swap(notes);
+			out.again.swap(unnoted);
 		}
 		for (auto& note : made) {
 			// What a friend lent is known on this thread only (FrameLoans).
@@ -355,20 +403,25 @@ namespace StorageGuard
 					}
 				}
 			}
-			const auto settled = StorageGate::Settle(note);
-			// (Nothing sends the moves or lists the container again yet: that comes with gear's own listing, before SetGear is ever on.)
-			unknown.fetch_add(static_cast<std::uint32_t>(StorageGate::OutcomeOf(settled).unknown));
-			if (!settled) {
-				REX::WARN("StorageGuard: {:08X} couldn't be read as our player moved something there: which weapon or armor it was isn't known", note.container);
-				continue;
-			}
-			for (const auto& one : *settled) {
-				if (!one.moved.agrees) {
-					REX::WARN("StorageGuard: {} of {:08X} at {:08X}, but its stacks show {} kinds changed: which one it was isn't known", one.count, one.base, note.container,
-						one.moved.changes.size());
-				}
+			const auto told = GearMoves::Of(note, Storage::Gear(), [&](const auto& a_entry) { return Gifts::Touches(note.container, GearStacks::GiftClassOf(a_entry)); });
+			out.moves.insert(out.moves.end(), told.moves.begin(), told.moves.end());
+			if (told.again) {
+				unknown.fetch_add(static_cast<std::uint32_t>(told.unknown));
+				REX::WARN("StorageGuard: our player moved {} kinds of weapon or armor at {:08X} of which it isn't known which one it was: not told, and the container is looked at again", told.unknown,
+					note.container);
+				out.again.insert(note.container);
 			}
 		}
+		return out;
+	}
+
+	bool MovedAt(std::uint32_t a_container)
+	{
+		if (!weaponsInPile.load()) {
+			return false;
+		}
+		std::scoped_lock l{ lock };
+		return running.contains(a_container) || unnoted.contains(a_container) || std::ranges::contains(notes, a_container, &StorageGate::Note::container);
 	}
 
 	std::string Describe()

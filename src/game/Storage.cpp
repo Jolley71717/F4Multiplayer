@@ -1472,7 +1472,6 @@ namespace Storage
 
 	void Frame()
 	{
-		StorageGuard::Frame();
 		buildsFromBench.store(!hosting && bench.menu == BenchMenu::kWorkshop && bench.id != 0 && side.Shows(bench.id));
 		DrainUsed();
 		TellOrigin();
@@ -1562,6 +1561,15 @@ namespace Storage
 	}
 
 	bool GearOn() { return gearOn; }
+
+	void GearUnknown(std::uint32_t a_container)
+	{
+		if (hosting) {
+			side.Unlist(a_container);
+		} else {
+			client.CopyShort(a_container);
+		}
+	}
 
 	void ShowGear(const Protocol::ContainerChange& a_change) { client.ShowGear(a_change); }
 

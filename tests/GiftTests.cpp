@@ -2220,6 +2220,11 @@ TEST("gifts: which of a chest's guns are copies of gifts is known, but not while
 	REQUIRE(among());
 	REQUIRE(among()->size() == 1u);
 	CHECK(among()->front() == ClassOf(gun));
+	CHECK(bob.gifts.Touches(CHEST, ClassOf(gun)));
+	auto other = ClassOf(gun);
+	other.name = "Another";
+	CHECK(!bob.gifts.Touches(CHEST, other));
+	CHECK(!bob.gifts.Touches(CHEST + 1, ClassOf(gun)));
 
 	auto chest = bob.inventories[CHEST];
 	--chest.front().count;  // taken, and our view hasn't seen it: which of the two it was isn't known
@@ -2233,6 +2238,7 @@ TEST("gifts: which of a chest's guns are copies of gifts is known, but not while
 	bob.Close(f);
 	bob.away.erase(CHEST);
 	CHECK(!among());
+	CHECK(bob.gifts.Touches(CHEST, ClassOf(gun)));
 	bob.Receive(f);  // back, and taken out
 	REQUIRE(among());
 	CHECK(among()->empty());
