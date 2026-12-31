@@ -3315,6 +3315,31 @@ namespace WorkshopSync
 
 		struct CompareEngine
 		{
+			// The piece's links as the game keeps them, for a piece that reads as unlinked (issue 1458): every entry's keyword
+			// and target, what the engine's own getter (+282F40, ID 2190303: a quest alias's links before the piece's) answers, and whether
+			// the workbench still lists it. Tells a link that was cut from one we read wrong.
+			static std::string LinksOf(RE::TESObjectREFR& a_ref, std::uint32_t a_bench)
+			{
+				std::string entries;
+				if (const auto links = a_ref.extraList ? a_ref.extraList->GetByType<RE::ExtraLinkedRef>() : nullptr) {
+					for (const auto& link : links->linkedRefs) {
+						entries += std::format(" {:08X}>{:08X}", link.keyword ? link.keyword->GetFormID() : 0, LinkedTargets::TargetId(link));
+					}
+				}
+				const auto keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(WORKSHOP_ITEM_KEYWORD);
+				const auto engine = keyword ? LinkedTargets::Linked(a_ref, keyword) : nullptr;
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
+				const auto children = bench && bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+				bool       listed = false;
+				if (children) {
+					for (const auto& child : children->linkedChildren) {
+						listed = listed || (child.keyword && child.keyword->GetFormID() == WORKSHOP_ITEM_KEYWORD && child.REFR.get().get() == &a_ref);
+					}
+				}
+				return std::format("links=[{} ] engineBench={:08X} listed={} alias={}", entries, engine ? engine->GetFormID() : 0, listed ? 1 : 0,
+					a_ref.extraList && a_ref.extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray) ? 1 : 0);
+			}
+
 			// What the comparison reads in a piece it reported, each part by itself, for the log.
 			static std::string StateOf(const Protocol::WorkshopItem& a_item, std::uint32_t a_handle)
 			{
@@ -3326,9 +3351,9 @@ namespace WorkshopSync
 				}
 				const auto piece = PieceOf(*ref);
 				const auto own = ref->GetObjectReference();
-				return std::format("inMemory=1 disabled={} deleted={} bench={:08X} (told {:08X}) buildable={} type={} base={:08X} (told {:08X}, its own {:08X}) handle={:08X} (told {:08X}) copy={} dropCopy={} sinceReport={}",
+				return std::format("inMemory=1 disabled={} deleted={} bench={:08X} (told {:08X}) buildable={} type={} base={:08X} (told {:08X}, its own {:08X}) handle={:08X} (told {:08X}) copy={} dropCopy={} {} sinceReport={}",
 					ref->IsDisabled() ? 1 : 0, ref->IsDeleted() ? 1 : 0, piece.bench, a_item.workshop, piece.buildable ? 1 : 0, own ? static_cast<int>(own->GetFormType()) : -1, BaseIdOf(*ref), a_item.base,
-					own ? own->GetFormID() : 0, ref->GetHandle().get_handle(), a_handle, piece.copy ? 1 : 0, Drops::IsCopyRef(a_item.refId) ? 1 : 0, age);
+					own ? own->GetFormID() : 0, ref->GetHandle().get_handle(), a_handle, piece.copy ? 1 : 0, Drops::IsCopyRef(a_item.refId) ? 1 : 0, LinksOf(*ref, a_item.workshop), age);
 			}
 
 			bool Settled(std::uint32_t a_bench)
@@ -4943,6 +4968,7 @@ namespace WorkshopSync
 		constexpr REL::ID BUDGET_DRAWS{ 4797163 };
 		constexpr REL::ID BUDGET_MAX_TRIANGLES{ 4797248 };
 		constexpr REL::ID BUDGET_MAX_DRAWS{ 4797252 };
+		constexpr REL::ID BUDGET_SPENT{ 2194881 };  // float() (+37D6C0): the fuller of the two totals, 1 at most; workshop mode's menu builds nothing at 1
 		constexpr REL::ID MAKE_REFERENCE_STATIC{ 2195055 };    // Workshop::MakeReferenceStatic(TESObjectREFR&)
 		constexpr REL::ID SET_FURNITURE_USED{ 2195158 };       // Workshop::SetFurnitureUsed(TESObjectREFR&, bool)
 		constexpr REL::ID CHECK_SNAPPED_POWER{ 2195213 };      // Workshop::CheckSnappedPowerConnections(ContextData&, TESObjectREFR&, PlacementItemData&)
@@ -6707,8 +6733,9 @@ namespace WorkshopSync
 			link(a_ref, true, &a_bench);
 			static std::uint32_t logged = 0;
 			if (logged++ < 16) {
-				REX::INFO("WorkshopSync: {:08X}, a piece the settlement came with, linked to workbench {:08X} here too{}", a_ref.GetFormID(), a_bench.GetFormID(),
-					BenchOf(a_ref) == &a_bench ? "" : " (the engine didn't take it)");
+				REX::INFO("WorkshopSync: {:08X}, {}, linked to workbench {:08X} here too{}", a_ref.GetFormID(),
+					Protocol::IsRuntimeRef(a_ref.GetFormID()) ? "a piece built there that had lost its link" : "a piece the settlement came with", a_bench.GetFormID(),
+					BenchOf(a_ref) == &a_bench ? "" : " (not written: the engine didn't take it, or a quest's alias answers for it)");
 			}
 		}
 
@@ -8442,6 +8469,9 @@ namespace WorkshopSync
 				switch (a_step) {
 				case SharedWorkshop::Step::kLink:
 					link(ref, true, &bench);
+					if (BenchOf(ref) != &bench) {
+						log += "(not taken)";  // issue 1458: tells a link that never took from one cut later
+					}
 					break;
 				case SharedWorkshop::Step::kBudget: {
 					BudgetScope totals{ bench };  // the bench's own totals (not another settlement's, nor 0 after a load), plus this piece
@@ -8797,8 +8827,16 @@ namespace WorkshopSync
 			static REL::Relocation<std::uint32_t*> draws{ BUDGET_DRAWS };
 			static REL::Relocation<std::uint32_t*> maxTriangles{ BUDGET_MAX_TRIANGLES };
 			static REL::Relocation<std::uint32_t*> maxDraws{ BUDGET_MAX_DRAWS };
+			static REL::Relocation<float (*)()>    spent{ BUDGET_SPENT };
 			BudgetScope scope{ a_bench };
-			return SharedWorkshop::BudgetFull(*triangles, *draws, *maxTriangles, *maxDraws);
+			if (!SharedWorkshop::BudgetFull(*triangles, *draws, *maxTriangles, *maxDraws)) {
+				return false;
+			}
+			// Full by the numbers: the game's own answer decides, so a host whose mod lifts the limit there lifts it for friends too.
+			const auto share = spent();
+			REX::INFO("WorkshopSync: the build budget at workbench {:08X} is full: triangles {} of {}, draws {} of {}; the game's own bar reads {:.2f}{}", a_bench.GetFormID(), *triangles,
+				*maxTriangles, *draws, *maxDraws, share, share < 1.0f ? ", so more may be built" : "");
+			return share >= 1.0f;
 		}
 
 		// A friend's scrap or store of a piece the settlement came with that is loose here: linked in the friend's game when they
@@ -8810,6 +8848,18 @@ namespace WorkshopSync
 				return UnlinkedPiece::Take::kRefuse;
 			}
 			return JudgePiece(a_target, *a_bench, 0).take;
+		}
+
+		// Whether the piece is that workbench's: linked to it, or linked to none and one we reported built there that still stands.
+		// Pieces built at The Castle stood with no link within seconds (issue 1458), and a friend's every edit of them was
+		// refused as no piece of ours. Tied back as the edit is served (LinkLoose).
+		bool AtBench(const RE::TESObjectREFR& a_ref, const RE::TESObjectREFR& a_bench)
+		{
+			if (const auto linked = BenchOf(a_ref)) {
+				return linked == &a_bench;
+			}
+			return Protocol::IsRuntimeRef(a_ref.GetFormID()) &&
+			       compare.BenchTold(a_ref.GetFormID(), const_cast<RE::TESObjectREFR&>(a_ref).GetHandle().get_handle(), BaseIdOf(a_ref)) == a_bench.GetFormID();
 		}
 
 		SharedWorkshop::Facts FactsOf(const Protocol::WorkshopRequest& a_request)
@@ -8826,7 +8876,7 @@ namespace WorkshopSync
 				const auto from = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.wireFrom);
 				const auto to = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.wireTo);
 				facts.endsKnown = from && to && !from->IsDeleted() && !to->IsDeleted() && !from->IsDisabled() && !to->IsDisabled();
-				facts.endsAtBench = facts.endsKnown && bench && BenchOf(*from) == bench && BenchOf(*to) == bench && !IsWire(from->GetObjectReference()) &&
+				facts.endsAtBench = facts.endsKnown && bench && AtBench(*from, *bench) && AtBench(*to, *bench) && !IsWire(from->GetObjectReference()) &&
 				                    !IsWire(to->GetObjectReference()) && !IsCopy(from) && !IsCopy(to) && from != to;
 				// The vanilla rules workshop mode's own wiring keeps (its wire filter): both ends take a wire, and no wire joins them
 				// yet. Read again when the wire is made: two requests for one wire both pass here before either is strung.
@@ -8847,7 +8897,7 @@ namespace WorkshopSync
 				// One of this workbench's own pieces: linked to it, not a copy of a friend's (the friend's game scraps those), not the
 				// workbench itself (never a piece: ReportRef), a wire is one (the engine's scrap has branches for it; the friend's key asks at once,
 				// it has no recipe for the engine's test or confirmation).
-				facts.targetAtBench = facts.targetKnown && bench && target != bench && BenchOf(*target) == bench && !IsCopy(target) && !IsWorkbenchAnchor(target);  // a wire too: linked to the bench as a piece is
+				facts.targetAtBench = facts.targetKnown && bench && target != bench && AtBench(*target, *bench) && !IsCopy(target) && !IsWorkbenchAnchor(target);  // a wire too: linked to the bench as a piece is
 				// ...or loose here and one the rule lets in: linked as it is served (LinkLoose).
 				const auto loose = facts.targetKnown && !facts.targetAtBench ? LooseTarget(*target, bench) : UnlinkedPiece::Take::kRefuse;
 				facts.targetAtBench = facts.targetAtBench || loose == UnlinkedPiece::Take::kTakeIn || loose == UnlinkedPiece::Take::kWait;
@@ -8868,7 +8918,7 @@ namespace WorkshopSync
 				// As for a scrap: workshop mode open here at another workbench, the engine's store would fill its build list from this one.
 				facts.otherBenchOpen = facts.inWorkshopMode && OpenBench() != 0 && OpenBench() != a_request.workshop;
 				facts.targetKnown = target && !target->IsDeleted() && !target->IsDisabled();
-				facts.targetAtBench = facts.targetKnown && bench && target != bench && BenchOf(*target) == bench && !IsCopy(target) && !Blocked(*target) && !IsWorkbenchAnchor(target);  // a wire too
+				facts.targetAtBench = facts.targetKnown && bench && target != bench && AtBench(*target, *bench) && !IsCopy(target) && !Blocked(*target) && !IsWorkbenchAnchor(target);  // a wire too
 				const auto loose = facts.targetKnown && !facts.targetAtBench ? LooseTarget(*target, bench) : UnlinkedPiece::Take::kRefuse;
 				facts.targetAtBench = facts.targetAtBench || loose == UnlinkedPiece::Take::kTakeIn || loose == UnlinkedPiece::Take::kWait;
 				// What the engine's own Store refuses (its test on the piece, Workshop::CanStoreRef: a settler or a companion linked to the
@@ -8890,7 +8940,7 @@ namespace WorkshopSync
 				facts.editAllowed = WaitingServed::MayEdit(a_request, EditAllowed());
 				facts.otherBenchOpen = facts.inWorkshopMode && OpenBench() != 0 && OpenBench() != a_request.workshop;
 				facts.targetKnown = target && !target->IsDeleted() && !target->IsDisabled();
-				facts.targetAtBench = facts.targetKnown && bench && target != bench && BenchOf(*target) == bench && !IsCopy(target) && !Blocked(*target) && !IsWorkbenchAnchor(target) &&
+				facts.targetAtBench = facts.targetKnown && bench && target != bench && AtBench(*target, *bench) && !IsCopy(target) && !Blocked(*target) && !IsWorkbenchAnchor(target) &&
 				                      !IsWire(target->GetObjectReference());
 				facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr;
 				facts.targetHeld = facts.targetKnown && InHostsHands(*target);
@@ -9050,7 +9100,7 @@ namespace WorkshopSync
 			return log;
 		}
 
-		// The target of a scrap or store FactsOf let through though it is loose here: linked first, so the engine's scrap or store
+		// The piece an edit is served on, let through though it is loose here (LooseTarget, AtBench): linked first, so the engine
 		// finds it as it finds every piece of the workbench's.
 		void LinkLoose(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench)
 		{
@@ -9468,6 +9518,7 @@ namespace WorkshopSync
 			const auto from = TransformOf(*target);
 			const auto fromCell = CellIdOf(*target);
 			const auto asked = SharedMove::Asked(a_request, from.scale);
+			LinkLoose(*target, *bench);
 			const auto steps = MovePiece(*target, *bench, asked);
 			const auto now = TransformOf(*target);
 			const bool arrived = SharedMove::Arrived(now, asked);
@@ -9524,7 +9575,7 @@ namespace WorkshopSync
 			facts.targetKnown = target && !target->IsDeleted() && !target->IsDisabled();
 			// Only a piece built (made at runtime): one the settlement came with (a plugin's) is the destructibles sync's, whose
 			// copies in other games never mend, so a repair of it here would leave the games apart.
-			facts.targetAtBench = facts.targetKnown && bench && target != bench && Protocol::IsRuntimeRef(target->GetFormID()) && BenchOf(*target) == bench && !IsCopy(target) &&
+			facts.targetAtBench = facts.targetKnown && bench && target != bench && Protocol::IsRuntimeRef(target->GetFormID()) && AtBench(*target, *bench) && !IsCopy(target) &&
 			                      !IsWorkbenchAnchor(target) && !IsWire(target->GetObjectReference());
 			// Of actors only a turret (Repairable), and only what a recipe builds: the cost is read from it. The engine fills the map GetRecipe reads once the game's data is loaded
 			// (and again at each game reset), not when workshop mode first runs: a host who just launched can price a repair.
@@ -9699,6 +9750,7 @@ namespace WorkshopSync
 				AnswerRepair(a_request, Protocol::WorkshopAnswer::Why::kNoMaterials);
 				return;
 			}
+			LinkLoose(*target, *bench);  // the engine's repair reads the workbench off the piece
 			const auto paid = PayFromBench(*bench, *payment);
 			Storage::BenchChanged(a_request.workshop);
 			using repair_t = void (*)(RE::TESObjectREFR&);
@@ -9791,7 +9843,11 @@ namespace WorkshopSync
 						return true;
 					}
 					Trace::Mark(Trace::MarkId::kWsServe, request.wireFrom, request.op);
-					const auto made = MakeWire(*SaveGuard::LookUp<RE::TESObjectREFR>(request.wireFrom), *SaveGuard::LookUp<RE::TESObjectREFR>(request.wireTo), *bench);
+					auto& from = *SaveGuard::LookUp<RE::TESObjectREFR>(request.wireFrom);
+					auto& to = *SaveGuard::LookUp<RE::TESObjectREFR>(request.wireTo);
+					LinkLoose(from, *bench);
+					LinkLoose(to, *bench);
+					const auto made = MakeWire(from, to, *bench);
 					Answer(request, made ? Protocol::WorkshopAnswer::Why::kApplied : Protocol::WorkshopAnswer::Why::kFailed, made ? made->GetFormID() : 0);
 					if (!made) {
 						SayWireRefused(request, Protocol::WorkshopAnswer::Why::kFailed);
@@ -15828,6 +15884,14 @@ namespace WorkshopSync
 		TakeReported();  // what we reported before this packet came goes first, as when Push told the audit at once
 		audit.Add(a_items);
 		REX::DEBUG("WorkshopSync: the session keeps {} more pieces as ours; {} to look for in our world", a_items.size(), audit.Waiting());
+	}
+
+	void EmptyAsBuilt(RE::TESObjectREFR& a_ref)
+	{
+		if (ComesStocked(a_ref.GetObjectReference())) {
+			const auto stacks = EmptyNow(a_ref);
+			REX::INFO("WorkshopSync: {:08X}, made by the dev command, came with {} stacks in it: emptied, as the workshop builds it", a_ref.GetFormID(), stacks);
+		}
 	}
 
 	void Report(RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_workshop, std::uint8_t a_op)

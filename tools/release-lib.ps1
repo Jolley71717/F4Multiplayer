@@ -209,6 +209,26 @@ function Invoke-UnitTests([string]$Tests, [string]$Root, [double]$LimitMinutes) 
 	Remove-Item -Recurse -Force -LiteralPath $out
 }
 
+# Runs the one unit test that reads the plugin's DLL (tests\EngineIdsTests.cpp) on the DLL in a zip, and throws unless it ran and
+# passed. It skips itself without a DLL beside it, as in package.yml's tests job, which has none.
+function Assert-EngineIdsOf([string]$Zip, [string]$Tests, [string]$Root) {
+	$folder = Join-Path ([IO.Path]::GetTempPath()) ('f4mp-ids-' + [guid]::NewGuid())
+	New-Item -ItemType Directory -Force $folder | Out-Null
+	Expand-Zip $Zip $folder
+	Copy-Item -LiteralPath (Join-Path $folder 'F4SE\Plugins\F4Multiplayer.dll') $folder
+	Copy-Item -LiteralPath $Tests (Join-Path $folder 'F4MPTests.exe')
+	Push-Location $Root  # the test finds the sources from here
+	try {
+		$said = @(& (Join-Path $folder 'F4MPTests.exe') 'every ID CommonLibF4 brings into the plugin')
+		$failed = $LASTEXITCODE
+	} finally {
+		Pop-Location
+	}
+	$said
+	if ($failed -or -not ($said -match '^1 tests, 0 failed') -or ($said -match 'skipped')) { throw "The engine ids test did not pass on the DLL in $Zip" }
+	Remove-Item -Recurse -Force -LiteralPath $folder
+}
+
 # Reads a file of key=value lines (a manifest, a soak verdict) into a hashtable.
 function Read-KeyValues([string]$Path) {
 	$values = @{}

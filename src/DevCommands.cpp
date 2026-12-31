@@ -4021,7 +4021,8 @@ namespace DevCommands
 		// new one of that base, put a step in front of the player) as if just placed (or scrapped) in workshop mode.
 		// A new one needs its workbench: the others' games place a copy only once its workbench is loaded there. "quiet" only
 		// makes the reference and prints it, for wsfinish to place it with the engine's own steps (the rig's stand-in for a
-		// build in workshop mode: the budget, the scripts and the placed event as the engine does them).
+		// build in workshop mode: the budget, the scripts and the placed event as the engine does them). A new container is
+		// emptied, as workshop mode empties what it builds before it says it is placed.
 		std::string WsReport(std::string_view a_args)
 		{
 			auto args = SplitArgs(a_args);
@@ -4047,6 +4048,9 @@ namespace DevCommands
 				data.world = cell->IsInterior() ? nullptr : cell->worldSpace;
 				data.clearStillLoadingFlag = true;
 				ref = RE::TESDataHandler::GetSingleton()->CreateReferenceAtLocation(data).get().get();
+				if (ref) {
+					WorkshopSync::EmptyAsBuilt(*ref);
+				}
 				args.erase(args.begin(), args.begin() + 2);
 			} else {
 				ref = args.empty() ? nullptr : LookupRef(args[0]);
@@ -4224,6 +4228,25 @@ namespace DevCommands
 			}
 			ref->SetLinkedRef(bench, keyword);
 			return WorkshopSync::DescribeRef(ref);
+		}
+
+		// wsunlink <refHex>: takes only the workshop item link off the reference, as the pieces of issue 1458 stood (built, in
+		// place, and tied to no workbench), and says which workbench the engine named before and now. A second call reads
+		// whether it is still loose. For the rig: nothing of ours leaves a piece so (Unbuild takes the location's part off too).
+		std::string WsUnlink(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			const auto keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x00054BA6);  // WorkshopItemKeyword
+			if (!ref || !keyword) {
+				return "error: usage: wsunlink <refHex>";
+			}
+			const auto named = [&] {
+				const auto bench = LinkedTargets::Linked(*ref, keyword);
+				return bench ? bench->GetFormID() : 0u;
+			};
+			const auto before = named();
+			ref->SetLinkedRef(nullptr, keyword);
+			return std::format("bench before={:08X} now={:08X} | {}", before, named(), WorkshopSync::DescribeRef(ref));
 		}
 
 		// wsbenches [refHex]: the workbenches the host's walk for scrapped junk found (or this one), and
@@ -6839,6 +6862,7 @@ namespace DevCommands
 			Entry{ "fade", FadeCommand },
 			Entry{ "wsbenches", WsBenches },
 			Entry{ "wslink", WsLink },
+			Entry{ "wsunlink", WsUnlink },
 			Entry{ "wsinfo", WsInfo },
 			Entry{ "wsputaway", WsPutAway },
 			Entry{ "wsracks", WsRacks },

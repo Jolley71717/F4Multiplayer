@@ -11,6 +11,7 @@
 #include "game/OwnVehicle.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "game/RiderStrikes.h"
 #include "game/SaveGuard.h"
 #include "game/Seats.h"
 #include "game/StandInSeat.h"
@@ -57,6 +58,7 @@ namespace VehicleModels
 
 		constexpr std::size_t MAX_NODES = 512;  // the largest known has 464
 		constexpr std::size_t MAX_KINDS = 32;   // models held at a time: the numbers come from other players' games
+		constexpr float         TRAILS_MOST = 512.0f;  // units a body may trail its copy by: further, it is being put somewhere
 		constexpr std::uint32_t MOST_ADDS = 20;  // times one copy's bodies are put in again after something else took them out
 
 		// One player's vehicle here.
@@ -94,6 +96,8 @@ namespace VehicleModels
 			std::uint32_t         through = 0;  // the stand-in whose collision we took off (NoCollision); 0: none
 		};
 		std::map<std::uint32_t, Driver>  drivers;  // by player
+		VehicleRide::Sender              rides;     // our own player, on a friend's
+		std::uint32_t                    rideTold = 0;  // whose, for the log
 		// A friend's stand-in while we have a vehicle of our own: no body of the stand-in's meets it (OwnVehicle).
 		struct Guest
 		{
@@ -167,8 +171,16 @@ namespace VehicleModels
 			}
 		}
 
-		// A reference's place: where its 3D is drawn (a mod may move that first), else its own. The engine's matrix has a node's
-		// own axes one after the other (entry[1] is where its front points), as ObjectShare's has its rows.
+		// Where a node is drawn. The engine's matrix has a node's own axes one after the other (entry[1] is where its front points), as
+		// ObjectShare's has its rows.
+		VehicleRules::Pose PoseOf(const RE::NiAVObject& a_node)
+		{
+			const auto& at = a_node.world.translate;
+			const auto& r = a_node.world.rotate.entry;
+			return { { at.x, at.y, at.z }, ObjectShare::ToAngles({ ObjectShare::Vec3{ r[0].x, r[0].y, r[0].z }, ObjectShare::Vec3{ r[1].x, r[1].y, r[1].z }, ObjectShare::Vec3{ r[2].x, r[2].y, r[2].z } }) };
+		}
+
+		// A reference's place: where its 3D is drawn (a mod may move that first), else its own.
 		std::optional<VehicleRules::Place> PlaceOf(RE::TESObjectREFR& a_ref)
 		{
 			const auto cell = a_ref.GetParentCell();
@@ -182,9 +194,7 @@ namespace VehicleModels
 				place.worldspace = cell->worldSpace ? cell->worldSpace->GetFormID() : 0;
 			}
 			if (const auto root = a_ref.Get3D()) {
-				const auto& at = root->world.translate;
-				const auto& r = root->world.rotate.entry;
-				place.pose = { { at.x, at.y, at.z }, ObjectShare::ToAngles({ ObjectShare::Vec3{ r[0].x, r[0].y, r[0].z }, ObjectShare::Vec3{ r[1].x, r[1].y, r[1].z }, ObjectShare::Vec3{ r[2].x, r[2].y, r[2].z } }) };
+				place.pose = PoseOf(*root);
 			} else {
 				const auto& at = a_ref.data.location;
 				const auto& turn = a_ref.data.angle;
@@ -379,12 +389,18 @@ namespace VehicleModels
 			a_vehicle.copy->fadeAmount = 1.0f;
 		}
 
-		// The node our player stands on: the body under the character controller (Session's SupportOf).
-		RE::NiAVObject* SupportOf(RE::PlayerCharacter& a_player)
+		// The body our player stands on: the one under the character controller (Session's SupportOf). Held: the physics step sets it anew.
+		RE::NiPointer<RE::bhkNPCollisionObject> SupportBodyOf(RE::PlayerCharacter& a_player)
 		{
 			const auto process = a_player.currentProcess;
 			const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
-			const auto body = controller ? controller->supportBody : nullptr;
+			return controller ? controller->supportBody : nullptr;
+		}
+
+		// ... and its node.
+		RE::NiAVObject* SupportOf(RE::PlayerCharacter& a_player)
+		{
+			const auto body = SupportBodyOf(a_player);
 			return body ? body->GetSceneGraphObject() : nullptr;
 		}
 
@@ -396,6 +412,47 @@ namespace VehicleModels
 				}
 			}
 			return false;
+		}
+
+		// How far a driven copy's solid body is from where the copy is drawn: the engine moves it there in the next step of the physics, so
+		// it trails at speed (8 to 35 units in the first run). Whoever stands on it stands on the body.
+		std::array<float, 3> TrailOf(const Vehicle& a_vehicle)
+		{
+			static std::vector<RE::NiAVObject*> stack;
+			std::array<float, 3> out{};
+			if (!a_vehicle.world || !a_vehicle.driving) {
+				return out;
+			}
+			Collisions::ForEach(a_vehicle.copy.get(), [&](RE::bhkNPCollisionObject* a_collision) {
+				const auto body = a_collision->GetBody();
+				const auto node = a_collision->GetSceneGraphObject();
+				if (!body || !node) {
+					return true;
+				}
+				const auto& t = body->m_transform.m_translation;
+				const auto& at = node->world.translate;
+				const std::array<float, 3> trail{ t[0] * RE::HK_TO_BS_SCALE - at.x, t[1] * RE::HK_TO_BS_SCALE - at.y, t[2] * RE::HK_TO_BS_SCALE - at.z };
+				if (VehicleRules::Apart(trail, {}) < TRAILS_MOST) {
+					out = trail;
+				}
+				return false;
+			}, stack);
+			return out;
+		}
+
+		// Where our player finds that player's vehicle under their feet, or none while it isn't shown.
+		std::optional<VehicleRules::Pose> UnderFeet(std::uint32_t a_player)
+		{
+			const auto it = vehicles.find(a_player);
+			if (it == vehicles.end() || !it->second.copy || !it->second.under) {
+				return std::nullopt;
+			}
+			auto       pose = PoseOf(*it->second.copy);
+			const auto trail = TrailOf(it->second);
+			for (std::size_t i = 0; i < 3; ++i) {
+				pose.position[i] += trail[i];
+			}
+			return pose;
 		}
 
 		// One player's this frame. False: nothing of it is shown.
@@ -796,6 +853,44 @@ namespace VehicleModels
 		return sender.Frame(seated, left, Clock::now());
 	}
 
+	std::optional<VehicleRide::Sender::Said> SayRide(RE::PlayerCharacter& a_player, const std::array<float, 3>& a_at)
+	{
+		if (vehicles.empty() || StandInSeat::InFurniture(static_cast<std::int32_t>(a_player.DoGetSitSleepState()))) {
+			rides.Drop();
+			rideTold = 0;
+			return std::nullopt;
+		}
+		const auto    body = SupportBodyOf(a_player);
+		const auto    node = body ? body->GetSceneGraphObject() : nullptr;
+		std::uint32_t driver = 0;
+		if (node) {
+			for (const auto& [player, vehicle] : vehicles) {
+				if (vehicle.copy && Holds(vehicle, node)) {
+					driver = player;
+					break;
+				}
+			}
+		}
+		auto       said = rides.Sample(driver, body && driver == 0, UnderFeet, a_at, Clock::now());
+		const auto now = said ? said->ride.driver : 0;
+		if (const auto was = std::exchange(rideTold, now); was != now) {
+			Log(now ? std::format("our player stands on player {}'s vehicle, at ({:.0f},{:.0f},{:.0f}) on it", now, said->ride.at[0], said->ride.at[1], said->ride.at[2]) :
+			          std::format("our player stands on player {}'s vehicle no more", was));
+		}
+		return said;
+	}
+
+	std::optional<VehicleRules::Place> PlaceNow(std::uint32_t a_playerId, bool a_ours, const RemotePlayers::Driver& a_driver)
+	{
+		if (a_ours) {
+			// The one no stand-in meets (KeepApart), and no other: riding only puts them there.
+			const auto ref = ourVehicle != 0 && sender.Ref() == ourVehicle ? SaveGuard::LookUp<RE::TESObjectREFR>(ourVehicle) : nullptr;
+			return ref && !ref->IsDeleted() && !ref->IsDisabled() ? PlaceOf(*ref) : std::nullopt;
+		}
+		const auto view = shown.Now(a_playerId, a_driver.drawn, a_driver.loading, Clock::now());
+		return view && !(view->driving && a_driver.placeless) ? std::optional{ view->place } : std::nullopt;
+	}
+
 	void Hear(const Protocol::Vehicle& a_word)
 	{
 		shown.Hear(a_word, Clock::now());
@@ -830,6 +925,7 @@ namespace VehicleModels
 			return;
 		}
 		KeepApart();
+		RiderStrikes::Now(RemotePlayers::RidersOnOurs());
 		static std::vector<std::uint32_t> players;  // (kept, so a frame with no vehicle allocates nothing)
 		players.clear();
 		shown.Each([](std::uint32_t a_player, std::uint32_t) { players.push_back(a_player); });
@@ -908,6 +1004,8 @@ namespace VehicleModels
 		guests.clear();
 		which = {};
 		ourVehicle = 0;
+		rides.Drop();
+		RiderStrikes::Now({});
 		FreeParked();
 		sender.Loaded();
 	}
@@ -921,6 +1019,8 @@ namespace VehicleModels
 		LetGuestsGo();
 		which = {};
 		ourVehicle = 0;
+		rides.Drop();
+		RiderStrikes::Now({});
 		vehicles.clear();
 		FreeParked();
 		kinds.clear();
@@ -955,6 +1055,8 @@ namespace VehicleModels
 			const auto [all, added] = Bodies(vehicle);
 			const auto& at = vehicle.copy->world.translate;
 			const auto shift = ShiftOf(a_player);
+			const auto trail = TrailOf(vehicle);
+			out += std::format(" trail=({:.0f},{:.0f},{:.0f})", trail[0], trail[1], trail[2]);
 			out += std::format(" hung={} solid={} hollow={} group={:X} sits={} shift=({:.0f},{:.0f},{:.0f}) bodies={} inWorld={} at=({:.0f},{:.0f},{:.0f})", vehicle.under != nullptr, vehicle.solid.IsSolid(), vehicle.hollow, vehicle.group.Has(), Sits(a_player), shift[0], shift[1], shift[2], all, added, at.x, at.y, at.z);
 			if (const auto figure = RemotePlayers::DriverOf(a_player).figure) {
 				const auto pushes = Puppets::PushesOf(figure.get());
@@ -962,6 +1064,11 @@ namespace VehicleModels
 				out += std::format(" z={:.1f} put={:.1f} kept={} push={:.1f}", figure->data.location.z, put ? put->position.z : 0.0f, pushes.kept, pushes.up);
 			}
 		});
+		if (rideTold != 0) {
+			out += std::format("; our player rides on player {}'s", rideTold);
+		}
+		out += RemotePlayers::DescribeRiders();
+		out += "; " + RiderStrikes::Describe();
 		RemotePlayers::EachStandIn([&](std::uint32_t a_player, RE::Actor& a_figure) {
 			const auto it = guests.find(a_figure.GetFormID());
 			if (it == guests.end()) {
@@ -996,6 +1103,9 @@ namespace VehicleModels
 			return "error: our player drives no vehicle and left none standing (with its 3D in)";
 		}
 		std::string out = std::format("vehiclebody: {:08X} base {:08X}, our player {}", ref->GetFormID(), ref->GetObjectReference() ? ref->GetObjectReference()->GetFormID() : 0, sits ? "in it" : "out of it");
+		// (To set a drive with somebody on the roof beside one without.)
+		const auto pose = PoseOf(*root);
+		out += std::format(", at ({:.1f},{:.1f},{:.1f}) turned ({:.3f},{:.3f},{:.3f})", pose.position[0], pose.position[1], pose.position[2], pose.rotation[0], pose.rotation[1], pose.rotation[2]);
 		const auto physics = world->GetWorld();
 		if (!physics) {
 			return "error: the cell has no physics world";
@@ -1024,6 +1134,8 @@ namespace VehicleModels
 			const float inverse = motion.GetInverseMass();
 			// The preset (1 dynamic, 2 keyframed); a keyframed one has no mass of its own while it is so.
 			out += std::format(" type={} mass={}", motion.m_motionPropertiesId, inverse > 0.0f ? std::format("{:.1f}", 1.0f / inverse) : std::string{ "none (inverse 0)" });
+			const auto& speed = motion.m_linearVelocity;
+			out += std::format(" speed={:.1f}", std::hypot(speed.x, speed.y, speed.z) * RE::HK_TO_BS_SCALE);
 		});
 		return bodies != 0 ? out : out + "; no bodies";
 	}
