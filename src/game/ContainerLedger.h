@@ -270,7 +270,7 @@ namespace ContainerLedger
 	{
 		std::int32_t count = 0;  // as reported (< 0: a take)
 		std::int64_t back = 0;   // of a take: what of it went back out of our player's inventory since (FriendBeforeOurs)
-		bool         player = true;  // false: a take our game made to put a reordered take right, nothing of it in our player's inventory
+		bool         player = true;  // false: a take our game made to put a reordered take right, or our companion's: nothing of it in our player's inventory
 	};
 
 	struct Reordered
