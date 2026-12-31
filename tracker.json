@@ -1,7 +1,7 @@
 {
- "release": "0.45.1",
+ "release": "0.46.0",
  "known_issues": [],
- "updated": "2026-12-31T08:29:03+00:00",
+ "updated": "2026-12-31T15:29:12+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -31,14 +31,6 @@
    "note": "Looked into: Windows blocks the unsigned plugin, reply drafted"
   },
   {
-   "id": "01r7t",
-   "title": "Quests: a joiner a stage ahead makes the host skip the stage between, whose script never runs there (TLA+ finding)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "02ni",
    "title": "Host crash (abort: pure virtual call, off the main thread) in RobCo Battlezone as wave 54's robots fight a friend's stand-in; the stand-in was re-spawned the same second",
    "kind": "bug",
@@ -60,8 +52,9 @@
    "title": "Weapons and armor in shared containers work like other items: anyone takes any of them",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1477
   },
   {
    "id": "05u56",
@@ -96,14 +89,6 @@
    "stage": 7,
    "note": "Shipped in 0.29.0",
    "pr": 806
-  },
-  {
-   "id": "0b12j",
-   "title": "Quests: own play within 3 s of a friend's stage is taken for its script's reaction and never reported (TLA+ finding)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "0bhu",
@@ -148,6 +133,15 @@
    "stage": 7,
    "note": "Shipped in 0.30.1",
    "pr": 1006
+  },
+  {
+   "id": "0gwto",
+   "title": "Power armor: plates vanish for the friend when the host gets out",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 5,
+   "note": "",
+   "pr": 1473
   },
   {
    "id": "0jc5k",
@@ -210,21 +204,13 @@
    "note": "Queued"
   },
   {
-   "id": "0razg",
-   "title": "Weather follow: pick the weather region exactly as the engine does",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.32.0",
-   "pr": 961
-  },
-  {
    "id": "0rox5",
    "title": "Power armor: a guest who joins takes over a placed suit the host used after them",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1473
   },
   {
    "id": "0sg0k",
@@ -316,7 +302,7 @@
    "id": "12xr4",
    "title": "A container's menu stays open after a friend scraps it, and an item stored there is lost",
    "kind": "bug",
-   "priority": 2,
+   "priority": 1,
    "stage": 2,
    "note": "Half fixed: the menu now closes when the container goes (merged). The guard that keeps an item from being lost is in a new fix."
   },
@@ -356,14 +342,6 @@
    "desc": "On 0.9.1, power armor frames kept duplicating and turning up in random places around Sanctuary. 0.9.2 stopped a load from keeping the copies of friends' frames. The next release also stops a frame moved in workshop mode from being shared as a building, and removes the copies older versions made that way. Extra frames already in your world from 0.9.1 can be removed in the console: click one, then type disable and markfordelete."
   },
   {
-   "id": "16mt9",
-   "title": "Protocol: the message types run out (254 is the last free, one byte): room for more",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "17ls",
    "title": "Kellogg's memory way out never reaches a friend: MQ203 has no objectives, so its stages are never reported or baselined",
    "kind": "bug",
@@ -387,6 +365,15 @@
    "priority": 2,
    "stage": 0,
    "note": "Reported on GitHub #751 (0.27.0)"
+  },
+  {
+   "id": "199gc",
+   "title": "Windows build fails when the checkout path contains spaces",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 7,
+   "note": "Out in 0.46.0",
+   "pr": 1437
   },
   {
    "id": "19ja",
@@ -490,14 +477,6 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 910
-  },
-  {
-   "id": "1sumc",
-   "title": "A friend's own build adopted as a copy of the host's piece keeps its scripts running",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.29.12"
   },
   {
    "id": "1tnhz",
@@ -640,14 +619,6 @@
    "pr": 763
   },
   {
-   "id": "2eoo4",
-   "title": "A settler the host dresses can wear different clothes in a friend's game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "2jhy",
    "title": "A friend's power armor jetpack isn't shown: the stand-in rises with no jets, in the jump pose",
    "kind": "bug",
@@ -739,6 +710,14 @@
    "stage": 7,
    "note": "",
    "pr": 1310
+  },
+  {
+   "id": "2s3nm",
+   "title": "The Creations menu crash guard is off on 1.11.169, 1.11.191 and 1.11.221",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "2tj12",
@@ -846,8 +825,8 @@
    "title": "One save made with the mod switched off: shared chests' changes are made twice, gifts are lost or doubled",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1439
   },
   {
@@ -1182,15 +1161,6 @@
    "note": "Found in a review"
   },
   {
-   "id": "4l7pb",
-   "title": "Copies of a few settlement pieces leave furniture markers in the friend's save",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.33.0",
-   "pr": 989
-  },
-  {
    "id": "4mhu",
    "title": "A friend's shots don't register in the Concord museum",
    "kind": "bug",
@@ -1270,6 +1240,14 @@
    "pr": 1326
   },
   {
+   "id": "507g6",
+   "title": "Weather that begins while the host is indoors isn't followed by a friend outdoors",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "5393",
    "title": "A dedicated server doesn't retry a failed session save",
    "kind": "bug",
@@ -1287,15 +1265,6 @@
    "stage": 7,
    "note": "Shipped in 0.29.5",
    "pr": 853
-  },
-  {
-   "id": "558ts",
-   "title": "A friend's stand-in gets into and out of power armor without the climb animations",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 1047
   },
   {
    "id": "55yw",
@@ -1392,6 +1361,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Found on the rig"
+  },
+  {
+   "id": "5k7rx",
+   "title": "Shared storage: a friend's open view still shows food a supply line has taken",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "5kid",
@@ -1500,8 +1477,8 @@
    "title": "A friend's companion swaps one piece of clothing back and forth",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1463
   },
   {
@@ -1545,6 +1522,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Reported on Nexus, not yet looked into"
+  },
+  {
+   "id": "68akg",
+   "title": "A talk is ended for a player who looks away from the speaker for 45 s",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "68fll",
@@ -1595,8 +1580,8 @@
    "title": "Sheffield: recruited by one player, a second one stays in Diamond City for the friend and he keeps asking",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1454
   },
   {
@@ -2056,8 +2041,8 @@
    "title": "Parked power armor: a friend sees only the suit you left last with its real parts, others look different or are missing",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1421
   },
   {
@@ -2181,8 +2166,8 @@
    "title": "Taking from a friend's creature is judged a power armor loan and refused every frame",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1462
   },
   {
@@ -2215,8 +2200,8 @@
    "title": "Weapons and armor shared in a chest don't show in the quick list when you look at it, only after opening it",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Reported on Nexus",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1432
   },
   {
@@ -2224,8 +2209,8 @@
    "title": "Driving into a friend, or a friend on the roof, could throw the driver's car into the air",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1466
   },
   {
@@ -2702,7 +2687,7 @@
    "id": "b72ik",
    "title": "Random loot from a copy of a built container goes to the friend's pockets when the copy goes",
    "kind": "bug",
-   "priority": 3,
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -2984,15 +2969,6 @@
    "note": ""
   },
   {
-   "id": "c7ng6",
-   "title": "Look mods that act as a character loads (High Heels lift) miss a friend's stand-in, which only gets its clothes a moment later",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.30.1",
-   "pr": 1019
-  },
-  {
    "id": "c8i6",
    "title": "A friend's dead enemy held by a followed run's alias is still deleted with what is on it (save, cell unload, 9000 units, session end)",
    "kind": "bug",
@@ -3026,6 +3002,15 @@
    "pr": 273
   },
   {
+   "id": "cco57",
+   "title": "Power armor: a friend's frame is invisible until the host gets in",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 5,
+   "note": "",
+   "pr": 1473
+  },
+  {
    "id": "cdk8f",
    "title": "Clock: a friend's clock stays at 23:59 while a mod has frozen time",
    "kind": "bug",
@@ -3042,14 +3027,6 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 922
-  },
-  {
-   "id": "cew4i",
-   "title": "Unit tests: build and pass on macOS (missing ranges include in TextTests.cpp, 2 failures)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "cey0i",
@@ -3261,23 +3238,6 @@
    "note": ""
   },
   {
-   "id": "czj3b",
-   "title": "During a friend's loading screen their stand-in now stands frozen at the door for up to 10 s, as no loading notice reaches the other game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 2,
-   "note": "Built: a loading game tells the others first (0.31.0); not tested in a game yet",
-   "pr": 1008
-  },
-  {
-   "id": "d19d5",
-   "title": "An NPC can regain health mid-fight when another player's game takes over running it",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.36.0"
-  },
-  {
    "id": "d1ugl",
    "title": "Danse's power armor is broken off on one screen and whole on his owner's",
    "kind": "bug",
@@ -3403,14 +3363,6 @@
    "stage": 7,
    "note": "",
    "pr": 1156
-  },
-  {
-   "id": "deh5x",
-   "title": "Scrapping a container that a mod or script placed also hands out the loot it came with",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "dfk2s",
@@ -3663,8 +3615,9 @@
    "title": "Settlement brahmin the host's game makes at run time (linked to the workbench, not commandable) are never shared while calm",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found in a review"
+   "stage": 5,
+   "note": "Found in a review",
+   "pr": 1483
   },
   {
    "id": "ee4t",
@@ -3733,6 +3686,14 @@
    "title": "Berry Mentats: 'what ran while I did that' (one-shot coverage of every game function)",
    "kind": "feature",
    "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "ekeoh",
+   "title": "Crawling while downed has no animation",
+   "kind": "bug",
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
@@ -3976,8 +3937,8 @@
    "title": "Saves: each of our 18 save records is wired by hand in four places",
    "kind": "feature",
    "priority": 3,
-   "stage": 4,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1423
   },
   {
@@ -4022,14 +3983,6 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 1038
-  },
-  {
-   "id": "fxqft",
-   "title": "Shared settlements: a friend can't move a host's piece across an outdoor cell border",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "fycne",
@@ -4231,8 +4184,8 @@
    "title": "Crawling while downed probably does nothing",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1441
   },
   {
@@ -4248,8 +4201,8 @@
    "title": "Engine ids test fails for 1.10.980 and 1.10.984 when every version's address file is there",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1445
   },
   {
@@ -4590,7 +4543,7 @@
    "id": "i6wea",
    "title": "Scrapping a friend's container at the host's settlement also hands out the loot it came with",
    "kind": "bug",
-   "priority": 2,
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -4649,8 +4602,9 @@
    "title": "A friend can't scrap pieces they place (host has no such piece), and the settlement's power runs nothing, with Place Anywhere",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "Out in 0.46.0",
+   "pr": 1461
   },
   {
    "id": "iiyi1",
@@ -4818,7 +4772,7 @@
    "id": "j0wwx",
    "title": "Settlement turrets: check that they hurt enemies run by the other player's game, with and without power",
    "kind": "bug",
-   "priority": 1,
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
@@ -4841,12 +4795,13 @@
    "pr": 1194
   },
   {
-   "id": "j25xc",
-   "title": "Host settings bSaveSession and bShareGuestBuilds count at once in the running session",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
+   "id": "j3ld8",
+   "title": "A friend's own save can keep gaining settlers at a host's settlement: the ones we hide aren't counted",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 5,
+   "note": "",
+   "pr": 1484
   },
   {
    "id": "j44r3",
@@ -5139,14 +5094,6 @@
    "note": "Found on the rig; queued"
   },
   {
-   "id": "kayn",
-   "title": "A lower quest stage that play sets after a higher one, with no stage script between them, is still dropped in a friend's game",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "kbfe",
    "title": "Players' state buffer has no guard for stamps far ahead of now: a friend whose first states arrive in one burst is drawn about 1.5 s behind for minutes",
    "kind": "bug",
@@ -5274,15 +5221,6 @@
    "note": "Merged for the next release; tested in two games.",
    "pr": 201,
    "desc": "Sometimes a friend's grenade or Molotov stayed visible in their hand after the throw. We found why nothing ever hid it again, but not what makes it show in the first place. The next release hides a grenade left in the hand between throws, and the log records when it happens so the cause can be found."
-  },
-  {
-   "id": "ks175",
-   "title": "After a revive, the helped player can move before the get-up animation ends, and slides crouched in the other game (GitHub 681)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.35.0",
-   "pr": 1119
   },
   {
    "id": "ks1n3",
@@ -5535,6 +5473,14 @@
    "stage": 1,
    "note": "Done step by step, the safe ones first",
    "pr": 326
+  },
+  {
+   "id": "ltb0b",
+   "title": "Moving a friend's power armor pieces counts as theft",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ltn8",
@@ -5921,14 +5867,6 @@
    "note": ""
   },
   {
-   "id": "n8xoc",
-   "title": "Unit test 'server world: NPC ownership is capped per player' always waits out Burst's 60 s deadline",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 0,
-   "note": "Found in passing: one unit test takes about a minute on every PC"
-  },
-  {
    "id": "n9zi9",
    "title": "Dedicated server: shared settlements, power, stores and workshop storage (GitHub 1024)",
    "kind": "feature",
@@ -6247,8 +6185,8 @@
    "title": "Fusion Vehicles compatibility: the vehicle is invisible to its driver once inside, and to friends (Nexus)",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1422
   },
   {
@@ -6799,8 +6737,8 @@
    "title": "Institutionalized stands still when two players split the four introductions",
    "kind": "bug",
    "priority": 0,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1448
   },
   {
@@ -7002,7 +6940,7 @@
    "id": "ryg1e",
    "title": "The host doesn't see the settlers a friend recruits at the friend's own settlements",
    "kind": "feature",
-   "priority": 3,
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -7127,6 +7065,14 @@
    "note": ""
   },
   {
+   "id": "sm5ih",
+   "title": "The game freezes for good while it blends animations: a looping clip of no length (+14B9D00)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "sn44",
    "title": "Calm encounters: the first line of a scene is lost when it arrives just before the copy is placed",
    "kind": "bug",
@@ -7157,8 +7103,8 @@
    "title": "Server: Server::Run is one function of 9,090 lines with some 230 lambdas",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1428
   },
   {
@@ -7176,15 +7122,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "srt8t",
-   "title": "A friend's companion walks off while the friend sits in the pause menu for more than a minute",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.32.0",
-   "pr": 1039
   },
   {
    "id": "st04",
@@ -7260,14 +7197,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "t0pok",
-   "title": "Finished quest's goal shown again is never completed: the console refuses a completed quest",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.36.0"
   },
   {
    "id": "t0xu",
@@ -7435,6 +7364,15 @@
    "pr": 233
   },
   {
+   "id": "tjdb8",
+   "title": "A friend's settler that dropped an item loses that item when it is put away at the host's settlement",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 5,
+   "note": "",
+   "pr": 1478
+  },
+  {
    "id": "tkca3",
    "title": "PR 834: every blow of an NPC the friend's game runs was ignored (ActsHere asked IsPuppet, true only for stand-ins)",
    "kind": "bug",
@@ -7525,7 +7463,7 @@
    "id": "u5qs9",
    "title": "Far Harbor: a friend's constant radiation outdoors (about 10 a second), weather may differ from the player beside them",
    "kind": "bug",
-   "priority": 2,
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
@@ -7610,16 +7548,17 @@
    "title": "Vehicles: the vehicle mod knocks down and strikes the friend riding on its own roof",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "Out in 0.46.0",
+   "pr": 1465
   },
   {
    "id": "um94n",
    "title": "A companion who loots an ordinary shared chest or corpse: friends still find it all there (ammo, aid, junk doubled)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1433
   },
   {
@@ -7905,15 +7844,6 @@
    "note": ""
   },
   {
-   "id": "vqf2h",
-   "title": "A raised copy keeps full health while its runner's game has it hurt, and no state report corrects it",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.32.0",
-   "pr": 898
-  },
-  {
    "id": "vqk3",
    "title": "A fire critical kill's burnt body (and the frost and char shaders of a critical kill) shows only in the killer's game",
    "kind": "bug",
@@ -8088,6 +8018,14 @@
    "note": ""
   },
   {
+   "id": "w9xdw",
+   "title": "In a session a player can end up in no cell with the game running (seen once, in the scripted long walk)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "wa2vt",
    "title": "Fast lane: record the game's exit code in every lane, and F4SE's own crash dumps",
    "kind": "feature",
@@ -8181,15 +8119,6 @@
    "note": "Player report: a Grand Tour objective doesn't complete"
   },
   {
-   "id": "wvhkh",
-   "title": "Stand-in movement (puppetdrive move on): a far jump (travel, teleport) is never snapped; the stand-in stays behind",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.32.0",
-   "pr": 965
-  },
-  {
    "id": "wvmdn",
    "title": "One failing part stops everything after it: the frame has one error guard, and the server thread has none",
    "kind": "bug",
@@ -8197,14 +8126,6 @@
    "stage": 7,
    "note": "",
    "pr": 1416
-  },
-  {
-   "id": "wx7ch",
-   "title": "Settlements: a friend sees the host's working settlers as Unassigned on the workshop card",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "wxfud",
@@ -8302,8 +8223,8 @@
    "title": "Engine IDs: the every-version check fails for 1.10.980 and 1.10.984",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1445
   },
   {
@@ -8421,6 +8342,14 @@
    "note": "Nexus report 2026-12-03; repro on the rig first."
   },
   {
+   "id": "y3ko9",
+   "title": "Downed: no message tells you a friend can help you up",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "y47yi",
    "title": "A companion turns a faction hostile to their owner only (Danse at the Railroad, Nick at Covenant)",
    "kind": "bug",
@@ -8483,8 +8412,9 @@
    "title": "A friend's own turrets, robots and brahmin still stand at the host's settlements beside the host's",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1478
   },
   {
    "id": "yelua",
@@ -8543,8 +8473,8 @@
    "title": "A friend's shots turn a player's companion angry until dismissed",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Out in 0.46.0",
    "pr": 1450
   },
   {
@@ -8810,14 +8740,6 @@
    "priority": 3,
    "stage": 0,
    "note": "Filed from play 2026-12-15"
-  },
-  {
-   "id": "zdzqc",
-   "title": "Talking to Codsworth as the joining player sometimes opens no dialogue",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.36.0"
   },
   {
    "id": "zf7c",
