@@ -2480,6 +2480,20 @@ TEST("downed look: the camera rises over the player bit by bit, under a ceiling,
 	CHECK(look.Rise(0.0f, std::nullopt) == 0.0f);
 }
 
+TEST("downed look: with the ground between the feet and the torso the camera stays over the feet, until the next look")
+{
+	Look look;
+	CHECK(!look.OverFeet(true));  // not looking yet: the engine's own camera
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	CHECK(!look.OverFeet(false));
+	CHECK(look.OverFeet(true));
+	CHECK(look.OverFeet(false));  // off the slope again: no jump back
+	CHECK(look.Rise(1.0f, std::nullopt) == DownRules::LOOK_LIFT);
+	look.Turn(false, 0.0f, 0.0f, 0.0f, {});
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	CHECK(!look.OverFeet(false));
+}
+
 TEST("downed look: input that is no number turns nothing")
 {
 	Look        look;
