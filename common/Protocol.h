@@ -266,6 +266,8 @@ namespace Protocol
 	//
 	// After 0.45.1 (the release that takes it is a new minor version): the host's settlers and the job each does
 	// (kReportSettlerJobs 294, kSettlerJobs 295, SettlerJobs). New message ids only, no welcome bytes, no session layout change.
+	// With it, what an NPC took out of shared storage (kReportOthersTook 297, OthersTook). A new message id only, no welcome bytes,
+	// no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -472,6 +474,7 @@ namespace Protocol
 	//   288       what the session had put into a viewer's own copy of storage before anybody kept it (kStorageEarlier)
 	//   289       the vehicle a player drives, or where they left it (kVehicle, the same number both ways)
 	//   294, 295  the host's settlers and their jobs (kReportSettlerJobs, kSettlerJobs)
+	//   297       what an NPC in the host's game took out of shared storage (kReportOthersTook)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -695,6 +698,7 @@ namespace Protocol
 		kPlayerFactions = 273,    // both ways: the factions the sender's player is in, or another player's (PlayerFactions; a joiner gets everyone's)
 		kReportSettlerJobs = 294,  // the host's game: the settlers of one of its settlements, loaded or not, with their jobs, when they change (SettlerJobs; workbench 0: forget them all)
 		kSettlerJobs = 295,       // the same, as the host's game said (SettlerJobs; a joiner gets them all)
+		kReportOthersTook = 297,  // the host's game: an NPC took something out of a container it keeps (OthersTook)
 		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
 		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
 		kReportNpcSeat = 276,     // the furniture an NPC the sender runs sits or lies in now, or that it is in none any more (NpcSeat)
@@ -1684,6 +1688,19 @@ namespace Protocol
 		std::int32_t  missing = 0;  // 1 to MAX_ITEM_COUNT
 
 		bool operator==(const StorageShort&) const = default;
+	};
+
+	// kReportOthersTook: an NPC in the host's game, no player and no companion, took `count` of an item out of a container it
+	// keeps, in its place among the host's own moves. The server gives it no number: it goes off nobody's and the host's shares, and
+	// what was friends' is put back (StoragePile::Book::OthersTook). Told once, as a move is: one made while the link is down goes
+	// after the next welcome, one sent never again. A move to another container (a script's, a supply line's) is never told.
+	struct OthersTook
+	{
+		std::uint32_t container = 0;
+		std::uint32_t item = 0;
+		std::int32_t  count = 0;  // 1 to MAX_ITEM_COUNT
+
+		bool operator==(const OthersTook&) const = default;
 	};
 
 	// The one pile of shared storage (common/StoragePile.h): everyone's own stash at a shared container goes into the true copy,
@@ -6906,6 +6923,27 @@ namespace Protocol
 			out.push_back(std::move(record));
 		}
 		return r.AtEnd() ? std::optional{ std::move(out) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const OthersTook& a_msg)
+	{
+		Writer w{ MessageType::kReportOthersTook };
+		w.U32(a_msg.container);
+		w.U32(a_msg.item);
+		w.U32(static_cast<std::uint32_t>(a_msg.count));
+		return w.Data();
+	}
+
+	inline std::optional<OthersTook> DecodeOthersTook(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		OthersTook msg;
+		msg.container = r.U32();
+		msg.item = r.U32();
+		msg.count = static_cast<std::int32_t>(r.U32());
+		const bool valid = IsShareableRef(msg.container) && msg.item != 0 && msg.item != CONTAINER_EMPTIED && (msg.item >> 24) != 0xFF && msg.count > 0 && msg.count <= MAX_ITEM_COUNT;
+		return r.AtEnd() && valid ? std::optional{ msg } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const StorageShort& a_msg)

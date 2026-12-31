@@ -64,6 +64,24 @@ namespace
 			book.SetLog(log.size(), 60000, 20000);
 			return index;
 		}
+		// An NPC in the host's game takes a_count, and tells: how many of them were friends'. Then what is to be put back goes in.
+		std::int64_t NpcTakes(std::int64_t a_count, std::uint32_t a_item = STIMPAK)
+		{
+			auto& has = held[{ CHEST, a_item }];
+			has = (std::max)(has - a_count, std::int64_t{ 0 });
+			return book.OthersTook(CHEST, a_item, a_count);
+		}
+		std::int64_t PutBack()
+		{
+			std::int64_t all = 0;
+			for (const auto& change : book.ToPutBack()) {
+				Number(0, change.item, change.count);
+				book.PutBack(change, Held(change.item));
+				all += change.count;
+			}
+			return all;
+		}
+
 		std::int64_t Held(std::uint32_t a_item) { return held[{ CHEST, a_item }]; }
 
 		std::uint32_t Move(std::uint32_t a_player, std::int32_t a_count, std::uint32_t a_item = STIMPAK)
@@ -822,4 +840,86 @@ TEST("storage pile: how far the host's game is names the takes that wait there, 
 	CHECK(back->waiting.size() == Protocol::MAX_PILE_WAITING);
 	CHECK(!Protocol::DecodePileDone(Protocol::Encode(Protocol::PileDone{ 5, { 5 } })));
 	CHECK(!Protocol::DecodePileDone(Protocol::Encode(Protocol::PileDone{ 5, { 3, 3 } })));
+}
+
+TEST("storage pile: what an NPC takes goes off nobody's, then the host's share, and what was friends' is put back")
+{
+	Pile pile{ { { STIMPAK, 2 } } };  // nobody's
+	pile.Move(HOST, 3);
+	pile.Merge(FRIEND, 4);
+	pile.Merge(OTHER, 5);
+	CHECK(pile.NpcTakes(1) == 0);
+	CHECK(pile.At() == (Shares{ { NOBODY, 1 }, { HOST, 3 }, { FRIEND, 4 }, { OTHER, 5 } }));
+	CHECK(pile.NpcTakes(3) == 0);
+	CHECK(pile.At() == (Shares{ { HOST, 1 }, { FRIEND, 4 }, { OTHER, 5 } }));
+	CHECK(pile.PutBack() == 0);
+	CHECK(pile.NpcTakes(7) == 6);
+	CHECK(pile.At() == (Shares{ { FRIEND, 4 }, { OTHER, 5 } }));
+	CHECK(pile.Held(STIMPAK) == 3);
+	CHECK(pile.PutBack() == 6);
+	CHECK(pile.Held(STIMPAK) == 9);
+	CHECK(pile.At() == (Shares{ { FRIEND, 4 }, { OTHER, 5 } }));
+	CHECK(pile.PutBack() == 0);  // once
+	// A second take just like it is one more, and is paid like it.
+	CHECK(pile.NpcTakes(6) == 6);
+	CHECK(pile.PutBack() == 6);
+	CHECK(pile.At() == (Shares{ { FRIEND, 4 }, { OTHER, 5 } }));
+}
+
+TEST("storage pile: an NPC's take larger than all shares puts back only what friends had, over several takes too")
+{
+	Pile pile;
+	pile.Merge(FRIEND, 4);
+	pile.Merge(OTHER, 5);
+	CHECK(pile.NpcTakes(1000) == 9);
+	CHECK(pile.NpcTakes(1000) == 0);
+	CHECK(pile.PutBack() == 9);
+	CHECK(pile.At() == (Shares{ { FRIEND, 4 }, { OTHER, 5 } }));
+	CHECK(pile.NpcTakes(0) == 0);
+	CHECK(pile.NpcTakes(-3) == 0);
+	CHECK(pile.NpcTakes(3, WATER) == 0);  // nobody has any
+	CHECK(pile.PutBack() == 0);
+}
+
+TEST("storage pile: a listing with what an NPC took still to be put back leaves the friends' shares whole")
+{
+	Pile pile;
+	pile.Merge(FRIEND, 4);
+	CHECK(pile.NpcTakes(3) == 3);
+	pile.List({ { STIMPAK, 1 } });
+	CHECK(pile.At() == (Shares{ { FRIEND, 4 } }));
+	// Any other gap is the friend's loss, as ever, and is told.
+	CHECK((pile.book.Listed(CHEST, {}, HOST, false) == std::map<std::uint32_t, std::int64_t>{ { STIMPAK, 1 } }));
+	CHECK(pile.At() == (Shares{ { FRIEND, 3 } }));
+	pile.held[{ CHEST, STIMPAK }] = 0;
+	CHECK(pile.PutBack() == 3);
+	CHECK(pile.At() == (Shares{ { FRIEND, 3 } }));
+}
+
+TEST("storage pile: a gap in a listing that is nobody's or the host's is no friend's loss, and nothing is put back for any gap")
+{
+	Pile pile{ { { STIMPAK, 2 } } };
+	pile.Move(HOST, 3);
+	pile.Merge(FRIEND, 4);
+	CHECK(pile.book.Listed(CHEST, { { STIMPAK, 4 } }, HOST, false).empty());
+	CHECK((pile.book.Listed(CHEST, { { STIMPAK, 1 } }, HOST, false) == std::map<std::uint32_t, std::int64_t>{ { STIMPAK, 3 } }));
+	CHECK(pile.book.ToPutBack().empty());
+}
+
+TEST("storage pile: what waits to be put back as the host loads a save is put back only if the loaded chest lacks it")
+{
+	const auto after = [](std::int64_t a_loaded) {
+		Pile pile;
+		pile.Merge(FRIEND, 4);
+		pile.NpcTakes(3);
+		pile.book.HostLoaded(static_cast<std::uint32_t>(pile.log.size()), pile.log);
+		CHECK(pile.PutBack() == 0);  // not before the chest is listed
+		pile.List({ { STIMPAK, a_loaded } });
+		const auto back = pile.PutBack();
+		CHECK(pile.At() == (Shares{ { FRIEND, 4 } }));
+		CHECK(pile.Held(STIMPAK) == 4);
+		return back;
+	};
+	CHECK(after(4) == 0);  // a save from before the take
+	CHECK(after(1) == 3);  // one from after it
 }

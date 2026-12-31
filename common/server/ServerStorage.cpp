@@ -179,18 +179,75 @@ namespace ServerParts
 			}
 		}
 		if (pileKept()) {
-			pile.Listed(listing->container, storage.HeldAll(listing->container), a_player.id, (listing->flags & Protocol::StorageListing::kHostUsed) != 0);
+			// What is lacking may be gone (settlers eat) or lie elsewhere (a script moved it): nothing is put back for it, and said.
+			for (const auto& [item, count] : pile.Listed(listing->container, storage.HeldAll(listing->container), a_player.id, (listing->flags & Protocol::StorageListing::kHostUsed) != 0)) {
+				log(std::format("server: storage {:08X} is listed with {} fewer of {:08X} than the shares of it: they come off what friends have there", listing->container, count, item));
+			}
 			touched();
 		}
-		const auto viewers = storage.Viewers(listing->container);
-		if (!viewers.empty()) {
-			const auto packet = Protocol::Encode(storage.ContentsOf(listing->container, static_cast<std::uint32_t>(containerChanges.size())), Protocol::MessageType::kStorageContents);
-			for (const auto& [key, other] : players) {
-				if (other.welcomed && std::ranges::contains(viewers, other.id)) {
-					send(key, packet, true);
-				}
+		tellViewers(listing->container);
+	}
+
+	// What a container holds now, to the friends viewing it.
+	void ServerRun::tellViewers(std::uint32_t a_container)
+	{
+		const auto viewers = storage.Viewers(a_container);
+		if (viewers.empty()) {
+			return;
+		}
+		const auto packet = Protocol::Encode(storage.ContentsOf(a_container, static_cast<std::uint32_t>(containerChanges.size())), Protocol::MessageType::kStorageContents);
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && std::ranges::contains(viewers, other.id)) {
+				send(key, packet, true);
 			}
 		}
+	}
+
+	// An NPC in the host's game took something out of a container its game keeps (Protocol::OthersTook). Friends' shares stay whole:
+	// what is over nobody's and the host's is put back (StoragePile::Book::OthersTook). Taken from the host's own game alone, for
+	// a container it keeps. One its loaded world hasn't listed yet has its shares all the same.
+	void ServerRun::handleOthersTook(Player& a_player, std::span<const std::uint8_t> a_data)
+	{
+		if (!options.rules.KeepsStorage() || !allowEvent(a_player)) {
+			return;
+		}
+		const auto  took = Protocol::DecodeOthersTook(a_data);
+		const char* why = !took                                                 ? "that can't be" :
+		                  !a_player.local                                       ? "from a game that isn't the host's" :
+		                  storage.KeeperOf(took->container) != a_player.id ? "at a container it doesn't keep" :
+		                                                                          nullptr;
+		if (why) {
+			if (!std::exchange(a_player.othersTookRefused, true)) {
+				log(std::format("server: player {} told of an NPC's take {}: left out", a_player.id, why));
+			}
+			return;
+		}
+		storage.OthersTook(took->container, took->item, took->count);
+		const auto over = pileKept() ? pile.OthersTook(took->container, took->item, took->count) : 0;
+		touched();
+		tellViewers(took->container);
+		if (over > 0) {
+			log(std::format("server: an NPC took {} of {:08X} from storage {:08X}, {} of them friends': those are put back", took->count, took->item, took->container, over));
+			putBackTaken();
+		}
+	}
+
+	// What NPCs took of friends' shares goes back into the containers, each a change by nobody. What the log has no room for waits
+	// here (not in the session file: a restart leaves it to the next listing, which finds it lacking).
+	void ServerRun::putBackTaken()
+	{
+		const auto first = containerChanges.size();
+		for (const auto& change : pile.ToPutBack()) {
+			if (logFull()) {
+				if (!std::exchange(putBackFullLogged, true)) {
+					log("server: the session's log has no room to put back what an NPC took of friends' shares: it is kept until there is, or the server stops");
+				}
+				break;
+			}
+			numberByNobody(change);
+			pile.PutBack(change, heldNow(change.container, change.item));
+		}
+		sendNumbered(first);
 	}
 
 	// The host's game gives back a container it kept (a workbench of a settlement its player no longer owns): nobody keeps
@@ -639,6 +696,7 @@ namespace ServerParts
 	// out and the host's game has done all their takes: one it finds short is still theirs to give back.
 	void ServerRun::pileWork(Clock::time_point a_now)
 	{
+		putBackTaken();
 		if (handOutAsked.exchange(false) && !pileStopping) {
 			pileStopping = a_now;
 			for (auto& [key, player] : players) {
@@ -670,7 +728,7 @@ namespace ServerParts
 			for (const auto& share : a_shares) {
 				// (With the rule off nobody lists the container, nor one given back since the host loaded a save in which it isn't
 				// theirs: what the host's world lacks of it, it says.)
-				if (!hostHere || changesUsed() >= maxWorldEntries ||
+				if (!hostHere || changesUsed() >= maxWorldEntries || pile.Lacks(share.container, share.item) ||
 					(options.rules.KeepsStorage() && !storage.Fresh(share.container) && !pileReleasing.contains(share.container))) {
 					continue;
 				}

@@ -2155,6 +2155,7 @@ namespace Session
 			case Protocol::MessageType::kReportQuestStage:
 				return WorldKeep::kResend;
 			case Protocol::MessageType::kReportContainer:
+			case Protocol::MessageType::kReportOthersTook:  // in its place among them, and no more told apart if it came twice
 				return WorldKeep::kKeep;
 			default:
 				return WorldKeep::kDrop;

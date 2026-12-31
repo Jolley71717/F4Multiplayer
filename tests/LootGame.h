@@ -20,6 +20,7 @@
 #include "game/SupplyLines.h"
 
 #include <array>
+#include <functional>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -77,6 +78,8 @@ namespace LootTest
 		SupplyLines::Heard                    heard;
 		std::vector<std::uint32_t>            supply;
 		SupplyLines::Views                    supplyViews;
+		std::function<void(std::uint32_t)>    whileListing;    // what happens in the game as a container is read, on another thread
+		std::set<std::uint32_t>               npcs;            // who IsNpc says yes for
 		std::uint32_t                         listingNow = 0;  // the container being listed (Storage::SharedBench)
 		std::set<std::uint32_t>               lost;  // the host's workbenches whose settlement its player owns no longer (GiveBack)
 		// Our scripts' changes at a workbench another game keeps (Storage::LocalChange), handled before the view's next change.
@@ -445,7 +448,10 @@ namespace LootTest
 				listingNow = holder;
 				const auto listing = loot.Listing(holder, *this);
 				listingNow = 0;
-				if (listing) {
+				if (whileListing) {
+					whileListing(holder);
+				}
+				if (listing && side.SendsListing(holder, std::ranges::any_of(moves, [&](const auto& a_move) { return a_move.holder == holder; }))) {
 					outbox.push_back(Protocol::Encode(*listing, MT::kReportStorage));
 					side.MarkListed(holder);
 				}
@@ -636,6 +642,14 @@ namespace LootTest
 			return done;
 		}
 
+		// Somebody of this game takes from any container (an NPC, or a script that moves it to another one): WorldSync's NoteTaken.
+		void Takes(Fixture& a_f, std::uint32_t a_taker, std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count, bool a_frame = true)
+		{
+			const auto n = -Change(holders[a_holder][a_item], -a_count);
+			holders[a_taker][a_item] += n;
+			Moved(a_f, { a_holder, a_item, -static_cast<std::int32_t>(n), a_taker }, a_frame);
+		}
+
 		// An NPC of this game takes from a workbench: WorldSync's OnBenchChanged.
 		void NpcTakesAtBench(Fixture& a_f, std::uint32_t a_npc, std::uint32_t a_bench, std::uint32_t a_item, std::int64_t a_count)
 		{
@@ -745,6 +759,8 @@ namespace LootTest
 		void CopyShort(std::uint32_t a_holder) override { storage.CopyShort(a_holder); }
 
 		void OwnPut(std::uint32_t a_holder) override { storage.State().OwnPut(a_holder, now); }
+
+		bool IsNpc(std::uint32_t a_taker) override { return npcs.contains(a_taker); }
 
 		void OthersTook(std::uint32_t a_holder) override { storage.State().Unlist(a_holder); }
 

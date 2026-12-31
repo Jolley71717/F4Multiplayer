@@ -93,6 +93,9 @@ namespace ServerParts
 		case MessageType::kReportStorageShort:
 			handleStorageShort(a_player, a_data);
 			break;
+		case MessageType::kReportOthersTook:
+			handleOthersTook(a_player, a_data);
+			break;
 		case MessageType::kStorageSettle:
 			handleStorageSettle(a_player, a_data);
 			break;

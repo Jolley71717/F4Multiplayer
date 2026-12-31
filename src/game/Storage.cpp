@@ -814,6 +814,9 @@ namespace Storage
 			listingNow = a_id;
 			auto listing = WorldSync::StorageListing(a_id);
 			listingNow = 0;
+			if (listing && !side.SendsListing(a_id, WorldSync::MovedSince(a_id))) {
+				return std::nullopt;
+			}
 			return listing;
 		}
 

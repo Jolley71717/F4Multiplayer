@@ -18,6 +18,7 @@
 #include "game/BlockerShare.h"
 #include "game/CombatReactions.h"
 #include "game/CompanionRules.h"
+#include "game/Companions.h"
 #include "game/DoorShare.h"
 #include "game/EffectWatch.h"
 #include "game/EnableParents.h"
@@ -2568,6 +2569,12 @@ namespace WorldSync
 				const auto actor = SaveGuard::LookUp<RE::Actor>(a_taker);
 				const auto session = NpcSync::SessionId(a_taker);
 				return actor && CompanionRules::TakesForUs(NpcSync::IsOurCompanion(actor), session ? NpcSync::Owner(session) : 0, NpcSync::LocalPlayer());
+			}
+
+			bool IsNpc(std::uint32_t a_taker) override
+			{
+				const auto actor = SaveGuard::LookUp<RE::Actor>(a_taker);
+				return actor && !actor->IsPlayerRef() && !Puppets::IsPuppet(actor) && !NpcSync::IsOurCompanion(actor) && !Companions::FollowsFriend(a_taker);
 			}
 
 			bool Reporting(const Protocol::ContainerChange& a_change) override { return Storage::Reporting(a_change); }
@@ -5736,6 +5743,12 @@ namespace WorldSync
 		loot.AllSent();
 	}
 
+	bool MovedSince(std::uint32_t a_container)
+	{
+		std::scoped_lock l{ inboxLock };
+		return std::ranges::any_of(lootInbox, [&](const Move& a_move) { return a_move.holder == a_container; });
+	}
+
 	void FlushLoot()
 	{
 		MainThread::Assert("WorldSync::FlushLoot");
@@ -5968,8 +5981,8 @@ namespace WorldSync
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
 		       std::format(" lastWords={} oldRunnerWords={}/{}/{}/{}", lastWordsSent, handOverWords.TookOvers(), handOverWords.LateBlows(), handOverWords.Lowered(), wordsNotTakenLog.Count()) +
-		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{} companionTakes={}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
+		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{} companionTakes={}/{} npcTakes={}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
 			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort, stats.machineSent, scriptedMoves.Size(),
-			   stats.builtContents, stats.machineShort, scriptedInboxFull, stats.companionSent, takenInboxFull);
+			   stats.builtContents, stats.machineShort, scriptedInboxFull, stats.companionSent, takenInboxFull, stats.othersTook);
 	}
 }
