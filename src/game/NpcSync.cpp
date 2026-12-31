@@ -200,7 +200,8 @@ namespace NpcSync
 		std::unordered_map<std::uint32_t, std::uint32_t>     owners;     // NPC -> player (absent = nobody)
 		NpcClaims::Book                                      claimBook;  // claims awaiting an answer, companion claims refused, and what our hits asked for
 		NpcHold::Book                                        hold;       // NPCs our player fights, and ours that are dying
-		std::uint32_t                                        talkingTo = 0;  // the NPC in our conversation
+		std::uint32_t                                        talkingTo = 0;  // the NPC in our conversation, by its session id
+		std::uint32_t                                        talkingRef = 0; // the same NPC as our game's reference (another id for one made at run time)
 		// One conversation per NPC (TalkOwner): talkingTo is the NPC of the conversation that is ours, and talkFirm that it is
 		// the engine's own speaker (a guess from an activation or the nearest NPC is never told to friends: it could keep one
 		// of them from an NPC we don't talk to). What friends' statuses say they talk to is peerTalks. A conversation the engine
@@ -423,8 +424,10 @@ namespace NpcSync
 			a_firm = false;
 			if (const auto topics = Dialogue::TopicManager(); topics && topics->menuOpen) {
 				const auto speaker = topics->speaker.get();
-				const auto id = speaker ? speaker->GetFormID() : 0u;
-				if (id && speaker->As<RE::Actor>() && owners.contains(id) && LoadedActor(id)) {
+				const auto id = TalkOwner::Named(
+					speaker && speaker->As<RE::Actor>() ? speaker->GetFormID() : 0u, [](std::uint32_t a_local) { return SessionId(a_local); },
+					[](std::uint32_t a_id) { return owners.contains(a_id); });
+				if (id && LoadedActor(id)) {
 					a_firm = true;
 					return id;
 				}
@@ -4028,7 +4031,7 @@ namespace NpcSync
 
 	std::uint32_t TalkingTo()
 	{
-		return talkingTo;
+		return talkingTo ? talkingRef : 0;
 	}
 
 	std::uint32_t TalkClaimed()
@@ -4317,6 +4320,7 @@ namespace NpcSync
 				Refuse(partner, verdict.owner, now);
 			} else if (partner) {
 				talkingTo = partner;
+				talkingRef = LocalId(partner);
 				talkFirm = firm;
 				nextTalkClaim = {};
 				++conversations;

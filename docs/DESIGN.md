@@ -6344,7 +6344,8 @@ a Say Once, a stage's side effects) could happen in both games. Now whoever star
 - Each game says whom it talks to in its status: `PlayerStatus::talkingTo` (protocol 86, the NPC as a claim names it, 0 none),
   set only while the conversation is ours and the engine's own speaker (`NpcSync::TalkClaimed`; a guess from an activation or the
   nearest NPC, which `FindPartner` still falls back on, is never told, since it could keep a friend from an NPC we are not talking
-  to). Friends' statuses go into `TalkOwner::Book` (`NpcSync::OnPeerTalk`, `OnPeerGone`); a status not heard for 8 s
+  to). An NPC made at run time (a recruited settler, a robot companion) has another id in each game: it is named by its session
+  id (`TalkOwner::Named`), and `NpcSync::TalkingTo` gives our game's own. Friends' statuses go into `TalkOwner::Book` (`NpcSync::OnPeerTalk`, `OnPeerGone`); a status not heard for 8 s
   (`TalkOwner::STALE`; statuses come at least every 2 s) is no claim, nor is one that stops naming the NPC (their dialogue menu
   closed) or a friend who left.
 - When our dialogue menu opens, and the speaker is found (`NpcSync::Frame`), `TalkOwner::Decide` asks the book. A friend's status
