@@ -41,6 +41,7 @@ namespace ServerParts
 						builders.insert(identity);
 					}
 				}
+				frameUses.Restore(saved->frameUses);
 				deadActors.insert(saved->deadActors.begin(), saved->deadActors.end());
 				for (const auto id : saved->healable) {
 					if (deadActors.contains(id)) {
@@ -296,6 +297,7 @@ namespace ServerParts
 		}
 		snapshot.wentBack = wentBack;
 		snapshot.wentBackBeyond = wentBackBeyond;
+		snapshot.frameUses = frameUses.All();
 		for (const auto& [id, trap] : traps) {
 			snapshot.traps.push_back(trap);
 		}
@@ -508,6 +510,8 @@ namespace ServerParts
 		spawnOrder.clear();
 		questAliasDeaths.Clear();
 		loans.clear();
+		heldReleases.clear();
+		frameUses.Clear();
 		frameKits.clear();
 		npcEquipment.clear();
 		npcSeats.Clear();

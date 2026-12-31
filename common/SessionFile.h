@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameUseBook.h"
 #include "Protocol.h"
 #include "StoryWire.h"
 
@@ -129,7 +130,13 @@ namespace SessionFile
 	// is written as before (60 or older); a file before 61 reads as one with none. An older build must not carry on such a
 	// session from before the stashes went in: they are in the host's chest, and it would know nobody's share of it. Save
 	// makes sure that it finds no such file.
-	inline constexpr std::uint16_t FORMAT = 61;
+	// 63 adds to 61 who last used each power armor frame a plugin placed (Snapshot::frameUses, a count and each record after what
+	// 60 adds; common/FrameUseBook.h). A session where nobody used one is written as before (61 or older); a file before 63 reads
+	// as one with none known: such a frame then goes to the first whose save holds it. 62 is another branch's, which this build
+	// doesn't read.
+	inline constexpr std::uint16_t FORMAT = 63;
+	inline constexpr std::uint16_t FRAME_USES = 63;
+	inline constexpr std::uint16_t OTHERS_62 = 62;
 	inline constexpr std::uint16_t PILE = 61;
 	inline constexpr std::uint16_t LOCK_MARKS = 60;
 	inline constexpr std::uint16_t TRADES_AND_WAITING = 59;
@@ -199,6 +206,7 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasWaiting(std::uint16_t a_format) { return a_format >= WAITING_BUILDS; }
 	[[nodiscard]] constexpr bool HasLockMarks(std::uint16_t a_format) { return a_format >= LOCK_MARKS; }
 	[[nodiscard]] constexpr bool HasPile(std::uint16_t a_format) { return a_format >= PILE; }
+	[[nodiscard]] constexpr bool HasFrameUses(std::uint16_t a_format) { return a_format >= FRAME_USES; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
 	// (a_questAliasDeaths), a storage container given back
@@ -208,12 +216,14 @@ namespace SessionFile
 	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no identity bound to
 	// a Steam account (a_boundAccounts), one with no friend chosen to build (a_builders), one with nothing given from player to
 	// player (a_trades), one where nothing ever waited for the host (a_waiting), one with no lock marked that never went back
-	// (a_lockMarks), or one with no pile (a_pile).
+	// (a_lockMarks), one with no pile (a_pile), or one where nobody used a placed power armor frame (a_frameUses).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
-		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false, bool a_lockMarks = false, bool a_pile = false)
+		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false, bool a_lockMarks = false, bool a_pile = false,
+		bool a_frameUses = false)
 	{
-		return a_pile             ? PILE :
+		return a_frameUses        ? FRAME_USES :
+		       a_pile             ? PILE :
 		       a_lockMarks        ? LOCK_MARKS :
 		       a_trades && a_waiting ? TRADES_AND_WAITING :
 		       a_waiting          ? WAITING_BUILDS :
@@ -239,7 +249,7 @@ namespace SessionFile
 
 	[[nodiscard]] constexpr bool Readable(std::uint16_t a_format)
 	{
-		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51 );
+		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51 && a_format != OTHERS_62);
 	}
 
 	struct Snapshot
@@ -280,6 +290,8 @@ namespace SessionFile
 		// can't take back (common/SessionBack.h; Protocol::Welcome). Layout 60, as the marks of refStates.
 		std::uint32_t                                       wentBack = 0;
 		std::uint32_t                                       wentBackBeyond = 0;
+		// Who last used each placed power armor frame, by frame (common/FrameUseBook.h). Layout 63.
+		std::vector<FrameUseBook::Record>                   frameUses;
 		std::vector<Protocol::QuestStage>                   questStages;
 		std::optional<Protocol::WorldTime>                  worldTime;
 		std::vector<std::pair<std::uint32_t, std::uint8_t>> markers;
@@ -334,7 +346,7 @@ namespace SessionFile
 		[[nodiscard]] bool Empty() const
 		{
 			return deadActors.empty() && containerChanges.empty() && pickedUp.empty() && refStates.empty() && questStages.empty() && !worldTime && markers.empty() && workshopItems.empty() && drops.empty() && traps.empty() &&
-			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
+			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && frameUses.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
 			       rollLives.empty() && builtContents.empty() && questAliasDeaths.empty() && storyPicks.empty() && storyPrints.empty() && storyAside.empty();
 		}
 	};
@@ -374,7 +386,7 @@ namespace SessionFile
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }),
 			a_snapshot.waitingNumber != 0 || !a_snapshot.waiting.empty() || !a_snapshot.waitingOwed.empty(),
 			a_snapshot.wentBack != 0 || std::ranges::any_of(a_snapshot.refStates, [](const Protocol::RefState& a_state) { return a_state.mark != Protocol::RefState::kPlain; }),
-			a_snapshot.HasPile());
+			a_snapshot.HasPile(), !a_snapshot.frameUses.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -422,6 +434,17 @@ namespace SessionFile
 		if (HasLockMarks(layout)) {
 			put(a_snapshot.wentBack);
 			put(a_snapshot.wentBackBeyond);
+		}
+		if (HasFrameUses(layout)) {
+			const auto count = (std::min)(a_snapshot.frameUses.size(), FrameUseBook::MAX);
+			put(static_cast<std::uint32_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& use = a_snapshot.frameUses[i];
+				put(use.frame);
+				put(use.base);
+				put(use.identity);
+				put(use.usedAt);
+			}
 		}
 
 		if (!a_snapshot.plugins.empty()) {
@@ -667,6 +690,20 @@ namespace SessionFile
 		}
 		if (HasLockMarks(version) && (!take(snapshot.wentBack) || !take(snapshot.wentBackBeyond) || snapshot.wentBackBeyond > snapshot.wentBack)) {
 			return std::nullopt;
+		}
+		if (HasFrameUses(version)) {
+			std::uint32_t count = 0;
+			if (!take(count) || count > FrameUseBook::MAX) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < count; ++i) {
+				FrameUseBook::Record use;
+				if (!take(use.frame) || !take(use.base) || !take(use.identity) || !take(use.usedAt) || use.frame == 0 || use.base == 0 || use.identity == 0 ||
+					(i > 0 && use.frame <= snapshot.frameUses.back().frame)) {
+					return std::nullopt;  // none such is written: a damaged file's
+				}
+				snapshot.frameUses.push_back(use);
+			}
 		}
 		while (offset < a_data.size()) {
 			if (ended) {

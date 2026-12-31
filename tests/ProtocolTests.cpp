@@ -1962,7 +1962,8 @@ TEST("protocol: a lent frame's kit, ask and return read back as they were sent")
 
 TEST("protocol: a loan names a spawn, a borrower, a kit of plugin forms with each slot once, and a place the world holds")
 {
-	CHECK(!DecodeFrameBorrow(Encode(FrameBorrow{ 2, REF_A }, MT::kBorrowFrame)));        // not a spawn: a plugin's frame is everyone's own
+	CHECK((DecodeFrameBorrow(Encode(FrameBorrow{ 2, REF_A }, MT::kBorrowFrame)) == FrameBorrow{ 2, REF_A }));  // a placed frame, by its own id
+	CHECK(!DecodeFrameBorrow(Encode(FrameBorrow{ 2, 0 }, MT::kBorrowFrame)));
 	CHECK(!DecodeFrameBorrow(Encode(FrameBorrow{ 2, 0xFF000000 }, MT::kBorrowFrame)));
 
 	const auto lends = [](auto a_change) {
@@ -1972,7 +1973,8 @@ TEST("protocol: a loan names a spawn, a borrower, a kit of plugin forms with eac
 	};
 	CHECK(lends([](FrameLending&) {}));
 	CHECK(!lends([](FrameLending& a_l) { a_l.borrowerId = 0; }));
-	CHECK(!lends([](FrameLending& a_l) { a_l.spawnId = REF_A; }));
+	CHECK(lends([](FrameLending& a_l) { a_l.spawnId = REF_A; }));
+	CHECK(!lends([](FrameLending& a_l) { a_l.spawnId = 0; }));
 	CHECK(!lends([](FrameLending& a_l) { a_l.kit[0].slot = static_cast<std::uint8_t>(MAX_LENT_ITEMS); }));
 	CHECK(!lends([](FrameLending& a_l) { a_l.kit.push_back(a_l.kit[0]); }));  // a slot twice
 	CHECK(!lends([](FrameLending& a_l) { a_l.kit[0].base = RUNTIME_REF; }));

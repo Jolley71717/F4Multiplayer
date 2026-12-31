@@ -560,6 +560,11 @@ namespace ServerParts
 		// its game may have anything alive from the save it loaded, so it brings nobody back (see handleClaims) until
 		// a world state is sent to it.
 		bool                       worldStale = false;
+		// The placed power armor frames their save holds as theirs, not judged yet (handleFrameUses), and whether their game told
+		// them at all since their hello: friends' wait for the host's. A list is due once after the welcome and after each load:
+		// framesToldFor has the count of loads (worldAsked) the latest came after.
+		std::optional<std::vector<Protocol::FrameUse>> frameUses;
+		std::optional<std::uint32_t>                   framesToldFor;
 		Clock::time_point          dropRecordAt{};  // when their last kDropRecord was answered
 		std::optional<Protocol::DropRecord> heldDropRecord;  // one that came sooner than DROP_RECORD_INTERVAL after
 		std::uint32_t                       heldRecordBefore = 0;  // the ID of the first drop reported after it came (DropStore::NextId)

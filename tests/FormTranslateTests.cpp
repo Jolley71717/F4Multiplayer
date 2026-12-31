@@ -991,3 +991,27 @@ TEST("form translate: what a player stands on is mapped, and is nothing where th
 	CHECK(own->platform == 0u);
 	CHECK(own->x == state.x);
 }
+
+TEST("form translate: a used suit the other side lacks is left out of the list, which goes on even empty, and a live one alone doesn't go")
+{
+	const auto there = After(Encode(FrameUses{ false, { { SHARED, SHARED, 7 }, { MINE, SHARED, 8 } } }), MISSING, Way::kToSession);
+	REQUIRE(there);
+	CHECK((DecodeFrameUses(*there) == FrameUses{ false, { { SESSION_SHARED, SESSION_SHARED, 7 } } }));
+	const auto none = After(Encode(FrameUses{ false, { { MINE, SHARED, 8 } } }), MISSING, Way::kToSession);
+	REQUIRE(none);
+	CHECK(DecodeFrameUses(*none) == FrameUses{});
+	CHECK(!After(Encode(FrameUses{ true, { { MINE, SHARED, 0 } } }), MISSING, Way::kToSession));
+}
+
+TEST("form translate: a loan of a placed frame goes under the session's id of it, a spawn's as it is, and not at all where the frame is missing")
+{
+	const auto ask = After(Encode(FrameBorrow{ 2, SHARED }, MT::kBorrowFrame), MISSING, Way::kToSession);
+	REQUIRE(ask);
+	CHECK(DecodeFrameBorrow(*ask)->spawnId == SESSION_SHARED);
+	const auto spawn = After(Encode(FrameBorrow{ 2, RUNTIME_REF }, MT::kBorrowFrame), MISSING, Way::kToSession);
+	REQUIRE(spawn);
+	CHECK(DecodeFrameBorrow(*spawn)->spawnId == RUNTIME_REF);
+	CHECK(!After(Encode(FrameBorrow{ 2, MINE }, MT::kBorrowFrame), MISSING, Way::kToSession));
+	CHECK(!After(Encode(FrameLending{ 3, 2, THEIRS, LoanRefusal::kNone, {} }, MT::kFrameLent), MISSING, Way::kToLocal));
+	CHECK(!After(Encode(FrameReturn{ .borrowerId = 2, .ownerId = 3, .spawnId = THEIRS, .ended = true }, MT::kFrameReturned), MISSING, Way::kToLocal));
+}

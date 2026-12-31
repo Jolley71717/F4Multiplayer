@@ -127,6 +127,8 @@ namespace ServerParts
 		// Their loans end: a frame lent to them, and one of theirs lent out (its spawn went with releaseAll).
 		step("the frames of a player who left", [&] {
 			endLoans([&](const Protocol::FrameLending& a_loan) { return a_loan.borrowerId == a_player.id || a_loan.ownerId == a_player.id; });
+			// Friends' suits wait for the host's word (judgeFrameUses): with the host's game gone, for nobody's.
+			judgeFrameUses(a_player.key);
 		});
 		// Offers of loose drops they never confirmed go: their game gives those items back as it leaves. Their gifts' offers
 		// wait for their next record (common/DropStore.h).
@@ -493,6 +495,8 @@ namespace ServerParts
 			}
 		}
 		a_player.welcomed = true;
+		a_player.framesToldFor.reset();  // its game tells its suits anew (handleFrameUses)
+		a_player.frameUses.reset();
 		settle(a_player);
 		a_player.local = local;
 		if (local) {

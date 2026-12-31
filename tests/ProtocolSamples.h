@@ -611,6 +611,9 @@ namespace ProtocolSamples
 			lent.kit.push_back(LentItem{ .slot = 7, .base = 0x00075FE4, .health = 0.25f, .core = true });
 			s.push_back({ "FrameLending", Encode(lent, type), D(DecodeFrameLending) });
 		}
+		s.push_back({ "FrameUses(live)", Encode(FrameUses{ true, { { REF_A, REF_B, 0 } } }), D(DecodeFrameUses) });
+		s.push_back({ "FrameUses(saved)", Encode(FrameUses{ false, { { REF_A, REF_B, 1'700'000'000 }, { REF_B, REF_A, 0 } } }), D(DecodeFrameUses) });
+		s.push_back({ "FrameUses(none)", Encode(FrameUses{}), D(DecodeFrameUses) });
 		for (const auto type : { MT::kReportFrameKit, MT::kFrameKit }) {
 			FrameKit kit{ 3, RUNTIME_REF, {} };
 			kit.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC, .templateIndex = 1, .mods = { { 0x0018ADA6, 0, 1 }, { REF_B, 1, 0 } }, .health = 0.5f });
@@ -734,6 +737,7 @@ namespace ProtocolSamples
 		case MT::kBorrowFrame:
 		case MT::kLendFrame:
 		case MT::kReturnFrame:
+		case MT::kFrameUsed:
 		case MT::kReportFrameKit:
 		case MT::kReportNpcSeat:
 		case MT::kNpcSeat:
