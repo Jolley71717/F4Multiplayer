@@ -413,6 +413,9 @@ namespace LootTest
 			Sync(a_f, peer);
 			Packets out;
 			for (auto& packet : a_f.fake->Take(peer)) {
+				if (onWire) {
+					onWire->push_back(packet);
+				}
 				if (auto in = wire.FromServer(packet); !in.dropped) {  // Session::Receive
 					out.push_back(in.packet ? std::move(*in.packet) : std::move(packet));
 				}
@@ -578,6 +581,7 @@ namespace LootTest
 		// ---- shared storage (Storage.cpp) ----------------------------------------------------------------------
 
 		std::vector<Protocol::MessageType> sent;  // what went out, in order
+		Packets* onWire = nullptr;       // every packet to and from the server as it is there, in order, while this is set
 		Packets outbox;  // what WorldSync and Storage queued, in order, sent with the frame (Session::SendOut)
 
 		// The host's game lists the storage it has loaded that it hasn't listed since its world last loaded (Storage's scan).
@@ -1307,6 +1311,12 @@ namespace LootTest
 					sent.push_back(*type);
 				}
 				gearSent += static_cast<std::uint32_t>(out.names.size()) + (out.packet ? 1 : 0);
+				if (onWire) {
+					onWire->insert(onWire->end(), out.names.begin(), out.names.end());
+					if (!out.dropped) {
+						onWire->push_back(out.packet ? *out.packet : packet);
+					}
+				}
 				for (auto& name : out.names) {
 					a_f.fake->Deliver(peer, std::move(name));
 				}

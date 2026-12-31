@@ -7,8 +7,13 @@
 #include "StorageBook.h"
 #include "game/GearStacks.h"
 
+#include <algorithm>
+#include <array>
+#include <cstring>
 #include <format>
+#include <map>
 #include <string>
+#include <thread>
 
 namespace
 {
@@ -1011,11 +1016,54 @@ TEST("gear in play: of two alike an NPC takes the host's, and the friend's is th
 TEST("gear in play: an NPC takes the host's plain gun, and nothing is put back for it")
 {
 	Theirs s;
+	s.host.sent.clear();
 	s.NpcTakes(Gun(1));
 	s.Later();
 	CHECK(s.host.npcKnown == 1);
+	CHECK(std::ranges::contains(s.host.sent, MT::kReportStorage));  // the session hears of it by what is there
 	CHECK(Both::In(s.host, Gun(1)) == 0);
 	CHECK(Both::In(s.host, Legendary()) == 1);
+	s.Open();
+	CHECK(Both::In(s.guest, Gun(1)) == 0);
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	s.Close();
+}
+
+TEST("gear in play: an NPC's take beside a script's put and take of others that even out isn't put down to the gun that is missing")
+{
+	Theirs     s;
+	const auto legendary = s.host.Number(Legendary());
+	const auto plain = s.host.Number(Gun(1));
+	const auto base = s.host.wire.Find(plain)->base;
+	s.host.sent.clear();
+	// The script puts one like the friend's in and takes the plain one out; the NPC takes the friend's. Only the plain one is missing.
+	s.host.holders[CHEST][legendary] = 2;
+	s.host.holders[CHEST][plain] = 0;
+	s.host.unnoted.Moved(CHEST, base, 1, Protocol::PLAYER_REF_ID);
+	s.host.unnoted.Moved(CHEST, base, -1, Protocol::PLAYER_REF_ID);
+	s.NpcTakes(Legendary());
+	CHECK(s.host.npcKnown == 0);
+	CHECK(s.host.npcUnknown == 1);
+	CHECK(!std::ranges::contains(s.host.sent, MT::kReportOthersTook));
+}
+
+TEST("gear in play: of two guns one NPC takes neither is told when one of them can't be, and the container is listed again")
+{
+	for (const auto who : { RAIDER, COMPANION }) {
+		Theirs s;
+		s.host.sent.clear();
+		s.host.giftsAt.insert(s.host.Number(Legendary()));
+		s.NpcTakes(Legendary(), who, false);
+		s.NpcTakes(Gun(1), who);
+		CHECK(s.host.npcKnown == 0);
+		CHECK(s.host.npcUnknown == (who == RAIDER ? 2 : 0));
+		CHECK(s.host.unknown == (who == RAIDER ? 0u : 2u));
+		CHECK(!std::ranges::contains(s.host.sent, MT::kReportOthersTook));
+		CHECK(!std::ranges::contains(s.host.sent, MT::kReportContainer));
+		s.host.giftsAt.clear();
+		s.Later();
+		CHECK(std::ranges::contains(s.host.sent, MT::kReportStorage));
+	}
 }
 
 TEST("gear in play: which gun an NPC took is known though the host moved another of its base in the same frame")
@@ -1253,4 +1301,97 @@ TEST("gear in play: a take of a friend's with no answer yet is settled by its ki
 	CHECK(s.host.In(CHEST, AMMO) == 9);
 	CHECK(s.All(Legendary()) == 1);
 	CHECK(s.guest.storage.State().Unanswered().empty());
+}
+
+// ---- off ----------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+	// An afternoon at a shared chest with weapons and armor off: views, a stash in the pile, moves of both, a save and a load. a_guns: there
+	// are weapons too, as any game has them (by base; nothing numbers them). What was on the wire.
+	std::array<LootTest::Packets, 2> Afternoon(bool a_guns, std::vector<std::uint8_t>* a_record)
+	{
+		constexpr std::uint32_t RIFLE = 0x0000'4822;
+		Both                    s{ GearTest::Options(false) };
+		s.host.gear = s.guest.gear = false;
+		std::array<LootTest::Packets, 2> wire;
+		s.host.onWire = &wire[0];
+		s.guest.onWire = &wire[1];
+		for (auto* game : { &s.host, &s.guest }) {
+			game->items[RIFLE] = { .kind = LootScope::Item::kWeapon };
+		}
+		s.host.holders[CHEST] = { { AMMO, 40 } };
+		s.guest.holders[CHEST] = { { AMMO, 5 } };
+		s.guest.carried = { { AMMO, 10 } };
+		if (a_guns) {
+			s.host.holders[CHEST][RIFLE] = 3;
+			s.guest.holders[CHEST][RIFLE] = 1;
+			s.guest.carried[RIFLE] = 2;
+			s.host.carried[RIFLE] = 1;
+		}
+		const auto guns = [&](Game& a_game, std::int64_t a_count) {
+			if (a_guns) {
+				a_count > 0 ? a_game.Put(s.f, CHEST, RIFLE, a_count) : a_game.Take(s.f, CHEST, RIFLE, -a_count);
+			}
+		};
+		s.Start();
+		s.Open();
+		guns(s.guest, 1);
+		s.guest.Take(s.f, CHEST, AMMO, 7);
+		guns(s.host, -1);
+		s.host.Take(s.f, CHEST, AMMO, 3);
+		s.Settle();
+		guns(s.guest, -1);
+		s.guest.Put(s.f, CHEST, AMMO, 2);
+		s.Settle();
+		s.Close();
+		const auto save = s.guest.SaveGame(s.f);
+		if (a_record) {
+			*a_record = save.gear;
+		}
+		s.guest.LoadGame(s.f, save);
+		s.Settle();
+		s.Open();
+		s.guest.Take(s.f, CHEST, AMMO, 1);
+		guns(s.host, 1);
+		s.Settle();
+		s.Close();
+		CHECK(s.host.wire.Size() == 0u);
+		CHECK(s.guest.wire.Size() == 1u);  // (the one Both names)
+		CHECK(s.guest.gearSent == 0u);
+		CHECK(s.host.gearSent == 0u);
+		s.host.onWire = s.guest.onWire = nullptr;
+		// (Each session has a number of its own.)
+		std::array<std::uint8_t, sizeof(s.host.sessionId)> session{};
+		std::memcpy(session.data(), &s.host.sessionId, session.size());
+		for (auto& packets : wire) {
+			for (auto& packet : packets) {
+				if (const auto at = std::ranges::search(packet, session); !at.empty()) {
+					std::ranges::fill(at, std::uint8_t{ 0 });
+				}
+			}
+		}
+		return wire;
+	}
+}
+
+TEST("gear in play: with it off the guns there are change not a byte on the wire, and none of its messages is ever sent")
+{
+	std::vector<std::uint8_t> record;
+	const auto                with = Afternoon(true, &record);
+	const auto                without = Afternoon(false, nullptr);
+	CHECK(record.empty());
+	for (std::size_t side = 0; side < 2; ++side) {
+		std::map<std::uint16_t, int> kinds;
+		for (const auto& packet : with[side]) {
+			const auto type = Protocol::PeekType(packet);
+			REQUIRE(type);
+			++kinds[static_cast<std::uint16_t>(*type)];
+		}
+		for (const auto type : { MT::kNameGear, MT::kGearTable, MT::kSetStorageAccess, MT::kReportOthersTook }) {
+			CHECK(!kinds.contains(static_cast<std::uint16_t>(type)));
+		}
+		CHECK(with[side].size() > 20u);
+		CHECK(with[side] == without[side]);
+	}
 }
