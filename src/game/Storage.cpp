@@ -5,6 +5,7 @@
 #include "game/Drops.h"
 #include "game/EnableParents.h"
 #include "game/Equipment.h"
+#include "game/GearRecord.h"
 #include "game/GearStacks.h"
 #include "game/Gifts.h"
 #include "game/Hud.h"
@@ -570,6 +571,7 @@ namespace Storage
 
 		// A save's record, read before the game says it has loaded (OnGameLoaded).
 		StorageRecord::Record loaded;
+		GearRecord::Record    loadedGear;  // of the save that loads, by our numbers of now (JoinGear)
 
 		// ---- the host's workbench ----
 
@@ -1377,7 +1379,9 @@ namespace Storage
 
 	std::vector<std::uint8_t> SaveWorldRecord()
 	{
-		const StashWorld::Record record{ playedAs, untouched.All(), stashLater.Waiting(), mirrored.All(), mirrored.Session() };
+		StashWorld::Record record{ playedAs, untouched.All(), stashLater.Waiting(), mirrored.All(), mirrored.Session() };
+		GearRecord::Record gear;  // (SaveGear's)
+		GearRecord::Split(record, gear);
 		return record.Empty() ? std::vector<std::uint8_t>{} : StashWorld::Encode(record);
 	}
 
@@ -1455,6 +1459,7 @@ namespace Storage
 			record = {};
 		}
 		client.OnLoad(session, record.unanswered, record.lacks, record.lacksFrom, point.sessionId == session ? point.containerFrom : 0, record.gaveBack, pile, same);
+		client.LoadHands(std::exchange(loadedGear, {}).hands);
 		bench = {};  // a load ends workshop mode and the menus
 		SetGather(nullptr, {});
 		reporter.Forget();  // our world's supply lines may differ
@@ -1509,7 +1514,9 @@ namespace Storage
 
 	SavedRecord SaveRecord()
 	{
-		const auto record = StorageRecord::Of(side, client.Stash());
+		auto               record = StorageRecord::Of(side, client.Stash());
+		GearRecord::Record gear;  // (SaveGear's)
+		GearRecord::Split(record, gear);
 		return record.Empty() ? SavedRecord{} : SavedRecord{ StorageRecord::VersionFor(record), StorageRecord::Encode(record) };
 	}
 
@@ -1526,9 +1533,51 @@ namespace Storage
 		}
 	}
 
+	std::vector<std::uint8_t> SaveGear()
+	{
+		GearRecord::Record record;
+		auto               storage = StorageRecord::Of(side, client.Stash());
+		GearRecord::Split(storage, record);
+		StashWorld::Record world{ .characters = {}, .untouched = {}, .waiting = stashLater.Waiting(), .mirrored = mirrored.All(), .mirroredSession = mirrored.Session() };
+		GearRecord::Split(world, record);
+		record.lootSession = WorldSync::Loot().Point().sessionId;
+		if (record.lootSession != 0) {
+			(void)GearRecord::Split(WorldSync::Loot().Waiting(), &record);
+		}
+		record.hands = client.Hands();
+		return GearRecord::Encode(record, Gear());
+	}
+
+	void LoadGear(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs)
+	{
+		loadedGear = {};
+		auto read = GearRecord::Decode(a_version, a_bytes, a_toOurs, Gear());
+		if (!read) {
+			REX::WARN("Storage: ignoring an unreadable record of the weapons and armor in shared storage ({} bytes)", a_bytes.size());
+			return;
+		}
+		if (read->gone != 0) {
+			REX::INFO("Storage: {} entries of the save's weapons and armor in shared storage name a mod that is gone, or there is no number for them; left out", read->gone);
+		}
+		loadedGear = std::move(read->record);
+	}
+
+	void JoinGear()
+	{
+		if (loadedGear.Empty()) {
+			return;
+		}
+		REX::INFO("Storage: the save's weapons and armor in shared storage: {} moves unanswered, {} on their way in, {} counted, {} changes and {} of our own wait, {} owed to or by our player",
+			loadedGear.unanswered.size(), loadedGear.onWay.size(), loadedGear.balances.size(), loadedGear.waiting.size(), loadedGear.later.size(), loadedGear.hands.size());
+		GearRecord::Join(loadedGear, loaded);
+		GearRecord::Join(loadedGear, stashLater, mirrored);
+		WorldSync::AddWaiting(loadedGear.lootSession, loadedGear.waiting);
+	}
+
 	void RevertRecord()
 	{
 		loaded = {};
+		loadedGear = {};
 		playedAs.clear();
 		untouched.Set({});
 		stashLater.Set({});

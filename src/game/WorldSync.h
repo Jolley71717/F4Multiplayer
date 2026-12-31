@@ -16,6 +16,7 @@
 namespace LootSync
 {
 	class Loot;
+	struct Pending;
 }
 
 // Shared world state: things that happen in one player's world are replayed in everyone's.
@@ -236,6 +237,7 @@ namespace WorldSync
 	[[nodiscard]] std::vector<std::uint8_t> SaveShares();
 	void                                    LoadShares(std::span<const std::uint8_t> a_bytes);
 	void                                    RevertShares();
+	void                                    AddWaiting(std::uint64_t a_session, const std::vector<LootSync::Pending>& a_waiting);  // the weapons and armor among them (Storage::JoinGear)
 
 	// True when remote changes can be applied (in the world, no loading screen).
 	[[nodiscard]] bool InWorld();

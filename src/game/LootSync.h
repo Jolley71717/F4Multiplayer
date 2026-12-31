@@ -636,15 +636,26 @@ namespace LootSync
 
 		// The waiting changes that are our player's share handed back, for the save beside them (ShareRecord), and those of a save
 		// that is loaded: its two records come in any order, and with none it is an empty list.
+		// Weapons and armor not among them: they have a record of their own (GearRecord.h).
 		[[nodiscard]] std::vector<std::uint32_t> SharesWaiting() const
 		{
 			std::vector<std::uint32_t> out;
 			for (const auto& entry : pending) {
-				if (entry.ownShare) {
+				if (entry.ownShare && !Protocol::IsGearNumber(entry.change.item)) {
 					out.push_back(entry.index);
 				}
 			}
 			return out;
+		}
+
+		// The weapons and armor of the same save that wait, after LoadRecord: a_session is the one their changes are of.
+		void AddWaiting(std::uint64_t a_session, const std::vector<Pending>& a_waiting)
+		{
+			if (a_waiting.empty() || a_session != receiver.Point().sessionId) {
+				return;
+			}
+			pending.insert(pending.end(), a_waiting.begin(), a_waiting.end());
+			std::ranges::stable_sort(pending, {}, &Pending::index);
 		}
 
 		void LoadShares(std::vector<std::uint32_t> a_waiting)

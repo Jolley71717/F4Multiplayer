@@ -1164,7 +1164,7 @@ namespace StorageView
 		{
 			asides.clear();  // the save's copy holds it
 			showing.clear();
-			hands.clear();
+			hands.clear();  // (LoadHands)
 			ForgetBuilds();
 			stash.Load(a_pile);
 			toldDone.reset();
@@ -1193,6 +1193,9 @@ namespace StorageView
 				}
 			}
 		}
+
+		// What a save kept of it (GearRecord.h), after OnLoad.
+		void LoadHands(std::map<std::uint32_t, std::int64_t> a_hands) { hands = std::move(a_hands); }
 
 		// What waits so, by inner number.
 		[[nodiscard]] const std::map<std::uint32_t, std::int64_t>& Hands() const { return hands; }

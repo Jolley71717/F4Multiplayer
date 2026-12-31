@@ -72,6 +72,7 @@
 #include "game/RemotePlayers.h"
 #include "game/RiderStrikes.h"
 #include "game/SaveGuard.h"
+#include "game/GearRecord.h"
 #include "game/ResyncRecord.h"
 #include "game/ShareRecord.h"
 #include "game/Papyrus.h"
@@ -5988,8 +5989,9 @@ namespace WorldSync
 			return {};
 		}
 		// Version 1 while nothing in it needs 2 (ResyncRecord.h): a save from this build still loads in one from before.
-		const auto version = ResyncRecord::VersionFor(loot.Waiting(), loot.Built());
-		return { ResyncRecord::Encode(point, loot.Waiting(), loot.Built(), version), version };
+		const auto waiting = GearRecord::Split(loot.Waiting(), nullptr);  // (weapons and armor: Storage::SaveGear)
+		const auto version = ResyncRecord::VersionFor(waiting, loot.Built());
+		return { ResyncRecord::Encode(point, waiting, loot.Built(), version), version };
 	}
 
 	void ResyncPointUnread()
@@ -6044,6 +6046,11 @@ namespace WorldSync
 	void RevertShares()
 	{
 		loot.LoadShares({});
+	}
+
+	void AddWaiting(std::uint64_t a_session, const std::vector<LootSync::Pending>& a_waiting)
+	{
+		loot.AddWaiting(a_session, a_waiting);
 	}
 
 	std::string Describe()

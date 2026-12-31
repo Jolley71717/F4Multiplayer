@@ -4018,6 +4018,11 @@ counts every item across the host's chest and the players' inventories in each s
     A friend's view counts the weapons and armor it put into their copy, and takes out no others as it ends or its contents come again:
     one nobody could tell stays where it is. Their own are set aside meanwhile, unless their game couldn't make them again. One their game
     can't make, or makes as another kind, isn't shown (`StorageView::Client::ChangeView`, `Storage`'s `MoveGear`).
+    A kind's number means nothing in the next run of the game, so a save has the kinds themselves, in a co-save record of its own
+    (`src/game/GearRecord.h`, 'STGR'): our unanswered moves with weapons and armor, our stash on its way into the pile and what the pile's
+    changes did here, changes and stash that wait for their container, what the session put into our copies, and what refused moves still
+    owe the player. It is written only when there is some. The other records of shared storage have none of it, so a build without this one
+    still reads what they have of ammo and the rest.
   - *A container for some players only.* Its owner says who may use it (`kSetStorageAccess`, 292: everyone, those chosen, or its owner
     alone); the owner is the host for a container without a rule. The server keeps the rule by identity (`common/StorageAccess.h`, in
     layout 62), tells each player whether they may as they join and at each change (`kStorageAccess`, 293; the rule and who is chosen to

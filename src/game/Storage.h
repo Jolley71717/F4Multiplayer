@@ -123,6 +123,11 @@ namespace Storage
 		std::uint32_t             version = 0;
 		std::vector<std::uint8_t> bytes;
 	};
+	// The weapons and armor of all shared storage's records, in one of their own (GearRecord.h). JoinGear: every record of the save is
+	// read, and before anything asks what it had.
+	[[nodiscard]] std::vector<std::uint8_t> SaveGear();
+	void                                    LoadGear(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
+	void                                    JoinGear();
 	[[nodiscard]] SavedRecord SaveRecord();
 	void                      LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
 	void                      RevertRecord();

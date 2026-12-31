@@ -6,6 +6,7 @@
 #include "game/Drops.h"
 #include "game/FrameLoan.h"
 #include "game/FrameLoans.h"
+#include "game/GearRecord.h"
 #include "game/GhostLedger.h"
 #include "game/LooksMenu.h"
 #include "game/ParkedSuits.h"
@@ -180,6 +181,11 @@ namespace SaveRecords
 				.save = &Of<&WorldSync::SaveShares>,
 				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs&) { WorldSync::LoadShares(a_bytes); },
 				.revert = &WorldSync::RevertShares },
+			// The weapons and armor in shared storage that the records above would have, by their kinds (GearRecord.h).
+			Row{ .tag = 'STGR', .name = "the weapons and armor in shared storage", .oldest = GearRecord::VERSION, .newest = GearRecord::VERSION, .longest = GearRecord::MAX_LENGTH, .kept = true,
+				.save = &Of<&Storage::SaveGear>,
+				.load = [](std::uint32_t a_version, const Bytes& a_bytes, const ToOurs& a_toOurs) { Storage::LoadGear(a_version, a_bytes, a_toOurs); },
+				.revert = &Storage::RevertRecord },
 		};
 
 		static_assert(SaveTable::Whole(ROWS));
@@ -229,5 +235,10 @@ namespace SaveRecords
 	void AfterLoad()
 	{
 		SaveHistory::AfterLoad([](const RecordHistory::Record& a_record, const ToOurs& a_toOurs) { SaveTable::PutBack(ROWS, a_record.type, a_record.version, a_record.bytes, a_toOurs, Log); });
+		try {
+			Storage::JoinGear();
+		} catch (const std::exception& e) {
+			REX::ERROR("Save: the weapons and armor in shared storage: {}", e.what());
+		}
 	}
 }

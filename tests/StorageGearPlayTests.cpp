@@ -1095,3 +1095,135 @@ TEST("gear in play: a take the last look at the container had already isn't put 
 	s.NpcTakes(Gun(1));
 	CHECK(s.host.npcKnown == 0);
 }
+
+// ---- saves --------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+	// The game is closed, started again and loads a_save, then joins: its numbers are others now.
+	void NewRun(Both& a_s, Game& a_game, const Game::Save& a_save, const std::string& a_name)
+	{
+		const auto before = a_game.Number(Legendary());
+		a_game.Disconnect(a_s.f);
+		a_game.wire = {};
+		for (std::uint32_t i = 200; i < 230; ++i) {
+			(void)a_game.Number(Gun(i));
+		}
+		a_game.Restart(a_save);
+		REQUIRE(a_game.Number(Legendary()) != before);
+		a_s.f.Advance(std::chrono::seconds{ 2 });
+		a_game.Join(a_s.f, a_name);
+		a_s.Settle();
+	}
+}
+
+TEST("gear in play: what waits for the host's container is in the save by its kind, and goes in once in a new run of the game")
+{
+	for (const bool apart : { true, false }) {
+		Both s;
+		s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 2 } };
+		s.guest.carried = { { s.guest.Number(Legendary()), 1 } };
+		s.Start();
+		s.Open();
+		if (apart) {
+			s.host.unmade.insert(s.host.Number(Legendary()));
+			s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+		} else {
+			s.host.stuck = 100;
+			s.guest.Take(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+		}
+		s.Settle();
+		s.Close();
+		REQUIRE(s.host.loot.Waiting().size() == 1u);
+		const auto save = s.host.SaveGame(s.f);
+		CHECK(save.waiting.empty());
+		CHECK(!save.gear.empty());
+		s.host.unmade.clear();
+		s.host.stuck = 0;
+		NewRun(s, s.host, save, "Host");
+		(void)s.host.loot.Retry(CHEST, s.host);
+		s.Settle();
+		CHECK(s.host.loot.Waiting().empty());
+		CHECK(s.All(Gun(GUN)) == 2);
+		CHECK(s.All(Legendary()) == 1);
+		CHECK(Both::In(s.host, Legendary()) == (apart ? 1 : 0));
+		CHECK(Both::In(s.host, Gun(GUN)) == (apart ? 2 : 1));
+	}
+}
+
+TEST("gear in play: a friend's own guns in the pile are counted by their kind after a new run of their game, and come back once")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	s.guest.holders[CHEST] = { { s.guest.Number(Gun(GUN)), 1 }, { s.guest.Number(Legendary()), 1 } };
+	s.Start();
+	s.Open();
+	s.Close();
+	REQUIRE(Both::In(s.host, Legendary()) == 1);
+	const auto save = s.guest.SaveGame(s.f);
+	CHECK(!save.gear.empty());
+	CHECK(save.pile.balances.empty());
+	NewRun(s, s.guest, save, "Friend");
+	s.Open();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 2);
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	s.Close();
+	CHECK(s.All(Gun(GUN)) == 2);
+	CHECK(s.All(Legendary()) == 1);
+	CHECK(!s.guest.storage.Leave());
+	// The host's game says how far it is every so often, and the server on a tick of its own.
+	using Leaving = StorageView::Client::Leaving;
+	for (int more = 0; more < 100 && s.guest.storage.Left() == Leaving::kWaiting; ++more) {
+		std::this_thread::sleep_for(std::chrono::milliseconds{ 2 });
+		s.host.now += StorageView::Client::TELL_DONE_EVERY;
+		s.Settle();
+	}
+	CHECK(s.guest.storage.Left() == Leaving::kHandedOut);
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	CHECK(Both::In(s.host, Legendary()) == 0);
+	CHECK(s.All(Gun(GUN)) == 2);
+	CHECK(s.All(Legendary()) == 1);
+}
+
+TEST("gear in play: what a refused move owes a friend is in their save, and is theirs in a new run without a session")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	s.guest.carried = { { s.guest.Number(Legendary()), 1 } };
+	s.Start();
+	s.Open();
+	OwnerOnly(s);
+	s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+	s.guest.playerHere = false;
+	s.Settle();
+	REQUIRE(s.guest.storage.Hands().size() == 1u);
+	const auto save = s.guest.SaveGame(s.f);
+	s.guest.Disconnect(s.f);
+	s.guest.wire = {};
+	(void)s.guest.Number(Gun(200));
+	s.guest.Restart(save);
+	REQUIRE(s.guest.storage.Hands().size() == 1u);
+	s.guest.playerHere = true;
+	(void)s.guest.Wait(s.f, std::chrono::seconds{ 3 });
+	CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 1);
+	CHECK(s.All(Legendary()) == 1);
+}
+
+TEST("gear in play: a take of a friend's with no answer yet is settled by its kind after a new run of their game")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Legendary()), 1 }, { AMMO, 10 } };
+	s.Start();
+	s.Open();
+	s.guest.Take(s.f, CHEST, AMMO, 1, false);
+	s.guest.Take(s.f, CHEST, s.guest.Number(Legendary()), 1);
+	const auto save = s.guest.SaveGame(s.f);  // before the server's answer is read
+	CHECK(save.unanswered.size() == 1u);
+	NewRun(s, s.guest, save, "Friend");
+	s.Settle();
+	CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 1);
+	CHECK(s.guest.Carried(AMMO) == 1);
+	CHECK(s.host.In(CHEST, AMMO) == 9);
+	CHECK(s.All(Legendary()) == 1);
+	CHECK(s.guest.storage.State().Unanswered().empty());
+}

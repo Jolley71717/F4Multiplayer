@@ -13,6 +13,7 @@
 
 #include "game/CompanionRules.h"
 #include "game/GearMoves.h"
+#include "game/GearRecord.h"
 #include "game/GearWire.h"
 #include "game/LootSync.h"
 #include "game/PileStacks.h"
@@ -126,6 +127,8 @@ namespace LootTest
 			std::uint32_t                          version = 0;  // the session record's (ResyncRecord::VersionFor)
 			std::vector<std::uint8_t>              shares = {};    // our player's shares that wait (ShareRecord)
 			StashWorld::Mirrored                   mirrored = {};  // what the session put into our copies (StashWorld::Record)
+			std::vector<std::uint8_t>              gear = {};      // the weapons and armor of all of these (GearRecord)
+			std::map<std::uint32_t, GearStacks::Entry> guns = {};  // what the world's own (holders, carried) are: the engine saves the things themselves
 		};
 
 		Game(PeerId a_peer, std::uint64_t a_identity) :
@@ -990,18 +993,38 @@ namespace LootTest
 		{
 			BeforeSaveOrLoad(a_f);
 			// WorldSync's session record, as the co-save writes and reads it (SaveResyncPoint, LoadResyncPoint).
-			const auto version = ResyncRecord::VersionFor(loot.Waiting(), loot.Built());
-			auto       record = ResyncRecord::Decode(version, ResyncRecord::Encode(loot.Point(), loot.Waiting(), loot.Built(), version));
+			GearRecord::Record guns;
+			const auto         waits = GearRecord::Split(loot.Waiting(), &guns);
+			const auto         version = ResyncRecord::VersionFor(waits, loot.Built());
+			auto               record = ResyncRecord::Decode(version, ResyncRecord::Encode(loot.Point(), waits, loot.Built(), version));
 			REQUIRE(record);
 			REQUIRE(record->bookRead);
 			auto point = loot.Point();
 			point.sessionId = record->session;
 			point.containerFrom = record->next;
-			const auto saved = StorageRecord::Of(storage.State(), storage.Stash());
+			auto saved = StorageRecord::Of(storage.State(), storage.Stash());
+			GearRecord::Split(saved, guns);
 			const auto kept = StorageRecord::Decode(StorageRecord::VersionFor(saved), StorageRecord::Encode(saved));
 			REQUIRE(kept);
-			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack, kept->pile, stashLater.Waiting(),
-				std::move(record->book), built, version, ShareRecord::Encode(loot.SharesWaiting()), mirrored };
+			// Storage::SaveWorldRecord and SaveGear.
+			StashWorld::Record world{ .characters = {}, .untouched = {}, .waiting = stashLater.Waiting(), .mirrored = mirrored.All(), .mirroredSession = mirrored.Session() };
+			GearRecord::Split(world, guns);
+			StashWorld::Mirrored copies;
+			copies.Set(world.mirrored, world.mirroredSession);
+			guns.lootSession = loot.Point().sessionId;
+			guns.hands = storage.Hands();
+			std::map<std::uint32_t, GearStacks::Entry> kinds;
+			const auto                                 note = [&](std::uint32_t a_item) {
+				if (const auto kind = Protocol::IsGearNumber(a_item) ? wire.Find(a_item) : nullptr) {
+					kinds.emplace(a_item, *kind);
+				}
+			};
+			for (const auto& [at, held] : holders) {
+				std::ranges::for_each(held | std::views::keys, note);
+			}
+			std::ranges::for_each(carried | std::views::keys, note);
+			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack, kept->pile, world.waiting,
+				std::move(record->book), built, version, ShareRecord::Encode(loot.SharesWaiting()), copies, GearRecord::Encode(guns, wire), kinds };
 		}
 
 		// Loads a save while connected: Session::OnBeforeSaveOrLoad, the co-save records (F4SE reverts them
@@ -1310,8 +1333,27 @@ namespace LootTest
 		// Storage::OnGameLoaded takes the save's unanswered moves when the save is the session's we are in.
 		void Restore(const Save& a_save)
 		{
-			holders = a_save.holders;
-			carried = a_save.carried;
+			// (A game started anew has other numbers for the guns.)
+			const auto ours = [&](const std::map<std::uint32_t, std::int64_t>& a_items) {
+				std::map<std::uint32_t, std::int64_t> out;
+				for (const auto& [item, count] : a_items) {
+					const auto gun = a_save.guns.find(item);
+					out[gun != a_save.guns.end() ? wire.Number(gun->second) : item] += count;
+				}
+				return out;
+			};
+			holders.clear();
+			for (const auto& [at, held] : a_save.holders) {
+				holders[at] = ours(held);
+			}
+			carried = ours(a_save.carried);
+			GearRecord::Record guns;
+			if (!a_save.gear.empty()) {
+				auto read = GearRecord::Decode(GearRecord::VERSION, a_save.gear, [](std::uint32_t a_id) { return std::optional{ a_id }; }, wire);
+				REQUIRE(read);
+				CHECK(read->gone == 0u);
+				guns = std::move(read->record);
+			}
 			notes.clear();  // StorageGuard::OnLoad
 			unnoted = {};
 			looked.Clear();
@@ -1327,11 +1369,17 @@ namespace LootTest
 				REQUIRE(shares);
 				loot.LoadShares(std::move(*shares));
 			}
-			const auto session = connected ? sessionId : a_save.movesSession;
-			const bool same = a_save.movesSession == session;
-			storage.OnLoad(session, same ? a_save.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0,
+			// Storage::JoinGear.
+			StorageRecord::Record savedMoves{ .session = a_save.movesSession, .unanswered = a_save.unanswered, .pile = a_save.pile };
+			GearRecord::Join(guns, savedMoves);
+			GearRecord::Join(guns, stashLater, mirrored);
+			loot.AddWaiting(guns.lootSession, guns.waiting);
+			const auto session = connected ? sessionId : savedMoves.session;
+			const bool same = savedMoves.session == session;
+			storage.OnLoad(session, same ? savedMoves.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0,
 				loot.Point().sessionId == session ? loot.Point().containerFrom : 0, same ? a_save.gaveBack : std::vector<std::uint32_t>{},
-				a_save.pile, same);
+				savedMoves.pile, same);
+			storage.LoadHands(guns.hands);
 			LookAtKept();
 		}
 
