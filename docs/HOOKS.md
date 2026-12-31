@@ -144,6 +144,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | KillBlasts.cpp:85 | AI process test +CD5A30 (ID 2231157) | console kill +5C03D0, Actor.Kill +1108D30 | 2 | Pick and Joins |
 | KillMoveSync.cpp:287 | Actor::RewardExperience +CA71B0 (ID 2230428) | the kill +CA00C0 (ID 2230339) | 1 | |
 | PatrolSleep.cpp:51 | seconds since an NPC's last update +CEFF90 (ID 2231540) | the patrol package's update +7376E0 (ID 2211148) | 1 | |
+| Puppets.cpp:3903 | an actor's place +513DB0 (ID 2201138) | the actors' places after the physics +E1BE80 (ID 2236494) | 1 | |
 | Puppets.cpp:3647 | movement step +C66910 (ID 2229759) | the actor's movement and animation step +C66160 (ID 2229753) | 1 | |
 | RollHook.cpp:687 | IsResolved +5639E0 (ID 2202656) | leveled actor resolve +309B10 (ID 2192884) | 1 | |
 | Storage.cpp:517 | Workshop::AddOtherContainers +38A140 (ID 2195029) | workshop mode +392130, crafting +B28540 | 2 | Pick and Joins |
@@ -181,7 +182,7 @@ INFO line when the slot already held another plugin's hook.
 | Equipment.cpp:3054, 3058 | ContainerMenu ProcessMessage and AdvanceMovie | chained |
 | Trades.cpp | the container menu's list filter +1041000 (ID 2248640), slot 0 of nsContainerMenu::ValidFunc | chained |
 | FriendMap.cpp:784 | PipboyMenu AdvanceMovie | chained |
-| Puppets.cpp:1977 to 2216 | post-channel functor, MagicTarget AddTarget (an NPC's and our player's), Actor update 0xCF, animation 0x9F, combat 0xFF, ApplyMovementDelta 0xAD, move-finish sink slot 1, base form Activate 0x40 and its text 0x60 | chained |
+| Puppets.cpp:1977 to 2216 | post-channel functor, MagicTarget AddTarget (an NPC's and our player's), Actor update 0xCF, animation 0x9F, combat 0xFF, ApplyMovementDelta 0xAD, base form Activate 0x40 and its text 0x60 | chained |
 | SaveGuard.cpp:157 | an actor's AllowPromoteToPersistent 0x59 | chained |
 | UiMainMenuEntry.cpp:328, 332 | MainMenu and PauseMenu AdvanceMovie and destructor | chained |
 | WeaponFire.cpp:486, 870 | the player's and NPCs' animation event sink ProcessEvent | chained |

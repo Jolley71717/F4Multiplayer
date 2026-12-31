@@ -73,7 +73,7 @@ namespace StandInMove
 	// there, the character controller's fall pulled the seated body down between two of our updates and the next lifted it back.
 	[[nodiscard]] constexpr bool OwnsHeight(bool a_inAir, bool a_ownHeight) { return a_inAir || a_ownHeight; }
 
-	// Whether the engine is kept from writing where a puppet's body got to in a step of the physics (Puppets::MoveFinishHook): one
+	// Whether the engine is kept from writing where a puppet's body got to in a step of the physics (Puppets::ControllerPlaceHook): one
 	// whose height is given to it (a driver on their seat), while our update is what puts it somewhere.
 	[[nodiscard]] constexpr bool KeepsPlace(bool a_ownHeight, bool a_placedByUs, bool a_aiAllowed, bool a_held) { return a_ownHeight && a_placedByUs && !a_aiAllowed && !a_held; }
 

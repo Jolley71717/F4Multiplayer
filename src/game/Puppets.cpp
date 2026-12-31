@@ -268,7 +268,7 @@ namespace Puppets
 			std::optional<Put>                    put;               // dev (trace): where its update last put it, and when
 			bool                                  putLast = false;   // its last update was ours and put it at put (not held, not its own AI)
 			EngineMoves                           engineMoves;       // net status: found elsewhere than it was put (CheckEngineMoved)
-			Pushes                                pushes;            // dev: the physics' places left out (MoveFinishHook)
+			Pushes                                pushes;            // dev: the physics' places left out (ControllerPlaceHook)
 			// Gliding (Drive::kGlide, MotionDrive.h): its drive, its legs' Direction and the cell it was driven in; how often it
 			// was put on its path instead (its first frame, a stall, far off), and how far off its path it last was (dev).
 			MotionDrive::State                    drive;
@@ -2707,45 +2707,33 @@ namespace Puppets
 				reinterpret_cast<std::uintptr_t>(originalPlayerAddTarget) - base);
 		}
 
-		// Actor's sink for bhkCharacterMoveFinishEvent (+CAC7D0, ID 2230474), which writes where a step of the physics left the body
-		// into the actor's place (+E1C7F0, ID 2236495). An NPC's character controller is a rigid body (+C5F600, ID 2229704), pushed
-		// about by what it stands in whether or not the actor's own collision is off: a driver's stand-in on a motorcycle, inside the
-		// bike's solid body and with nothing under its feet, was put 4 to 16 units lower after each of our updates.
-		constexpr std::size_t MOVE_FINISH_INDEX = 1;
-		using MoveFinishSink = RE::BSTEventSink<RE::bhkCharacterMoveFinishEvent>;
-		using MoveFinishFn = RE::BSEventNotifyControl (*)(MoveFinishSink*, const float*, void*);
-		std::uintptr_t hookedMoveFinishVtable = 0;
-		MoveFinishFn   originalMoveFinish = nullptr;
+		// The engine's last word on an actor's place each frame (+E1BE80, ID 2236494, for each actor in a list of its own, on a
+		// worker thread, after the actor's update and so after ours): where the character controller is, blended or not, goes into
+		// the reference by the call at +E1C3F4 (Actor's place setter, +513DB0). An NPC's controller is a rigid body (+C5F600, ID
+		// 2229704), pushed about by what it stands in whether or not the actor's own collision is off: a driver's stand-in on a
+		// motorcycle, inside the bike's solid body and with nothing under its feet, was put 2 to 10 units lower after each of our
+		// updates (traced 2026-12-30: this call was the last write of all 320 frames). Only the call is left out for one of those:
+		// what follows it there turns the controller, not the actor.
+		constexpr REL::ID     CONTROLLER_PLACE{ 2236494 };
+		constexpr std::size_t CONTROLLER_PLACE_CALL = 0x574;
+		constexpr REL::ID     SET_LOCATION{ 2201138 };
+		using SetLocationFn = void (*)(RE::TESObjectREFR*, const float*);
+		SetLocationFn originalSetLocation = nullptr;
 
-		RE::BSEventNotifyControl MoveFinishHook(MoveFinishSink* a_this, const float* a_event, void* a_source)
+		void ControllerPlaceHook(RE::TESObjectREFR* a_this, const float* a_place)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) != 0) {
+				// The function is the actors' own: its caller hands it nothing else.
 				const auto       actor = static_cast<RE::Actor*>(a_this);
 				std::scoped_lock l{ lock };
 				const auto       entry = Find(actor);
 				if (entry && entry->put && StandInMove::KeepsPlace(entry->target.ownHeight, entry->putLast, std::chrono::steady_clock::now() < entry->aiUntil, entry->held)) {
 					++entry->pushes.kept;
-					entry->pushes.up = a_event[2] - entry->put->position.z;
-					return RE::BSEventNotifyControl::kContinue;
+					entry->pushes.up = a_place[2] - entry->put->position.z;
+					return;
 				}
 			}
-			return originalMoveFinish(a_this, a_event, a_source);
-		}
-
-		void InstallMoveFinishHook(RE::Actor* a_actor)
-		{
-			const auto vtable = *reinterpret_cast<std::uintptr_t*>(static_cast<MoveFinishSink*>(a_actor));
-			if (hookedMoveFinishVtable != 0) {
-				return;
-			}
-			const auto slot = vtable + sizeof(void*) * MOVE_FINISH_INDEX;
-			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "Puppets: an actor's place after the physics");
-			originalMoveFinish = *reinterpret_cast<MoveFinishFn*>(slot);
-			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&MoveFinishHook));
-			hookedMoveFinishVtable = vtable;
-			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
-			REX::INFO("Puppets: hooked the actor's place after a step of the physics (vtable {:X}, +{:X}): a driver's stand-in stays on the seat", vtable,
-				reinterpret_cast<std::uintptr_t>(originalMoveFinish) - base);
+			originalSetLocation(a_this, a_place);
 		}
 
 		void InstallMagicHook(RE::Actor* a_actor)
@@ -2774,7 +2762,6 @@ namespace Puppets
 			InstallPostChannelsHook(a_actor);
 			InstallMagicHook(a_actor);
 			InstallPlayerMagicHook();
-			InstallMoveFinishHook(a_actor);
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(a_actor);
 			if (hookedVtable == vtable) {
 				return;
@@ -3903,6 +3890,27 @@ namespace Puppets
 		moveStepHooked.store(true, std::memory_order_relaxed);
 		REX::INFO("Puppets: hooked the actor's movement step (+{:X}+{:X} -> +{:X}); puppetdrive move is {}", MOVE_STEP_CALLER.offset(), MOVE_STEP_CALL, MOVE_STEP.offset(),
 			engineDriven.load(std::memory_order_relaxed) ? "on" : "off");
+	}
+
+	void InstallControllerPlace()
+	{
+		if (originalSetLocation) {
+			return;
+		}
+		auto& trampoline = REL::GetTrampoline();
+		if (trampoline.free_size() < MOVE_STEP_STUB) {
+			REX::WARN("Puppets: no room for the hook of an actor's place after the physics ({} bytes free); a friend's stand-in bobs on the seat it drives from", trampoline.free_size());
+			return;
+		}
+		const auto site = HookChain::Site(CONTROLLER_PLACE.id(), CONTROLLER_PLACE_CALL, SET_LOCATION.address());
+		const auto found = HookChain::AtCall(site, SET_LOCATION.address());
+		if (!HookChain::Note(found, "Puppets: an actor's place after the physics")) {
+			REX::WARN("Puppets: the engine doesn't put an actor where its character controller is where 1.11.240 does (another plugin's patch?); left as it is, a friend's stand-in bobs on the seat it drives from");
+			return;
+		}
+		originalSetLocation = reinterpret_cast<SetLocationFn>(found.target);  // first: a worker thread may run the call as it is written
+		trampoline.write_call<5>(site, &ControllerPlaceHook);
+		REX::INFO("Puppets: hooked an actor's place after the physics (+{:X}+{:X}): a driver's stand-in stays on the seat", CONTROLLER_PLACE.offset(), CONTROLLER_PLACE_CALL);
 	}
 
 	bool SetEngineDriven(bool a_on)

@@ -97,6 +97,9 @@ namespace Puppets
 	// The actor's movement step hooked at its one call (+C66160 -> +C66910), after its bytes are checked; at load, before
 	// any actor job runs. Without it puppetdrive move stays off.
 	void InstallMoveStep();
+	// At plugin load: a driver's stand-in is left where our update put it (StandInMove::KeepsPlace) by the engine's last write of
+	// an actor's place in a frame.
+	void InstallControllerPlace();
 	// Whether a live puppet is moved by the engine's own movement step with our step (EngineDrive.h) instead of put on its
 	// path every frame, its swim started and stopped by the engine's own call. Off by default. False: not hooked, refused.
 	// Dev: puppetdrive move on|off. Any thread.
