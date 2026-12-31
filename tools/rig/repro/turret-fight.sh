@@ -45,8 +45,32 @@ _look() {
 	case "$e" in error*|"") echo "none none none none ${f:+$(field "$f" lifeState)} -" > "$4"; return ;; esac
 	echo "$(field "$e" hp) $(field "$e" dead) $(field "$e" owner) $(field "$c" target) $(field "$f" lifeState) $(field "$f" health)" > "$4"
 }
+pos_ref() { local p; p=$(dc "$1" "refinfo $2"); echo "$(field "$p" x) $(field "$p" y)"; }
 need_session
 case "$ACTION" in
+sleepers)   # sleepers: Codsworth and every settler unconscious in both games (console), read back; both players sent out of sight of the street
+	for w in host vm; do
+		for r in $CODSWORTH $(dc $w "actors 6000" | tr ';' '\n' | grep -E "'(Settler|Codsworth|Sturges|Preston|Mama|Marcy|Jun)[^']*'" | grep -oE '[0-9A-F]{8}' | sort -u); do
+			dc $w "console $r.setunconscious 1" >/dev/null; sleep 1.5; s=$(field "$(dc $w "flags $r")" lifeState); say "$w: $r life state $s (3 is asleep)"; [ "$s" = 3 ] || bad=1
+		done
+	done
+	sleep 5; for w in host vm; do s=$(field "$(dc $w "flags $CODSWORTH")" lifeState); [ "$s" = 3 ] || bad=1; say "$w: still here: $(dc $w "actors 6000" | tr '\n' ' ' | cut -c1-500)"; done
+	[ -z "$bad" ] || verdict VOID "somebody is still awake"
+	_done "all asleep" ;;
+pair)   # pair <name>: that turret against the host's raider (the control, moved to a second spot once), then against the friend's raider there
+	name=$1; H=$(_in host "$name"); [ -n "$H" ] || verdict VOID "no piece $name"
+	for w in host vm; do dc $w "console coc SanctuaryExt" >/dev/null; done; sleep 10; wait_ingame host 60; wait_ingame vm 60
+	T=$(pos_ref host "$H"); for w in host vm; do say "$w stands $(dist_xy "$(pos_of $w)" "$T") units from the turret ($T)"; dc $w "god on" >/dev/null; done
+	engaged() { tail -1 "$TABLE" | grep -oE 'on target [0-9]+' | grep -qv ' 0$'; }
+	OK=""
+	for spot in "$2" "$3"; do
+		say "$name: the control at $spot, $(dist_xy "${spot% *}" "$T") units from the turret"
+		FREE=1 FOE_SPOT="$spot" bash ./turret-fight.sh fight "$name-hostRaider" host 30 "$name"
+		engaged && { OK=1; break; }
+	done
+	[ -n "$OK" ] || verdict YES "$name never went for the host's own raider at either spot: no control"
+	FREE=1 FOE_SPOT="$spot" bash ./turret-fight.sh fight "$name-friendRaider" vm 45 "$name"
+	_done "$name: control and friend's raider read at $spot" ;;
 setup)
 	for w in host vm; do
 		dc $w focus >/dev/null; dc $w "god on" >/dev/null; dc $w "draw off" >/dev/null
@@ -109,8 +133,10 @@ fight)
 	# as it smashed the turret (80 health) in 6 s when free
 	read -r fx fy fz <<<"${FOE_SPOT:--79379 89690 7845}"
 	for a in "x $fx" "y $fy" "z $fz"; do dc "$run" "console $E.setpos $a" >/dev/null; done
+	if [ -z "$FREE" ]; then
 	[ "$foe" = "$GHOUL" ] || dc "$run" "console $E.removeallitems" >/dev/null   # no gun: it would shoot the turret from there
 	dc "$run" "console $E.setrestrained 1" >/dev/null; [ -z "$OTHER" ] || dc "$oth" "console $OTHER.setrestrained 1" >/dev/null
+	fi
 	say "$label: the enemy is $E in $run's game (set-up, dev spawnenemies $foe), ${OTHER:-none} in $oth's"
 	[ -n "$away" ] && { say "$label: $run leaves for Diamond City (console coc, for the walk away)"; dc "$run" "console coc DiamondCityExt" >/dev/null; }
 	DEADH=-; DEADV=-; H15=-; V15=-; HF=-; VF=-; TH=0; TV=0; N=0; NEXT=0
@@ -122,6 +148,7 @@ fight)
 		if [ $t -ge $NEXT ]; then
 			NEXT=$((t + 5))
 			for w in host vm; do d=$DH e=$EH; [ $w = vm ] && d=$DV e=$EV; say "$label: ${t}s $w: $(dc $w "combat ${e:-0} $d" | cut -c1-560)"; done
+			say "$label: ${t}s health: raider or ghoul $h in the host's game, $v in the friend's; the turret $hh and $vh; the enemy at $(pos_ref host "${EH:-0}") and $(pos_ref vm "${EV:-0}")"
 		fi
 		[ "$HF" = - ] && HF=$h; [ "$VF" = - ] && VF=$v
 		[ "$ht" = "$EH" ] && TH=$((TH + 1)); [ "$vt" = "$EV" ] && TV=$((TV + 1))

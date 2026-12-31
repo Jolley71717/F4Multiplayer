@@ -1,0 +1,43 @@
+# turret-pairs.plan: does a settlement's turret go for a raider the friend's game runs? Each turret alone, the host's raider first as control.
+# Real: the walks, the E at the workbench, the build menu. Set-up by console or the dev channel, said so: the raiders and where they stand,
+# Codsworth and the settlers asleep, both players sent away.
+
+title  A turret against the host's raider, then the friend's, from the same spot
+pr     1470
+cell   SanctuaryExt
+restore latest
+timeline both '(CopyWatch: (hit on our copy|our copy))'
+
+step setup
+run repro/settle-trace.sh setup
+expect exit 0
+run repro/settle-trace.sh free
+run repro/turret-fight.sh sleepers
+expect exit 0
+
+step host-turret
+run repro/settle-trace.sh enter host
+expect exit 0
+run repro/settle-trace.sh build host mgh DEFENSE,TURRETS
+expect exit 0
+run repro/settle-trace.sh leave host
+run repro/turret-fight.sh sleepers
+expect exit 0
+run repro/turret-fight.sh pair mgh '-79560 89395 7860' '-79379 89690 7845'
+expect exit 0
+run repro/turret-fight.sh gone mgh
+
+step friend-turret
+run repro/settle-trace.sh enter vm
+expect exit 0
+run repro/settle-trace.sh build vm mgv DEFENSE,TURRETS
+expect exit 0
+run repro/settle-trace.sh leave vm
+run repro/turret-fight.sh sleepers
+expect exit 0
+run repro/turret-fight.sh pair mgv '-79379 89690 7845' '-79560 89395 7860'
+expect exit 0
+
+final
+run repro/turret-fight.sh table
+expect exit 0
