@@ -9628,6 +9628,10 @@ friend's wire and for the host's. The wire is reported again with its shape
 once drawn (the moved-wire check), and comes back to the friend as a copy drawn from its `WireShape`, unconnected, as wire copies
 are today.
 
+The workshop's wire shaping (+38DB50, ID 2195071) names no thickness, and a new wire's spline data starts at 10 (+2B0F40, ID 2191391),
+where the engine's own wiring gives 1.5 (+384013, +392ACB): a friend's wire was a thick bar (GitHub #1521). So `ShapeBetweenEnds` sets
+1.5 first. A settlement's wire of ours a save holds at 10 is mended as its cell is looked over (`MendWire`; no wire without a workbench), and a copy never takes 10 (`WireThickness`).
+
 **The nets.** Everything above is gated by the rule: off, every path is byte for byte what it was. The three existing layers
 stay (the block keyword on every copy, the 2 s and pre-save audit, Retire-never-delete), and a fourth is added for the mode
 (`AuditStrays`, with the audit): no grid of the friend's may name an in-session piece of theirs the host took over or a wire taken

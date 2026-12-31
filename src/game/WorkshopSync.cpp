@@ -654,7 +654,7 @@ namespace WorkshopSync
 			}
 			Protocol::WireShape shape;
 			shape.slack = raw[0];
-			shape.thickness = raw[1];
+			shape.thickness = SharedWorkshop::WireThickness(raw[1]);
 			shape.halfExtents[0] = raw[2];
 			shape.halfExtents[1] = raw[3];
 			shape.halfExtents[2] = raw[4];
@@ -1238,12 +1238,30 @@ namespace WorkshopSync
 			if (!a_ref.extraList) {
 				return;
 			}
-			float       thickness = a_shape.thickness;
+			float       thickness = SharedWorkshop::WireThickness(a_shape.thickness);  // the session may keep one from before #1521
 			float       slack = a_shape.slack;
 			RE::NiPoint3 half{ a_shape.halfExtents[0], a_shape.halfExtents[1], a_shape.halfExtents[2] };
 			bool        detached = false;
 			a_ref.extraList->SetBendableSplineInfo(&thickness, &slack, &half, &detached);
 			unbuiltWires.push_back({ a_ref.GetHandle(), Clock::now() });
+		}
+
+		// A wire of ours strung for a friend before #1521, in the save with no thickness of its own: given the usual one, and drawn again.
+		void MendWire(RE::TESObjectREFR& a_ref)
+		{
+			const auto params = a_ref.extraList && IsWire(a_ref.GetObjectReference()) ? a_ref.extraList->GetByType<RE::ExtraBendableSplineParams>() : nullptr;
+			if (!params) {
+				return;
+			}
+			const float has = reinterpret_cast<const float*>(reinterpret_cast<const std::uint8_t*>(params) + 0x18)[1];
+			float       thickness = SharedWorkshop::WireThickness(has);
+			if (thickness == has) {
+				return;
+			}
+			float slack = reinterpret_cast<const float*>(reinterpret_cast<const std::uint8_t*>(params) + 0x18)[0];
+			a_ref.extraList->SetBendableSplineInfo(&thickness, &slack);
+			unbuiltWires.push_back({ a_ref.GetHandle(), Clock::now() });
+			REX::INFO("WorkshopSync: our wire {:08X} was {} thick, now {}", a_ref.GetFormID(), has, thickness);
 		}
 
 		void DrawShapedWires(Clock::time_point a_now)
@@ -3125,6 +3143,9 @@ namespace WorkshopSync
 		{
 			if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) }) {
 				const auto piece = PieceOf(*ref);
+				if (piece.bench != 0 && piece.buildable && !piece.copy && !piece.off) {  // built in a settlement: no other wire is touched
+					MendWire(*ref);
+				}
 				if (!SharesBuiltAt(piece.bench)) {
 					return;  // our own piece at a settlement another player's game runs stays out of the session (bShareGuestBuilds or not): put away
 				}
@@ -8066,6 +8087,12 @@ namespace WorkshopSync
 			// writes +30F6EE6): theirs is put back, or a piece in a bad place could be put down on this wire's word.
 			static REL::Relocation<std::uint8_t*> canPlace{ CAN_PLACE };
 			const auto                            theirs = *canPlace;
+			if (a_wire.extraList) {
+				// The shaping names no thickness: without one first, the wire is drawn far too thick (WIRE_THICKNESS).
+				float thickness = SharedWorkshop::WIRE_THICKNESS;
+				float slack = 0.0f;  // the shaping sets it from the length
+				a_wire.extraList->SetBendableSplineInfo(&thickness, &slack);
+			}
 			const bool                            passed = shape(nullptr, &a_wire, &a_to, 0, &a_from, 0);
 			*canPlace = theirs;
 			return passed;
