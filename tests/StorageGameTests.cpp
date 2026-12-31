@@ -2137,3 +2137,21 @@ TEST("shared storage: another's take and put of the last one, as ours is on its 
 	CHECK(other.In(CHEST, STIMPAK) == 0);
 	CHECK(s.guest.storage.State().InFlight() == 0);
 }
+
+TEST("shared storage: a companion's take from a friend's copy of the host's chest is the copy's own; the host's companion's is everyone's")
+{
+	constexpr std::uint32_t COMPANION = 0x0001'F003;
+	Session                 s;
+	s.guest.companions[COMPANION] = s.guest.localId;
+	s.guest.NpcTakes(s.f, COMPANION, CHEST, WATER, 1);
+	s.Settle();
+	CHECK(s.guest.loot.Stats().sent == 0);
+	CHECK(s.guest.In(CHEST, WATER) == 1);
+	CHECK(s.host.In(CHEST, STIMPAK) == 5);
+	s.host.companions[COMPANION] = s.host.localId;
+	s.host.NpcTakes(s.f, COMPANION, CHEST, STIMPAK, 2);
+	s.Settle();
+	s.guest.OpenMenu(s.f, CHEST);
+	s.Settle();
+	CHECK(s.guest.In(CHEST, STIMPAK) == 3);
+}

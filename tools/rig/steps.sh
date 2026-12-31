@@ -2397,21 +2397,40 @@ _qa_shoot() {
 	fi
 	_qa_all_dead host "$1"
 }
+# _qa_copy <who> <the other game's ref>: that game's own creature for it (its copy or its twin); nothing when it has none. An id `describe`
+# answers with itself is no copy: an unknown one, or a reference of that game's own that happens to have the number.
+_qa_copy() { local c; c=$(field "$(dc "$1" "describe $2")" ref); [ -n "$c" ] && [ "$c" != "$2" ] && echo "$c"; }
+# _qa_one <alias> <host's ref> <vm's ref>: one creature in both games, for _qa_diff
+_qa_one() {
+	local h v; h=$(actor_hp host "$2"); v=$(actor_hp vm "$3")
+	if [ -z "$h" ] && [ -z "$v" ]; then QA_GONE=$((QA_GONE + 1)); return; fi   # gone from both games (its quest stopped and let it go)
+	QA_N=$((QA_N + 1))
+	if [ "$(field "$h" dead)" != "$(field "$v" dead)" ]; then QA_BAD=$((QA_BAD + 1)); QA_ODD="$QA_ODD alias $1 $2/$3 dead=$(field "$h" dead)/$(field "$v" dead);"
+	elif [ "$(field "$h" dead)" = false ] && ! awk -v a="$(field "$h" hp)" -v b="$(field "$v" hp)" -v t="$T_HP_DIFF" 'BEGIN{d=a-b; if(d<0)d=-d; exit !(a!="" && b!="" && d<=t)}'; then
+		QA_BAD=$((QA_BAD + 1)); QA_ODD="$QA_ODD alias $1 $2/$3 hp=$(field "$h" hp)/$(field "$v" hp);"
+	fi
+}
+# _qa_alone <alias> <who> <ref>: a creature with no copy in the other game: right only once it is dead (its copy is let go then)
+_qa_alone() {
+	[ "$(field "$(actor_hp "$2" "$3")" dead)" = false ] || return 0
+	QA_N=$((QA_N + 1)); QA_BAD=$((QA_BAD + 1)); QA_ODD="$QA_ODD alias $1 $3 alive in the $2's game, no copy in the other;"
+}
 # _qa_diff <host lines> <vm lines>: each alias's creature in both games, alive or dead alike, the same health while alive. Sets QA_N
 # (compared), QA_BAD (differ), QA_ODD (how) and QA_GONE (gone from both); true when some were compared and none differ.
+# An alias can hold another creature in each game: one game refilled it after its creature died and the other did not (yet), and the new
+# one is shared plain ("shares that alias's already"). Each is then compared with its own copy in the other game, not with each other
+# (0.45.1-rc1's gate: alias 23 held the host's dead FF00187F and the VM's new, living FF0017F1; both were alike in both games).
 _qa_diff() {
-	local a r rv h v
+	local a r rv cv ch
 	QA_N=0; QA_BAD=0; QA_ODD=""; QA_GONE=0
 	while read -r a r; do
 		[ -z "$r" ] && continue; rv=$(awk -v a="$a" '$1 == a { print $2 }' <<<"$2")
 		if [ -z "$rv" ]; then QA_ODD="$QA_ODD alias $a: none in the VM's game;"; QA_BAD=$((QA_BAD + 1)); continue; fi
-		h=$(actor_hp host "$r"); v=$(actor_hp vm "$rv")
-		if [ -z "$h" ] && [ -z "$v" ]; then QA_GONE=$((QA_GONE + 1)); continue; fi   # gone from both games (its quest stopped and let it go)
-		QA_N=$((QA_N + 1))
-		if [ "$(field "$h" dead)" != "$(field "$v" dead)" ]; then QA_BAD=$((QA_BAD + 1)); QA_ODD="$QA_ODD alias $a $r/$rv dead=$(field "$h" dead)/$(field "$v" dead);"
-		elif [ "$(field "$h" dead)" = false ] && ! awk -v a="$(field "$h" hp)" -v b="$(field "$v" hp)" -v t="$T_HP_DIFF" 'BEGIN{d=a-b; if(d<0)d=-d; exit !(a!="" && b!="" && d<=t)}'; then
-			QA_BAD=$((QA_BAD + 1)); QA_ODD="$QA_ODD alias $a $r/$rv hp=$(field "$h" hp)/$(field "$v" hp);"
-		fi
+		cv=$(_qa_copy vm "$r"); ch=$(_qa_copy host "$rv")
+		if [ "$cv" = "$rv" ] || [ "$ch" = "$r" ] || [ -z "$cv$ch" ]; then _qa_one "$a" "$r" "$rv"; continue; fi
+		echo "quest actors: alias $a holds another creature in each game (host $r, its copy in the VM ${cv:-none}; VM $rv, its copy in the host's ${ch:-none}): each compared with its copy"
+		if [ -n "$cv" ]; then _qa_one "$a" "$r" "$cv"; else _qa_alone "$a" host "$r"; fi
+		if [ -n "$ch" ]; then _qa_one "$a" "$ch" "$rv"; else _qa_alone "$a" vm "$rv"; fi
 	done <<<"$1"
 	[ $QA_N -gt 0 ] && [ $QA_BAD -eq 0 ]
 }
