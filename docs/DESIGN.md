@@ -1664,8 +1664,11 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   scavenger in the other); never our player's or our companion's faction.
 - The server grants an id to the first game to ask (`actorOwners` names the owner; `spawns` holds the details),
   sends the others `kSpawned` and everyone the owner. A joiner is sent the spawns before who runs NPCs. Limits:
-  32 a player at once, 128 in the session, a budget of 32 and 2 a second; past them the answer names nobody and
-  the game asks again 10 s later. Nobody else can claim one; a claim to take one over notes the claimer as
+  96 a player at once, 192 in the session, a budget of 96 and 8 a second (32, 128 and 2 up to 0.47, `WaveOrder.h`); past them the answer names nobody and
+  the game asks again 10 s later. While more wait than fit, the scan offers those nearest a player first, one shared
+  already keeps its place, and those waiting are said in the log and counted (`net status`, `waiting=`). Of the runtime
+  NPCs that fight, the 24 nearest a friend send their movement 20 times a second and the rest 10
+  (`WaveOrder::FULL_RATE`); health, deaths and hits go at once as ever. Nobody else can claim one; a claim to take one over notes the claimer as
   fighting it, and the claimer's game logs once per spawn that its copy stays the owner's (Shared NPC AI, takeovers).
   A copy that dies here is reported under its spawn id only when the death is this game's own (its death event names
   a killer, or no report of its owner's took its last health): one that fell to its owner's own report of its health
@@ -2236,7 +2239,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   not offered, and removed while the quest does not run (running again, it is a fresh roll, whose actors are its
   own). A receiver takes a friend's word for the kind only when the quest named is an encounter in its own files
   (`kindsVetoed=`; else the spawn is plain here: the twin rule and the unique bases as for any), and a named character's
-  copy is withheld while our own game runs that encounter. Calm actors take at most `MAX_CALM` (16) of our 32 spawns, so
+  copy is withheld while our own game runs that encounter. Calm actors take at most `MAX_CALM` (16) of our 96 spawns, so
   a fight's raiders are never refused for a crowd of bystanders (`calmHeld=`; one that turns hostile or joins a fight
   goes as any fight's spawn); our companion is never one. The server relays a spawn's line from the game that shares it
   alone. `net status`: `encounters: runs= shared= calm= calmHeld= received= stopped= removed= over= sharedOn= theirsOver=
@@ -10297,15 +10300,15 @@ kind names one" stays true, the workbench is translated like any form (`FormTran
 that reference is no workbench, takes the spawn as a plain one (`SettlerSpawns::Taken`): placed as any spawn, counted as a
 fight's. No new message and no welcome bytes: the settler travels in `kReportSpawn` / `kSpawned` and in the welcome's spawns.
 
-**The limit, and why places of their own.** A game shares at most `MAX_SPAWNS_PER_PLAYER` (32) spawns, a fight's worth, and a
+**The limit, and why places of their own.** A game shares at most `MAX_SPAWNS_PER_PLAYER` (32 then, 96 now) spawns, a fight's worth, and a
 large settlement has twenty settlers or more. Three ways out were weighed. A raised shared limit (64) lets a fight take a
 settlement's places and the other way round, and every fight-size rule (the calm encounters' half, the frames' share, the
 server's session count) is written against 32. A second book makes every reader of the book (`IdOf`, `LocalOf`, `Holds`,
 `Answered`, NpcSync's session ids) look in two. So the kind has places of its own in the one book:
-`MAX_SETTLER_SPAWNS_PER_PLAYER` (128) beside the 32, each entry of `SpawnBook::Ours` flagged and each kind counted against its
+`MAX_SETTLER_SPAWNS_PER_PLAYER` (128) beside the fight's, each entry of `SpawnBook::Ours` flagged and each kind counted against its
 own maximum (`HasRoom`, `Count`). The server counts the same way per player and holds 128 settlers in the session beside its
-128 others (`SpawnPlaces::Room`: one game runs the settlements; power armor frames made during play have places of their
-own too, since 0.37), and a friend's book holds all three groups', 384
+192 others (`SpawnPlaces::Room`: one game runs the settlements; power armor frames made during play have places of their
+own too, since 0.37), and a friend's book holds all three groups', 448
 (`SpawnBook::Theirs::MAX`). The settlers' places were 32 at first, which a settlement grown by its beacon and recruits soon
 filled, and the rest of its settlers stayed unshared while calm. They are 128 since. A friend on an older patch holds 160, and
 an older dedicated server takes 32. Each refuses the rest as it refuses any spawn past a full share. A full settlement takes
@@ -10316,7 +10319,7 @@ and is shared as a plain fight's spawn while it fights, as before the rule (`Set
 **The cost.** One `Spawn` (about 45 bytes) per settler when it is first shared and in each welcome: at most about 6 KB more
 in a welcome. The settler's states at the NPC stream's rate while the host's game has it loaded, as for a plugin's settler. Up
 to 128 more actors in a friend's game near the host's loaded settlements, placed two a frame (`Spawns::PLACE_PER_FRAME`). The
-server's spawn budget for a fight (a burst of 32, then two a second) is unchanged, and settlers have one of their own beside it (`SpawnPlaces.h`, 128, then two a second): a settlement's
+server's spawn budget for a fight (a burst of all its places, then eight a second) is its own, and settlers have one of their own beside it (`SpawnPlaces.h`, 128, then two a second): a settlement's
 recruits loading as raiders attack it never spend the attackers' tokens. A settlement of twenty is shared within its burst, and
 a refusal for want of a place takes no token.
 

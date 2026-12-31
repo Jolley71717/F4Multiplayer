@@ -422,7 +422,7 @@ namespace Protocol
 	}
 
 	// Spawns one game may share at once (a settlement's attackers are a dozen or two).
-	inline constexpr std::size_t MAX_SPAWNS_PER_PLAYER = 32;
+	inline constexpr std::size_t MAX_SPAWNS_PER_PLAYER = 96;
 	// ...and beside them, the settlers the host's game made at run time and shares calm (SpawnKind::kSettler,
 	// src/game/SettlerSpawns.h): places of their own, so a full settlement takes none of a fight's and a fight none of a
 	// settlement's. A settlement grows well past twenty with its beacon and the player's recruits, and a game can have

@@ -154,7 +154,7 @@ namespace Encounters
 	inline constexpr auto STOPPED_FOR = std::chrono::seconds(60);
 	// Actors of one encounter whose spots are kept (a travelling group is three to eight).
 	inline constexpr std::size_t MAX_ACTORS = 16;
-	// Calm encounter actors one game shares at once: half its spawns (Protocol::MAX_SPAWNS_PER_PLAYER), a camp and a
+	// Calm encounter actors one game shares at once, of its spawns (Protocol::MAX_SPAWNS_PER_PLAYER), a camp and a
 	// travelling group, so a fight's raiders are never refused for a crowd of bystanders. A calm actor that turns hostile
 	// or joins a fight is shared as any fight's spawn, past this.
 	inline constexpr std::size_t MAX_CALM = 16;

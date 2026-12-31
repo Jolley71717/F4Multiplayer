@@ -69,6 +69,9 @@ namespace Spawns
 
 		// Copies placed in one frame at most: a fight's worth arriving at once is placed over a few frames.
 		constexpr int           PLACE_PER_FRAME = 2;
+		// Looks for one of our own standing where a copy is to go (OwnMadeNpcAt walks the references there), in one frame at
+		// most: a wave of 80 heard of at once had all its looks in one frame.
+		constexpr int           OURS_LOOKS_PER_FRAME = 4;
 		constexpr std::uint32_t LOGGED = 20;  // lines about single spawns (the counters go on)
 
 		SpawnBook::Ours   ours;
@@ -540,6 +543,29 @@ namespace Spawns
 			return out;
 		}
 
+		// Our runtime NPCs that would be shared but for want of a place (SpawnPlaces::Group::kFight), by their ids here, and
+		// when a scan last saw each wait. Friends' games do not see these meanwhile.
+		constexpr auto                                       PLACE_WAIT_FRESH = std::chrono::seconds(1);  // a scan comes every 250 ms
+		std::unordered_map<std::uint32_t, Clock::time_point> placeWaits;
+		std::uint32_t                                        placeWaitsLogged = 0;
+
+		std::size_t WaitingForPlace(Clock::time_point a_now)
+		{
+			std::erase_if(placeWaits, [&](const auto& a_entry) { return a_now - a_entry.second >= PLACE_WAIT_FRESH; });
+			return placeWaits.size();
+		}
+
+		void NoteWaitsForPlace(std::uint32_t a_local, Clock::time_point a_now)
+		{
+			// Said once each time the places run out, not for each NPC.
+			if (WaitingForPlace(a_now) == 0 && placeWaitsLogged < LOGGED) {
+				++placeWaitsLogged;
+				REX::INFO("Spawns: {:08X} waits for a place, and others may: our game shares {} fighting NPCs already, as many as it may at once; friends' games do not see those waiting (net status: waiting=)",
+					a_local, ours.Count(SpawnPlaces::Group::kFight));
+			}
+			placeWaits.insert_or_assign(a_local, a_now);
+		}
+
 		void NoteBlocked(RE::Actor* a_actor, std::uint32_t a_local, SpawnBook::Block a_block, std::string_view a_why)
 		{
 			if (blockedNoted.size() >= MAX_BLOCKED_NOTED) {
@@ -618,7 +644,7 @@ namespace Spawns
 				far += why == Why::kFarFromUs;
 				owner += why == Why::kOwnerUnheard || why == Why::kOwnerFar;
 			}
-			return std::format(" notShared={} unplaced={}/{}/{}", blocked, base, far, owner);
+			return std::format(" notShared={} waiting={} unplaced={}/{}/{}", blocked, WaitingForPlace(Clock::now()), base, far, owner);
 		}
 
 		// Deaths reported by other games that wait to land on our reference (CopyKill.h): our copy of a friend's spawn, or our
@@ -2661,6 +2687,18 @@ namespace Spawns
 		}
 	}
 
+	bool Unshared(std::uint32_t a_local)
+	{
+		return Protocol::IsSpawnRef(a_local) && !ours.Shares(a_local) && theirs.IdOf(a_local) == 0;
+	}
+
+	std::size_t FreePlaces()
+	{
+		const auto held = ours.Count(SpawnPlaces::Group::kFight);
+		const auto most = SpawnPlaces::LimitOf(SpawnPlaces::Group::kFight).game;
+		return held < most ? most - held : 0;
+	}
+
 	std::uint32_t Share(RE::Actor* a_actor)
 	{
 		if (!a_actor || a_actor->IsPlayerRef() || Puppets::IsRegistered(a_actor) || Puppets::IsPuppet(a_actor) || a_actor->IsDeleted() || a_actor->IsDisabled() ||
@@ -2927,6 +2965,12 @@ namespace Spawns
 				ledBy != 0           ? "a creature walking with an NPC our game runs" :
 				madeOne              ? "a companion made at run time" :
 				                       "hostile to our player or fighting");
+			return 0;
+		}
+		// No place left for a fight's: it waits, before its twins are looked for (a walk of every friend's spawn). While more
+		// wait than fit, NpcSync's scan offers them nearest first (WaveOrder.h). One shared already keeps its place.
+		if (settlerBench == 0 && !ours.Shares(local) && !ours.HasRoom(SpawnPlaces::Group::kFight)) {
+			NoteWaitsForPlace(local, now);
 			return 0;
 		}
 		// A quest alias's creature (QuestActors.h): named with its alias. One a friend's game shares already is not
@@ -3614,6 +3658,7 @@ namespace Spawns
 		const auto now = Clock::now();
 		const auto us = SpotOf(player);
 		int        placedNow = 0;
+		int        looksNow = 0;
 		RaiseCopies(now);
 		KeepCompanionCopies(now);
 		unrunEnded += static_cast<std::uint32_t>(theirs.EndGraces(now));  // nobody took them back: over, and their copies go below
@@ -3686,6 +3731,11 @@ namespace Spawns
 			if (copy->local == 0 && !SettlerSpawns::IsSettler(copy->spawn.kind) && theirs.WhyNotPlaced(id, facts, now) == SpawnBook::Theirs::Why::kPlace) {
 				auto& look = oursThereLooked[id];
 				if (look.at == Clock::time_point{} || now - look.at >= OURS_THERE_LOOK) {
+					// None can be placed in this frame any more, or enough were looked for: this one's turn is a later frame.
+					if (placedNow >= PLACE_PER_FRAME || looksNow >= OURS_LOOKS_PER_FRAME) {
+						continue;
+					}
+					++looksNow;
 					look.at = now;
 					const auto roll = NpcSync::RollOf(id);
 					const auto own = OwnMadeNpcAt(copy->spawn.base, roll ? roll->originalBase : 0, copy->at);
@@ -3898,6 +3948,7 @@ namespace Spawns
 		aliasUnshared.clear();
 		raises.Clear();
 		leaving.clear();
+		placeWaits.clear();
 		blockedNoted.clear();  // the loaded world's ids name other NPCs
 		twinsNoted.clear();
 		firstSeen.clear();
@@ -3972,6 +4023,7 @@ namespace Spawns
 		pairLooked.clear();
 		seenAt.clear();
 		unplacedWhy.clear();
+		placeWaits.clear();
 		blockedNoted.clear();
 		twinsNoted.clear();
 		firstSeen.clear();
