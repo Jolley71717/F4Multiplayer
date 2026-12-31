@@ -182,22 +182,24 @@ update() {   # one real daily update of the friend's own settlement, waited for
 	wait_for 6 _updating true && RAN=$((RAN + 1)); wait_for 60 _updating false; sleep 3
 }
 daily() {
-	local i first now pop tries="" cha cap n
+	local i first now pop tries="" cha cap n there
 	session; figures "in the session, before any update"; first=$(number vm); pop=$POP
 	for i in $(seq 1 "$GROW"); do update; now=$(number vm); [ "$now" -gt "$first" ] && { tries=$i; break; }; done
 	[ -n "$tries" ] || verdict VOID "no daily update of $GROW brought a settler below the cap ($RAN seen running, population $pop, $(grep -i radio <<<"$FIGS_ALL" | paste -sd' ' -)): what one does at the cap would say nothing"
 	say "the control: update $tries brought a settler ($first of the friend's own, now $now; $RAN updates seen running)"
 	wait_for "$SETTLED" all_away || bad "the newcomer was not put away"
-	figures "after that update"; is "the population rose by the newcomers, put away as they are" "$POP" $((pop + now - first))
+	there=$((pop + now - first))   # as many as there are, whatever the figure says: with the fault it never rises
+	figures "after that update"; is "the population rose by the newcomers, put away as they are" "$POP" "$there"
 	cha=$(dc vm "av 00000014 $CHARISMA"); cha=${cha%%.*}
 	is_int "$cha" && [ "$cha" -ge 1 ] && [ "$cha" -le 30 ] || verdict VOID "the friend's charisma is not known ($cha)"
 	cap=$((10 + cha)); say "the cap: $cap (10 and a charisma of $cha); settlers made by console up to it"
 	for i in $(seq 1 $((cap + 5))); do
-		[ "$POP" -ge "$cap" ] && break
-		for n in $(seq 1 $((cap - POP))); do person vm; done
-		wait_for "$SETTLED" all_away; figures "filled, round $i"; [ "$i" -ge 3 ] && break
+		[ "$there" -ge "$cap" ] && break
+		person vm; [ -n "$NEW" ] && there=$((there + 1))
 	done
-	[ "$POP" -ge "$cap" ] || verdict VOID "the population never reached the cap: $POP of $cap, $(number vm) of the friend's own"
+	[ "$there" -ge "$cap" ] || verdict VOID "only $there settlers of $cap came"
+	wait_for "$SETTLED" all_away || bad "not all of the $there are put away"
+	figures "filled to the cap"; [ "$POP" -ge "$cap" ] || bad "the population reads $POP with $there of the friend's own there"
 	n=$(value WorkshopRatingPopulationUnassigned)
 	say "without a job: ${n:-0} (the update also asks for fewer than 5 of these)"
 	first=$(own vm); pop=$POP; RAN=0; [ "$tries" -gt "$UPDATES" ] && UPDATES=$tries
@@ -234,8 +236,6 @@ saved() {
 		build vm $GUN $((${x%.*} - 500)) $((${y%.*} - 500)) "${z%.*}"
 		dc vm "console cqf WorkshopParent \"WorkshopParentScript.AssignActorToObjectPUBLIC\" $robot $MADE" >/dev/null
 		wait_for 20 _has_job "$MADE"; is "the robot takes a job (a gun's owner)" "$(_job "$MADE")" "$robot"
-		rwalk vm "$robot" 110; rpress_e vm "$robot"; sleep 3
-		say "look: the robot spoken to with a real E: the crosshair named '$ROLLOVER' at $PRESS_DIST; menus open: $(menus vm)"
 	else bad "there was no robot"; fi
 	for i in 1 2 3; do   # one raider can fall to the settlers before the turret turns to it
 		foe=$(dc vm "spawnenemies $RAIDER 1 600" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); [ -n "$foe" ] || break
@@ -244,6 +244,11 @@ saved() {
 	done
 	is "the turret goes for a raider" "$([ -n "$foe" ] && echo yes || echo no)" yes
 	[ -n "$foe" ] && { say "look: the turret $(dc vm "combat $turret"); the raider $(dc vm "combat $foe")"; sleep 5; say "look: 5 s later the raider $(dc vm "combat $foe")"; dc vm "console $foe.kill" >/dev/null; }
+	if [ -n "$robot" ]; then
+		rwalk vm "$robot" 110; rpress_e vm "$robot"; sleep 3
+		say "look: the robot spoken to with a real E: the crosshair named '$ROLLOVER' at $PRESS_DIST; menus open: $(menus vm)"
+		dc vm 'pad button b 100' >/dev/null; sleep 1; step_aside vm "$robot" 400   # out of the talk before the next join
+	fi
 	end "$(grep -c . <<<"$ids") of the friend's own came back with the save, the figures the same"
 }
 

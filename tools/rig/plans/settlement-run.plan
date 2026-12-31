@@ -13,7 +13,7 @@
 # NOT HIT  The stimpaks step passes when no put came after a scrap in ten tries, and says "not hit": read its REPRO line. The robot spoken to
 #          and the raider hit are looks ("look:" lines), not checks.
 # It needs Automatron in both games, and about an hour (an estimate, not timed).
-title  One settlement run: the friend's own settlement put away, counted, saved and whole again
+title  One settlement run: a settlement both games own, put away, counted, saved and whole again
 pr     1485
 cell   SanctuaryExt
 restore latest
