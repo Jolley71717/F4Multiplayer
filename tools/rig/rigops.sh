@@ -173,9 +173,9 @@ ops_vm_join() {  # the VM joins the host's lobby by Steam; tried twice: Steam so
 }
 _vm_join_once() {  # waits for status=joined
 	local lobby i
-	[ "$VM_JOIN" = dev ] || [ -n "$HOST_STEAMID64" ] || { ops_say "HOST_STEAMID64 is not set in rig.conf: the VM can't be sent the host's lobby"; return 1; }
+	[ "${VM_JOIN:-}" = dev ] || [ -n "$HOST_STEAMID64" ] || { ops_say "HOST_STEAMID64 is not set in rig.conf: the VM can't be sent the host's lobby"; return 1; }
 	lobby=$(field "$(dc host 'net status')" lobby); [ -n "$lobby" ] || { ops_say "the host's net status has no lobby="; return 1; }
-	if [ "$VM_JOIN" = dev ]; then dc vm "steam join $lobby" >/dev/null
+	if [ "${VM_JOIN:-}" = dev ]; then dc vm "steam join $lobby" >/dev/null
 	else vmssh "powershell -NoProfile -File $VM_SCRIPTS\\in-vm-run.ps1 -Name F4MP-Join-$(date +%H%M%S) -Exe '$VM_STEAM' -Arguments steam://joinlobby/377160/$lobby/$HOST_STEAMID64" >/dev/null
 	fi
 	for i in $(seq 1 20); do dc vm 'net status' | grep -q 'status=joined' && { ops_say "the VM joined"; return 0; }; sleep 3; done
