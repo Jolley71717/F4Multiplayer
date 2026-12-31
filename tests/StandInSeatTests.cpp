@@ -753,3 +753,22 @@ TEST("seats: a vertibird's seat is told as none however far it flies, and a fram
 	CHECK(StandInSeat::Choose({ .wanted = true, .travelled = true, .inArmor = true, .inTarget = true }) == Act::kFollow);
 	CHECK(StandInSeat::Choose({ .wanted = true, .refused = true, .near = true, .travelled = true }) == Act::kHold);
 }
+
+TEST("seats: a seat that is the vehicle shown here never takes the stand-in, before it moves or after, and lets go of one held or in other furniture")
+{
+	for (const bool travelled : { false, true }) {
+		for (const bool found : { false, true }) {
+			Facts facts{ .wanted = true, .found = found, .near = true, .travelled = travelled };
+			facts.vehicle = true;
+			CHECK(StandInSeat::Choose(facts) == Act::kFollow);
+			facts.inOther = true;
+			CHECK(StandInSeat::Choose(facts) == Act::kStand);
+			facts.inOther = false;
+			facts.inTarget = true;
+			CHECK(StandInSeat::Choose(facts) == Act::kStand);
+		}
+	}
+	// Any other furniture as before.
+	CHECK(StandInSeat::Choose({ .wanted = true, .near = true }) == Act::kHold);
+	CHECK(StandInSeat::Choose({ .wanted = true, .found = true, .near = true }) == Act::kEnter);
+}

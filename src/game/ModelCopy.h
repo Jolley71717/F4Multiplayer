@@ -10,15 +10,15 @@
 // Main thread only.
 namespace ModelCopy
 {
-	// Every node of a model, StandInBadge::MAX_NODES at most, a_each called on those with a collision object (it may
+	// Every node of a model, a_most of them at most, a_each called on those with a collision object (it may
 	// take it off: the node is counted first). Past the cap the scan says so, rather than that it has collision.
 	template <class Each>
-	StandInBadge::Scan Walk(RE::NiAVObject* a_object, Each&& a_each)
+	StandInBadge::Scan Walk(RE::NiAVObject* a_object, Each&& a_each, std::size_t a_most = StandInBadge::MAX_NODES)
 	{
 		StandInBadge::Scan           scan;
 		std::vector<RE::NiAVObject*> open{ a_object };
 		while (!open.empty()) {
-			if (scan.nodes >= StandInBadge::MAX_NODES) {
+			if (scan.nodes >= a_most) {
 				scan.capped = true;
 				break;
 			}
@@ -46,6 +46,10 @@ namespace ModelCopy
 	// The database's node for a model path, loaded from the archives if it is not in memory yet (on this thread). None: it
 	// did not load, and a_error is the database's error code.
 	[[nodiscard]] RE::NiPointer<RE::NiNode> Load(const char* a_path, int& a_error);
+
+	// A copy of the database's node with all it has, its collision too (VehicleModels): a clone's physics is an instance of its
+	// own, and only the shapes, which nothing writes, are the database's. None: the engine made none.
+	[[nodiscard]] RE::NiPointer<RE::NiNode> Duplicate(RE::NiNode* a_source);
 
 	struct Made
 	{

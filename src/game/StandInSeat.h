@@ -220,6 +220,7 @@ namespace StandInSeat
 		bool     resting = true;     // ... and stands now
 		bool     ready = true;      // the stand-in has had its 3D and its AI process READY_AFTER: it can be sent in
 		bool     inArmor = false;   // the stand-in is in power armor: the frames' own
+		bool     vehicle = false;   // that seat is the mod's vehicle of theirs shown here (VehicleModels), which has the stand-in
 		bool     inTarget = false;  // the stand-in is in that furniture
 		bool     inOther = false;   // the stand-in is in other furniture (not a seat on an actor)
 		int      tries = 0;         // ways into it tried for this seat on this stand-in
@@ -280,6 +281,10 @@ namespace StandInSeat
 			return Act::kFollow;
 		}
 		if (!a_facts.wanted) {
+			return a_facts.inTarget || a_facts.inOther ? Act::kStand : Act::kFollow;
+		}
+		if (a_facts.vehicle) {
+			// Not looked for as furniture, moving or not: held for it, the stand-in stood until the car first moved.
 			return a_facts.inTarget || a_facts.inOther ? Act::kStand : Act::kFollow;
 		}
 		if (a_facts.refused) {

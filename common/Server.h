@@ -246,7 +246,7 @@ public:
 
 	// The host's game loaded a save in the middle of hosting: whether going back to that save's copy would change something a
 	// player sees (SessionBack::Compare), looked at on the server thread, which has the session at hand. A later one takes the
-	// place of one not looked at yet. The answer (the save's key, and whether) waits for TakeBackAnswer. Any thread.
+	// place of one not looked at yet. The answer waits for TakeBackAnswer. Any thread.
 	struct BackCheck
 	{
 		std::filesystem::path folder;
@@ -259,7 +259,7 @@ public:
 		std::lock_guard lock{ consoleMutex };
 		backCheck = std::move(a_check);
 	}
-	std::optional<std::pair<std::uint64_t, bool>> TakeBackAnswer()
+	std::optional<SessionBack::Behind> TakeBackAnswer()
 	{
 		if (!backAnswered.exchange(false)) {
 			return std::nullopt;  // (asked every frame: no lock)
@@ -371,10 +371,10 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(backCheck, std::nullopt);
 	}
-	void AnswerBack(std::uint64_t a_key, bool a_differs)
+	void AnswerBack(SessionBack::Behind a_answer)
 	{
 		std::lock_guard lock{ consoleMutex };
-		backAnswer = { a_key, a_differs };
+		backAnswer = a_answer;
 		backAnswered = true;
 	}
 	std::vector<std::pair<std::string, bool>> TakeDevRules()
@@ -405,7 +405,7 @@ private:
 	std::vector<std::pair<std::string, bool>>     devRules;
 	std::vector<CopyRequest>                      copyRequests;
 	std::optional<BackCheck>                      backCheck;
-	std::optional<std::pair<std::uint64_t, bool>> backAnswer;
-	std::atomic<bool>                             backAnswered{ false };
+	std::optional<SessionBack::Behind> backAnswer;
+	std::atomic<bool>                  backAnswered{ false };
 	std::optional<std::string>                    allowChange;
 };

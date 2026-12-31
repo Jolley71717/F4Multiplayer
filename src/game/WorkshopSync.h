@@ -140,6 +140,11 @@ namespace WorkshopSync
 	// warning is kept off those (InstallTaken, at plugin load). The main thread.
 	void InstallTaken();
 	void OnTakenPieces(const Protocol::TakenPieces& a_list);
+	// A friend's game: the host's settlers, loaded or not, and the job each does (kSettlerJobs; common/SettlerJobs.h). The
+	// workshop card names that job, and a condition that asks whether one of them is a settler hears yes (InstallJobs, at
+	// plugin load). The main thread.
+	void InstallJobs();
+	void OnSettlerJobs(const Protocol::SettlerJobs& a_list);
 	// Whether our player may build at the host's settlements, as the server says (kBuildRight). Taken away while workshop mode
 	// is open at one, workshop mode is left at the next frame. The main thread.
 	void OnBuildRight(bool a_mayBuild);

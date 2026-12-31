@@ -16,6 +16,7 @@
 #include "game/SaveGuard.h"
 #include "game/TogetherPose.h"
 #include "game/UiKeyNames.h"
+#include "game/VehicleModels.h"
 #include "game/WeaponFire.h"
 #include "game/WeaponOut.h"
 
@@ -608,7 +609,7 @@ namespace Together
 		if (!pose) {
 			return Emotes::Show(a_player, a_action);
 		}
-		if (Rides::FriendRides(a_player)) {
+		if (Rides::FriendRides(a_player) || VehicleModels::Sits(a_player)) {
 			return true;  // late: it would take their figure out of its seat's pose
 		}
 		// With our own player it goes by what we are in ourselves, not by when their word comes.

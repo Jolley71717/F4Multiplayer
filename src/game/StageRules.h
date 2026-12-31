@@ -10689,6 +10689,33 @@ namespace StageRules
 		       (a_facts.introductions == OBJECTIVE_SHOWN || a_facts.introductions == OBJECTIVE_DONE_SHOWN);
 	}
 
+	// Institutionalized's introductions (MQ207, its objective 150): the four heads of the Institute, each counted by the line that
+	// ends their first talk. That line runs in the game of the player who talked alone: it marks the head as greeted and counts
+	// them (DialogueInstituteQuestScript's <name>Greeted, MQ206QuestScript.UpdateIntroductions), and sets a stage of
+	// DialogueInstitute, a dialogue quest and so shared. Three of the heads offer that talk only while their stage isn't done, so a
+	// friend's talk closed it here with its count missing for good, and with the four split between two players neither could
+	// finish. A head whose stage is done and who isn't marked was a friend's talk: marked and counted here, once.
+	struct Introduction
+	{
+		std::uint16_t    stage;    // of DialogueInstitute
+		std::string_view greeted;  // DialogueInstituteQuestScript's property, 1 once counted here
+	};
+	inline constexpr std::uint32_t INTRODUCED_BY = 0x05E63E;  // DialogueInstitute
+	inline constexpr std::uint32_t INTRODUCED_TO = 0x0229EC;  // MQ207
+	inline constexpr Introduction  INTRODUCTIONS[] = {
+		{ 20, "AllieGreeted" },
+		{ 25, "ClaytonGreeted" },
+		{ 50, "JustinGreeted" },
+		{ 65, "MadisonGreeted" },
+	};
+	// Whether one of them is to be counted now. Not before Father's offer is taken (150), after the quest's end (200), or while our
+	// player talks: their own line, about to run, counts that head itself. Its scripts mark before they set the stage, so a talk of
+	// our player's own never reads as a friend's.
+	constexpr bool IntroducedByFriend(bool a_running, bool a_accepted, bool a_ended, bool a_talking, bool a_stageDone, std::int32_t a_greeted)
+	{
+		return a_running && a_accepted && !a_ended && !a_talking && a_stageDone && a_greeted == 0;
+	}
+
 	// A row's globals, without the unused slots.
 	inline std::span<const std::uint32_t> GlobalsOf(const Carried& a_row)
 	{

@@ -818,6 +818,11 @@ what goes over the wire includes places in the engine's own lists.
   target's entry with the attack, which the target selector weighs. Only for a victim hostile to that attacker already,
   so a companion or a settler a friend grazes is not turned on their stand-in (`CombatReaction::JudgeBlow`,
   `friendsBlowsReacted=` and `friendsBlowsSkipped=` in `net status`).
+  A shot of ours at a friend's companion, and a stand-in's hit handled here on ours, still got the engine's own reaction:
+  it leaves two of the player's teammates in peace, and to it neither a stand-in nor a friend's companion is one. The companion
+  fought the friend until it was sent away. So the call in `Actor::DoHitMe` (+0x2298) is hooked as well, and among the players
+  and their companions a hit has no reaction, unless the victim is hostile to the attacker already
+  (`CombatReaction::KeepsCalm`, `companionsKeptCalm=` in `net status`). Our own companion hit by us stays the game's to judge.
 - An effect with hit-effect art refreshes it through the task queue's message 0x0F (2229195, +C46060, queued by 2226031),
   which keeps the effect as a bare pointer and takes no reference (the queue's other messages that keep an object take
   one). An actor's effects live in its AI process, which `TESObjectREFR::Disable` deletes at once: a refresh queued before
@@ -4502,6 +4507,18 @@ So players give each other items by dropping them, and the server decides who ha
   (layout 40, once it holds a gift or any drop whose characters are known: a loose drop's taker forgotten with a
   restart would have their new character lay it down again); a drop a 39 file brought has none (as before, any
   character).
+- A save made without the mod (0.46.0, `src/game/SaveHistory.cpp`, `RecordHistory.h`). F4SE writes a plugin's records only
+  while the plugin is there, so one save made with ours switched off, or a lost `.f4se` file, says nothing of the items shared. Read
+  as a world that never shared any, what the player gave left the session (lost), what they took lay there again (doubled), and with
+  no session point (`CONT`) every change to a container was made in it a second time, in the host's game too. So each game keeps
+  the records of its last 256 saves (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`; 4 MB at most), in a
+  file per character beside the sessions (`F4Multiplayer.<ID>.saves`), with the save's time, the player's name, the game's days
+  passed, the game's own counts of what the player did (`Counts`: the Pip-Boy's statistics, which only go up) and the load order. A save loaded with the mod goes in at the time it was written. A loaded save with none of the
+  records gets those of its past: of the saves before it whose player has the same name and that can have become this one (no more
+  days, and no count higher), the one furthest on. Not the last one written: an older save looked at in between is saved again by
+  an autosave, and its world knows nothing of what was given since. Two that could both be its past and say different things: a
+  line in the log. With none it is read as before. Not covered: characters with ID 0 and no name (coc from the main menu); a save file
+  renamed to another ID; an older save played on without the mod past a newer one in days and in every count; what the player moved in shared containers with the mod off, which the session can't know.
 - A weapon or armor put in a container tells the player once a session that friends won't see it there
   and to drop it near them instead (not for a put in a gift's place with the host's `bContainerGifts` on: see Giving
   through a container).
@@ -4906,13 +4923,19 @@ a readable copy of this character, and going back would change something a playe
 can rolled, nor what only friends moved). It doesn't matter whether the copy is the newest one. A host who saved, played on without
 saving and loads that save is behind the session too, and so is one whose game crashed. A normal continue finds nothing changed.
 Then the game's own message box asks, with nothing hosted behind it. Hosting waits 120 s at most and then carries on, and a load
-drops the question. A load in the middle of hosting never asks, and neither does hosting again in that world until the next load.
+drops the question. Hosting again in that world never asks until the next load.
 Each time no question comes, the log says why in one line.
 
-**A load in the middle of hosting.** The host is told once for each hosted session that the shared world stays as it is, and that to
-take it back they stop hosting, load the save again and then host (`back.hosting`). The notice comes only when that would bring the
-question (`SessionBack::LoadNotice`). The server's thread compares the save's copy with the session (`Server::CheckBack`), so the load
-waits for nothing. It costs that thread about what a save's copy does.
+**A load in the middle of hosting** (0.46.0; before, only a notice said how to go back). The server's thread compares the save's copy
+with the session (`Server::CheckBack`), so the load waits for nothing. It costs that thread about what a save's copy does. When
+quests would go back with the save, the same question comes at each such load: a mission that failed since stays failed in a world
+that carries on, and that is why the host loaded. For anything else a player sees it comes once for each hosted session
+(`SessionBack::LoadAsk`), so reloading after a death doesn't nag. Hosting goes on behind the box. By the time of a yes the session's
+stages and dead are in the loaded world, so the game loads the same save once more (`SaveReload`: the load menu's own way, the
+save's entry named and the manager's load task set). As that load ends, before the session's changes are asked for, hosting stops,
+and it starts again once the player is in, going back without asking again (`SessionBack::LoadAgain`). Friends' games lose the link
+for that moment and join again by themselves. When the save can't be loaded again (an autosave took its slot), `back.hosting` says how to
+do it by hand.
 
 **What goes back.** `SessionBack::Merge` makes the new session of the two:
 
@@ -5935,6 +5958,15 @@ threw them out of the Institute and not the friend who chose. So (found by readi
   and InstituteTeleportEffects (MissedJoining, `joinedStarted`). Not marked where the player was kicked out since (InstKickOut
   ran, or the Institute is their enemy). Marked and nothing started where one of the Institute's later quests has run, or an
   ending against it has begun or is over: a quest never starts behind the story.
+
+The four introductions between the two are counted by lines too. The line that ends the first talk with Allie Filmore, Clayton
+Holdren, Justin Ayo or Madison Li marks that head as greeted and adds one to a count of MQ207's script
+(DialogueInstituteQuestScript's `<name>Greeted`, MQ206QuestScript.UpdateIntroductions), then sets a stage of DialogueInstitute
+(05E63E: 20, 25, 50, 65). The stage is shared and the count was not. The first three offer that talk only while their stage isn't
+done, so two players who split the heads each had talks missing that no one would give them again, and the quest stood still for
+both (a player's report on 0.45.0; the cause found by reading). Now a head whose stage is done and who isn't marked here is marked
+and counted once, by the game's own function (StageRules::INTRODUCTIONS, `introduced` in `quests`): in a session or out of one, so
+a save stuck that way goes on. Never while our player is in a conversation, whose own line may be about to count it.
 
 A stage that turns one actor on the player with no faction's change is held the same way, for that actor (from 0.19.0;
 StageRules::HOSTILE_ACTORS, 177 rows of 103 stages, generated by tools/questscan.ps1 -HostileActors: a StartCombat on
@@ -7558,6 +7590,37 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   a copy of the object's model with its collision taken off (`ModelCopy`, shared with the badge over a friend's head), hung
   under the loaded cell's DynamicNode as the engine's own debris is, half see-through and fainter where it can't be put
   down. There is no reference and no form, so nothing of it can be saved; it comes off before a save or a load all the same.
+- A mod's vehicle that a player drives (`Protocol::Vehicle`, `VehiclePose`, `VehicleRules.h`, tested). **Not in a
+  release yet.** It is furniture the mod moves with the player in it, so it is told by
+  what it does (`StandInSeat::Travel`: 64 units across the ground), and one of a kind that travelled once from the moment
+  they get in. Not so for furniture every game has: a chair on a ship that sailed makes no vehicle of the same chair
+  ashore. Each player state sent while driving carries the vehicle's place from its driver and its angles, so the two are
+  drawn in step. Its own message says which one, and once they got out where it stands: on each change and every 2 s,
+  reliably. The server keeps the newest for whoever joins. Without a word for 5 s it goes; while its
+  driver's game loads, which says nothing, that doesn't count (60 s at most). One a player: the next replaces
+  it. It is solid only once our player isn't inside it; one inside for half a second is let out; a jump of 256 units is
+  made with its body off (1024 while it is driven, as the fastest go 256 in one frame below 20 a second). A ferry one walks
+  about in (180 units high or more, and not all of convex shapes) has no such test: it only never becomes solid while our
+  player is within its box. Who jumps on it has 2 s to land before they count as inside.
+  What friends see is `VehicleModels`: a copy of the furniture's model with its own collision, hung under the loaded cell's
+  DynamicNode as the piece a friend is placing is, its bodies added to the cell's physics world, keyframed and moved by the
+  engine as the node moves. No reference and no form, so the mod never finds it and no save holds it. It comes off before a
+  save or a load, with the session, at the game's exit, as its player leaves, at the main menu, and with its cell.
+  Their stand-in sits in it (`VehicleRules::Sitting`): the game's own file of a vertibird's pilot, played on it by name
+  (`IdleFile`), since the engine seats an actor only in furniture that is in the world. It stays where their states have
+  them, turned as the vehicle's nose points, and is moved so that its hips are where theirs are: each seat has a pose of its
+  own, so their game measures how far their hips rest from their place and tells it in the vehicle's message (`Hips`,
+  `Shift`; not in first person, and none is moved further than 64 units). Its height is ours alone
+  (`Puppets::Motion::ownHeight`): the engine's fall between two of our updates is dropped, as in a jump, and so is the place the engine reads off its
+  character controller at the end of each frame (+E1BE80, ID 2236494; `StandInMove::KeepsPlace`), as the bike it sits in pushes it about. It sits down once its weapon is away (6 s at most),
+  and is asked again, three times a drive, when its hips are higher than anybody's who sits. The seat their status names is
+  looked for as furniture only when it isn't the vehicle shown here (`StandInSeat::Facts::vehicle`). A hug or an emote ends first, and none begins while they
+  drive. Not in power armor, down, dead or in furniture, and only while the vehicle is shown here: a friend without the mod
+  sees the driver moving along, standing. While they drive, the vehicle's bodies are of their stand-in's collision group, so
+  the two don't push each other about; parked, they have their own again (`VehicleRules::Group`).
+  Drivers are faster than anybody runs, so between two states that both say they drive (`MotionPath::Driven`) the limits are
+  others: a jump is 1024 units rather than 256, and a late state is carried on at up to 8000 units a second rather than 1200,
+  whatever their own speed says, as they sit. The fastest vehicle known goes about 5100. Everybody else's are as they were.
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
   fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
   to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has
@@ -7703,7 +7766,6 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   it, less under a ceiling (one ray up); down at the torso it sat in the player and the floor.
 - Crawling while down (`bDownedCrawl`, the host's rule, off by default; `DownRules::Crawl`, tested;
   `Downed::CrawlFrame`): down and waiting for help, the player's own movement input
-  (`PlayerControls::data.moveInputVec`, which the game fills from keys or stick through its control map)
   moves their own character in their own game: forward 40 units/s along the heading, back at half, and
   sideways turns the body 90°/s (the bleed-out camera gives no direction to go by). A frame counts for
   at most 0.1 s. Nothing moves while the game has the player up and they are being put down again (the
@@ -7717,9 +7779,18 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   characters, loose clutter and triggers are passed through. A step is `SetPosition` and `SetHeading`, as teleport does. The position
   goes to friends in `PlayerState` as always, and their stand-in, lying, is placed at it every update,
   so it drags itself along in the downed pose. Nothing new is saved, and a load while down stands the
-  player up as before. A game from before the rule ignores the welcome's bit and does not crawl. Whether
-  the game still fills `moveInputVec` during bleed-out is logged once a down ("movement input while
-  down") and shown in `Describe`.
+  player up as before. A game from before the rule ignores the welcome's bit and does not crawl.
+  The input can't come from `PlayerControls::data.moveInputVec`: the game clears it at the start of each input
+  step (+DDBE50, ID 2234814, from +DDBE59) and then drops the step's events for a player whose life state is not
+  alive (+DDBF61), so it is zero for a whole down (GitHub #1425). The same hook the look has reads the step's
+  movement events itself, only while the player may crawl (`Downed::ReadCrawl`; `DownRules::CrawlInput`, tested):
+  those the game's movement handler takes as its own (+DE2930, ID 2234920), by the control map's user events
+  (`Forward`, `Back`, `StrafeLeft`, `StrafeRight`, and `Move` for the stick), so remapped keys count, in the values
+  it would have kept (+DE00B0, ID 2234884; +DE01B0, ID 2234885). `moveInputVec` stays zero. The down's input layer
+  turns off activate, jump and the view switch (0x424, +C83D3D), not movement. Nothing is read with a menu open or
+  our input blocked. Each step starts from none and each frame takes what the step left, so a key let go, a menu or
+  the game in the background ends the crawl by the next frame. The first input of a down is logged ("crawl input
+  while down").
 - A death loads the newest save (`src/game/AutoSaveRules.h`, tested; `AutoSave.cpp`). The teleport key's
   `coc`/`cow` is not travel to the engine, so it made none of the autosaves a load door or fast travel makes,
   and a bleed-out could take a player back ten minutes or more while the world, caught up from the session,
@@ -9917,6 +9988,28 @@ ID 2225003, at +0x1040), whose answer it compares with nothing at all.
 If the call isn't where 1.11.240 has it, nothing is patched and the card warns as before. With 0.42.0 on either side too.
 `takenHook=`, `takenBenches=`, `takenHere=`, `takenYes=` and `takenSent=` in `wsmode`. **Not seen in a game yet.**
 
+### The host's settlers and their jobs (common/SettlerJobs.h, WorkshopSync.cpp)
+
+Two things only the scripts of the host's game know, both reported by players. The workshop card called every one of the host's
+settlers "Unassigned" to a friend. And Sheffield, recruited by the host, went on asking the friend to be taken in: the measured
+run had him in `WorkshopNPCFaction` (000337F3) in the host's game and in no such faction in the friend's, though quest stage 100
+had arrived.
+
+- The host's game looks every 2 s, while it serves the rule, at its player's loaded settlements, and every 10 s at all of them.
+  It tells each one's living settlers with their jobs (`kReportSettlerJobs` 294) when they change: the actors linked to the
+  workbench that are in the settlers' faction. A job is the game's own answer (+37D4F0, ID 2194878), read only while the
+  settlement is loaded. Elsewhere the last one told stays, or it is unknown.
+- The server keeps and hands on the lists as it does the taken pieces' (`kSettlerJobs` 295).
+- A friend's card (+B309E0 at +0x988) is answered with the host's word for the host's settlers at the open settlement. The hook
+  runs on the card's thread and compares addresses under a lock.
+- A friend's `GetInFaction` condition (+59DF90, ID 2203813) about `WorkshopNPCFaction` is answered yes for a plugin's NPC among
+  them, wherever that NPC is. An NPC of the companions' kind is left out. The faction itself is given to nobody, so the friend's
+  save holds none of it, and alone the friend can still recruit Sheffield.
+
+`wsmode` says `jobHook jobBenches jobsHere jobsYes jobsSent recruitHook recruited recruitedYes`. **Not seen in a game yet.** Not known
+is whether a workbench that isn't loaded still lists its settlers in every save. Where it doesn't, a recruit is told once the
+host has been at that settlement.
+
 ### A settler's store: its vendor faction is the friend's game's too (src/game/NpcRoll.h, Rolls.cpp, NpcSync.cpp)
 
 **What went wrong.** A settler given a store's job (WorkshopParentScript's assignment from the store's WorkshopObjectScript,
@@ -10936,6 +11029,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kSneak` | any player for their own numbers; the game that runs the NPC for what it noticed | the event budget; numbers finite and in bounds, the newest kept when they come too often; at most 32 NPCs, each run by the sender and alive | how well other games' enemies notice the sender; the named friend's sneak attack and HIDDEN line on that NPC, for 5 s | no |
 | `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
 | `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |
+| `kVehicle` (289, both ways) | any player, of the vehicle they drive or left standing | a budget of 10 and 5 a second (not the event budget; the end of one always goes on, once); a number newer than their last; a plugin's object; driving: hips within 256 units, or none; parked: one space, a place in the world, angles within ten turns; goes on as the sender's; kept for joiners while it is said again within 5 s, and gone with its player | shown only if the base is furniture one sits in, with a model of at most 512 nodes, in our player's space; at most 32 kinds a session; a copy of the model, never a reference | no |
 | `kActorStates` (NPCs) | the player running the actor | owner only | an NPC a friend's game runs is moved to where their game has it (from a cell we have not loaded, or after it went far) only while our copy of the friend is within 1500 units of that spot: a companion walks with them. This goes for every NPC their game runs, so a settler their game moved far from them runs its own AI here until they come; in the own story, our story's characters are not switched on by a friend's game | no |
 | `kPlayerDamaged` | the game whose NPC (or player, with friendly fire) hit the victim's stand-in | a known victim, not the sender; no hit by a dead NPC, a spawn only from its owner; within 32768 units of the victim, in the same space, either of them as they are or were before they last changed place in the 30 s before (`HIT_REACH`, `nearPlayerLately`; refusals logged once a connection); at most 500 a hit and 1500 a second per reporter | taken when our copy of the NPC is here to see, or the reporter is within 20000 units; never from a reporter we can see is farther than 32768 units in our cell or worldspace, whatever the hit names (`PlayerHits::Judge`, `kFarOff`) | no |
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |

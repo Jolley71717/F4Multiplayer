@@ -36,6 +36,7 @@ namespace Trace::Probes
 		kRcx,
 		kRdx,
 		kR8,
+		kCaller,  // where the call returns to, as an RVA of the game's (0: outside its image, as one of our hooks); not a wrap's
 	};
 
 	enum class As : std::uint8_t
@@ -87,6 +88,7 @@ namespace Trace::Probes
 	inline constexpr Arg RDX_INT{ From::kRdx, As::kInt };
 	inline constexpr Arg R8_INT{ From::kR8, As::kInt };
 	inline constexpr Arg R8_FORM_AT{ From::kR8, As::kFormAt };
+	inline constexpr Arg CALLER{ From::kCaller, As::kInt };
 	inline constexpr Arg RCX_PTR{ From::kRcx, As::kPtr };
 	inline constexpr Arg RDX_PTR{ From::kRdx, As::kPtr };
 
@@ -167,6 +169,8 @@ namespace Trace::Probes
 	// - Actor_ApplyMovementDelta +CAB070 (2230460): slot 0xAD of Actor's and PlayerCharacter's vtables (+2568918, +256CEA0),
 	//   so an entry probe sees both. mov rax,rsp; mov [rax+10h],rbx.
 	// - Actor_SetPosition +C60B50 (2229706): slot 0xCA of both vtables. push rbx; push rsi; sub rsp,28h.
+	// - REFR_SetLocation +513DB0 (2201138): what every placing ends in (Actor_SetPosition among them), and what the movement
+	//   step and the physics (+5179C0) call without it. Extra: the caller, so a run names who moved an actor. mov [rsp+18h],rbx.
 	// - Actor_Swim +CA5F90 (2230399): (actor, bool): sets or clears the swimming flag (0x400 of +0x128). mov [rsp+8],rbx.
 	//   Only when the flag changed, it performs ActionSwimStart_DO or ActionSwimStop_DO (+32172A8, +32172E0) with the action
 	//   data Actor_PerformAction builds; called by the water step of Actor's update (+C648A0: +C656F2, +C6591E, +C65CBF)
@@ -349,7 +353,8 @@ namespace Trace::Probes
 		Slot("Actor_Update", 1455516, 0x25683B0, 0xCF, 0xC648A0, RCX_FORM, true, false, "an NPC's or a stand-in's update (Actor's vtable)"),
 		Entry("Actor_MoveStep", 2229759, 0xC66910, { 0x48, 0x8B, 0xC4, 0x55, 0x57 }, RCX_FORM, NONE, true, false, "an actor's movement step"),
 		Entry("Actor_ApplyMovementDelta", 2230460, 0xCAB070, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10 }, RCX_FORM, NONE, true, false, "an actor's movement applied"),
-		Entry("Actor_SetPosition", 2229706, 0xC60B50, { 0x40, 0x53, 0x56, 0x48, 0x83, 0xEC, 0x28 }, RCX_FORM, NONE, true, false, "an actor placed"),
+		Entry("Actor_SetPosition", 2229706, 0xC60B50, { 0x40, 0x53, 0x56, 0x48, 0x83, 0xEC, 0x28 }, RCX_FORM, CALLER, true, false, "an actor placed (extra: who called)"),
+		Entry("REFR_SetLocation", 2201138, 0x513DB0, { 0x48, 0x89, 0x5C, 0x24, 0x18 }, RCX_FORM, CALLER, true, false, "a reference's location written, an actor's too (extra: who called)"),
 		Entry("Actor_Swim", 2230399, 0xCA5F90, { 0x48, 0x89, 0x5C, 0x24, 0x08 }, RCX_FORM, RDX_INT, true, true, "an actor's swimming set or cleared"),
 		Entry("VM_DispatchMethodCall", 2315168, 0x211D030, { 0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x44, 0x24, 0x60 }, NONE, NONE, false, false, "a method call on a script object queued in the VM"),
 		Entry("Actor_Subgraph_CB3560", 2230557, 0xCB3560, { 0x40, 0x55, 0x53, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xB9 }, RCX_FORM, RDX_INT, true, true, "an actor's graph step"),

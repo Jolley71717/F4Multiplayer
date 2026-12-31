@@ -238,6 +238,7 @@ namespace ServerParts
 		BenchNumbersBook::Book                                benchNumbers;   // what the host's settlements' workshop bars show, as its game said (protocol 74; not saved: its game says again)
 		SettlerRoster::Book                                   settlerRoster;  // the settlers of the host's settlements, as its game said (protocol 76; not saved: its game says again)
 		TakenPieces::Book                                     takenPieces;    // the pieces there that have a settler (0.43.0; the same)
+		SettlerJobs::Book                                     settlerJobs;    // the settlers there, loaded or not, and their jobs (the same)
 		SettlerTransfers::Heard                               hostSettlements;  // the host's settlements and Local Leader rank, as its game said (the same)
 		RadioBook::PipBoys                                    pipBoys;        // whose Pip-Boy radio is on, and where (not saved)
 		RadioBook::Tapes                                      tapes;          // who plays a holotape, and what of it (not saved)
@@ -610,6 +611,7 @@ namespace ServerParts
 		void handleGroupDown(Player& a_player, std::span<const std::uint8_t> a_data);
 		void startGroupAgain(Clock::time_point a_now);
 		void handlePlacing(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleVehicle(Player& a_player, std::span<const std::uint8_t> a_data);
 		void flushRename(Player& a_player, Clock::time_point a_now);
 		void handleRename(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleLine(Player& a_player, std::span<const std::uint8_t> a_data);
@@ -797,6 +799,7 @@ namespace ServerParts
 		void handleSettlementOwner(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleBenchNumbers(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleSettlers(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleSettlerJobs(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleTakenPieces(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleHostSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleBuiltStates(Player& a_player, std::span<const std::uint8_t> a_data);

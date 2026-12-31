@@ -727,6 +727,19 @@ namespace ServerParts
 		broadcast(Protocol::Encode(told, Protocol::MessageType::kSettlers), true, a_player.key);
 	}
 
+	// The host's game says who the settlers of one of its settlements are, and their jobs (common/SettlerJobs.h). From the host's
+	// own game alone, under the rule and outside the event budget, as those it has loaded are.
+	void ServerRun::handleSettlerJobs(Player& a_player, std::span<const std::uint8_t> a_data)
+	{
+		if (!a_player.welcomed || !a_player.local || !options.rules.sharedWorkshop) {
+			return;
+		}
+		const auto report = Protocol::DecodeSettlerJobs(a_data);
+		if (report && settlerJobs.Take(*report)) {
+			broadcast(Protocol::Encode(*report, Protocol::MessageType::kSettlerJobs), true, a_player.key);
+		}
+	}
+
 	// The host's game says which pieces of one of its settlements have a settler (common/TakenPieces.h). From the host's own
 	// game alone, under the rule and outside the event budget, as its settlers are.
 	void ServerRun::handleTakenPieces(Player& a_player, std::span<const std::uint8_t> a_data)
