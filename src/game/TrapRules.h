@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // World traps shared (src/game/Traps.h): what a trap's state says, what a game reports of it, and what another game does
@@ -25,7 +26,9 @@
 //   bear trap of the base game's...): Idle while armed, warn then TrapFired once set off, Disarm once disarmed;
 // - a bear trap of Far Harbor's (DLC03:TrapBear): Open while armed, Busy while it snaps, Closed after (it snapped on
 //   someone, or was sprung by hand, Disarming), then gone once taken (it goes to the taker's inventory).
-// A pressure plate (TrapTrigBase) is not here: it is set again once nothing stands on it, so it is no one-off.
+// - a pressure plate (TrapTrigPlate, 73 of them placed by the game and Nuka-World): it goes down under whoever steps on it
+//   and goes off as the last of them steps off, over and over. Only its disarming spends it (its script disables it), and
+//   that is all the session keeps of it; its going off is passed on as it happens (PlateWatch, below).
 namespace TrapRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -38,6 +41,7 @@ namespace TrapRules
 		kTension,
 		kTrap,
 		kBearTrap,
+		kPlate,
 	};
 
 	struct Script
@@ -52,6 +56,7 @@ namespace TrapRules
 		Script{ Kind::kTripwire, "TrapTripwire" },
 		Script{ Kind::kTension, "TrapTrigTension" },
 		Script{ Kind::kBearTrap, "DLC03:TrapBear" },
+		Script{ Kind::kPlate, "TrapTrigPlate" },
 		Script{ Kind::kTrap, "TrapBase" },
 	};
 
@@ -78,6 +83,8 @@ namespace TrapRules
 			return "trap";
 		case Kind::kBearTrap:
 			return "bear trap";
+		case Kind::kPlate:
+			return "pressure plate";
 		case Kind::kNone:
 			break;
 		}
@@ -136,7 +143,8 @@ namespace TrapRules
 		StateName{ Kind::kBearTrap, "Disarming", Phase::kDisarmed },
 	};
 
-	// A scripted trap's phase, from its script's state (a mine has no script: Traps reads it from whether it is there).
+	// A scripted trap's phase, from its script's state (a mine has no script, and a pressure plate's has no states: Traps
+	// reads them from whether they are there).
 	constexpr Phase PhaseOf(Kind a_kind, std::string_view a_state)
 	{
 		for (const auto& entry : STATES) {
@@ -154,7 +162,8 @@ namespace TrapRules
 	// What a game reports of a trap it watches, from the phase it saw last (a_was) and the one it sees now; nullopt for
 	// nothing. Only a trap seen armed is reported going off or disarmed: one first seen spent was spent before we came by
 	// (its state is in the session, or it was spent before the session). A mine gone is one that went off, unless our
-	// player had just activated it (picked it up); a bear trap gone after it snapped was taken, if by our player.
+	// player had just activated it (picked it up); a bear trap gone after it snapped was taken, if by our player. A pressure
+	// plate our player activated and that went was disarmed (DisarmTrigger disables it); one gone otherwise is a script's doing.
 	// a_known: what the session already holds of it; a report that adds nothing to that isn't sent (it is how what a
 	// friend's report did in our game isn't reported back).
 	constexpr std::optional<std::uint8_t> Change(Kind a_kind, Phase a_was, Phase a_now, bool a_takenByUs, std::optional<std::uint8_t> a_known)
@@ -168,7 +177,9 @@ namespace TrapRules
 		} else if (wasSet && a_now == Phase::kDisarmed) {
 			state = TrapState::kDisarmed;
 		} else if (a_now == Phase::kGone && (wasSet || wasSpent)) {
-			if (a_takenByUs) {
+			if (a_kind == Kind::kPlate) {
+				state = a_takenByUs ? std::optional<std::uint8_t>{ TrapState::kDisarmed } : std::nullopt;
+			} else if (a_takenByUs) {
 				state = TrapState::kTaken;
 			} else if (wasSet && a_kind == Kind::kMine) {
 				state = TrapState::kFired;
@@ -360,6 +371,97 @@ namespace TrapRules
 	constexpr SpentMine Spend(std::uint64_t a_flags)
 	{
 		return { MINE_NOT_COUNTING, a_flags | MINE_TURNED_OFF };
+	}
+
+	// A pressure plate. Its script (TrapTrigPlate; the Unofficial Patch's does the same) counts what is on it as things step
+	// on and off: from none to some it goes down (PlateLoweredActual true, its TriggerAnim), from some to none it comes up
+	// (its ResetAnim) and activates what it is linked to. So it never goes off under somebody still on it, whoever that is,
+	// and a friend's stand-in is a body on it here as our player is. Each game's plate mostly sees every step by itself then;
+	// a friend's report is for the step ours missed, and must not make one step two.
+	struct Steppers
+	{
+		bool ours = false;    // our player, or an NPC that acts in our game
+		bool theirs = false;  // a friend's stand-in, or our copy of an NPC their game runs
+	};
+
+	struct PlateWatch
+	{
+		bool                             down = false;
+		Steppers                         on;       // who was beside it since it went down
+		std::optional<Clock::time_point> wentOff;  // the last time it went off here, by itself or for a friend's
+		std::optional<Clock::time_point> told;     // a friend's went off and ours hasn't answered it yet
+		std::optional<Clock::time_point> raiseAt;  // set off for a friend's: down now, up and off then
+	};
+
+	// How far from a plate those on it are looked for (it is 54 units by 40), and how long a friend's report waits for our own
+	// plate to go off by the same step: their stand-in walks a moment behind them.
+	inline constexpr float PLATE_REACH = 160.0f;
+	inline constexpr auto  PLATE_GRACE = std::chrono::milliseconds(500);
+	// Two goings-off this close are one step, seen by two games.
+	inline constexpr auto PLATE_SAME_STEP = std::chrono::seconds(1);
+	// How long a plate set off for a friend's is seen down.
+	inline constexpr auto PLATE_DOWN = std::chrono::milliseconds(300);
+
+	// A look at our plate (each frame). True if it went off here and we tell the others: not when only a friend's stand-in or
+	// copies were on it (their own game tells that; or theirs never went off, and their stand-in's stray step isn't news), nor
+	// when it answers a friend's report. a_settled: as Decide's.
+	inline bool SeePlate(PlateWatch& a_plate, bool a_down, Steppers a_near, bool a_settled, Clock::time_point a_now)
+	{
+		if (a_down) {
+			if (!std::exchange(a_plate.down, true)) {
+				a_plate.on = {};
+			}
+			a_plate.on.ours = a_plate.on.ours || a_near.ours;
+			a_plate.on.theirs = a_plate.on.theirs || a_near.theirs;
+			return false;
+		}
+		if (!std::exchange(a_plate.down, false) || !a_settled) {
+			return false;
+		}
+		a_plate.wentOff = a_now;
+		if (std::exchange(a_plate.told, std::nullopt)) {
+			return false;
+		}
+		return a_plate.on.ours || !a_plate.on.theirs;
+	}
+
+	// A friend's plate went off: news unless ours has just gone off by the same step.
+	inline void TellPlate(PlateWatch& a_plate, Clock::time_point a_now)
+	{
+		if (!a_plate.wentOff || a_now - *a_plate.wentOff > PLATE_SAME_STEP) {
+			a_plate.told = a_now;
+		}
+	}
+
+	enum class PlateAction : std::uint8_t
+	{
+		kNothing,
+		kLower,   // shown going down, for a friend's step ours missed
+		kRaise,   // up again, and what it is linked to is set off
+		kSetOff,  // what it is linked to is set off, the plate left down: somebody stands on it here
+	};
+
+	// What to do with our plate now, for a friend's that went off.
+	inline PlateAction PlateDue(PlateWatch& a_plate, Clock::time_point a_now)
+	{
+		if (a_plate.raiseAt && a_now >= *a_plate.raiseAt) {
+			a_plate.raiseAt.reset();
+			// Somebody stepped on it meanwhile: it stays down under them.
+			return a_plate.down ? PlateAction::kSetOff : PlateAction::kRaise;
+		}
+		if (!a_plate.told || a_now - *a_plate.told < PLATE_GRACE) {
+			return PlateAction::kNothing;
+		}
+		const auto told = *std::exchange(a_plate.told, std::nullopt);
+		if (a_now - told > LIVE_WINDOW) {
+			return PlateAction::kNothing;  // our game stood still meanwhile (a load): old news
+		}
+		a_plate.wentOff = a_now;
+		if (a_plate.down) {
+			return PlateAction::kSetOff;
+		}
+		a_plate.raiseAt = a_now + PLATE_DOWN;
+		return PlateAction::kLower;
 	}
 
 	// The session's state of the traps, as this game knows it: first come first kept, a take replacing a

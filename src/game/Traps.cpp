@@ -1,6 +1,7 @@
 #include "game/Traps.h"
 
 #include "game/BaseScripts.h"
+#include "game/NpcSync.h"
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
 #include "game/SaveGuard.h"
@@ -39,6 +40,8 @@ namespace Traps
 			std::uint32_t     interior = 0;    // as the session places it: the interior cell, or the worldspace
 			std::uint32_t     worldspace = 0;
 			bool              counting = false;  // a mine: its countdown seen started (MineCountdown looked at it)
+			TrapRules::PlateWatch plate;             // a pressure plate's
+			std::uint32_t     plateFrom = 0;     // the player whose plate set ours off
 		};
 
 		struct Shield
@@ -63,12 +66,18 @@ namespace Traps
 		std::vector<TrapRules::Fired>                        fired;  // traps that went off here lately (Claims)
 		std::vector<TrapRules::Spot>                         mines;  // the armed mines we watch (Claims)
 		std::vector<Shield>                                  shields;
+		struct Step
+		{
+			Protocol::TrapState state;
+			Clock::time_point   arrived{};
+		};
+		std::unordered_map<std::uint32_t, Step>              steps;  // friends' pressure plates that went off just now (kSprung)
 		std::vector<std::vector<std::uint8_t>>               outgoing;
 		Clock::time_point                                    nextDiscover{};
 		Clock::time_point                                    nextPoll{};
 		std::optional<Clock::time_point>                     inWorldSince;
 
-		std::uint32_t reported = 0, setOffLive = 0, spentQuietly = 0, disarmed = 0, taken = 0, received = 0, claimed = 0, lengthened = 0;
+		std::uint32_t reported = 0, setOffLive = 0, spentQuietly = 0, disarmed = 0, taken = 0, received = 0, claimed = 0, lengthened = 0, plates = 0, platesFor = 0;
 		std::uint32_t logged = 0;
 
 		// The dev channel's mine probe (traps probe on|off): each frame, what the engine holds of each watched mine (its
@@ -175,6 +184,9 @@ namespace Traps
 			if (!object) {
 				return Phase::kUnknown;
 			}
+			if (a_watch.kind == Kind::kPlate) {
+				return Phase::kArmed;  // up or down: Plates'
+			}
 			const char* state = object->currentState.c_str();
 			return TrapRules::PhaseOf(a_watch.kind, state ? state : "");
 		}
@@ -270,6 +282,7 @@ namespace Traps
 				case Kind::kBearTrap:
 					done = GoTo(ref, kind, "Disarming");  // it snaps shut on nobody (no hit in that state)
 					break;
+				case Kind::kPlate:  // never kept as gone off (Protocol::TrapSupersedes): its steps are Plates'
 				case Kind::kNone:
 					break;
 				}
@@ -294,6 +307,7 @@ namespace Traps
 				case Kind::kBearTrap:
 					done = GoTo(ref, kind, "Disarming");
 					break;
+				case Kind::kPlate:
 				case Kind::kNone:
 					break;
 				}
@@ -322,6 +336,11 @@ namespace Traps
 					}
 				case Kind::kBearTrap:
 					done = GoTo(ref, kind, "Disarming");
+					break;
+				case Kind::kPlate:
+					// How its DisarmTrigger leaves it, without the reward and the XP.
+					done = Call(ref, kind, "SetDestroyed", true);
+					ref->Disable();
 					break;
 				case Kind::kNone:
 					break;
@@ -388,11 +407,20 @@ namespace Traps
 			}
 		}
 
+		// A spot the engine hands us as no number is told as the world's origin: friends' games refuse the report
+		// with it, and what the trap did matters more (far from their copy, it is taken as a state, not replayed).
+		Protocol::TrapState ReportOf(std::uint32_t a_id, const Watch& a_watch, std::uint8_t a_state)
+		{
+			const bool spot = Protocol::InWorld(a_watch.at.x) && Protocol::InWorld(a_watch.at.y) && Protocol::InWorld(a_watch.at.z);
+			return { 0, a_id, a_state, a_watch.interior, a_watch.worldspace, spot ? a_watch.at.x : 0.0f, spot ? a_watch.at.y : 0.0f, spot ? a_watch.at.z : 0.0f };
+		}
+
 		void Poll(Clock::time_point a_now)
 		{
 			mines.clear();
 			std::erase_if(activatedByUs, [&](const auto& a_entry) { return a_now - a_entry.second > TrapRules::TAKE_WINDOW; });
 			std::erase_if(fired, [&](const auto& a_entry) { return a_now - a_entry.when > TrapRules::CLAIM_WINDOW; });
+			std::erase_if(steps, [&](const auto& a_entry) { return a_now - a_entry.second.arrived > TrapRules::LIVE_WINDOW; });
 			std::erase_if(shields, [&](const auto& a_entry) { return a_now > a_entry.until; });
 			for (const auto& shield : shields) {
 				WeaponFire::ShieldCopiesNear(shield.at, TrapRules::CLAIM_RADIUS, shield.from);  // its grenades, its shots, for a while
@@ -411,10 +439,7 @@ namespace Traps
 				const bool takenByUs = activatedByUs.contains(id);
 				const bool settled = settledWorld && TrapRules::Settled(watch.seenSince, *inWorldSince, a_now);
 				if (const auto state = settled ? TrapRules::Change(watch.kind, watch.last, phase, takenByUs, session) : std::nullopt) {
-					// A spot the engine hands us as no number is told as the world's origin: friends' games refuse the report
-					// with it, and what the trap did matters more (far from their copy, it is taken as a state, not replayed).
-					const bool                spot = Protocol::InWorld(watch.at.x) && Protocol::InWorld(watch.at.y) && Protocol::InWorld(watch.at.z);
-					const Protocol::TrapState report{ 0, id, *state, watch.interior, watch.worldspace, spot ? watch.at.x : 0.0f, spot ? watch.at.y : 0.0f, spot ? watch.at.z : 0.0f };
+					const auto report = ReportOf(id, watch, *state);
 					outgoing.push_back(Protocol::Encode(report));
 					TrapRules::Take(known, report, false, a_now);
 					known[id].applied = true;
@@ -513,6 +538,111 @@ namespace Traps
 			}
 		}
 
+		// Who is beside a plate that is down (TrapRules::Steppers).
+		TrapRules::Steppers SteppersOf(const RE::NiPoint3& a_at, const RE::PlayerCharacter* a_player)
+		{
+			TrapRules::Steppers found;
+			RE::TES::GetSingleton()->ForEachReferenceInRange(a_at, TrapRules::PLATE_REACH, [&](RE::TESObjectREFR* a_ref) {
+				const auto actor = a_ref && a_ref->Is(RE::ENUM_FORM_ID::kACHR) ? static_cast<RE::Actor*>(a_ref) : nullptr;
+				if (!actor || actor->IsDisabled()) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				const auto session = actor == a_player || Puppets::IsPuppet(actor) ? 0 : NpcSync::SessionId(actor->GetFormID());
+				const bool theirs = Puppets::IsPuppet(actor) || (session != 0 && !NpcSync::ActsHere(session));
+				(theirs ? found.theirs : found.ours) = true;
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return found;
+		}
+
+		// Whether a plate is down, from its script; nullopt when that can't be read (yet). The variable holds nothing until
+		// something first stepped on it.
+		std::optional<bool> PlateDown(RE::TESObjectREFR* a_plate)
+		{
+			const auto object = ScriptObject(a_plate, TrapRules::ScriptOf(Kind::kPlate));
+			const auto lowered = object ? Papyrus::Variable(*object, "PlateLoweredActual") : nullptr;
+			if (!lowered) {
+				return std::nullopt;
+			}
+			return lowered->is<bool>() && RE::BSScript::get<bool>(*lowered);
+		}
+
+		// Plays one of the plate's two animations, by the property that names it.
+		void PlatePlays(RE::TESObjectREFR* a_plate, std::string_view a_property, std::string_view a_default)
+		{
+			const auto object = ScriptObject(a_plate, TrapRules::ScriptOf(Kind::kPlate));
+			const auto name = object ? Papyrus::Variable(*object, a_property) : nullptr;
+			Call(a_plate, Kind::kPlate, "PlayAnimation", name && name->is<RE::BSFixedString>() ? RE::BSScript::get<RE::BSFixedString>(*name) : RE::BSFixedString{ a_default });
+		}
+
+		// What the plate's own script does as it comes up: Activate(self, True). Default processing only: ActivateRef (+5144B0,
+		// ID 2201147) then sends the plate no OnActivate (the jump at +5147D8, past SendActivate), which would press it again,
+		// and goes on to activate each reference linked to it (+5650F0, ID 2202689).
+		bool SetOffLinked(RE::TESObjectREFR* a_plate)
+		{
+			const auto self = ScriptObject(a_plate, TrapRules::ScriptOf(Kind::kPlate));
+			return self && Papyrus::CallOn(self, "Activate", [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
+				a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 2 };
+				a_out[0] = self;
+				a_out[1] = true;
+			});
+		}
+
+		// Each frame, as somebody running over a plate is on it for less than a poll: which of ours went off, told to the
+		// others, and friends' that went off set off here (the rules: TrapRules::PlateWatch).
+		void Plates(const RE::PlayerCharacter* a_player, Clock::time_point a_now, bool a_poll)
+		{
+			for (auto& [id, watch] : watched) {
+				if (watch.kind != Kind::kPlate) {
+					continue;
+				}
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
+				if (!ref || ref->IsDeleted() || ref->IsDisabled() || known.contains(id)) {
+					watch.plate = {};  // disarmed: it goes off no more
+					continue;
+				}
+				const auto down = PlateDown(ref);
+				if (!down) {
+					continue;
+				}
+				const bool settled = TrapRules::Settled(watch.seenSince, *inWorldSince, a_now);
+				const auto near = *down && (a_poll || !watch.plate.down) ? SteppersOf(watch.at, a_player) : TrapRules::Steppers{};
+				if (TrapRules::SeePlate(watch.plate, *down, near, settled, a_now)) {
+					outgoing.push_back(Protocol::Encode(ReportOf(id, watch, Protocol::TrapState::kSprung)));
+					++plates;
+					Log(std::format("{:08X} (pressure plate) went off here: reported", id));
+				}
+				if (!settled) {
+					continue;
+				}
+				if (const auto step = steps.find(id); step != steps.end()) {
+					const auto& state = step->second.state;
+					if (TrapRules::Live(true, step->second.arrived, a_now, watch.at.GetDistance(RE::NiPoint3{ state.x, state.y, state.z }))) {
+						TrapRules::TellPlate(watch.plate, a_now);
+						watch.plateFrom = state.playerId;
+					}
+					steps.erase(step);
+				}
+				const auto action = TrapRules::PlateDue(watch.plate, a_now);
+				if (action == TrapRules::PlateAction::kNothing) {
+					continue;
+				}
+				if (action == TrapRules::PlateAction::kLower) {
+					PlatePlays(ref, "TriggerAnim", "Stage2");
+					continue;
+				}
+				if (action == TrapRules::PlateAction::kRaise) {
+					PlatePlays(ref, "ResetAnim", "Stage1");
+				}
+				// What it sets off is the friend's, as a trap set off for theirs (Act).
+				shields.push_back({ watch.at, a_now + TrapRules::CLAIM_WINDOW, watch.plateFrom });
+				WeaponFire::ShieldCopiesNear(watch.at, TrapRules::CLAIM_RADIUS, watch.plateFrom);
+				const bool done = SetOffLinked(ref);
+				++platesFor;
+				Log(std::format("{:08X} (pressure plate) {} for player {}", id, done ? "set off as it went off in their game" : "could not be set off", watch.plateFrom));
+			}
+		}
+
 		void ProbeFrame(RE::PlayerCharacter* a_player)
 		{
 			for (const auto& [id, watch] : watched) {
@@ -586,6 +716,7 @@ namespace Traps
 			nextDiscover = now + DISCOVER_EVERY;
 			Discover(player, now);
 		}
+		Plates(player, now, now >= nextPoll);
 		if (now >= nextPoll) {
 			nextPoll = now + POLL_EVERY;
 			Poll(now);
@@ -601,6 +732,13 @@ namespace Traps
 	{
 		const auto now = Clock::now();
 		for (const auto& trap : a_traps.traps) {
+			if (trap.state == Protocol::TrapState::kSprung) {
+				++received;
+				if (!known.contains(trap.refId)) {
+					steps.insert_or_assign(trap.refId, Step{ trap, now });
+				}
+				continue;
+			}
 			if (TrapRules::Take(known, trap, a_traps.live, now)) {
 				++received;
 				if (a_traps.live) {
@@ -646,6 +784,7 @@ namespace Traps
 		fired.clear();
 		mines.clear();
 		shields.clear();
+		steps.clear();
 		inWorldSince.reset();
 		for (auto& [id, entry] : known) {
 			entry.applied = false;
@@ -662,8 +801,8 @@ namespace Traps
 
 	std::string Describe()
 	{
-		return std::format("traps={}/{} sent={} got={} live={} quiet={} disarmed={} taken={} blasts={} countdowns={}", watched.size(), known.size(), reported, received, setOffLive,
-			spentQuietly, disarmed, taken, claimed, lengthened);
+		return std::format("traps={}/{} sent={} got={} live={} quiet={} disarmed={} taken={} blasts={} countdowns={} plates={}/{}", watched.size(), known.size(), reported, received, setOffLive,
+			spentQuietly, disarmed, taken, claimed, lengthened, plates, platesFor);
 	}
 
 	std::string List()
@@ -688,7 +827,7 @@ namespace Traps
 		};
 		for (const auto& [id, watch] : watched) {
 			const auto entry = known.find(id);
-			out += std::format("{}{:08X} {} {} at ({:.0f},{:.0f},{:.0f}){}", out.empty() ? "" : "; ", id, TrapRules::NameOf(watch.kind), phaseName(watch.last), watch.at.x, watch.at.y,
+			out += std::format("{}{:08X} {} {} at ({:.0f},{:.0f},{:.0f}){}", out.empty() ? "" : "; ", id, TrapRules::NameOf(watch.kind), watch.plate.down ? "down" : phaseName(watch.last), watch.at.x, watch.at.y,
 				watch.at.z, entry == known.end() ? "" : std::format(" session: {} by player {}{}", entry->second.state.state, entry->second.state.playerId, entry->second.applied ? " (done)" : ""));
 		}
 		return out.empty() ? "no traps watched" : out;

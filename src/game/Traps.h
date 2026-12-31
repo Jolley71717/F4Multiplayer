@@ -22,7 +22,8 @@ namespace RE
 // list to whoever joins or loads. What it holds of a loaded trap still armed here is done to it: set off as it went off
 // there (a mine's blast, a tripwire's trip, which sets off what it is linked to), when it went off in a friend's game just
 // now where it is in ours; otherwise spent quietly, through its own script (never its disarm, which rewards whoever ran
-// it). A trap's press is not replayed by the presser's stand-in (WorldSync's activation sharing): its state is shared.
+// it). A pressure plate sets itself again: that it went off is passed on as it happens (TrapRules::PlateWatch), and only
+// one a player disarmed is on the list. A trap's press is not replayed by the presser's stand-in (WorldSync's activation sharing): its state is shared.
 //
 // Main thread only.
 namespace Traps

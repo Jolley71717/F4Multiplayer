@@ -273,6 +273,9 @@ namespace Protocol
 	//
 	// The same: who may use a container of shared storage (kSetStorageAccess 292, kStorageAccess 293), and the answer to a move or a
 	// stash of one who may not (StorageReason::kNoAccess, StashReason::kNoAccess).
+	//
+	// After 0.46.0 (the release that takes it is a new minor version): a pressure plate that went off (TrapState::kSprung, in
+	// kReportTrap and a live kTraps alone). No new message ids, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -2538,7 +2541,8 @@ namespace Protocol
 	// TrapBase traps, a bear trap) that is spent in the sender's game: it went off, a player disarmed it, or a player took it
 	// (a mine picked up, a sprung bear trap carried off). Kept by the server, first come first kept (a take still follows a
 	// disarm), and sent to everyone: live as it happens (each game whose copy is armed sets it off), and in the list a joiner
-	// or a loaded save gets (spent quietly). src/game/TrapRules.h has the rules.
+	// or a loaded save gets (spent quietly). A pressure plate sets itself again: that it went off (kSprung) is passed on as
+	// it happens and never kept, and only its disarming spends it. src/game/TrapRules.h has the rules.
 	struct TrapState
 	{
 		enum State : std::uint8_t
@@ -2546,6 +2550,7 @@ namespace Protocol
 			kFired = 1,     // it went off (stepped on, shot, set off by its trigger)
 			kDisarmed = 2,  // a player disarmed it
 			kTaken = 3,     // a player took it away: it is gone from the world
+			kSprung = 4,    // a pressure plate went off, and is set again: news alone, kept by no one
 		};
 
 		std::uint32_t playerId = 0;  // who reported it (set by the server)
@@ -2572,10 +2577,10 @@ namespace Protocol
 	// Whether a trap's new state replaces the one the session has: none yet, or a take after a spring or a disarm (the trap is
 	// gone from the world now: a sprung bear trap carried off, a disarmed mine picked up). Never the other way: a trap taken
 	// stays taken. A take is believed only from a player standing at the trap (the server's TRAP_REACH), so a report can't
-	// take away every spent trap around its sender.
+	// take away every spent trap around its sender. A plate going off (kSprung) is no state to keep.
 	[[nodiscard]] constexpr bool TrapSupersedes(std::uint8_t a_new, std::optional<std::uint8_t> a_old)
 	{
-		return !a_old || (a_new == TrapState::kTaken && *a_old != TrapState::kTaken);
+		return a_new != TrapState::kSprung && (!a_old || (a_new == TrapState::kTaken && *a_old != TrapState::kTaken));
 	}
 
 	// A power wire's shape. The game makes a wire (a BGSBendableSpline reference) between two things the
@@ -5902,7 +5907,7 @@ namespace Protocol
 			a_trap.x = a_r.F32();
 			a_trap.y = a_r.F32();
 			a_trap.z = a_r.F32();
-			return a_r.Ok() && IsShareableRef(a_trap.refId) && a_trap.state >= TrapState::kFired && a_trap.state <= TrapState::kTaken && InWorld(a_trap.x) &&
+			return a_r.Ok() && IsShareableRef(a_trap.refId) && a_trap.state >= TrapState::kFired && a_trap.state <= TrapState::kSprung && InWorld(a_trap.x) &&
 			       InWorld(a_trap.y) && InWorld(a_trap.z);
 		}
 	}
@@ -5939,7 +5944,8 @@ namespace Protocol
 		return w.Data();
 	}
 
-	// None if any trap in it is bad (see ReadTrap), or a live one isn't one trap alone.
+	// None if any trap in it is bad (see ReadTrap), or a live one isn't one trap alone, or a list to catch up on (the session
+	// file's too) has a plate going off, which is only ever news.
 	inline std::optional<TrapStates> DecodeTrapStates(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -5953,7 +5959,7 @@ namespace Protocol
 		msg.live = live == 1;
 		msg.traps.resize(count);
 		for (auto& trap : msg.traps) {
-			if (!detail::ReadTrap(r, trap)) {
+			if (!detail::ReadTrap(r, trap) || (!msg.live && trap.state == TrapState::kSprung)) {
 				return std::nullopt;
 			}
 		}

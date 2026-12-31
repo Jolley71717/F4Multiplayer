@@ -123,9 +123,9 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Sleeping and waiting | Partly | The host's sleep or wait moves everyone's clock on. A friend's own sleep or wait counts in full for them, Survival included, and then their clock goes back to the host's time of day. |
 | Weather | Synced | The host's, while you're outside in the same weather region as the host (the Glowing Sea, the Commonwealth, the coast's fog; where none can be read, within about 3 cells of the host): it changes when the host's does, as slowly (a radiation storm too), and your own game doesn't start other weather meanwhile. Elsewhere your own region's weather, and walking into the host's region your sky changes to its weather. |
 | Cars, barrels, fuel tanks, gas pumps | Synced | Blow up once and stay wrecked in every game. Wrecks from before the session stay as each save has them. Gas canisters aren't shared yet. |
-| Traps | Synced | Mines, tripwires, gun, grenade, flame, arc and radiation traps, IEDs, Far Harbor's bear traps: set off, disarmed or taken for everyone. The XP for disarming is the disarmer's. |
+| Traps | Synced | Mines, tripwires, pressure plates, gun, grenade, flame, arc and radiation traps, IEDs, Far Harbor's bear traps: set off, disarmed or taken for everyone. The XP for disarming is the disarmer's. |
 | Mines | Synced | A mine already in the world that a friend sets off beeps the whole countdown in every game. A mine picked up is gone for everyone. |
-| Pressure plates, thrown mines, traps built in a settlement | Not yet | Each game's own. A mine a friend throws is theirs alone. |
+| Thrown mines, traps built in a settlement | Not yet | Each game's own. A mine a friend throws is theirs alone. |
 | Areas that reset | Partly | When the host's game resets a cleared place, its enemies are back for everyone. |
 
 ## Settlements and building
