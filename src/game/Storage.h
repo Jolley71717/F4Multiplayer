@@ -186,6 +186,9 @@ namespace Storage
 	void CopyShort(std::uint32_t a_container);
 	// Our own player put something into a container our game keeps, reported now: it is listed again a while after (Side::OwnPut).
 	void OwnPut(std::uint32_t a_container);
+	// Somebody else took something out of a container our game keeps (an NPC; not our player's companion, whose takes are reported): it
+	// is listed again at the next scan.
+	void OthersTook(std::uint32_t a_container);
 	void                                        Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing);
 
 	// LootSync::World's part of the one pile.

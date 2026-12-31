@@ -636,6 +636,14 @@ namespace LootTest
 			return done;
 		}
 
+		// An NPC of this game takes from a workbench: WorldSync's OnBenchChanged.
+		void NpcTakesAtBench(Fixture& a_f, std::uint32_t a_npc, std::uint32_t a_bench, std::uint32_t a_item, std::int64_t a_count)
+		{
+			const auto n = -Change(holders[a_bench][a_item], -a_count);
+			holders[a_npc][a_item] += n;
+			EngineMoved(a_f, LootSync::BenchMove(a_bench, a_item, -static_cast<std::int32_t>(n), a_npc, host), true);
+		}
+
 		// A scrap (or a recipe's leftovers) puts components into the workbench.
 		void Scrap(Fixture& a_f, std::uint32_t a_bench, std::uint32_t a_item, std::int64_t a_count, bool a_frame = true)
 		{
@@ -737,6 +745,8 @@ namespace LootTest
 		void CopyShort(std::uint32_t a_holder) override { storage.CopyShort(a_holder); }
 
 		void OwnPut(std::uint32_t a_holder) override { storage.State().OwnPut(a_holder, now); }
+
+		void OthersTook(std::uint32_t a_holder) override { storage.State().Unlist(a_holder); }
 
 		void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing) override
 		{
