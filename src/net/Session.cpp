@@ -962,7 +962,7 @@ namespace Session
 					WorkshopSync::OnWelcome(msg->hostId, msg->playerId, !empty.world);  // whose game the shared workshop asks (none on a dedicated server)
 					RollHook::OnWelcome(msg->sessionId, msg->rules.npcLevel);  // its level follows (kSessionWorld)
 					StorageGuard::Clear();  // whose containers are shut comes again, after the welcome
-					Storage::OnWelcome(msg->rules.KeepsStorage(), msg->rules.sharedStorage, hostedServer != nullptr, msg->sessionId);
+					Storage::OnWelcome(msg->rules, hostedServer != nullptr, msg->sessionId);
 					SettlementAttacks::OnWelcome(hostedServer != nullptr);
 					refusals.Clear();
 					const bool tellMods = hostMods.OnWelcome();
@@ -1004,7 +1004,7 @@ namespace Session
 					WorldSync::OnRules(msg->rules.perPlayerLoot);
 					HostRules::Set(msg->rules, welcomedTo);
 					RollHook::OnRule(msg->rules.npcLevel);
-					if (Storage::OnRuleChanged(msg->rules.KeepsStorage(), msg->rules.sharedStorage)) {
+					if (Storage::OnRuleChanged(msg->rules)) {
 						Notify(msg->rules.sharedStorage ? "session.storage_on" : "session.storage_off");  // everyone, the host included
 					}
 					if (WorldSync::OnFriendlyFire(msg->friendlyFire)) {
@@ -2686,8 +2686,6 @@ namespace Session
 		hostedServer->DevRule(std::move(a_rule), a_on);
 		return {};
 	}
-
-	bool DevGearOn() { return hostedServer && hostedServer->Running() && hostedServer->DevGearOn(); }
 
 	void Leave()
 	{

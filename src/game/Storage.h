@@ -42,13 +42,14 @@ namespace Storage
 {
 	// ---- the session (Session.cpp) ------------------------------------------------------------------------
 
-	// a_kept: the session keeps storage (Protocol::SessionRules::KeepsStorage), a_shared: friends are shown it too.
-	void OnWelcome(bool a_kept, bool a_shared, bool a_hosting, std::uint64_t a_session);
+	// The rules say whether the session keeps storage (Protocol::SessionRules::KeepsStorage), whether friends are shown it too, and
+	// whether weapons and armor are in it (StorageGate::GearHalf).
+	void OnWelcome(const Protocol::SessionRules& a_rules, bool a_hosting, std::uint64_t a_session);
 	// The host turned shared storage on or off as the session runs (kSessionRules). The containers open or close to friends. When the
 	// session keeps storage only from here on, our side first goes as at a rejoin (OnDisconnected's storage part, then OnWelcome
 	// in the same session), and the server sends the owner table and the catch-up after it. Whether they opened or closed here:
 	// not when it is as it was, nor out of a session.
-	bool OnRuleChanged(bool a_kept, bool a_shared);
+	bool OnRuleChanged(const Protocol::SessionRules& a_rules);
 	void OnDisconnected();
 	void OnOwners(const Protocol::StorageOwners& a_owners);
 	// The workbenches a keeper's supply lines link to one they keep (SupplyLines.h): viewed with it at our builds there.
@@ -85,9 +86,10 @@ namespace Storage
 	// friend's storage among them is undone, as it never went.
 	void Unsent(std::span<const std::uint8_t> a_packet);
 
-	// Whether weapons and armor are in the one pile too. Nothing turns it on but the dev channel (`storage gear on`), for one session.
-	void               SetGear(bool a_on);
+	// Weapons and armor in the one pile (StorageGate::GearHalf): whether this game's half is on, and whether those put into a container
+	// of it go in (otherwise they are gifts).
 	[[nodiscard]] bool GearOn();
+	[[nodiscard]] bool GearOpen();
 	// The host's container has a weapon or armor there is no number for, so it isn't listed: said once for each.
 	void GearUncounted(std::uint32_t a_container);
 

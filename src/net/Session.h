@@ -75,8 +75,6 @@ namespace Session
 	// The dev channel's `rules set`: a_rule (perPlayerLoot or sharedStorage) set to a_on for the session we host, as it runs
 	// (Server::DevRule; the ini is left as it is). Returns "" or why not (we don't host).
 	[[nodiscard]] std::string DevSetRule(std::string a_rule, bool a_on);
-	// Whether the server we host takes weapons and armor in shared storage (Server::DevGearOn).
-	[[nodiscard]] bool DevGearOn();
 	// Leaves the session we joined (and its Steam lobby) and stops reconnecting: once our share of the host's shared containers is
 	// back in our own (a moment), or at once when asked again.
 	void Leave();

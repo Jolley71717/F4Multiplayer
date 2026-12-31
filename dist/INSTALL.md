@@ -258,15 +258,15 @@ host: choose *Stop hosting*, then *Host a session* again.
 - `bSharedStorage` (true since 0.45.0; a settings file from before is turned on once, as you next host, and stays off if you
   turn it off in the F1 menu after that): a container in a home or a settlement (one a player owns, or one in a
   settlement they own) has one copy for everyone, the host's. A guest who opens theirs sees what is in the host's, and
-  what one player takes is gone for everyone. Only ammo, aid and junk are shared this way; weapons, armor, keys and
-  notes stay in each player's own copy. Off, each player keeps their own copy, and loot taken from one is taken from
-  the others' copies too.
+  what one player takes is gone for everyone. Ammo, aid and junk are shared this way, and weapons and armor with
+  `bSharedStorageGear`; keys and notes stay in each player's own copy. Off, each player keeps their own copy, and
+  loot taken from one is taken from the others' copies too.
   - A container becomes shared once the host has been near it in the session. Until then it works as with this off.
   - The host's workbenches: a settlement's workbench is shared too when the host owns the settlement. Junk either of
     you scraps or puts in it is there for both of you in workshop mode and at that settlement's chemistry, cooking,
     weapons, armor and power armor stations, and a build or a craft uses it up once. Each game's daily food and water
-    stay its own, weapons and armor stay each player's, and the host's supply lines feed only the host's builds (a
-    guest's own supply lines feed theirs from their own stash). The robot workbench isn't covered yet. When the host
+    stay its own, weapons and armor are shared only with `bSharedStorageGear`, and the host's supply
+    lines feed only the host's builds (a guest's own supply lines feed theirs from their own stash). The robot workbench isn't covered yet. When the host
     is away or has just loaded a save, a guest builds from their own materials until the workbench is shared again
     (a notice says so).
   - A guest's own stash: the ammo, aid and junk a guest had in their own copy of a container before it was shared
@@ -299,6 +299,10 @@ host: choose *Stop hosting*, then *Host a session* again.
     subtitle, and you don't get the tape or anything it starts.
   - A DJ line that a friend's game leads shows no subtitle yet.
   - A song or line that one player's game doesn't have (from a mod, say) is silent there until the next.
+- `bSharedStorageGear` (true): with `bSharedStorage`, weapons and armor are in those containers for everyone too, each
+  with its mods, name and condition. Your own in your copy of a container go in as you first open it, and are yours
+  again when you leave the session, as far as nobody took them. Turned on in the menu while hosting, it counts at
+  once; turned off, from the next time you start hosting: guests then get theirs back, and yours stay in the container.
 - `bContainerGifts` (true; the menu's *Share weapons and armor in containers*): a weapon or a piece of armor a player
   puts in a container gives it to the others. Any container works except a workbench, a vendor's and a companion's,
   including the containers players build at a settlement (the builder's own and every friend's copy of it). The item
@@ -313,8 +317,8 @@ host: choose *Stop hosting*, then *Host a session* again.
   - Each item is given on its own: putting in three guns gives three gifts. Mods, a legendary effect, a name and a
     power armor piece's condition go with it. An item with a mod from a plugin a friend lacks doesn't show for them.
     Quest items and items made by a mod at runtime are not given (a notice says so once).
-  - With `bSharedStorage` on or off it works the same: shared storage never shares weapons and armor, so they are
-    given this way in any container.
+  - In a container that `bSharedStorageGear` shares, a weapon or a piece of armor is simply there for everyone. This is
+    for every other container, and for all of them with that off.
   - Loading a save: a friend who loads a save from before taking a gift has it back in the container for everyone.
     A giver who loads a save from before putting the item in has it back in their own copy, and it is gone for the
     others. The one case not put right: a giver who loads a save from before putting it in, after a friend took it,

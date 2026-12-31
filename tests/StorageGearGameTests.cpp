@@ -1,4 +1,4 @@
-// Weapons and armor in shared storage (Server::Options::storageGear) on their way down, against a real server: the host's game
+// Weapons and armor in shared storage (SessionRules::storageGear) on their way down, against a real server: the host's game
 // names its guns by numbers of its own and lists a container with them, and a friend who views it is told the session's numbers and
 // what they stand for (common/GearTable.h). The messages themselves are in GearWireTests.cpp.
 
@@ -39,7 +39,7 @@ namespace
 		options.hostIdentity = HOST_ID;
 		options.rules.sharedStorage = true;
 		options.storagePile = true;
-		options.storageGear = a_gear;
+		options.rules.storageGear = a_gear;
 		options.worldStateRefill = std::chrono::milliseconds{ 0 };
 		return options;
 	}

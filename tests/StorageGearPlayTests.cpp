@@ -400,7 +400,7 @@ TEST("gear in play: what a friend's game can't make isn't shown, and their own o
 	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
 	CHECK(s.guest.In(CHEST, odd) == 1);  // theirs
 	// Another player takes the session's one.
-	s.guest.storage.ShowGear({ CHEST, odd, -1 });
+	s.guest.storage.ShowGear({ CHEST, odd, -1 }, true);
 	CHECK(s.guest.In(CHEST, odd) == 1);
 	s.Close();
 	CHECK(s.guest.In(CHEST, odd) == 1);
@@ -1458,5 +1458,274 @@ TEST("gear in play: with it off the guns there are change not a byte on the wire
 		}
 		CHECK(with[side].size() > 20u);
 		CHECK(with[side] == without[side]);
+	}
+}
+
+// ---- the host's switch --------------------------------------------------------------------------------------------------
+
+namespace
+{
+	// An evening on the session's file with the host's switch (bSharedStorageGear) on or off, from the saves of the one before.
+	struct Evening
+	{
+		Both s;
+
+		Evening(const TempSessionFile& a_file, bool a_on) :
+			s([&] {
+				auto options = GearTest::Options(a_on);
+				options.sessionFile = a_file.path.string();
+				return options;
+			}())
+		{}
+
+		void From(const std::pair<Game::Save, Game::Save>& a_saves)
+		{
+			s.host.Restart(a_saves.first);
+			s.guest.Restart(a_saves.second);
+		}
+
+		std::pair<Game::Save, Game::Save> Saves() { return { s.host.SaveGame(s.f), s.guest.SaveGame(s.f) }; }
+
+		// Shares go out on ticks of the server's own, once the host's game has said how far it is.
+		void WaitFor(const std::function<bool()>& a_done)
+		{
+			for (int more = 0; more < 150 && !a_done(); ++more) {
+				std::this_thread::sleep_for(std::chrono::milliseconds{ 2 });
+				s.host.now += StorageView::Client::TELL_DONE_EVERY;
+				s.host.Frame(s.f);
+				s.guest.Frame(s.f);
+				s.Settle();
+			}
+		}
+	};
+
+	// The host's menu: the switch turned as the session runs.
+	void Switch(Both& a_s, bool a_on)
+	{
+		auto rules = a_s.host.rules;
+		rules.storageGear = a_on;
+		a_s.f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostCommand{ .action = Protocol::HostAction::kSetRules, .rules = { .rules = rules } }));
+		a_s.Settle();
+	}
+}
+
+TEST("gear switch: which half a game turns on, as the rules say")
+{
+	using StorageGate::GearHalf;
+	Protocol::SessionRules rules;
+	rules.sharedStorage = true;
+	CHECK((GearHalf::Of(rules, true) == GearHalf{ false, false }));
+	rules.storageGear = true;
+	CHECK((GearHalf::Of(rules, true) == GearHalf{ true, true }));
+	CHECK((GearHalf::Of(rules, false) == GearHalf{ true, true }));
+	rules.sharedStorage = false;  // under shared storage: nothing without it
+	CHECK((GearHalf::Of(rules, true) == GearHalf{ false, false }));
+	rules.sharedStorage = true;
+	rules.storageGear = false;
+	rules.gearKept = true;  // off in a session that has some: the host's game goes on counting
+	CHECK((GearHalf::Of(rules, true) == GearHalf{ true, false }));
+	CHECK((GearHalf::Of(rules, false) == GearHalf{ false, false }));
+}
+
+TEST("gear switch: the first evening of an older session with it on takes in the guns of both, and none is lost or doubled")
+{
+	for (const bool older : { false, true }) {  // older: the host's save is from before the evening's moves
+		TempSessionFile                   file;
+		std::pair<Game::Save, Game::Save> saves;
+		{
+			Evening e{ file, false };
+			auto&   s = e.s;
+			s.host.holders[CHEST] = { { AMMO, 40 }, { s.host.Number(Gun(GUN)), 2 } };
+			s.guest.holders[CHEST] = { { AMMO, 5 }, { s.guest.Number(Legendary()), 1 } };
+			s.guest.carried = { { s.guest.Number(Gun(GUN)), 1 } };
+			s.Start();
+			auto early = s.host.SaveGame(s.f);
+			s.Open();
+			CHECK(Both::In(s.guest, Gun(GUN)) == 0);
+			s.guest.Take(s.f, CHEST, AMMO, 7);
+			s.Settle();
+			s.Close();
+			saves = e.Saves();
+			CHECK(saves.second.gear.empty());
+			if (older) {
+				saves.first = std::move(early);
+			}
+		}
+		Evening e{ file, true };
+		auto&   s = e.s;
+		e.From(saves);
+		s.Start();
+		s.Open();
+		CHECK(Both::In(s.guest, Gun(GUN)) == 2);
+		CHECK(Both::In(s.host, Legendary()) == 1);
+		s.guest.Take(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+		s.Settle();
+		s.Close();
+		CHECK(Both::In(s.host, Gun(GUN)) == 1);
+		CHECK(s.All(Gun(GUN)) == 3);
+		CHECK(s.All(Legendary()) == 1);
+		CHECK(s.guest.Carried(AMMO) == 7);
+		CHECK(s.host.In(CHEST, AMMO) == 38);
+	}
+}
+
+TEST("gear switch: turned on as the session runs a friend's open view closes, and the next one has the guns")
+{
+	Both s{ GearTest::Options(false) };
+	s.host.holders[CHEST] = { { AMMO, 40 }, { s.host.Number(Gun(GUN)), 2 } };
+	s.guest.holders[CHEST] = { { s.guest.Number(Legendary()), 1 } };
+	s.Start();
+	s.Open();
+	REQUIRE(s.guest.menu);
+	CHECK(!s.guest.gear);
+	s.host.OpenMenu(s.f, CHEST);
+	Switch(s, true);
+	CHECK(s.host.rules.storageGear);
+	CHECK(!s.host.gear);  // a menu is open on what was read without them: it waits
+	s.host.CloseMenu(s.f);
+	s.host.Frame(s.f);
+	CHECK(s.host.gear);
+	s.Settle();
+	CHECK(!s.guest.storage.State().Viewing());
+	s.Close();
+	s.guest.Frame(s.f);
+	CHECK(s.guest.gear);
+	s.Settle();
+	s.Open();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 2);
+	CHECK(Both::In(s.host, Legendary()) == 1);
+	s.Close();
+	CHECK(s.All(Gun(GUN)) == 2);
+	CHECK(s.All(Legendary()) == 1);
+
+	// Off changes nothing while it runs.
+	Switch(s, false);
+	s.Settle();
+	CHECK(s.host.gear);
+	CHECK(s.guest.gear);
+	CHECK(s.host.rules.storageGear);
+	s.Open();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 2);
+	s.Close();
+	CHECK(s.All(Legendary()) == 1);
+}
+
+TEST("gear switch: hosted again with it off each friend has their guns back, the host's stay and aren't shown, and on again all is as before")
+{
+	for (const bool opens : { false, true }) {  // opens: the friend looks into the container before theirs has come back
+		TempSessionFile                   file;
+		std::pair<Game::Save, Game::Save> saves;
+		{
+			Evening e{ file, true };
+			auto&   s = e.s;
+			s.host.holders[CHEST] = { { AMMO, 40 }, { s.host.Number(Gun(GUN)), 2 } };
+			s.guest.holders[CHEST] = { { AMMO, 5 }, { s.guest.Number(Legendary()), 1 } };
+			s.guest.carried = { { s.guest.Number(Gun(GUN)), 1 } };
+			s.Start();
+			s.Open();
+			s.guest.Put(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+			s.Settle();
+			s.Close();
+			REQUIRE(Both::In(s.host, Legendary()) == 1);
+			REQUIRE(Both::In(s.host, Gun(GUN)) == 3);
+			saves = e.Saves();
+		}
+		{
+			Evening e{ file, false };
+			auto&   s = e.s;
+			e.From(saves);
+			s.Start();
+			CHECK(s.host.gear);
+			CHECK(!s.guest.gear);
+			if (opens) {
+				s.Open();
+				CHECK(s.guest.In(CHEST, AMMO) == 45);
+				CHECK(Both::In(s.guest, Gun(GUN)) == 0);
+			}
+			e.WaitFor([&] { return Both::In(s.host, Legendary()) == 0 && Both::In(s.host, Gun(GUN)) == 2; });
+			if (opens) {
+				s.Close();
+			}
+			e.WaitFor([&] { return Both::In(s.guest, Legendary()) == 1 && Both::In(s.guest, Gun(GUN)) == 1; });
+			CHECK(Both::In(s.host, Legendary()) == 0);
+			CHECK(Both::In(s.guest, Legendary()) == 1);
+			CHECK(Both::In(s.host, Gun(GUN)) == 2);
+			CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+			CHECK(s.host.In(CHEST, AMMO) == 45);  // the rest goes on being shared
+			CHECK(s.All(Gun(GUN)) == 3);
+			CHECK(s.All(Legendary()) == 1);
+			// A gun of theirs put in there isn't the pile's.
+			s.Open();
+			s.guest.Take(s.f, CHEST, s.guest.Number(Legendary()), 1);
+			s.Settle();
+			s.Close();
+			CHECK(s.All(Legendary()) == 1);
+			saves = e.Saves();
+		}
+		Evening e{ file, true };
+		auto&   s = e.s;
+		e.From(saves);
+		s.Start();
+		s.Open();
+		s.Close();
+		CHECK(Both::In(s.host, Gun(GUN)) == 3);
+		CHECK(s.All(Gun(GUN)) == 3);
+		CHECK(s.All(Legendary()) == 1);
+	}
+}
+
+// The host's half goes on telling its player's moves there, but for one that is a gift: at a settlement's workbench none is, elsewhere
+// with the host's bContainerGifts off (Gifts::GiftPlace).
+TEST("gear switch: hosted again with it off, a gun the host puts in isn't shown in a friend's open view, at a workbench as in a chest: there is one")
+{
+	for (const bool bench : { false, true }) {
+		TempSessionFile                   file;
+		std::pair<Game::Save, Game::Save> saves;
+		const auto                        places = [&](Both& a_s) {
+			for (auto* game : { &a_s.host, &a_s.guest }) {
+				game->holderFacts[CHEST].workshop = bench;
+			}
+		};
+		{
+			Evening e{ file, true };
+			auto&   s = e.s;
+			places(s);
+			s.host.holders[CHEST] = { { AMMO, 40 }, { s.host.Number(Gun(GUN)), 1 } };
+			s.host.carried = { { s.host.Number(Gun(GUN)), 1 }, { s.host.Number(Legendary()), 1 } };
+			s.Start();
+			s.Open();
+			REQUIRE(Both::In(s.guest, Gun(GUN)) == 1);
+			s.Close();
+			saves = e.Saves();
+		}
+		Evening e{ file, false };
+		auto&   s = e.s;
+		places(s);
+		e.From(saves);
+		s.Start();
+		REQUIRE(s.host.gear);
+		REQUIRE(!s.guest.gear);
+		s.Open();
+		REQUIRE(s.guest.In(CHEST, AMMO) == 40);
+		for (const auto& gun : { Gun(GUN), Legendary() }) {  // one the session has a number for, and one it is named now
+			s.host.Put(s.f, CHEST, s.host.Number(gun), 1);
+			s.Settle();
+			CHECK(Both::In(s.guest, gun) == 0);
+			s.guest.Take(s.f, CHEST, s.guest.Number(gun), 1);
+			s.Settle();
+			CHECK(s.guest.Carried(s.guest.Number(gun)) == 0);
+		}
+		// The change is done all the same: what comes after it arrives, and a gun taken out again is none too few.
+		s.host.carried[AMMO] = 5;
+		s.host.Put(s.f, CHEST, AMMO, 5);
+		s.host.Take(s.f, CHEST, s.host.Number(Gun(GUN)), 1);
+		s.Settle();
+		CHECK(s.guest.In(CHEST, AMMO) == 45);
+		CHECK(Both::In(s.guest, Gun(GUN)) == 0);
+		s.Close();
+		CHECK(Both::In(s.host, Gun(GUN)) == 1);
+		CHECK(Both::In(s.host, Legendary()) == 1);
+		CHECK(s.All(Gun(GUN)) == 2);
+		CHECK(s.All(Legendary()) == 1);
 	}
 }

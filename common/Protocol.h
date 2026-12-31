@@ -270,7 +270,7 @@ namespace Protocol
 	//
 	// After 0.45.1 too: the numbers that stand for weapons and armor in shared storage
 	// (kNameGear 290, kGearTable 291). New message ids only, no welcome bytes; session layout 62, only once there is
-	// such a number, a gift in the pile or a container for some only. Nothing sends them yet.
+	// such a number, a gift in the pile or a container for some only.
 	//
 	// After 0.46.0 (the release that takes it is a new minor version): the settlements each player owns and those a friend's game runs
 	// (kReportOwnSettlements 298, kSettlementRunners 299). New message ids only, no welcome bytes; session layout 64, only once a friend's game runs one.
@@ -291,6 +291,8 @@ namespace Protocol
 	//
 	// The same: which built piece an alias of a shared quest holds in the host's game (kAliasPiece 304, AliasPiece). A new message id only,
 	// no welcome bytes; not in the session file: the host's game says it afresh after a restart.
+	//
+	// 0.48.0: the rules carry a byte more, last (SessionRules::storageGear and gearKept).
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -1030,6 +1032,13 @@ namespace Protocol
 		// save loaded after it still finds its moves undone or done again. No setting: only the server sets it.
 		bool storageKept = false;
 		[[nodiscard]] bool KeepsStorage() const { return sharedStorage || storageKept; }
+		// Weapons and armor are in shared storage too, each kind of them under a number (common/GearTable.h; bSharedStorageGear, on
+		// by default there). Nothing without sharedStorage. It may go on as the session runs, never off: turned off, it counts from
+		// the next time the host starts hosting.
+		bool storageGear = false;
+		// With storageGear off: the session has such numbers from when it was on. The host's game goes on counting them in its
+		// containers, and each friend is handed theirs; nobody is shown any, and none go in. The server's word, no setting.
+		bool gearKept = false;
 
 		// Gifts (src/game/GiftBook.h): a weapon or armor a player puts in a container (not a workbench, a vendor's or a
 		// companion's) is given: it lies there in every friend's copy of the container, and the server grants it to whoever
@@ -1133,6 +1142,8 @@ namespace Protocol
 			out.perPlayerLoot = perPlayerLoot;
 			out.containerGifts = containerGifts;
 			out.storageKept = storageKept;  // the server's alone to say
+			out.storageGear = storageGear || a_asked.storageGear;  // on as it runs, off only from the next hosting
+			out.gearKept = gearKept;
 			out.sharedWorkshop = sharedWorkshop;
 			out.whoBuilds = whoBuilds;
 			return out.Clamped();
@@ -5350,6 +5361,7 @@ namespace Protocol
 		a_w.U8(static_cast<std::uint8_t>(rules.whoBuilds));  // 0.37.0
 		a_w.U8(rules.groupRestart ? 1 : 0);
 		a_w.U8(rules.storageKept ? 1 : 0);  // 0.44.0
+		a_w.U8(static_cast<std::uint8_t>((rules.storageGear ? 1 : 0) | (rules.gearKept ? 2 : 0)));  // 0.48.0
 	}
 
 	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
@@ -5384,6 +5396,9 @@ namespace Protocol
 		rules.whoBuilds = static_cast<BuildRule>(a_r.U8());  // 0.37.0
 		rules.groupRestart = a_r.U8() != 0;
 		rules.storageKept = a_r.U8() != 0;  // 0.44.0
+		const auto gear = a_r.U8();  // 0.48.0
+		rules.storageGear = (gear & 1) != 0;
+		rules.gearKept = (gear & 2) != 0;
 		return rules.Clamped();
 	}
 

@@ -1,4 +1,4 @@
-// Single moves of weapons and armor at the host's shared containers (Server::Options::storageGear), against a real server: every
+// Single moves of weapons and armor at the host's shared containers (SessionRules::storageGear), against a real server: every
 // gun is counted in every world at the end. What a viewer is told is in StorageGearGameTests.cpp, stashes and shares in
 // StorageGearStashTests.cpp.
 

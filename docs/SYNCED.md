@@ -112,7 +112,8 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Locks | Synced | A lock one of you picks, or opens with a key or a terminal, is open for everyone. |
 | Terminals | Partly | What you read on a terminal is your own. What it opens or unlocks is shared. |
 | Loot in containers and on bodies | Synced | Ammo, aid, food, junk and caps: what one of you takes is gone for the others. A chest and a body start with the same loot in every game (from 0.27.0; not an NPC spawned at run time, nor a chest already rolled in your save before the session). |
-| Weapons and armor in containers and on bodies | Your own | Each game keeps its own. A friend's looted gun stays on your copy of the body. |
+| Weapons and armor in homes' and settlements' containers | New, not seen in a game yet | One copy, the host's, each with its mods, name and condition (`bSharedStorageGear`, with `bSharedStorage`). Your own go in as you first look, and what is left of them comes back as you leave. |
+| Weapons and armor in other containers and on bodies | Your own | Each game keeps its own. A friend's looted gun stays on your copy of the body. |
 | The weapon a dying NPC drops | Synced | It goes back into the body in every game (from 0.27.0), so it is on the body for each of you, not on the ground in one game only, and the body holds the same rounds as before. |
 | Keys, notes, holotapes, bobbleheads, magazines | Your own | Each of you collects your own. |
 | Items lying about | Synced | Picked up by one of you, gone for all. |

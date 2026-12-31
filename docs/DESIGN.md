@@ -4025,7 +4025,12 @@ counts every item across the host's chest and the players' inventories in each s
     session file, and come the next time.
   - *The co-save's `STSH` record* holds what waits, the containers only the session changed, and the characters, whatever session the save
     was made in.
-  - *Weapons and armor* (off: `Server::Options::storageGear`, which nothing turns on, and no game sends or reads any of it yet). The pile
+  - *Weapons and armor* (`SessionRules::storageGear`, the host's `bSharedStorageGear`, on by default, 0.48.0). On from the menu it counts at
+    once: the server closes the friends' views, tells the rule, and each game turns its own half on (`StorageGate::GearHalf`) once no
+    container or workbench menu is open there. Off counts from the next hosting. A session that has numbers by then says so
+    (`SessionRules::gearKept`): the host's game goes on counting its containers' guns, as a listing without them would read as taken off
+    the friends' shares, the server hands each friend here theirs (`ServerRun::pileWork`) and leaves guns out of what it shows, and a gun
+    put into a container is a gift again. The shares of a friend who is away wait for them. The pile
     counts items by one number, and two guns of one base can differ in their mods, name and condition. So each kind that differs in one of
     these gets a number of its own from the server (`common/GearTable.h`), at most 8192 in a session and never given back, and the pile, the
     listings and the moves have that number where another item has its base. The first item of a kind is kept whole, and every later one
@@ -8031,9 +8036,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   owner table and bench links, then the catch-up their game settles against; `Storage::OnRuleChanged` takes our side out of
   the old rule and into the new as a rejoin does); turned off, it closes friends' views (the book is kept, as a run with the
   rule off keeps it). `rules set storageGear on` puts weapons and
-  armor in shared storage until that server stops, never off again as it runs (what is a friend's in there could not be told of any
-  more); no game is told, each turns its own half on with `storage gear on` for the session it is in, the host's only once its server
-  has (names sent before that would be left out) (tests/StorageDevTests.cpp). The ini is left as it is (tests/DevRulesTests.cpp). Who may build at the host's settlements
+  armor in shared storage as the host's menu does, never off again as it runs (tests/StorageDevTests.cpp). The ini is left as it is (tests/DevRulesTests.cpp). Who may build at the host's settlements
   (`SessionRules::whoBuilds`, 0.37.0: a byte after `creatureKillMoves`, everyone unless the host says otherwise, an unknown
   value read as everyone) changes as the session runs too, by the host's own game alone (kSetBuilders 243: the rule, and the
   friends chosen or no longer chosen, by player id; one it doesn't name stays as they were). The server keeps the chosen
@@ -11384,7 +11387,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kReportStash` | a friend's game, of its own copy of a container the host keeps | the one pile on, the event budget, the sender's moves settled, the sender not leaving, the container listed and open; 1 to 1024 stacks, one per item; only while the pile's third of the log has room for each and its way back (else refused) | (the change it makes is one by nobody) | yes (`kStashRefused`, or the change) |
 | `kReportPileDone` | the hosting game | the server's local player only; no further than the log goes; at most 1024 takes that wait, ascending | - | no |
 | `kLeaving` | a friend's game | once; its share goes out within the time limit | - | yes (`kGoodbye`) |
-| `kNameGear` (290) | any game, of its own numbers for weapons and armor | the switch for gear on (`Server::gearOn`; no game sends it yet); outside the event budget, as one left out would shift every later number of the sender's; it must go on from the sender's last number; 1 to 64 entries, 8192 a game, each of forms every game could have (a blank one keeps its number); a friend adds at most 2048 new kinds in a run of the server, the host's game any | - | the kinds, as `kGearTable` |
+| `kNameGear` (290) | any game, of its own numbers for weapons and armor | the switch for gear on (`ServerRun::gearOn`: `bSharedStorageGear`, or a session that has some); outside the event budget, as one left out would shift every later number of the sender's; it must go on from the sender's last number; 1 to 64 entries, 8192 a game, each of forms every game could have (a blank one keeps its number); a friend adds at most 2048 new kinds in a run of the server, the host's game any | - | the kinds, as `kGearTable` |
 | `kGearTable` (291) | the server alone | sent to a player before the first message that has the number, each number once a connection | what later messages call a weapon or armor (`src/game/GearWire.h`) | yes (layout 62) |
 | `kSetStorageAccess` (292) | the container's owner: the host, for one without a rule (no game sends it yet) | the event budget; a reference every game shares, a known rule, at most 64 changes, each a player the session keeps an identity of (others are skipped); from anyone else it does nothing and is logged once; one that doesn't fit (too many containers with a rule, or too many chosen) changes nothing, and the owner is told how it stands | - | the rule, by identity (layout 62) |
 | `kStorageAccess` (293) | the server alone | as a player joins, for each container with a rule, and at each change of it for those it is about; the rule and who is chosen to its owner alone | the game refuses moves there (`src/game/StorageGuard.h`) | no (made from the rule) |

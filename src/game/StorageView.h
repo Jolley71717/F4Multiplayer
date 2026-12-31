@@ -1712,8 +1712,15 @@ namespace StorageView
 		}
 
 		// Another player's change of weapons or armor goes into the copy we view.
-		void ShowGear(const Protocol::ContainerChange& a_change)
+		//
+		// a_open false: our half of weapons and armor isn't on (Storage::GearOpen), so nothing of ours tells the session when our player
+		// takes one. Another's put isn't shown then, or their take of it would leave a second one in the container; what goes out still
+		// goes, as far as it was shown.
+		void ShowGear(const Protocol::ContainerChange& a_change, bool a_open)
 		{
+			if (a_change.count > 0 && !a_open) {
+				return;
+			}
 			if (side.Shows(a_change.container)) {
 				ChangeView(a_change.container, a_change.item, a_change.count);
 			}

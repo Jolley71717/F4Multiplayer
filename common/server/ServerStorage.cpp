@@ -147,7 +147,14 @@ namespace ServerParts
 	// the session has numbers: its log and its pile hold them, and no game could say what they are.
 	bool ServerRun::gearOn()
 	{
-		return gearKept || (options.storageGear && options.storagePile);
+		return gearKept || gearOpen();
+	}
+
+	// The rule is on: friends are shown the guns there, and theirs go in. (gearOn without it: the session has numbers, and what is a
+	// friend's goes home, pileWork.)
+	bool ServerRun::gearOpen()
+	{
+		return options.storagePile && options.rules.storageGear;
 	}
 
 	// A game says what its own next numbers stand for. Not against the event budget: one left out would shift every later number of
@@ -296,7 +303,7 @@ namespace ServerParts
 		const bool wanted = !back.empty();
 		std::erase_if(back, [&](const DropStore::Wanted& a_want) { return !storage.Fresh(a_want.container) || !pile.Knows(a_want.container); });
 		std::vector<std::pair<Protocol::DroppedItem, std::uint32_t>> in;
-		if (pileOn() && !pileStopping) {
+		if (pileOn() && gearOpen() && !pileStopping) {
 			bool any = false;
 			drops.ForEachGift([&](const Protocol::DroppedItem& a_gift) {
 				any = true;
@@ -408,6 +415,12 @@ namespace ServerParts
 	// What a container holds, to a player who views it: the one way contents are sent.
 	void ServerRun::showContents(Player& a_player, const Protocol::StorageListing& a_contents)
 	{
+		if (!gearOpen()) {
+			auto contents = a_contents;
+			std::erase_if(contents.stacks, [](const Protocol::StorageStack& a_stack) { return Protocol::IsGearNumber(a_stack.item); });
+			send(a_player.key, Protocol::Encode(contents, Protocol::MessageType::kStorageContents), true);
+			return;
+		}
 		tellGearOf(a_player, a_contents.stacks);
 		send(a_player.key, Protocol::Encode(a_contents, Protocol::MessageType::kStorageContents), true);
 	}
@@ -685,7 +698,7 @@ namespace ServerParts
 			if (pileOn()) {
 				Protocol::StorageListing earlier{ view->container, 0, {} };
 				for (const auto& [item, count] : storage.Earlier(view->container, containerChanges, pile.UnputOf(a_player.id))) {
-					if (earlier.stacks.size() < Protocol::MAX_STORAGE_STACKS) {
+					if (earlier.stacks.size() < Protocol::MAX_STORAGE_STACKS && (gearOpen() || !Protocol::IsGearNumber(item))) {
 						earlier.stacks.push_back({ item, static_cast<std::int32_t>((std::min<std::int64_t>)(count, Protocol::MAX_ITEM_COUNT)) });
 					}
 				}
@@ -1076,6 +1089,7 @@ namespace ServerParts
 			settleGifts();
 		}
 		handOutShut(a_now);
+		const bool gearHome = pileOn() && gearKept && !gearOpen();  // friends' weapons and armor, with the rest staying
 		const bool leaving = std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.leavingAt && !a_entry.second.goodbyeSaid; });
 		if (!leaving && pileReleasing.empty()) {
 			// (A stop closes every link at once and drops what is still on its way: each friend's game says its goodbye back first.)
@@ -1085,14 +1099,18 @@ namespace ServerParts
 				saveRequested = true;
 				handedOut = true;  // (what is an absent friend's waits in the session)
 			}
-			if (pileOn() || pile.Idle()) {
+			if ((pileOn() && !gearHome) || pile.Idle()) {
 				return;
 			}
 		}
 		const auto first = containerChanges.size();
 		for (auto& [key, player] : players) {
-			if (player.welcomed && !player.local && player.storageSettled && !player.worldStateOwed && player.waitingHello.empty() && (player.leavingAt || !pileOn())) {
-				sharesOut(pile.SharesOf(player.id));
+			if (player.welcomed && !player.local && player.storageSettled && !player.worldStateOwed && player.waitingHello.empty() && (player.leavingAt || !pileOn() || gearHome)) {
+				auto shares = pile.SharesOf(player.id);
+				if (!player.leavingAt && pileOn()) {
+					std::erase_if(shares, [](const auto& a_share) { return !Protocol::IsGearNumber(a_share.item); });
+				}
+				sharesOut(shares);
 			}
 		}
 		for (const auto& [container, since] : pileReleasing) {
@@ -1168,6 +1186,18 @@ namespace ServerParts
 		a_rules.storageKept = true;
 		log(std::format("server: shared storage {} as the session runs", a_on ? "on" : "off"));
 		return begins;
+	}
+
+	// Weapons and armor go into shared storage as the session runs (the host's menu, the dev channel), before the games are told.
+	// Friends' views close: no game is shown a gun before it takes part.
+	void ServerRun::openGear()
+	{
+		for (const auto& [key, player] : players) {
+			if (player.welcomed) {
+				closeOwnViews(player);
+			}
+		}
+		log("server: weapons and armor are in shared storage from here on");
 	}
 
 	// A welcome's storage part for everyone here: the owner table and the bench links, then the catch-up marker their game settles its

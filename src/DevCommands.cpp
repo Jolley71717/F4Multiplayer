@@ -5734,8 +5734,7 @@ namespace DevCommands
 		// rules set perPlayerLoot|sharedStorage on|off: the host's game only: that rule for the session as it runs, every game
 		// told (Session::DevSetRule, kSessionRules; the ini is left as it is), so the rig tries a rule both ways without hosting
 		// again or restarting. The games play by it once their `rules` say so.
-		// rules set storageGear on: weapons and armor in shared storage, until this host's server stops (Server::DevRule). Then
-		// `storage gear on` in the host's game, and after it in each friend's.
+		// rules set storageGear on: weapons and armor in shared storage too, as the host's menu turns it on (never off as it runs).
 		std::string Rules(std::string_view a_args)
 		{
 			if (a_args.starts_with("set ")) {
@@ -5747,8 +5746,7 @@ namespace DevCommands
 				if (auto error = Session::DevSetRule(std::string{ words[0] }, words[1] == "on"); !error.empty()) {
 					return "error: " + error;
 				}
-				return gear ? std::string{ "set: storageGear on (next: storage gear on, here and then in each friend's game)" } :
-				              std::format("set: {} {} (every game is told; read rules to see it played by)", words[0], words[1]);
+				return std::format("set: {} {} (every game is told; read rules to see it played by)", words[0], words[1]);
 			}
 			if (a_args == "cut on" || a_args == "cut off") {
 				Downed::SetHelpUpCut(a_args == "cut on");
@@ -6607,7 +6605,7 @@ namespace DevCommands
 
 		// storage: shared storage (Storage.h): status; owners; keeper <ref>; view <ref> / close (what the container menu's show and close do);
 		// count <ref> <item>; take / put <ref> <item> [count] (a transfer between our player and the container, as the menu makes one);
-		// gear [on]: weapons and armor in the pile, for this session (first `rules set storageGear on` on the host); rule <ref> [everyone |
+		// gear: whether our half of weapons and armor in the pile is on; rule <ref> [everyone |
 		// owner | chosen [+<player id>] [-<player id>] ...]: who may use it, asked of the server as its owner; without one, how it is.
 		std::string StorageCommand(std::string_view a_args)
 		{

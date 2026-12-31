@@ -562,8 +562,9 @@ namespace Storage
 		StorageView::Client client{ engine };  // main thread
 		StorageView::Side&  side = client.State();
 		std::atomic<bool>   ruleOn{ false };  // for the menu's entry points, which run on any thread
-		std::atomic<bool>   gearOn{ false };  // weapons and armor in the pile (SetGear)
-		std::uint64_t       gearSession = 0;  // ...for this session only
+		std::atomic<bool>   gearOn{ false };  // weapons and armor in the pile, our half of it (ApplyGear)
+		std::atomic<bool>   gearOpen{ false };
+		StorageGate::GearHalf gearRule;  // what the session's rules ask of our half
 		std::map<std::uint32_t, Protocol::StorageAccessRight> rights;  // what the session said of who may use a container (OnAccess)
 		bool                hosting = false;
 		std::optional<std::uint32_t> menuOn;  // the container our menu is open on (main thread)
@@ -1125,6 +1126,25 @@ namespace Storage
 			return value;
 		}
 
+		// Our half of weapons and armor in the pile goes as the rules say (gearRule). On while a container's or a workbench's menu is open
+		// it waits for the menu to close (Frame): what that shows was read without them.
+		void ApplyGear()
+		{
+			if (gearRule.on && !gearOn && (menuOn || bench.menu != BenchMenu::kNone)) {
+				return;
+			}
+			gearOpen = gearRule.open;
+			if (gearOn.exchange(gearRule.on) == gearRule.on) {
+				return;
+			}
+			StorageGuard::SetGear(gearRule.on);
+			if (gearRule.on && hosting) {
+				side.UnlistAll();        // each container is told again, with them
+				StorageGuard::OnLoad();  // and is looked at now, for what an NPC takes before that
+			}
+			REX::INFO("Storage: weapons and armor are {} shared storage{}", gearRule.on ? "in" : "out of", gearRule.on && !gearRule.open ? ", only until friends have theirs back" : "");
+		}
+
 		std::string_view Name(Keeper a_keeper)
 		{
 			switch (a_keeper) {
@@ -1138,13 +1158,9 @@ namespace Storage
 		}
 	}
 
-	void OnWelcome(bool a_rule, bool a_shared, bool a_hosting, std::uint64_t a_session)
+	void OnWelcome(const Protocol::SessionRules& a_rules, bool a_hosting, std::uint64_t a_session)
 	{
-		// Another session, or a server of ours started again, which takes no names until it is told to.
-		if (gearOn && (a_session != gearSession || (a_hosting && !Session::DevGearOn()))) {
-			SetGear(false);
-			REX::INFO("Storage: weapons and armor are out of shared storage again (another session or server)");
-		}
+		const bool a_rule = a_rules.KeepsStorage(), a_shared = a_rules.sharedStorage;
 		rights.clear();  // told again after this
 		hosting = a_hosting;
 		live = a_session;
@@ -1172,12 +1188,15 @@ namespace Storage
 		scannedAt = {};
 		lostLooks.Clear();
 		lostAt = Clock::now();  // the first look a while after the owner table has come
+		gearRule = StorageGate::GearHalf::Of(a_rules, a_hosting);
+		ApplyGear();
 		REX::INFO("Storage: shared storage {}{} ({} of our moves at a friend's storage still to be answered)", a_shared ? "on" : a_rule ? "off, kept for when it is on again" : "off",
 			a_rule && a_hosting ? " (our game keeps the true copies)" : "", side.InFlight());
 	}
 
-	bool OnRuleChanged(bool a_kept, bool a_shared)
+	bool OnRuleChanged(const Protocol::SessionRules& a_rules)
 	{
+		const bool a_kept = a_rules.KeepsStorage(), a_shared = a_rules.sharedStorage;
 		if (live == 0) {
 			return false;
 		}
@@ -1188,7 +1207,7 @@ namespace Storage
 			REX::INFO("Storage: the session {} keeping storage as it runs: our side as at a rejoin", a_kept ? "starts" : "stops");
 			auto origins = std::pair{ std::move(hostOrigin), std::move(toldOrigin) };  // the server doesn't say them again
 			OnDisconnected();
-			OnWelcome(a_kept, a_shared, host, session);
+			OnWelcome(a_rules, host, session);
 			std::tie(hostOrigin, toldOrigin) = std::move(origins);
 		} else {
 			client.SetShared(a_shared, menuOn, menuOn && KeeperOf(*menuOn) == Keeper::kFriend);
@@ -1199,6 +1218,8 @@ namespace Storage
 				bench.refresh = true;
 			}
 		}
+		gearRule = StorageGate::GearHalf::Of(a_rules, hosting);
+		ApplyGear();
 		if (side.Shared() == was) {
 			return false;
 		}
@@ -1501,6 +1522,7 @@ namespace Storage
 	{
 		buildsFromBench.store(!hosting && bench.menu == BenchMenu::kWorkshop && bench.id != 0 && side.Shows(bench.id));
 		DrainUsed();
+		ApplyGear();
 		TellOrigin();
 		SettleStash();
 		client.Frame();
@@ -1625,42 +1647,9 @@ namespace Storage
 		}
 	}
 
-	void SetGear(bool a_on)
-	{
-		gearOn = a_on;
-		StorageGuard::SetGear(a_on);
-	}
-
 	bool GearOn() { return gearOn; }
 
-	namespace
-	{
-		// The dev channel's: weapons and armor in the pile from now on, until another session. The server first, or it would leave out
-		// the names our game gives them, and with those every later one.
-		std::string TurnGearOn()
-		{
-			if (gearOn) {
-				return "gear=on";
-			}
-			if (live == 0 || !side.Shared()) {
-				return "error: only in a session with shared storage on";
-			}
-			if (menuOn || bench.menu != BenchMenu::kNone) {
-				return "error: close the container or workbench first";
-			}
-			if (hosting && !Session::DevGearOn()) {
-				return "error: rules set storageGear on comes first (the server says so in the log)";
-			}
-			gearSession = live;
-			SetGear(true);
-			if (hosting) {
-				side.UnlistAll();        // each container is told again, with them
-				StorageGuard::OnLoad();  // and is looked at now, for what an NPC takes before that
-			}
-			REX::INFO("Storage: weapons and armor are in shared storage for this session (the dev channel)");
-			return "gear=on";
-		}
-	}
+	bool GearOpen() { return gearOpen; }
 
 	void GearUnknown(std::uint32_t a_container)
 	{
@@ -1671,7 +1660,7 @@ namespace Storage
 		}
 	}
 
-	void ShowGear(const Protocol::ContainerChange& a_change) { client.ShowGear(a_change); }
+	void ShowGear(const Protocol::ContainerChange& a_change) { client.ShowGear(a_change, gearOpen); }
 
 	std::int64_t GearShown(std::uint32_t a_container, std::uint32_t a_item) { return client.Showing(a_container, a_item); }
 
@@ -2099,7 +2088,7 @@ namespace Storage
 			return std::format("related={}", engine.Related() ? "yes" : "no");
 		}
 		if (args[0] == "gear") {
-			return args.size() > 1 && args[1] == "on" ? TurnGearOn() : args.size() > 1 ? "error: gear on (it ends with the session)" : gearOn ? "gear=on" : "gear=off";
+			return gearOn ? gearOpen ? "gear=on" : "gear=going home" : "gear=off";
 		}
 		// Who may use a container. The server decides, as for any player: what it says comes back as our right to it.
 		if (args[0] == "rule" && args.size() > 1) {

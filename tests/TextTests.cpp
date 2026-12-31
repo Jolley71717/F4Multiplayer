@@ -1077,6 +1077,8 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "menu.shared_radio_what", {}, "a radio station plays the same song and the same DJ line, at the same place, for every player who listens to it (host's setting, at once)" },
 		{ "menu.shared_storage", {}, "Shared storage" },
 		{ "menu.shared_storage_what", {}, "containers in homes and settlements have one copy for everyone, the host's (host's setting, at once)" },
+		{ "menu.storage_gear", {}, "Weapons and armor too" },
+		{ "menu.storage_gear_what", {}, "shared storage has weapons and armor in it too, one of each for everyone (host's setting; on at once, off from the next session hosted)" },
 		{ "menu.shared_workshop", {}, "Shared workshop" },
 		{ "menu.shared_workshop_what", {}, "at the host's settlements, what friends build becomes the host's piece, on the host's power grid (host's setting, from the next session hosted)" },
 		{ "menu.shared_workshop_edit", {}, "Friends scrap and store" },

@@ -3,7 +3,7 @@
 # CLAIM    A gun in a shared container is one gun for both players, the very same one; nobody its owner shut out gets anything out of it,
 #          by the menu, the quick list or a companion, and no NPC in a fight arms itself from it.
 # SCENE    Both joined at the mailbox by the street in Sanctuary (00086214), the host's own settlement, shared storage and its weapons
-#          and armor on (dev: rules set storageGear on, storage gear on), the box emptied before each step.
+#          and armor on (dev: rules set storageGear on), the box emptied before each step.
 # CHECK    The guns in the box, on the host and on the friend, each read from its own game, and the gun's mods, condition and name.
 # CONTROL  The raider who took none out of the box takes the same gun off the ground, or the step says VOID. With the rule off the box is
 #          as the game's own.

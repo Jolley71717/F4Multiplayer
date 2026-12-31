@@ -1,4 +1,4 @@
-// Gifts that lie in the host's shared containers and are taken into the one pile (common/DropStore.h, Server::Options::storageGear),
+// Gifts that lie in the host's shared containers and are taken into the one pile (common/DropStore.h, SessionRules::storageGear),
 // against a real server: every gun is counted in every world, and as a gift that lies in the session, at the end. The model is
 // specs/tla/GiftIntake.tla.
 
@@ -652,4 +652,29 @@ TEST("storage gift intake: a file with numbers and a gift in the pile, started w
 	Piled(p, Gun(BARREL), 2, 2);
 	CHECK(p.Total(Gun(SIGHT)) == 1);
 	CHECK(p.Total(Gun(STIMPAK)) == 1);
+}
+
+TEST("storage gift intake: hosted again with weapons and armor out of shared storage, a gun put into the chest is a gift, and goes in once they are in it again")
+{
+	TempSessionFile file;
+	States          states;
+	{
+		Play p{ Saved(file) };
+		p.Ready();
+		p.Gives();
+		Piled(p, Gun(BARREL), 1, 1);  // the session has numbers
+		states = p.Now();
+	}
+	auto off = Saved(file);
+	off.rules.storageGear = false;
+	{
+		Play p{ off, states, true };
+		p.Gives(Gun(SIGHT), 12);
+		CHECK(p.Lying(Gun(SIGHT)) == 1);
+		CHECK(p.host.game.chest.Of(Gun(SIGHT)) == 0);
+		CHECK(p.Total(Gun(SIGHT)) == 1);
+		states = p.Now();
+	}
+	Play p{ Saved(file), states, true };
+	Piled(p, Gun(SIGHT), 1, 1);
 }
