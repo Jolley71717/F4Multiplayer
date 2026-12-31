@@ -1626,6 +1626,18 @@ namespace SharedWorkshop
 		return gathered;
 	}
 
+	// How thick a wire is drawn. The engine's own wiring makes each at 1.5 (+384013 as a wire is loaded between its ends, +392ACB as
+	// one is taken in hand). The workshop's shaping (+38DB50) names no thickness, and a wire with no spline data yet then keeps what
+	// its constructor gives it, 10 (ExtraBendableSplineParams, +2B0F40, ID 2191391): a thick bar (GitHub #1521).
+	inline constexpr float WIRE_THICKNESS = 1.5f;
+	inline constexpr float UNSET_WIRE_THICKNESS = 10.0f;
+
+	// How thick to draw a wire that says a_thickness: one nobody gave a thickness, as a friend's wire had before #1521, as any other.
+	[[nodiscard]] constexpr float WireThickness(float a_thickness)
+	{
+		return a_thickness == UNSET_WIRE_THICKNESS ? WIRE_THICKNESS : a_thickness;
+	}
+
 	// Whether an order gives the wire its shape as the engine's own wiring does: once, after its ends are known (the spline)
 	// and before its 3D is rebuilt and it is made static (MakeReferenceStatic moves it into the cell where the shaping put
 	// it). ConnectSpline (+38DFE0) only links the ends; with no spline extra the wire's half-extent is zero and

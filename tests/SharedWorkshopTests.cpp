@@ -893,6 +893,15 @@ namespace
 	};
 }
 
+TEST("shared workshop: a wire nobody gave a thickness is drawn as thick as any other, and any other keeps its own")
+{
+	CHECK(WireThickness(UNSET_WIRE_THICKNESS) == WIRE_THICKNESS);
+	CHECK(WireThickness(WIRE_THICKNESS) == WIRE_THICKNESS);
+	CHECK(WireThickness(2.0f) == 2.0f);
+	CHECK(WireThickness(9.5f) == 9.5f);
+	CHECK(WireThickness(Protocol::WireShape{}.thickness) == WIRE_THICKNESS);
+}
+
 TEST("shared workshop: the host strings a friend's wire with the connection last to decide its ends' power, so the light it wires stays powered")
 {
 	FakeWireEngine engine;
