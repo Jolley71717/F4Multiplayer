@@ -33,7 +33,7 @@ namespace SpawnPlaces
 		std::size_t session = 0;  // all of them together
 	};
 
-	// One game runs the settlements, so its settlers are the session's. A game may share all its group's places at once
+	// The settlers' places are the session's, whoever runs the settlements, first come. A game may share all its group's places at once
 	// (a settlement or a hangar loading in), then PER_SECOND more: each is a copy placed in every other game.
 	inline constexpr std::array<Limit, GROUPS> LIMITS{ {
 		{ Protocol::MAX_SPAWNS_PER_PLAYER, 128 },

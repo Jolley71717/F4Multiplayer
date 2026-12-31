@@ -16,7 +16,8 @@
 // A settlement has twenty settlers or more and a game shares at most Protocol::MAX_SPAWNS_PER_PLAYER spawns, a fight's worth.
 // So a settler takes none of those: the kind has Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER places of its own, counted apart
 // in the game's own book (SpawnBook::Ours) and by the server, and a fight at a full settlement still has its whole share.
-// Only the host's own game runs a settlement, so its share is the session's (SpawnPlaces.h). What it costs: one Spawn
+// The host's game and friends who run settlements of their own (SettlementRunners.h) have these places between them, first
+// come: the session's share is one game's (SpawnPlaces.h). What it costs: one Spawn
 // message (about 45 bytes) per settler when it is first shared and in each welcome, its states at the NPC stream's rate
 // while the host's game has it loaded, and one more actor in each friend's game near it.
 //
@@ -32,7 +33,7 @@ namespace SettlerSpawns
 
 	struct Facts
 	{
-		bool          serves = false;            // the rule is in force and ours is the host's own game (SharedWorkshop::Serves)
+		bool          serves = false;            // the rule is in force, and our game runs the settlement (the host's, or a friend's own: SettlementRunners)
 		std::uint32_t bench = 0;                 // what the actor is linked to as a workshop's own (WorkshopItemKeyword), 0: nothing
 		bool          benchIsWorkbench = false;  // ...and that is a settlement's workbench
 		bool          benchOurs = false;         // ...which our player owns
@@ -68,9 +69,9 @@ namespace SettlerSpawns
 
 	// ---- The server and a friend's game: whose word a settler is ---------------------------------------------
 
-	// A spawn as it is taken: a settler only when it may be one. The server allows the host's own game's under the rule
-	// (no other game runs a settlement, and no other may take the settlers' places); a friend's game allows one from the
-	// host's game that names a workbench in its own files. Anything else is a plain spawn, placed as any.
+	// A spawn as it is taken: a settler only when it may be one. The server allows, under the rule, the game's that
+	// runs the settlement it names (no other may take the settlers' places); a receiving game allows one that names a
+	// workbench in its own files. Anything else is a plain spawn, placed as any.
 	[[nodiscard]] constexpr Protocol::Spawn Taken(Protocol::Spawn a_spawn, bool a_allowed)
 	{
 		if (IsSettler(a_spawn.kind) && !a_allowed) {

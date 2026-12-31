@@ -697,9 +697,10 @@ namespace ServerParts
 			return;
 		}
 		spawn->playerId = a_player.id;
-		// A settler (protocol 76, src/game/SettlerSpawns.h) is the host's own game's word under the shared workshop's rule:
-		// only that game runs a settlement. Anyone else's is a plain spawn, with a plain spawn's share.
-		*spawn = SettlerSpawns::Taken(*spawn, options.rules.sharedWorkshop && a_player.local);
+		// A settler (protocol 76, src/game/SettlerSpawns.h) is the word of the game that runs the settlement, under the shared
+		// workshop's rule: a friend's at one of theirs (SettlementRunners), else the host's own. Anyone else's is a plain
+		// spawn, with a plain spawn's share.
+		*spawn = SettlerSpawns::Taken(*spawn, options.rules.sharedWorkshop && SettlementRunners::Speaks(settlementRunners.Of(spawn->quest), a_player.id, a_player.local));
 		if (const auto it = spawns.find(spawn->refId); it != spawns.end()) {
 			// Its owner shares an encounter's actor on plain, under its id: its encounter is over (protocol 63,
 			// src/game/Encounters.h). The record takes the new kind, and the others hear it again (their copies stay). Any

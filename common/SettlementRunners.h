@@ -45,6 +45,13 @@ namespace SettlementRunners
 		bool operator==(const Change&) const = default;
 	};
 
+	// Whether a player's word on what is the settlement's own (its settlers) counts: its runner's, or with nobody named the host's
+	// own game's (a_local).
+	[[nodiscard]] constexpr bool Speaks(std::uint32_t a_runner, std::uint32_t a_player, bool a_local)
+	{
+		return a_runner != 0 ? a_runner == a_player : a_local;
+	}
+
 	// The server's.
 	class Book
 	{

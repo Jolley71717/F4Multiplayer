@@ -12310,7 +12310,7 @@ namespace WorkshopSync
 			}
 			facts.theirs = Spawns::CopyIdOf(id) != 0 || Puppets::IsPuppet(&a_actor) || Puppets::IsRegistered(&a_actor) || PieceActor(a_actor) != BuiltWalk::ActorPiece::kNo;
 			facts.bench = a_bench;
-			facts.hostOwns = hostSettlements.Owns(a_bench);
+			facts.hostOwns = PutsAwayAt(a_bench);
 			facts.alive = !a_actor.IsDead(false) && !a_actor.IsDeleted();
 			facts.companion = NpcSync::IsOurCompanion(&a_actor);
 			const auto keyword = CommandKeyword();
@@ -12374,10 +12374,11 @@ namespace WorkshopSync
 		void SettlersAwayFrame(Clock::time_point a_now)
 		{
 			SettlersGuardFrame();
-			if (!PutAwayActive() || !settlersAwayReady || !WatchScriptDisables()) {
+			const auto hosted = PutAwayBenches();
+			if (hosted.empty() || !settlersAwayReady || !WatchScriptDisables()) {
 				if (settlersAway.Size() > 0) {
 					const char* why = !Config::Get().putAwayOwnSettlements ? "bPutAwayOwnSettlements is off" :
-					                  !PutAwayActive()                     ? "no longer the host's settlements" :
+					                  hosted.empty()                       ? "nobody else's settlements any more" :
 					                  !settlersAwayReady                   ? "Actor's Disable is not hooked" :
 					                                                         "the script disable watch was lost";
 					SettlersShowAll(why);
@@ -12388,8 +12389,7 @@ namespace WorkshopSync
 				return;
 			}
 			nextSettlersAway = a_now + PUT_AWAY_EVERY;
-			const auto& hosted = hostSettlements.Owned();
-			// Our actors linked to each of the host's workbenches: the workbench's own list (loaded or not), and the actors in high
+			// Our actors linked to each of those workbenches: the workbench's own list (loaded or not), and the actors in high
 			// process (one linked by a script the list may miss).
 			std::map<std::uint32_t, std::vector<RE::NiPointer<RE::TESObjectREFR>>> found;
 			std::vector<std::uint32_t>                                            looked;
@@ -13757,24 +13757,25 @@ namespace WorkshopSync
 
 	bool AwaitsPutAway(RE::Actor& a_actor)
 	{
-		if (!Protocol::IsSpawnRef(a_actor.GetFormID()) || !PutAwayActive() || !settlersAwayReady || !WatchScriptDisables()) {
+		if (!Protocol::IsSpawnRef(a_actor.GetFormID()) || !settlersAwayReady) {
 			return false;
 		}
 		const auto bench = BenchOf(a_actor);
-		return bench && PutAway::SettlerAwaits(SettlerAwayFacts(a_actor, bench->GetFormID()));
+		return bench && PutsAwayAt(bench->GetFormID()) && WatchScriptDisables() && PutAway::SettlerAwaits(SettlerAwayFacts(a_actor, bench->GetFormID()));
 	}
 
 	std::uint32_t SettlerBenchToShare(RE::Actor& a_actor)
 	{
-		if (!Serves()) {
+		if (!Serves() && !RunsAny()) {
 			return 0;
 		}
 		const auto bench = BenchOf(a_actor);
 		if (!bench) {
 			return 0;
 		}
+		const auto           runner = RunnerOf(bench->GetFormID());
 		SettlerSpawns::Facts facts;
-		facts.serves = true;
+		facts.serves = runner != 0 ? runner == ourId : Serves();
 		facts.bench = bench->GetFormID();
 		facts.benchIsWorkbench = IsWorkbenchAnchor(bench);
 		facts.benchOurs = facts.benchIsWorkbench && HostsBench(bench);

@@ -311,3 +311,42 @@ TEST("server runners: with the rule off nobody runs anything")
 	Owns(f, 2, { SANCTUARYS });
 	CHECK(Tables(Received(f, 1)).empty());
 }
+
+TEST("settlement runners: a settler is the word of whoever runs the settlement, and the host's with nobody named")
+{
+	CHECK(SettlementRunners::Speaks(0, 1, true));
+	CHECK(!SettlementRunners::Speaks(0, 2, false));
+	CHECK(SettlementRunners::Speaks(2, 2, false));
+	CHECK(!SettlementRunners::Speaks(2, 3, false));
+	CHECK(!SettlementRunners::Speaks(2, 1, true));  // the host's own there are put away
+}
+
+TEST("server runners: a friend's settler is taken as one only at a settlement they run, the host's only elsewhere")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	const auto host = JoinAs(f, 1, "Host", HOST);
+	const auto bob = JoinAs(f, 2, "Bob", 0x22);
+	JoinAs(f, 3, "Carol", 0x33);
+	Owns(f, 1, { RED_ROCKETS });
+	Owns(f, 2, { SANCTUARYS });
+	Clear(f, { 1, 2, 3 });
+	const auto recruit = [&](PeerId a_peer, std::uint32_t a_id, std::uint32_t a_bench) {
+		f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Spawn{ 0, a_id, 0x00020593, 0, 0x0000003C, 1000.0f, 2000.0f, 100.0f, 0.0f, a_bench, 0, Protocol::SpawnKind::kSettler }, MT::kReportSpawn));
+		Sync(f, a_peer);
+	};
+	recruit(2, 0xFF001001, SANCTUARY);
+	recruit(2, 0xFF001002, RED_ROCKET);
+	recruit(1, 0xFF001003, RED_ROCKET);
+	recruit(1, 0xFF001004, SANCTUARY);
+	const auto got = Decoded(Received(f, 3), MT::kSpawned, [](auto a_data) { return Protocol::DecodeSpawn(a_data); });
+	REQUIRE(got.size() == 4);
+	CHECK(got[0].playerId == bob);
+	CHECK(got[0].kind == Protocol::SpawnKind::kSettler);
+	CHECK(got[0].quest == SANCTUARY);
+	CHECK(got[1].kind == Protocol::SpawnKind::kPlain);
+	CHECK(got[1].quest == 0);
+	CHECK(got[2].playerId == host);
+	CHECK(got[2].kind == Protocol::SpawnKind::kSettler);
+	CHECK(got[3].kind == Protocol::SpawnKind::kPlain);
+}
