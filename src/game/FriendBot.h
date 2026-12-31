@@ -15,6 +15,9 @@ namespace FriendBot
 	// friendbot ... (FriendBotPlan::USAGE).
 	std::string Command(std::string_view a_args);
 
+	// travelto ... (TripPlan.h): our player walks to a reference by itself. Never while the bot is on.
+	std::string Travel(std::string_view a_args);
+
 	// At the plugin's load, on the main thread (dev channel only): the save check (BGSSaveLoadManager::IsSavingAllowed) and
 	// the Pip-Boy key (PipboyHandler::HandleEvent) ask the engine whether the player is AI-driven, and refuse when it is; at
 	// both calls the bot lets go of the player first (FriendBotPlan.h says where and why).

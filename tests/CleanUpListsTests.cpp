@@ -56,6 +56,7 @@ namespace
 		OffList{ "MemoryLounger", LEFT | SAVED, "gives our player's controls back, session or not" },
 		OffList{ "MenuIcons", LEFT | SAVED | LOADED, DRAWN },
 		OffList{ "Overboss", SAVED | LOADED, "reads his quest and his shield again at each look; a friend's word on the shield runs out by itself" },
+		OffList{ "ParkedSuits", SAVED, "what it hides or moves of our own frames is their 3D, in no save, or our game's own place for one" },
 		OffList{ "Party", SAVED, OF_SESSION },
 		OffList{ "Puppets", LEFT | SAVED | LOADED, "whoever registered a figure (RemotePlayers, NpcSync) takes it off, and they are on every list" },
 		OffList{ "QuestRewards", SAVED, OURS },

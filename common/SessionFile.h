@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameUseBook.h"
 #include "GearTable.h"
 #include "Protocol.h"
 #include "StoryWire.h"
@@ -135,14 +136,15 @@ namespace SessionFile
 	// count and each after the marks of 60. A session with none of them is written as before (61 or older); a file before 62 reads
 	// as one with no number given and everybody allowed everywhere, and a change of such a number in it is left out (LeaveOutRawGear).
 	// An older build would take the numbers for items, so Save leaves it no file to open, as with 61's.
-	// 63 is the placed power armor frames' (another branch's, which this build doesn't read). What it adds goes right after what 62
-	// adds, ahead of what 64 adds, and a file of 64 then holds both.
+	// 63 adds to 62 who last used each power armor frame a plugin placed (Snapshot::frameUses, a count and each record after what
+	// 62 adds; common/FrameUseBook.h). A session where nobody used one is written as before (62 or older); a file before 63 reads
+	// as one with none known: such a frame then goes to the first whose save holds it.
 	// 64 adds the settlements friends' games run (Snapshot::settlementRunners, a count and each workbench and player, ascending;
 	// common/SettlementRunners.h). A session with none is written as before (62 or older); a file before 64 reads as one with
 	// none: each gets its first runner anew, and what others had built there goes from the session with that.
 	inline constexpr std::uint16_t FORMAT = 64;
 	inline constexpr std::uint16_t SETTLEMENT_RUNNERS = 64;
-	inline constexpr std::uint16_t OTHERS_63 = 63;
+	inline constexpr std::uint16_t FRAME_USES = 63;
 	inline constexpr std::uint16_t GEAR = 62;
 	inline constexpr std::uint16_t PILE = 61;
 	inline constexpr std::uint16_t LOCK_MARKS = 60;
@@ -158,7 +160,7 @@ namespace SessionFile
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
 	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those,
 	// 55 the bound accounts, 56 the chosen builders, 57 trades, 58 what waits for the host, 59 both of those, 60 the locks' marks, 61 the shares of the one pile,
-	// 62 the gear table, the gifts in the pile and who may use a container, 63 the placed power armor frames used (another branch's),
+	// 62 the gear table, the gifts in the pile and who may use a container, 63 the placed power armor frames used,
 	// 64 the settlements friends' games run. The next free one is 65.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
@@ -215,6 +217,7 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasWaiting(std::uint16_t a_format) { return a_format >= WAITING_BUILDS; }
 	[[nodiscard]] constexpr bool HasLockMarks(std::uint16_t a_format) { return a_format >= LOCK_MARKS; }
 	[[nodiscard]] constexpr bool HasPile(std::uint16_t a_format) { return a_format >= PILE; }
+	[[nodiscard]] constexpr bool HasFrameUses(std::uint16_t a_format) { return a_format >= FRAME_USES; }
 	[[nodiscard]] constexpr bool HasGear(std::uint16_t a_format) { return a_format >= GEAR; }
 	[[nodiscard]] constexpr bool HasSettlementRunners(std::uint16_t a_format) { return a_format >= SETTLEMENT_RUNNERS; }
 
@@ -226,14 +229,15 @@ namespace SessionFile
 	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no identity bound to
 	// a Steam account (a_boundAccounts), one with no friend chosen to build (a_builders), one with nothing given from player to
 	// player (a_trades), one where nothing ever waited for the host (a_waiting), one with no lock marked that never went back
-	// (a_lockMarks), one with no pile (a_pile), one with no number for gear, gift in the pile or container for some only (a_gear), or
-	// one where no friend's game runs a settlement (a_settlementRunners).
+	// (a_lockMarks), one with no pile (a_pile), one with no number for gear, gift in the pile or container for some only (a_gear), one
+	// where nobody used a placed power armor frame (a_frameUses), or one where no friend's game runs a settlement (a_settlementRunners).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
 		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false, bool a_lockMarks = false, bool a_pile = false,
-		bool a_gear = false, bool a_settlementRunners = false)
+		bool a_gear = false, bool a_frameUses = false, bool a_settlementRunners = false)
 	{
 		return a_settlementRunners ? SETTLEMENT_RUNNERS :
+		       a_frameUses        ? FRAME_USES :
 		       a_gear             ? GEAR :
 		       a_pile             ? PILE :
 		       a_lockMarks        ? LOCK_MARKS :
@@ -261,7 +265,7 @@ namespace SessionFile
 
 	[[nodiscard]] constexpr bool Readable(std::uint16_t a_format)
 	{
-		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51 && a_format != OTHERS_63);
+		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51);
 	}
 
 	// A gift taken into the pile (Snapshot::giftMarks): which, and the numbered change that put it in.
@@ -332,6 +336,10 @@ namespace SessionFile
 		// can't take back (common/SessionBack.h; Protocol::Welcome). Layout 60, as the marks of refStates.
 		std::uint32_t                                       wentBack = 0;
 		std::uint32_t                                       wentBackBeyond = 0;
+		// Who last used each placed power armor frame, by frame (common/FrameUseBook.h). Layout 63.
+		std::vector<FrameUseBook::Record>                   frameUses;
+		// ... and where an NPC left one no player ever used, in the same layout.
+		std::vector<FrameUseBook::Left>                     framesLeft;
 		std::vector<Protocol::QuestStage>                   questStages;
 		std::optional<Protocol::WorldTime>                  worldTime;
 		std::vector<std::pair<std::uint32_t, std::uint8_t>> markers;
@@ -396,7 +404,7 @@ namespace SessionFile
 		[[nodiscard]] bool Empty() const
 		{
 			return deadActors.empty() && containerChanges.empty() && pickedUp.empty() && refStates.empty() && questStages.empty() && !worldTime && markers.empty() && workshopItems.empty() && drops.empty() && traps.empty() &&
-			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && !HasGear() && settlementRunners.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
+			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && !HasGear() && frameUses.empty() && framesLeft.empty() && settlementRunners.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
 			       rollLives.empty() && builtContents.empty() && questAliasDeaths.empty() && storyPicks.empty() && storyPrints.empty() && storyAside.empty();
 		}
 	};
@@ -436,7 +444,7 @@ namespace SessionFile
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }),
 			a_snapshot.waitingNumber != 0 || !a_snapshot.waiting.empty() || !a_snapshot.waitingOwed.empty(),
 			a_snapshot.wentBack != 0 || std::ranges::any_of(a_snapshot.refStates, [](const Protocol::RefState& a_state) { return a_state.mark != Protocol::RefState::kPlain; }),
-			a_snapshot.HasPile(), a_snapshot.HasGear(), !a_snapshot.settlementRunners.empty());
+			a_snapshot.HasPile(), a_snapshot.HasGear(), !a_snapshot.frameUses.empty() || !a_snapshot.framesLeft.empty(), !a_snapshot.settlementRunners.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -504,7 +512,30 @@ namespace SessionFile
 				}
 			}
 		}
-		// (What 63 adds goes here.)
+		if (HasFrameUses(layout)) {
+			const auto count = (std::min)(a_snapshot.frameUses.size(), FrameUseBook::MAX);
+			put(static_cast<std::uint32_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& use = a_snapshot.frameUses[i];
+				put(use.frame);
+				put(use.base);
+				put(use.identity);
+				put(use.usedAt);
+			}
+			const auto left = (std::min)(a_snapshot.framesLeft.size(), FrameUseBook::MAX);
+			put(static_cast<std::uint32_t>(left));
+			for (std::size_t i = 0; i < left; ++i) {
+				const auto& one = a_snapshot.framesLeft[i];
+				put(one.frame);
+				put(one.base);
+				put(one.at.cell);
+				put(one.at.worldspace);
+				put(one.at.x);
+				put(one.at.y);
+				put(one.at.z);
+				put(one.at.heading);
+			}
+		}
 		if (HasSettlementRunners(layout)) {
 			const auto count = (std::min)(a_snapshot.settlementRunners.size(), Protocol::MAX_SETTLEMENT_RUNNERS);
 			put(static_cast<std::uint32_t>(count));
@@ -868,7 +899,31 @@ namespace SessionFile
 				}
 			}
 		}
-		// (What 63 adds goes here.)
+		if (HasFrameUses(version)) {
+			std::uint32_t count = 0;
+			if (!take(count) || count > FrameUseBook::MAX) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < count; ++i) {
+				FrameUseBook::Record use;
+				if (!take(use.frame) || !take(use.base) || !take(use.identity) || !take(use.usedAt) || use.frame == 0 || use.base == 0 || use.identity == 0 ||
+					(i > 0 && use.frame <= snapshot.frameUses.back().frame)) {
+					return std::nullopt;  // none such is written: a damaged file's
+				}
+				snapshot.frameUses.push_back(use);
+			}
+			if (!take(count) || count > FrameUseBook::MAX) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < count; ++i) {
+				FrameUseBook::Left one;
+				if (!take(one.frame) || !take(one.base) || !take(one.at.cell) || !take(one.at.worldspace) || !take(one.at.x) || !take(one.at.y) || !take(one.at.z) || !take(one.at.heading) ||
+					one.frame == 0 || one.base == 0 || !one.at.IsFinite() || (i > 0 && one.frame <= snapshot.framesLeft.back().frame)) {
+					return std::nullopt;
+				}
+				snapshot.framesLeft.push_back(one);
+			}
+		}
 		if (HasSettlementRunners(version)) {
 			std::uint32_t count = 0;
 			if (!take(count) || count > Protocol::MAX_SETTLEMENT_RUNNERS) {

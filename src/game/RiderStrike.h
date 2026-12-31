@@ -53,5 +53,6 @@ namespace RiderStrike
 	};
 
 	// Whether that is our vehicle's strike, which costs its rider nothing. A shot at them has a weapon, and a projectile.
+	// A punch has a weapon too: the engine's weapon hit (+E36AD0, ID 2236845) fills in DefaultUnarmedWeapon (000001F4) for none.
 	[[nodiscard]] constexpr bool ByVehicle(const Hit& a_hit) { return a_hit.rider && a_hit.byPlayer && a_hit.weapon == 0 && a_hit.projectile == 0; }
 }

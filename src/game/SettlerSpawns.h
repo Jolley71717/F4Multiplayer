@@ -29,6 +29,27 @@ namespace SettlerSpawns
 		return a_kind == Protocol::SpawnKind::kSettler;
 	}
 
+	// ---- A settlement's animals ------------------------------------------------------------------------------
+	//
+	// A brahmin the daily update brings with a recruit (WorkshopParentScript.CreateActor with bBrahmin), one bought of the
+	// travelling vendor, an animal let out of a cage or bought: each is made the workshop's own as a settler is
+	// (AddActorToWorkshop), and no script gives it the command keyword. Shared as its settlers are by the
+	// game that runs the settlement, and everybody else's own put away as theirs (PutAway.h). By its link and its race, never by a list of forms. Whether it is hostile
+	// is not asked: an untamed one turns from calm to hostile and back, and stays what it is.
+	struct AnimalFacts
+	{
+		bool creature = false;   // its live race allows no PC dialogue (QuestActors::RACE_ALLOWS_DIALOGUE)
+		bool vertibird = false;  // ...and is the vertibird's
+		bool piece = false;      // a turret, a robot or an armor rack: an actor workshop mode builds, its race may read as a creature
+		bool led = false;        // linked to a living actor: a supply line's pack brahmin (LedCreatures.h), one a vendor still leads.
+		                         // Asked anew at each look, for a sale takes that link off after the workshop's is on
+	};
+
+	[[nodiscard]] constexpr bool Animal(const AnimalFacts& a_facts)
+	{
+		return a_facts.creature && !a_facts.vertibird && !a_facts.piece && !a_facts.led;
+	}
+
 	// ---- The game that runs the settlement: which of its runtime NPCs is a settler to share ------------------
 
 	struct Facts
@@ -41,6 +62,7 @@ namespace SettlerSpawns
 		bool          companion = false;         // our player's companion now: the companion handling's, never a settler's
 		bool          commandable = false;       // our workshop mode offers Command on it: the engine's command keyword on the live
 		                                         // actor (the roster's test): no turret, brahmin or anything else linked there
+		bool          animal = false;            // ...or it is one of the settlement's animals (Animal)
 		bool          built = false;             // a robot (its live race's keyword): a piece workshop mode builds, shared as the pieces are
 	};
 
@@ -62,7 +84,7 @@ namespace SettlerSpawns
 	// (the same reference in every game): one made at run time names nothing a friend's game has.
 	[[nodiscard]] constexpr std::uint32_t BenchToName(const Facts& a_facts)
 	{
-		const bool settler = a_facts.serves && a_facts.alive && !a_facts.companion && a_facts.commandable && !a_facts.built && a_facts.benchIsWorkbench && a_facts.benchOurs &&
+		const bool settler = a_facts.serves && a_facts.alive && !a_facts.companion && (a_facts.commandable || a_facts.animal) && !a_facts.built && a_facts.benchIsWorkbench && a_facts.benchOurs &&
 		                     Protocol::IsShareableRef(a_facts.bench);
 		return settler ? a_facts.bench : 0;
 	}

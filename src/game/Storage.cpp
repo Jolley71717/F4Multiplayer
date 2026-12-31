@@ -815,6 +815,9 @@ namespace Storage
 			listingNow = a_id;
 			auto listing = WorldSync::StorageListing(a_id);
 			listingNow = 0;
+			if (listing && !side.SendsListing(a_id, WorldSync::MovedSince(a_id))) {
+				return std::nullopt;
+			}
 			return listing;
 		}
 
@@ -1688,6 +1691,11 @@ namespace Storage
 	void OwnPut(std::uint32_t a_container)
 	{
 		side.OwnPut(a_container, Clock::now());
+	}
+
+	void OthersTook(std::uint32_t a_container)
+	{
+		side.Unlist(a_container);  // listed again by the next scan, as it is now
 	}
 
 	void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing)

@@ -48,6 +48,10 @@ namespace StorageGate
 		return a_facts.gear && a_facts.kept ? Answer::kRunNoted : Answer::kRun;
 	}
 
+	// Whether a fighting NPC who looks for a better weapon passes over what lies in the container: it takes whatever suits it, a friend's
+	// too. Only where weapons are in the pile, and shut or not, as it is no player's move.
+	[[nodiscard]] constexpr bool PassedOver(const Facts& a_facts) { return a_facts.sharing && a_facts.gear && a_facts.kept; }
+
 	// What we know of the containers. A container the server never spoke of is everyone's.
 	class Containers
 	{
@@ -78,6 +82,8 @@ namespace StorageGate
 		}
 		// The owner table comes again; the rules don't (the session started or stopped keeping storage as it runs).
 		void ForgetKept() { kept.clear(); }
+
+		[[nodiscard]] bool AnyKept() const { return !kept.empty(); }
 
 		[[nodiscard]] Facts Of(std::uint32_t a_container, bool a_sharing, bool a_gear) const
 		{
@@ -118,16 +124,38 @@ namespace StorageGate
 		struct Event
 		{
 			std::uint32_t item = 0;
-			std::int32_t  count = 0;  // into the container; out of it below 0
+			std::int32_t  count = 0;     // into the container; out of it below 0
+			bool          gear = false;  // a weapon or armor; ammo and the like go by their base alone
 		};
 
 		using Stacks = std::optional<std::vector<GiftBook::Stack>>;
 
 		std::uint32_t      container = 0;
-		Stacks             before;  // null: it couldn't be read
+		std::uint32_t      base = 0;  // the one whose stacks were read; 0: all of them
+		Stacks             before;    // null: it couldn't be read
 		Stacks             after;
 		std::vector<Event> events;
 	};
+
+	// What of a move's stacks has to be kept until the main thread looks at it: a take all makes a move for each item, in one frame, and
+	// all of a full chest twice for each would be a lot. What both lists begin and end with alike says nothing of the move.
+	inline void Trim(Note& a_note)
+	{
+		if (!a_note.before || !a_note.after) {
+			return;
+		}
+		auto& before = *a_note.before;
+		auto& after = *a_note.after;
+		const auto [from, to] = std::ranges::mismatch(before, after);
+		before.erase(before.begin(), from);
+		after.erase(after.begin(), to);
+		while (!before.empty() && !after.empty() && before.back() == after.back()) {
+			before.pop_back();
+			after.pop_back();
+		}
+		before.shrink_to_fit();
+		after.shrink_to_fit();
+	}
 
 	struct Settled
 	{
@@ -157,18 +185,53 @@ namespace StorageGate
 		}
 		std::set<std::uint32_t> named;
 		for (const auto& event : a_note.events) {
-			if (const auto it = bases.find(event.item); it != bases.end()) {  // not ammo and the like: those go by their base alone
-				it->second += event.count;
+			if (event.gear) {
+				bases[event.item] += event.count;
 				named.insert(event.item);
 			}
 		}
 		std::vector<Settled> out;
 		for (const auto& [base, count] : bases) {
 			auto moved = GearStacks::Compare(*a_note.before, *a_note.after, base, count);
+			if (a_note.base != 0 && base != a_note.base) {
+				moved.agrees = false;  // something the move set off took it along, and its stacks weren't read
+			}
 			if (named.contains(base) || !moved.changes.empty()) {
 				out.push_back({ base, count, std::move(moved) });
 			}
 		}
+		return out;
+	}
+	// What the session may be told of a move: each class that moved and how many of it, into the container or out of it (below 0).
+	struct Outcome
+	{
+		std::vector<GearStacks::Change> moves;
+		std::size_t                     unknown = 0;  // bases of which it isn't known what moved
+		bool                            relist = false;
+	};
+
+	// Only what is known: a move of which it isn't known what it took is told as nothing, so no guess of ours comes off somebody's
+	// share. The container is listed again then, which says what is there now. What the session can't have (a quest's gun) is known, and
+	// not told.
+	[[nodiscard]] inline Outcome OutcomeOf(const std::optional<std::vector<Settled>>& a_settled)
+	{
+		Outcome out;
+		if (!a_settled) {
+			out.unknown = 1;
+		} else {
+			for (const auto& one : *a_settled) {
+				if (!one.moved.agrees) {
+					++out.unknown;
+					continue;
+				}
+				for (const auto& change : one.moved.changes) {
+					if (change.shareable) {
+						out.moves.push_back(change);
+					}
+				}
+			}
+		}
+		out.relist = out.unknown != 0;
 		return out;
 	}
 }

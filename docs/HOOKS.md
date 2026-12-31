@@ -125,6 +125,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | CellEffects.cpp:133 | an explosion's strike +E287D0 (ID 2236666), its reach +E2A960 (ID 2236677) | Explosion's update +E265D0 (ID 2236648), its first step +E2B7A0 (ID 2236681) | 2 | no, one hook each |
 | CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323), Actor::DoHitMe +CD2CA0 (ID 2231148) | 2 | no, one hook each |
 | ConsoleQueue.cpp:155 | +1036880 (ID 2248538) | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
+| HavokGuard.cpp (InstallClipSync) | a clip's time matched to another's +14B9D00 (ID 2261200) | its one caller +14B9B30 (ID 2261199) at +14B9C78 | 1 | |
 | RiderStrikes.cpp:57 | a queued knock-down +D46AB0 (ID 2232584) | task queue unpack +C4D320 (ID 2229323) | 1 | |
 | CreatureKills.cpp:36 | whether an actor may be killed +C5B410 (ID 2229623) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | CreatureKills.cpp:259 | InitializeHitData +E36AD0 (ID 2236845) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
@@ -151,7 +152,9 @@ All of these already checked the call and stepped aside. Now each chains to what
 | Puppets.cpp:3647 | movement step +C66910 (ID 2229759) | the actor's movement and animation step +C66160 (ID 2229753) | 1 | |
 | RollHook.cpp:687 | IsResolved +5639E0 (ID 2202656) | leveled actor resolve +309B10 (ID 2192884) | 1 | |
 | Storage.cpp:517 | Workshop::AddOtherContainers +38A140 (ID 2195029) | workshop mode +392130, crafting +B28540 | 2 | Pick and Joins |
-| StorageGuard.cpp (Install) | the quick list's take +A0A5C0 (ID 2221653) | its button +A09F60 (ID 2221649), at +A09FC3 | 1 | |
+| StorageGuard.cpp (InstallNextToTake) | the next thing to take +506030 (ID 2200986) | a companion told to loot +C750B0 (ID 2229922), at +C7524A, +C7526D, +C75299, +C7569A, +C756C6 and +C756F2 | 6 | Pick and Joins |
+| StorageGuard.cpp (InstallWeighWeapon) | a found weapon is weighed +F09540 (ID 2241002) | a fighting NPC's look for weapons +F09250 (ID 2241000), at +F09370 | 1 | |
+| StorageGuard.cpp (InstallQuickTake) | the quick list's take +A0A5C0 (ID 2221653) | its button +A09F60 (ID 2221649), at +A09FC3 | 1 | |
 | SyncAnimProbe.cpp:216 (dev) | paired start +811860 (ID 2214431) | idle start +CE97A0, restart +CE9A70 | 2 | Common |
 | TextureWait.cpp:368 | PositionPlayerJob::Run | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
 | VatsTargets.cpp:228 | VATS IsValidTarget +B16220 (ID 2224729) | four target scans | 4 | Common |
@@ -160,6 +163,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | WorkshopSync.cpp:8720 | the picks' own calls (runs +3ABF60 +3AB130, cast sort +12A44E0, body ref +6AD2F0, filters +3BF6F0) | two picks | 8 | Pick and Joins per shared original |
 | WorkshopSync.cpp:10049 | Local Leader rank +C923C0, caravan filter +B3ABF0, transfer event | caravan menu +B39C70 | 3 | all or none |
 | WorkshopSync.cpp:10267 | send give command +52C310 (ID 2201591) | command mode +D733A0 (ID 2233152) | 1 | |
+| WorkshopSync.cpp (InstallCountAway) | count a workbench's linked references +3A71D0 (ID 2195260) | the workshop's recount +386240 (ID 2194984) | 1 | without it none of a friend's own runtime settlers is put away: they stand beside the host's |
 | WorkshopSync.cpp (InstallProduce) | IsPowered +382530 (ID 2194916) | can produce +3868C0 (ID 2194986) | 1 | |
 | WorkshopSync.cpp:10803 | IsPowered +382530 (ID 2194916) | light generation +454880 (ID 2198256) | 1 | |
 | WorkshopSync.cpp:10941 | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
@@ -202,7 +206,7 @@ INFO line when the slot already held another plugin's hook.
 | File | Place | Why it can't chain |
 | --- | --- | --- |
 | InertShots.cpp:822 | Projectile::Launch entry +E421E0 (ID 2236958), `write_jmp<5>` with a relocated continuation | An entry detour replaces the function's first bytes. When another plugin's detour is there first the bytes don't match and ours logs a WARN and stays out. A plugin that hooks the entry after ours finds a plain jmp, which detour libraries carry over, so both run. |
-| HavokGuard.cpp:391 | a patch inside the constraint setup's angle loop in +156F5C0 (ID 2263389) | It replaces instructions, not a call, so there is nothing of another plugin's to call. A copy of the loop that isn't the game's is left alone with a WARN. |
+| HavokGuard.cpp:452 | a patch inside the constraint setup's angle loop in +156F5C0 (ID 2263389) | It replaces instructions, not a call, so there is nothing of another plugin's to call. A copy of the loop that isn't the game's is left alone with a WARN. |
 | FormTypeGuard.cpp:29 | one byte in the game's record signature to form type lookup +312530 (ID 2193107), its `jne` at +8 made a `jmp` | It replaces an instruction, not a call. A function that doesn't start as the game's is left alone with a WARN. |
 | EventTap.cpp StarveSink (dev) | a hit event sink that returns kStop | Only the dev channel's SetStarve puts it in, to test what a plugin that stops events does to ours. Never on in play. |
 | src/trace (dev) | the engine trace's probes | A developer tool, off in play. Its probes check the bytes they replace. |

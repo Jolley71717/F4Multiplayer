@@ -143,7 +143,7 @@ TEST("session gear: a session with none of it is the file it was, with a pile or
 		CHECK(SessionFile::Encode(*out) == bytes);
 	}
 	CHECK(SessionFile::Readable(SessionFile::GEAR));
-	CHECK(!SessionFile::Readable(SessionFile::OTHERS_63));
+	CHECK(!SessionFile::Readable(SessionFile::FORMAT + 1));
 	auto newer = SessionFile::Encode(All());
 	const std::uint16_t next = SessionFile::FORMAT + 1;
 	std::memcpy(newer.data() + 4, &next, sizeof(next));

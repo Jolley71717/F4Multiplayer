@@ -34,7 +34,7 @@ dc vm stages 000B8464
 
 step doors
 coc vm Vault81Entry
-until vm 'openstate 000A9B71' 'r=(79[89]|8[01][0-9]|82[0-2])' 75 -- the friend's door stands open
+until vm 'openstate 000A9B71' 'bound=\(35[78][0-9],-53[78][0-9],3[23][0-9]\) r=8[01][0-9]' 75 -- the friend's door stands open
 wait 2
 enduntil
 dc vm openstate 000A9B71
@@ -42,7 +42,7 @@ expect reply 'bound=\(35[78][0-9],-53[78][0-9],3[23][0-9]\)' -- at its open pose
 expect vm has 'QuestSync: 000B8464 .*stage (55|300): 000A9B71, .*setting it now'
 report vm 'QuestSync: 000A9B71, '
 coc host Vault81Entry
-until host 'openstate 000A9B71' 'r=(79[89]|8[01][0-9]|82[0-2])' 75 -- the host's, whose 55 was long done
+until host 'openstate 000A9B71' 'bound=\(35[78][0-9],-53[78][0-9],3[23][0-9]\) r=8[01][0-9]' 75 -- the host's, whose 55 was long done
 wait 2
 enduntil
 dc host openstate 000A9B71
