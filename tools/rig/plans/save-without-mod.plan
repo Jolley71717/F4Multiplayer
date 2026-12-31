@@ -11,6 +11,7 @@ title  A save made without the mod loses no gift and doubles none
 cell   SanctuaryExt
 restore latest
 newsession
+hostini bContainerGifts true
 timeline both '(Drops: the loaded save|Save: (loading|.* written)|server: .*gift)'
 
 step bare

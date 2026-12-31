@@ -26,7 +26,7 @@ read -r ID ID2 2>/dev/null < "$STAGE/lost-ids"  # made by the step bare
 if [ "$STEP" = bare ]; then ID=1$(od -An -N7 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-14 | tr a-f A-F); ID2=1${ID:8:7}; ID=${ID:0:8}; echo "$ID $ID2" > "$STAGE/lost-ids"; fi
 [[ $ID =~ ^[0-9A-F]{8}$ && $ID2 =~ ^[0-9A-F]{8}$ ]] || { say "LOST: $STEP VOID: no IDs, the step bare first"; exit 2; }
 BARE=f4mplosta_$ID; GIVEN=f4mplostb_$ID; AGAIN=f4mplostc_$ID; BARE2=f4mplosta_$ID2; GIVEN2=f4mplostb_$ID2
-VM_KEYS=${VM_KEYS:-$STAGE/vm-keys.ps1}
+VM_KEYS=${VM_KEYS:-$STAGE/vm-keys.ps1}; [ -f "$VM_KEYS" ] || VM_KEYS=$STAGE/vm-keys.sh  # either kind: -Line "<console line>" or -Vk <code>
 DLL="$(_vm_win "$VM_PLUGINS/F4Multiplayer.dll")"; HELD='C:\F4MP\held-F4Multiplayer.dll'; SAVES="$(_vm_win "$VM_SAVES")"; F4SEDIR="$(_vm_win "$VM_F4SE")"
 void() { say "LOST: $STEP VOID: $*"; exit 2; }
 bad() { say "LOST: $STEP WRONG: $*"; dc host 'gifts list'; dc vm 'gifts list'; exit 1; }
@@ -35,7 +35,7 @@ lying() { dc "$1" 'gifts list' | grep -oE "base=$2 " | grep -c .; }
 _lies() { [ "$(lying "$1" "$2")" = "$3" ]; }
 _joined() { dc vm 'net status' | grep -q 'status=joined'; }
 _has() { [ "$(has "$1" "$2")" = "$3" ]; }
-keys() { powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$VM_KEYS")" "$@"; }
+keys() { case "$VM_KEYS" in *.sh) bash "$VM_KEYS" "$@"; return ;; esac; powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$VM_KEYS")" "$@"; }
 vm_stop() {
 	local i; vmssh 'Stop-Process -Name Fallout4,f4se_loader -Force -ErrorAction SilentlyContinue' >/dev/null
 	for i in $(seq 1 30); do [ "$(vmssh 'if (Get-Process Fallout4 -ErrorAction SilentlyContinue) { "up" } else { "down" }')" = down ] && { sleep 3; return 0; }; sleep 1; done
@@ -62,12 +62,13 @@ no_mod() {
 	local t0 t i got
 	vm_stop; on_end dll_back; dll_out; t0=$(vm_now); is_int "$t0" || void "the VM did not say its time"
 	vmssh "powershell -NoProfile -File $VM_SCRIPTS\\in-vm-run.ps1 -Name F4MP-NoMod -Exe '$(_vm_win "$VM_GAME")\\f4se_loader.exe'" >/dev/null
-	sleep 45; SAVED=""
+	sleep 100; SAVED=""   # the intro film takes that long on the VM, and keys during it are lost
 	for i in 1 2 3 4 5 6; do   # keys before the main menu is up do nothing: the same again
 		typed_autosave_off_after start
 		keys -Line "$1" >/dev/null || void "the VM's keyboard: $VM_KEYS"
-		sleep 4; keys -Vk 13 >/dev/null; sleep 26   # a save named by hand asks in a box first; its first answer loads
-		t=$(vm_now)
+		# A save named by hand can ask in a box first; its first answer loads. With no box the game may have opened its pause menu, as the
+		# key player took the focus: Enter is QUICKSAVE there, and F5 does nothing in it. So a save counts from before that Enter.
+		sleep 4; t=$(vm_now); keys -Vk 13 >/dev/null; sleep 26
 		if [ "$3" = f5 ]; then keys -Vk 116 >/dev/null; else keys -Line "save $2" >/dev/null; fi
 		sleep 8; got=$(save_facts "$2" "$t"); [ -n "$got" ] && break
 	done
