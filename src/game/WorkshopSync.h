@@ -152,6 +152,8 @@ namespace WorkshopSync
 	// forget them). At a settlement the host's game runs, the caravan menu (Supply Line, Move) lists those, and workshop mode
 	// is told the host's rank (SettlerTransfers.h). The main thread.
 	void OnHostSettlements(const Protocol::HostSettlements& a_told);
+	// Every game: the settlements a friend's game runs, and whose (kSettlementRunners; SettlementRunners.h). The main thread.
+	void OnSettlementRunners(const Protocol::SettlementRunners& a_told);
 	// The host's own game: the workbench whose settler that actor of ours is, when it is one to share with friends as a
 	// settler (SettlerSpawns::BenchToName: the rule in force and ours the host's game, the actor alive, no companion of our
 	// player's, commandable and no robot, and linked as a workshop's own to a settlement's workbench our player owns); 0 when not.
@@ -458,6 +460,9 @@ namespace WorkshopSync
 	[[nodiscard]] std::string DescribePutAway();
 	// Dev: an armor rack as our game sees it when it tells friends what its own racks wear: ours, linked, listed, worn, told.
 	[[nodiscard]] std::string DescribeRack(RE::TESObjectREFR* a_ref);
+	// What our game would hide of the settlement's own things around our player, had a friend scrapped them (WorkshopCleared):
+	// how many are left standing and why, and the first 40 it would hide.
+	[[nodiscard]] std::string DescribeClearable(RE::TESObjectREFR* a_bench, float a_radius);
 	[[nodiscard]] std::string PutAwayByHand(RE::TESObjectREFR* a_ref, std::string_view a_mode);
 	// Dev: each copy here, and whose piece it is: "copy=builder:theirRef".
 	[[nodiscard]] std::string DescribeCopies();
@@ -471,6 +476,10 @@ namespace WorkshopSync
 	// no copy), or our copy of another player's ({builder, their ID}); none for anything else (no container, a workbench, a
 	// copy on its way out).
 	[[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltContainerKey(RE::TESObjectREFR& a_ref);
+	// The same for a piece of any kind.
+	[[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltPieceKey(RE::TESObjectREFR& a_ref);
+	// Our copy of that player's piece, here or not: its reference ID, 0 when none.
+	[[nodiscard]] std::uint32_t CopyOfPiece(std::uint32_t a_builder, std::uint32_t a_ref);
 	// Our copy of that player's piece while it is here (in memory, in a cell) and a container: its reference ID, 0 when none.
 	[[nodiscard]] std::uint32_t LiveCopyOf(std::uint32_t a_builder, std::uint32_t a_ref);
 	// Dev: the power grids of this workbench (or of every one seen), with any copy or deleted reference they name.

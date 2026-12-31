@@ -13,6 +13,8 @@
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include <set>
+#include <string>
 
 using namespace TestServer;
 
@@ -20,6 +22,7 @@ namespace
 {
 	using QuestAliasDeaths::Book;
 	using QuestAliasDeaths::Held;
+	using QuestAliasDeaths::Kept;
 	using QuestAliasDeaths::Key;
 	using QuestAliasDeaths::List;
 	using QuestAliasDeaths::Verdict;
@@ -844,4 +847,237 @@ TEST("quest alias deaths: a player's unshared deaths far from them, or past thei
 	}
 	Sync(f, 2);
 	CHECK(Lists(Received(f, 3)).size() <= 60);
+}
+
+// ---- deaths around a lost link (Kept) -------------------------------------------------------------------------------
+
+namespace
+{
+	using namespace std::chrono_literals;
+
+	// One player's game as Spawns runs it: what lives in its aliases, its book of the list and its kept deaths, over a real server.
+	struct PlayerGame
+	{
+		Fixture&              f;
+		PeerId                peer;
+		std::string           name;
+		std::uint64_t         identity;
+		Kept::Clock::time_point now{ 1h };  // the game's clock
+		Book                  book;
+		Kept                  kept;
+		std::set<Key>         alive;
+		bool                  hosting = false;
+		bool                  joined = false;
+		std::size_t           told = 0;
+
+		void Join()
+		{
+			const auto welcome = f.Join(peer, Fixture::MakeHello(name, identity));
+			REQUIRE(welcome);
+			joined = true;
+			kept.Welcomed(welcome->sessionId, welcome->wentBack, hosting, now);
+			book.Welcomed();
+			f.fake->Deliver(peer, At(1, 1000.0f, 2000.0f));
+			Hear();
+		}
+
+		// What the server said is heard, then a frame: the kept deaths go once the list is here.
+		void Hear()
+		{
+			if (const auto list = LastList(Received(f, peer))) {
+				book.Heard(*list);
+			}
+			if (!joined || !book.Current()) {
+				return;
+			}
+			for (const auto& key : kept.Take(now, [&](const Key& a_key) { return alive.contains(a_key); })) {
+				f.fake->Deliver(peer, Protocol::Encode(Protocol::QuestAliasDeath{ .key = key }));
+				++told;
+			}
+		}
+
+		void LinkFails()
+		{
+			f.fake->Drop(peer);
+			Noticed();
+		}
+
+		void Noticed()
+		{
+			joined = false;
+			kept.Lost(now);
+			book.Reset();
+		}
+
+		void Makes(Key a_key)
+		{
+			alive.insert(a_key);
+			if (joined) {
+				kept.Lives(a_key);  // its scan
+			}
+		}
+
+		// a_arrives: the server still hears us.
+		void Kills(Key a_key, bool a_arrives = true)
+		{
+			alive.erase(a_key);
+			book.DiedHere(Of(a_key, DN119_FLAGS));
+			kept.Died(a_key, now);
+			if (joined && a_arrives) {
+				f.fake->Deliver(peer, DiedUnshared(a_key));
+			}
+		}
+	};
+
+	// Whether a player who joins now finds their own new creature of a_key held.
+	bool DeadForAJoiner(Fixture& a_f, PeerId a_peer, Key a_key)
+	{
+		JoinAs(a_f, a_peer, "Joiner" + std::to_string(a_peer));
+		const auto list = LastList(Received(a_f, a_peer));
+		REQUIRE(list);
+		Book book;
+		book.Heard(*list);
+		return book.Judge(Of(a_key, DN119_FLAGS)) == Verdict::kHold;
+	}
+}
+
+TEST("quest alias deaths: one that died while its player's link was down stays dead for a friend who joins later")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	PlayerGame bob{ f, 2, "Bob", 0xB0B };
+	bob.Join();
+	bob.Makes(MOLERAT01);
+	bob.Makes(MOLERAT02);
+	bob.LinkFails();
+	bob.now += 20s;
+	bob.Kills(MOLERAT01);
+	bob.now += 60s;
+	bob.Join();
+	CHECK(bob.told == 1);
+	Sync(f, 2);
+	CHECK(DeadForAJoiner(f, 3, MOLERAT01));
+	CHECK(!DeadForAJoiner(f, 4, MOLERAT02));  // the one still alive
+	bob.Hear();
+	CHECK(bob.told == 1);  // once
+}
+
+TEST("quest alias deaths: one told into a link the server had dropped goes again after the rejoin")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	PlayerGame bob{ f, 2, "Bob", 0xB0B };
+	bob.Join();
+	bob.Makes(MOLERAT01);
+	bob.Makes(MOLERAT02);
+	bob.Kills(MOLERAT02);  // heard, long before
+	bob.now += 5min;
+	f.fake->Drop(2);
+	bob.Kills(MOLERAT01, false);
+	bob.now += 20s;
+	bob.Noticed();
+	bob.now += 5s;
+	bob.Join();
+	CHECK(bob.told == 1);
+	Sync(f, 2);
+	CHECK(DeadForAJoiner(f, 3, MOLERAT01));
+}
+
+TEST("quest alias deaths: a respawn alive at the rejoin keeps its alias off the list")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	PlayerGame bob{ f, 2, "Bob", 0xB0B };
+	bob.Join();
+	bob.Makes(MOLERAT01);
+	bob.LinkFails();
+	bob.Kills(MOLERAT01);
+	bob.Makes(MOLERAT01);  // its quest makes another while the link is down
+	bob.now += 30s;
+	bob.Join();
+	CHECK(bob.told == 0);
+	Sync(f, 2);
+	CHECK(!DeadForAJoiner(f, 3, MOLERAT01));
+}
+
+TEST("quest alias deaths: a friend's live spawn stands over a death told after a rejoin")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	f.fake->Deliver(1, At(1, 1000.0f, 2000.0f));
+	PlayerGame bob{ f, 2, "Bob", 0xB0B };
+	bob.Join();
+	bob.Makes(MOLERAT01);
+	bob.LinkFails();
+	bob.Kills(MOLERAT01);
+	f.fake->Deliver(1, Report(Molerat(SPAWN, 3)));
+	Sync(f, 1);
+	bob.Join();
+	CHECK(bob.told == 1);
+	Sync(f, 2);
+	Clear(f, { 1 });
+	CHECK(!DeadForAJoiner(f, 3, MOLERAT01));
+	CHECK(OwnersOf(Received(f, 1), SPAWN).empty());  // hers lives on
+}
+
+TEST("quest alias deaths: the host's game tells nothing late, so its save from before the fight has the creature alive")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	PlayerGame host{ f, 1, "Host", HOST_IDENTITY };
+	host.hosting = true;
+	host.Join();
+	JoinAs(f, 2, "Bob", 0xB0B);  // somewhere the server doesn't know yet
+	host.Makes(MOLERAT01);
+	host.Makes(MOLERAT02);
+	host.Kills(MOLERAT02, false);
+	host.LinkFails();
+	host.Kills(MOLERAT01);
+	host.now += 30s;
+	host.Join();
+	CHECK(host.told == 0);
+
+	f.fake->Deliver(1, LoadRequest());
+	CHECK(LastList(Received(f, 1)) == std::vector<Key>{});
+}
+
+TEST("quest alias deaths: a kept death goes at a load, a leave, another session, one that went back, and past the grace")
+{
+	constexpr std::uint64_t SESSION = 0x51, OTHER = 0x52;
+	const Kept::Clock::time_point start{ 1h };
+	const auto nobody = [](const Key&) { return false; };
+	const auto down = [&](Kept& a_kept) {
+		a_kept.Welcomed(SESSION, 2, false, start);
+		a_kept.Lost(start);
+		a_kept.Died(MOLERAT01, start + 10s);
+	};
+	const auto told = [&](Kept& a_kept, std::uint64_t a_session, std::uint32_t a_wentBack, Kept::Clock::duration a_after) {
+		a_kept.Welcomed(a_session, a_wentBack, false, start + a_after);
+		return a_kept.Take(start + a_after, nobody).size();
+	};
+	{ Kept kept; down(kept); CHECK(told(kept, SESSION, 2, 60s) == 1); }
+	{ Kept kept; down(kept); CHECK(told(kept, OTHER, 2, 60s) == 0); }
+	{ Kept kept; down(kept); CHECK(told(kept, SESSION, 3, 60s) == 0); }  // the host loaded a save meanwhile
+	{ Kept kept; down(kept); CHECK(told(kept, SESSION, 2, Kept::GRACE) == 0); }
+	{ Kept kept; down(kept); kept.Left(); CHECK(told(kept, SESSION, 2, 60s) == 0); }
+	{ Kept kept; down(kept); kept.Loaded(); kept.Died(MOLERAT02, start + 20s); CHECK(told(kept, SESSION, 2, 60s) == 0); }
+	{ Kept kept; kept.Died(MOLERAT01, start); CHECK(told(kept, SESSION, 2, 60s) == 0); }  // alone, before any session
+	{ Kept kept; down(kept); kept.Lost(start + 4min); CHECK(told(kept, SESSION, 2, Kept::GRACE) == 0); }  // tries that fail don't lengthen it
+	{
+		// Welcomed, and gone again before the list came: still kept.
+		Kept kept;
+		down(kept);
+		kept.Welcomed(SESSION, 2, false, start + 30s);
+		kept.Lost(start + 31s);
+		CHECK(told(kept, SESSION, 2, 60s) == 1);
+	}
+	{
+		Kept kept;
+		kept.Welcomed(SESSION, 2, false, start);
+		kept.Lost(start);
+		for (std::uint16_t i = 0; i < Kept::MAX + 5; ++i) {
+			kept.Died({ DN119, i }, start + 1s);
+		}
+		CHECK(told(kept, SESSION, 2, 60s) == Kept::MAX);
+	}
 }

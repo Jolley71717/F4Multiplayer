@@ -1,0 +1,19 @@
+# waves.plan: 32 and then 80 enemies placed at once in the host's game, as a mod's script places them: all of them show at the
+# friend, and what they cost each game's frame.
+#
+# FAULT    One game shared at most 32 runtime NPCs at once, and the rest of a wave stayed unseen by the friend.
+# SAVES    Nothing is saved.
+# TRACE    Off: the recording itself would be in the frame times.
+# SET-UP   God mode and the enemies come by the dev channel, said so in the step's output.
+# NOT HIT  A mod's own script and its enemies, calm NPCs, and two games with a wave each at the same time.
+title  A wave of 80 enemies placed at once shows at the friend, and its cost
+pr     1515
+cell   SanctuaryExt
+restore latest
+newsession
+trace off
+
+step wave
+need vm 'net status' 'status=joined' rejoin
+run repro/waves-cost.sh
+expect exit 0 -- every enemy has a copy at the friend, and 80 cost at most 1 ms a frame more than 32

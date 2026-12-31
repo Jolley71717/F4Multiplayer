@@ -1973,6 +1973,12 @@ namespace Sim
 				unless(false);
 			}
 			break;
+		case MT::kSettlementRunners:  // whose game runs which settlement, after the welcome: nobody owns one here
+			unless(Protocol::DecodeSettlementRunners(a_data).has_value());
+			break;
+		case MT::kClearedPieces:  // what a friend had scrapped at theirs
+			unless(Protocol::DecodeClearedPieces(a_data).has_value());
+			break;
 		default:
 			unless(false);  // nothing a player's game knows
 			break;

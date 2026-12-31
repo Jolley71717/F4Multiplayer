@@ -1,0 +1,20 @@
+# friends-settlement-saved.plan: a save the host makes while a settlement the friend built alone stands in the session holds nothing of it.
+#
+# FAULT    The friend's pieces, copies in the host's game, could be left behind in the host's own save.
+# ORDER    One step. It can't follow friends-settlement's change of owner, which takes the pieces out of the host's game.
+# ALONE    It makes what it needs: a world where the host doesn't own Sanctuary, and the friend's pieces there.
+# SAVES    One save on the host by console (friendsettle1): what is tested is that very save. It stays in the host's Saves folder.
+#          Play it on the Intel PC's rig only: no plan saves on the host of the other one.
+# SET-UP   By console and the dev channel, said so in the step's output (repro/friends-settlement.sh names all of it).
+# It builds 300 pieces first (PIECES), one by one.
+pr     1495
+title  The host's save holds nothing of a friend's settlement
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'WorkshopSync: .*(is run by|our player owns|put away|shown again)'
+
+step saved
+need vm 'net status' 'status=joined' rejoin
+run repro/friends-settlement.sh saved
+expect exit 0 -- the host's save made in the session, loaded alone, has none of the friend's pieces

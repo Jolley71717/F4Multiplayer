@@ -33,6 +33,7 @@
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/PingRules.h"
+#include "game/PlayerOutOfWorld.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
@@ -86,7 +87,7 @@ namespace Party
 			std::uint32_t     worldspace = 0;
 			RE::NiPoint3      position;
 			Clock::time_point deadline{};
-			std::uint32_t     playerId = 0;  // the friend it goes to
+			std::uint32_t     playerId = 0;  // the friend it goes to (0: back to a spot of our own, BringBack)
 		};
 
 		// Our player's last arrival beside a friend by the teleport key (TeleportedTo: QuestSync's follow offer).
@@ -1105,15 +1106,19 @@ namespace Party
 			if (player) {
 				Land(player, a_now);
 			}
-			if (!pendingTeleport || !player) {
+			if (!pendingTeleport) {
 				return;
 			}
+			if (!player && Hud::LoadingScreenUp()) {
+				return;  // on the way, however long the load takes
+			}
+			// Asked of a player in no cell too: one who stays in none (PlayerOutOfWorld.h) had it pending for ever.
 			if (a_now > pendingTeleport->deadline) {
 				REX::INFO("Party: the teleport did not arrive in {} s; the player stays where they are", std::chrono::duration_cast<std::chrono::seconds>(TELEPORT_TIMEOUT).count());
 				pendingTeleport.reset();
 				return;
 			}
-			if (SpaceOf(player) != std::pair{ pendingTeleport->cell, pendingTeleport->worldspace } || !player->Get3D() || Hud::LoadingScreenUp()) {
+			if (!player || SpaceOf(player) != std::pair{ pendingTeleport->cell, pendingTeleport->worldspace } || !player->Get3D() || Hud::LoadingScreenUp()) {
 				return;
 			}
 			// A cow within the worldspace we are in already: the space matches before the load does. Not until the player
@@ -1130,12 +1135,41 @@ namespace Party
 			}
 			Rides::GetOurPlayerOff();  // boarded meanwhile: the seat's controller would put them back on it
 			player->SetPosition(to, true);
-			arrival = Arrival{ pendingTeleport->playerId, a_now };
-			storyFollow.Done(pendingTeleport->playerId);
-			REX::INFO("Party: arrived beside player {} at {}", pendingTeleport->playerId, Where(to));
+			const auto friendId = pendingTeleport->playerId;
 			pendingTeleport.reset();
-			landing.Begin(a_now, true);
+			if (friendId != 0) {
+				arrival = Arrival{ friendId, a_now };
+				storyFollow.Done(friendId);
+				REX::INFO("Party: arrived beside player {} at {}", friendId, Where(to));
+			} else {
+				REX::INFO("Party: arrived back at {}", Where(to));
+			}
+			landing.Begin(a_now, friendId != 0);  // a way back is no travel: no autosave of it
 			fallLogged = false;
+		}
+
+		// The console command that loads a place, by its editor ID ("" = it has none, or there is no such place here).
+		std::string LoadCommand(std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& a_position)
+		{
+			if (const auto cell = a_cell ? RE::TESForm::GetFormByID<RE::TESObjectCELL>(a_cell) : nullptr) {
+				const std::string editorId = cell->GetFormEditorID();
+				return editorId.empty() ? "" : std::format("coc {}", editorId);
+			}
+			if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(a_worldspace)) {
+				const std::string editorId = world->GetFormEditorID();
+				return editorId.empty() ? "" : std::format("cow {} {} {}", editorId, TeleportRules::GridOf(a_position.x), TeleportRules::GridOf(a_position.y));
+			}
+			return {};
+		}
+
+		// Loads a place by its command and has FinishTeleport put our player at the spot in it.
+		void LoadThenMove(const std::string& a_command, std::uint32_t a_id, std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& a_position)
+		{
+			RemotePlayers::DespawnAll();
+			Rides::WeTravel();
+			Gifts::Travelling();
+			ConsoleQueue::Run(a_command);
+			pendingTeleport = PendingTeleport{ a_cell, a_worldspace, a_position, Clock::now() + TELEPORT_TIMEOUT, a_id };
 		}
 
 		// Our player to a place near a friend: straight there in the same place and a cell away at most, else their cell or
@@ -1281,6 +1315,7 @@ namespace Party
 		const auto now = Clock::now();
 		HandleHotkeys();
 		FinishTeleport(now);
+		PlayerOutOfWorld::Frame(now, localId != 0);
 		AutoSave::Frame();
 		pings.Expire(now);
 		FollowPings();
@@ -1613,6 +1648,18 @@ namespace Party
 		return player && Bring(player, a_id, name.empty() ? Text::Get("quest.a_friend") : name, a_cell, a_worldspace, { a_position.x, a_position.y, a_position.z + 10.0f });
 	}
 
+	bool BringBack(std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& a_position)
+	{
+		const auto command = LoadCommand(a_cell, a_worldspace, a_position);
+		if (command.empty()) {
+			return false;
+		}
+		landing.Cancel();  // as Bring: this one lands on its own
+		FadeWatch::Arm("took the player back into the world");
+		LoadThenMove(command, 0, a_cell, a_worldspace, a_position);
+		return true;
+	}
+
 	bool Arriving()
 	{
 		return pendingTeleport.has_value();
@@ -1649,21 +1696,15 @@ namespace Party
 				Hud::Notify(Text::Format("party.teleported", { { "player", a_name } }));
 				return true;
 			}
-			if (const auto cell = a_cell ? RE::TESForm::GetFormByID<RE::TESObjectCELL>(a_cell) : nullptr) {
-				const std::string editorId = cell->GetFormEditorID();
-				if (editorId.empty()) {
+			const auto command = LoadCommand(a_cell, a_worldspace, position);
+			if (a_cell != 0 && RE::TESForm::GetFormByID<RE::TESObjectCELL>(a_cell)) {
+				if (command.empty()) {
 					REX::INFO("Party: can't teleport to player {}: cell {:08X} has no editor ID", a_id, a_cell);
 					Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", a_name } }));
 					return false;
 				}
-				FadeWatch::Arm("teleported the player to a friend");
-				RemotePlayers::DespawnAll();
-				Rides::WeTravel();
-				Gifts::Travelling();
-				ConsoleQueue::Run(std::format("coc {}", editorId));
-			} else if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(a_worldspace)) {
-				const std::string editorId = world->GetFormEditorID();
-				if (editorId.empty()) {
+			} else if (RE::TESForm::GetFormByID<RE::TESWorldSpace>(a_worldspace)) {
+				if (command.empty()) {
 					REX::INFO("Party: can't teleport to player {}: worldspace {:08X} has no editor ID", a_id, a_worldspace);
 					Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", a_name } }));
 					return false;
@@ -1671,17 +1712,13 @@ namespace Party
 				if (sameSpace) {
 					REX::INFO("Party: player {} is beyond the cells loaded here (from {} to {}): their cell loads first", a_id, Where(from), Where(position));
 				}
-				FadeWatch::Arm("teleported the player to a friend");
-				RemotePlayers::DespawnAll();
-				Rides::WeTravel();
-				Gifts::Travelling();
-				ConsoleQueue::Run(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(position.x), TeleportRules::GridOf(position.y)));
 			} else {
 				REX::INFO("Party: can't teleport to player {}: no cell {:08X} or worldspace {:08X} here", a_id, a_cell, a_worldspace);
 				Hud::Notify(Text::Format("party.cant_teleport_to", { { "player", a_name } }));
 				return false;
 			}
-			pendingTeleport = PendingTeleport{ a_cell, a_worldspace, position, Clock::now() + TELEPORT_TIMEOUT, a_id };
+			FadeWatch::Arm("teleported the player to a friend");
+			LoadThenMove(command, a_id, a_cell, a_worldspace, position);
 			REX::INFO("Party: teleporting to player {}", a_id);
 			Hud::Notify(Text::Format("party.teleporting", { { "player", a_name } }));
 			return true;
@@ -1841,6 +1878,7 @@ namespace Party
 		pendingTeleport.reset();  // and no move into the one just loaded
 		arrival.reset();
 		storyFollow.Reset();
+		PlayerOutOfWorld::Forget();  // the good spot was in the game left behind
 	}
 
 	void Reset()
@@ -1885,6 +1923,6 @@ namespace Party
 			out += std::format(" [ping {} {} means={} target={:08X} ours={:08X} base={:08X} at={:.0f},{:.0f},{:.0f} left={}s coming={}]", pinger, KindName(mark.ping.kind), std::to_underlying(mark.meaning), mark.ping.target, ref ? ref->GetFormID() : 0,
 				mark.ping.base, mark.ping.x, mark.ping.y, mark.ping.z, std::chrono::duration_cast<std::chrono::seconds>(mark.until - Clock::now()).count(), mark.answers.size());
 		}
-		return out + " " + Downed::Describe();
+		return out + " " + PlayerOutOfWorld::Describe() + " " + Downed::Describe();
 	}
 }

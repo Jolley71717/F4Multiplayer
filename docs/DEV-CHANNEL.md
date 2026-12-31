@@ -13,6 +13,8 @@ game's own code can:
 
 - **Move the player:** `setpos 14 x y z` teleports the character, and `console coc SanctuaryExt`
   loads a cell.
+- `breakpos nan|gone` makes our player's position no number, or has the game let our player go as at a position with no cell, once. They are then out of
+  the world, and in a session the plugin takes them back to their last good spot (src/game/PlayerOutOfWorld.h).
 - `rideseat 00000014 out` takes our own player out of a vertibird at once.
 - `rideseat <rider> <bird> <seat> [engine|fixed]` puts a friend's stand-in (or another puppet) in a vertibird's seat (gunner,
   pilot, copilot, passenger, slot1, slot2) as Rides does. With one reference it says where the rider sits by the engine and how
@@ -139,6 +141,7 @@ game's own code can:
 - **Look at a friend's factions:** `standinfactions` lists the factions our player is in as the others are told (`ours=`), and
   for each friend the ones they said (`told=`), those their stand-in was put in (`given=`) and those it is in by the game
   (`in=`), each `<faction>:<rank>`. PlayerFaction is left out; `infaction <standin> 0001C21C` asks for it.
+- **See who holds our player for an enemy:** `playerenemies` lists the factions that do, in this game. Two readings compare as text.
 - **Make things happen:** `say <npc> <topic>` makes an NPC speak, and `playsound <sound>` plays a
   sound. `sounds` lists the sounds playing and what each follows (PLAYER: heard wherever you go). `weapsound <actor>` shows which gunshot an actor's weapon uses, and `gs <name>` reads game
   settings such as the difficulty damage multipliers.

@@ -349,7 +349,7 @@ TEST("save table: every record players' saves may hold is still read, and nothin
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto rows = SourceTree::Read(*root / "src" / "SaveRecords.cpp");
-	const std::array tags{ "KEPT", "CONT", "DROP", "CHAR", "RADI", "STOR", "STSH", "LOAN", "SUIT", "SUTM", "LOOK", "RSRC", "WSCP", "GHST", "VNDR", "QRWD", "STRY", "STRW", "BODY", "BACK",
+	const std::array tags{ "KEPT", "CONT", "DROP", "CHAR", "RADI", "STOR", "STSH", "LOAN", "SUIT", "SUTM", "LOOK", "RSRC", "WSCP", "GHST", "VNDR", "QRWD", "STRY", "STRW", "ALIP", "BODY", "BACK",
 		"WTHR", "SHAR", "STGR" };
 	std::size_t written = 0;
 	for (std::size_t at = rows.find("Row{ .tag = '"); at != std::string::npos; at = rows.find("Row{ .tag = '", at + 1)) {

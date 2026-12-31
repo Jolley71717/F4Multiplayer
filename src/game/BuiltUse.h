@@ -14,7 +14,7 @@
 #include <vector>
 
 // Using what someone built, across games: a friend's E on the host's switch, the host's on a friend's built door. The
-// game-free half (WorkshopSync.cpp runs it against the engine, and tests/BuiltUseTests.cpp against stand-ins).
+// game-free half (WorkshopBuiltUse.cpp runs it against the engine, and tests/BuiltUseTests.cpp against stand-ins).
 //
 // A built piece is a reference its builder's game made at runtime. Every other game holds a copy of it (WorkshopSync),
 // which is a plain reference with the workshop's "interaction blocked" keyword. That keyword keeps workshop mode from

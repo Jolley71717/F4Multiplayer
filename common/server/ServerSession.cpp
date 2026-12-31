@@ -204,6 +204,8 @@ namespace ServerParts
 					options.rules.gearKept = true;  // the host's game goes on counting them, with the rule off too
 				}
 				storageAccess.Restore(saved->access);
+				const auto hosting = identities.find(options.hostIdentity);
+				settlementRunners.Restore(saved->settlementRunners, options.hostIdentity != 0 && hosting != identities.end() ? hosting->second : 0);
 				storageShutDue = true;
 				for (const auto& destruction : saved->destructions) {
 					destructions[destruction.refId] = destruction;
@@ -368,6 +370,7 @@ namespace ServerParts
 			snapshot.giftMarks.push_back({ id, gift.container, gift.item, gift.index });
 		}
 		snapshot.access = storageAccess.All();
+		snapshot.settlementRunners = settlementRunners.Message().runners;
 		for (const auto& [id, destruction] : destructions) {
 			snapshot.destructions.push_back(destruction);
 		}
@@ -568,6 +571,9 @@ namespace ServerParts
 		giftsWait = false;
 		gearFullLogged = false;
 		storageAccess.Clear();
+		settlementRunners.Clear();
+		clearedPieces.Clear();
+		clearedFullLogged = false;
 		storageShutDue = true;
 		pileDone = 0;
 		pileWaiting.clear();

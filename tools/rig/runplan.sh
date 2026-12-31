@@ -150,7 +150,7 @@ check_words() {
 	waitfor) [ $n = 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[3]}" || { echo "waitfor wants <host|vm> <regex> <seconds>"; return; }; re_ok "${TOK[2]}" || { echo "bad regex"; return; } ;;
 	window) [[ ${TOK[1]} =~ $WHO_RE ]] && { { [ $n = 4 ] && [ "${TOK[2]}" = after ] && re_ok "${TOK[3]}"; } || { [ $n = 3 ] && [ "${TOK[2]}" = reset ]; }; } || { echo "window wants <host|vm> after <regex>, or <host|vm> reset"; return; } ;;
 	coc) [ $n = 3 ] && [[ ${TOK[1]} =~ $WHO_RE ]] || { echo "coc wants <host|vm> <cell>"; return; } ;;
-	load) [ $n = 3 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^[A-Za-z0-9_]+$ ]] || { echo "load wants <host|vm> <a save's name: letters, digits and _>"; return; } ;;
+	load) [ $n = 3 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] || { echo "load wants <host|vm> <a save's name: letters, digits, _ and ->"; return; } ;;
 	report) [ $n = 3 ] && _who_ok "${TOK[1]}" && re_ok "${TOK[2]}" || { echo "report wants <host|vm|both> <regex>"; return; } ;;
 	set) [ $n = 5 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "set wants <NAME> <host|vm> <command> <regex with a (group)>"; return; }
 		re_ok "${TOK[4]}" && [[ ${TOK[4]} == *"("* ]] || { echo "set's regex must compile and hold a (group): its value"; return; } ;;

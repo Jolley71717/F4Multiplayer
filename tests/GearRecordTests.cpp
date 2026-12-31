@@ -182,3 +182,56 @@ TEST("gear record: the other records have none of it, are as without it, and get
 	CHECK(copies.All() == with.mirrored);
 	CHECK(copies.Session() == SESSION);
 }
+
+TEST("gear record: changes that wait go among the save's others in the session's order, and none of another session does")
+{
+	constexpr std::uint32_t GUN = Protocol::FIRST_GEAR_NUMBER;
+	LootSync::Loot          loot;
+	loot.LoadRecord(SESSION, 30, { { .index = 10, .change = { CHEST, AMMO, 5 } }, { .index = 20, .change = { CHEST, AMMO, -5 } } });
+	loot.AddWaiting(SESSION + 1, { { .index = 12, .change = { CHEST, GUN, 1 } } });
+	CHECK(loot.Waiting().size() == 2u);
+	loot.AddWaiting(SESSION, { { .index = 5, .change = { CHEST, GUN, 1 } }, { .index = 15, .change = { CHEST, GUN, -1 } } });
+	std::vector<std::uint32_t> order;
+	for (const auto& entry : loot.Waiting()) {
+		order.push_back(entry.index);
+	}
+	CHECK((order == std::vector<std::uint32_t>{ 5, 10, 15, 20 }));
+}
+
+TEST("gear record: a gun of our player's share that waits is told in this record alone")
+{
+	constexpr std::uint32_t GUN = Protocol::FIRST_GEAR_NUMBER;
+	LootSync::Pending       ammo{ .index = 10, .change = { CHEST, AMMO, -5 } };
+	LootSync::Pending       gun{ .index = 11, .change = { CHEST, GUN, -1 } };
+	ammo.ownShare = gun.ownShare = true;
+	LootSync::Loot loot;
+	loot.LoadRecord(SESSION, 30, { ammo });
+	loot.AddWaiting(SESSION, { gun });
+	CHECK((loot.SharesWaiting() == std::vector<std::uint32_t>{ 10 }));
+	Record     guns;
+	const auto rest = GearRecord::Split(loot.Waiting(), &guns);
+	CHECK(rest.size() == 1u);
+	REQUIRE(guns.waiting.size() == 1u);
+	CHECK(guns.waiting[0].ownShare);
+}
+
+TEST("gear record: of what another session put into our copies only what lies there is kept beside this one's")
+{
+	constexpr std::uint32_t GUN = Protocol::FIRST_GEAR_NUMBER;
+	for (const bool same : { true, false }) {
+		StashWorld::Later    later;
+		StashWorld::Mirrored copies;
+		copies.Set({ { { CHEST, AMMO }, { 9, 8, 7 } } }, SESSION);
+		Record guns;
+		guns.mirrored = { { { CHEST, GUN }, { 3, 2, 1 } } };
+		guns.mirroredSession = same ? SESSION : SESSION + 1;
+		GearRecord::Join(guns, later, copies);
+		CHECK(copies.Session() == SESSION);
+		REQUIRE(copies.All().contains({ CHEST, GUN }));
+		const auto& got = copies.All().at({ CHEST, GUN });
+		CHECK(got.there == 3);
+		CHECK(got.ours == (same ? 2 : 0));
+		CHECK(got.now == (same ? 1 : 0));
+		CHECK(copies.All().at({ CHEST, AMMO }).ours == 8);
+	}
+}
