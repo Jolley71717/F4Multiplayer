@@ -3,6 +3,8 @@
 #include "game/LeveledEntries.h"
 #include "game/NpcNaming.h"
 #include "game/SaveGuard.h"
+#include "game/StoreLevel.h"
+#include "game/StoreLinks.h"
 
 #include "MainThread.h"
 
@@ -262,7 +264,14 @@ namespace Rolls
 			}
 		}
 		if (a_factions) {
-			NpcRoll::SetFactions(out, FactionsOf(a_actor));
+			auto factions = FactionsOf(a_actor);
+			// How many level chests its store sells from goes in the store faction's rank (StoreLevel.h).
+			if (const auto store = std::ranges::find_if(factions, [](const auto& a_entry) { return StoreLinks::IsStore(a_entry.faction); }); store != factions.end()) {
+				if (const auto count = StoreLinks::OwnCount(a_actor)) {
+					store->rank = StoreLevel::RankOf(count);
+				}
+			}
+			NpcRoll::SetFactions(out, std::move(factions));
 		}
 		if (out.mask == 0 && !a_factions) {
 			return std::nullopt;
@@ -298,6 +307,12 @@ namespace Rolls
 			std::erase_if(in, [&](const auto& a_entry) { return it->second.contains(a_entry.faction); });
 		}
 		return in;
+	}
+
+	bool GaveVendor(RE::Actor* a_actor, std::uint32_t a_faction)
+	{
+		const auto it = a_actor ? vendorGiven.find(a_actor->GetFormID()) : vendorGiven.end();
+		return it != vendorGiven.end() && it->second.contains(a_faction);
 	}
 
 	void SetVendorSync(bool a_on)
@@ -457,6 +472,7 @@ namespace Rolls
 		}
 		out += count ? "" : "none";
 		out += std::format(" synced={}", vendorGiven.contains(a_actor->GetFormID()) ? vendorGiven[a_actor->GetFormID()].size() : 0u);
+		out += " " + StoreLinks::Describe(a_actor);
 		return out;
 	}
 
@@ -537,6 +553,10 @@ namespace Rolls
 			npc->actorData.level = *a_plan.level;
 			REX::INFO("Rolls: {:08X} is level {} now (player {}'s: {}), {}", a_actor->GetFormID(), LevelOf(a_actor), a_theirs.playerId, a_theirs.level, ToughnessOf(a_actor));
 		}
+		const auto storesBefore = VendorFactionsIn(a_actor);
+		const bool storeChanges = NpcRoll::ChangesStore(
+			a_plan, [](std::uint32_t a_faction) { return std::ranges::any_of(VendorFactions(), [&](const RE::TESFaction* a_store) { return a_store->GetFormID() == a_faction; }); },
+			[&](std::uint32_t a_faction) { return std::ranges::find(storesBefore, a_faction, &NpcRoll::FactionRank::faction) != storesBefore.end(); });
 		for (const auto& entry : a_plan.add) {
 			AddToFaction(a_actor, entry.faction, entry.rank);
 			if (a_plan.vendor) {
@@ -553,8 +573,8 @@ namespace Rolls
 			}
 			++commands;
 		}
-		if (a_plan.vendor && (!a_plan.add.empty() || !a_plan.remove.empty())) {
-			ForgetVendorCache(a_actor);  // its barter menu is to see the store at once
+		if (storeChanges || (a_plan.vendor && (!a_plan.add.empty() || !a_plan.remove.empty()))) {
+			ForgetVendorCache(a_actor);  // its barter menu and its talk are to see the store at once, a recruited settler's copy's too
 		}
 		return commands;
 	}

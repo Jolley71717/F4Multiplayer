@@ -447,6 +447,17 @@ TEST("form translate: a station whose song or line the other side lacks still sa
 	CHECK((DecodeRadioState(*here) == RadioState{ .playerId = 3, .flags = RadioState::kOn, .source = SHARED }));
 }
 
+TEST("form translate: the pieces on a frame a plugin placed go under the session's id of it, and not at all where it is missing")
+{
+	const auto there = After(Encode(FrameKit{ 0, SHARED, { LentItem{ .slot = 0, .base = SHARED } } }, MT::kReportFrameKit), MISSING, Way::kToSession);
+	REQUIRE(there);
+	const auto sent = DecodeFrameKit(*there);
+	REQUIRE(sent);
+	CHECK(sent->spawnId == SESSION_SHARED);
+	CHECK(!After(Encode(FrameKit{ 0, MINE, {} }, MT::kReportFrameKit), MISSING, Way::kToSession));
+	CHECK(!After(Encode(FrameKit{ 3, THEIRS, {} }, MT::kFrameKit), MISSING, Way::kToLocal));
+}
+
 TEST("form translate: a piece on a shared frame whose base or mod the other side lacks is left out, the rest go")
 {
 	FrameKit kit{ 0, RUNTIME_REF, {} };
@@ -591,7 +602,7 @@ TEST("form translate: the host's settlement figures leave out a settlement the o
 {
 	using Protocol::BenchFigures;
 	using Protocol::BenchNumbers;
-	const auto figures = [](std::uint32_t a_bench) { return BenchFigures{ a_bench, BenchFigures::kHosts, 5, 3, 2, 6, 8, 2, 3, 55, 50 }; };
+	const auto figures = [](std::uint32_t a_bench) { return BenchFigures{ a_bench, BenchFigures::kHosts, 5, 3, 2, 6, 8, 2, 3, 55, 50, 81, 0, 1 }; };
 	for (const auto type : { MT::kReportBenchNumbers, MT::kBenchNumbers }) {
 		const auto packet = After(Encode(BenchNumbers{ { figures(SHARED), figures(MINE), figures(0x0001'2345) } }, type), MISSING, Way::kToSession);
 		REQUIRE(packet);
@@ -634,6 +645,75 @@ TEST("form translate: the host's settlers of a settlement leave out an NPC the o
 	const auto list = DecodeBenchSettlers(*in);
 	REQUIRE(list);
 	CHECK((list->settlers == std::vector<std::uint32_t>{ SHARED, RUNTIME_REF }));
+}
+
+TEST("form translate: the host's settlers and their jobs leave out one the other side lacks, in the other side's order")
+{
+	using Protocol::SettlerJobs;
+	const auto packet = After(Encode(SettlerJobs{ SHARED, { { 0x0001'2345, 1 }, { MINE, 2 }, { RUNTIME_REF, 3 } } }, MT::kReportSettlerJobs), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	CHECK((DecodeSettlerJobs(*packet) == SettlerJobs{ SESSION_SHARED, { { 0x0001'2345, 1 }, { RUNTIME_REF, 3 } } }));
+	CHECK((!After(Encode(SettlerJobs{ MINE, { { SHARED, 1 } } }, MT::kReportSettlerJobs), MISSING, Way::kToSession)));
+	const auto forget = After(Encode(SettlerJobs{}, MT::kSettlerJobs), MISSING, Way::kToLocal);
+	REQUIRE(forget);
+	CHECK((DecodeSettlerJobs(*forget) == SettlerJobs{}));
+	// P1's settler comes after P2's in the other order: each keeps its own job.
+	const FormIds::Mapper moved(Every(false), Every(true));
+	const auto            turned = After(Encode(SettlerJobs{ 0x0001'2345, { { MINE, 4 }, { SHARED, 5 } } }, MT::kReportSettlerJobs), moved, Way::kToSession);
+	REQUIRE(turned);
+	const auto list = DecodeSettlerJobs(*turned);
+	REQUIRE(list);
+	REQUIRE(list->settlers.size() == 2);
+	CHECK(list->settlers[0].settler == SESSION_SHARED);
+	CHECK(list->settlers[0].job == 5);
+	CHECK(list->settlers[1].job == 4);
+}
+
+TEST("form translate: the host's pieces with a settler leave out one the other side lacks, in the other side's order")
+{
+	const auto packet = After(Encode(TakenPieces{ SHARED, { 0x0001'2345, MINE, RUNTIME_REF } }, MT::kReportTakenPieces), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	CHECK((DecodeTakenPieces(*packet) == TakenPieces{ SESSION_SHARED, { 0x0001'2345, RUNTIME_REF } }));
+	CHECK((!After(Encode(TakenPieces{ MINE, { SHARED } }, MT::kReportTakenPieces), MISSING, Way::kToSession)));
+	const auto forget = After(Encode(TakenPieces{}, MT::kTakenPieces), MISSING, Way::kToLocal);
+	REQUIRE(forget);
+	CHECK((DecodeTakenPieces(*forget) == TakenPieces{}));
+	// P1's piece comes after P2's in the other order.
+	const FormIds::Mapper moved(Every(false), Every(true));
+	const auto            turned = After(Encode(TakenPieces{ 0x0001'2345, { MINE, SHARED } }, MT::kReportTakenPieces), moved, Way::kToSession);
+	REQUIRE(turned);
+	const auto list = DecodeTakenPieces(*turned);
+	REQUIRE(list);
+	CHECK((list->pieces.size() == 2 && list->pieces[0] == SESSION_SHARED));
+}
+
+TEST("form translate: an NPC's seat goes by its own game's IDs, and furniture the other side lacks is none")
+{
+	const Seat chair{ .ref = SHARED, .base = SHARED, .x = 1.0f, .y = 2.0f, .z = 3.0f };
+	auto       packet = After(Encode(NpcSeat{ 2, SHARED, chair }, MT::kReportNpcSeat), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	auto seat = DecodeNpcSeat(*packet);
+	REQUIRE(seat);
+	CHECK(seat->refId == SESSION_SHARED);
+	REQUIRE(seat->seat);
+	CHECK(seat->seat->base == SESSION_SHARED);
+	CHECK(seat->seat->ref == SESSION_SHARED);
+	// The reference alone is unknown there: found by base and place.
+	auto placed = chair;
+	placed.ref = MINE;
+	packet = After(Encode(NpcSeat{ 2, SHARED, placed }, MT::kReportNpcSeat), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	seat = DecodeNpcSeat(*packet);
+	REQUIRE((seat && seat->seat));
+	CHECK(seat->seat->ref == 0u);
+	placed.base = MINE;
+	packet = After(Encode(NpcSeat{ 2, SHARED, placed }, MT::kReportNpcSeat), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	seat = DecodeNpcSeat(*packet);
+	REQUIRE(seat);
+	CHECK(!seat->seat);
+	// An NPC the other side lacks: nothing is sent.
+	CHECK((!After(Encode(NpcSeat{ 2, MINE, chair }, MT::kReportNpcSeat), MISSING, Way::kToSession)));
 }
 
 TEST("form translate: the host's settlements leave out a workbench the other side lacks, in the other side's order")
@@ -856,6 +936,18 @@ TEST("form translate: a rack's weapon whose base, mod, place or rack the other s
 	const auto none = After(Encode(RackWeapons{ 2, { on(0xFF000102, gun(THEIRS, {}, 0x0001A2B3), 0x0004F46B) } }, MT::kRackWeapons), MISSING, Way::kToLocal);
 	REQUIRE(none);
 	CHECK(DecodeRackWeapons(*none)->entries.empty());
+}
+
+TEST("form translate: a rack's armor the other side lacks is left out, the rest of the rack kept")
+{
+	const RackGears theirs{ 2, { { 0xFF000101, { SESSION_SHARED, THEIRS }, { { SESSION_SHARED, 2, { { SESSION_SHARED, 0, 1 }, { THEIRS, 1, 1 } } }, { THEIRS, 0, {} } } }, { 0xFF000102, { THEIRS }, {} } } };
+	const auto here = After(Encode(theirs, MT::kRackGear), MISSING, Way::kToLocal);
+	REQUIRE(here);
+	const auto heard = DecodeRackGears(*here);
+	REQUIRE(heard);
+	REQUIRE(heard->entries.size() == 2u);
+	CHECK((heard->entries[0] == RackGear{ 0xFF000101, { SHARED }, { { SHARED, 2, { { SHARED, 0, 1 } } } } }));
+	CHECK((heard->entries[1] == RackGear{ 0xFF000102, {}, {} }));  // all of it unknown here: shown bare
 }
 
 TEST("form translate: a kill move goes only with both actors and its idle named on the other side")

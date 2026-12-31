@@ -3,7 +3,9 @@
 #include "GameVersions.h"
 #include "IniFile.h"
 #include "Protocol.h"
+#include "game/DeferredDelete.h"
 #include "game/Gait.h"
+#include "game/UiAddressEntry.h"
 
 #include <algorithm>
 #include <array>
@@ -11,8 +13,10 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The EXPERIMENTAL support for old Fallout 4 (1.10.163), its decisions only: no game needed, so they are unit tested.
@@ -53,7 +57,8 @@ namespace OldGameRules
 		return Protocol::LoadOrderHash(a_plugins);
 	}
 
-	// The messages this core acts on. Every other one is dropped unread: the session's world is not shared here.
+	// The messages this core acts on. Every other one is dropped unread. Of the session's world only enemies' deaths and health
+	// are shared here (oldgame/EnemyRules.h).
 	[[nodiscard]] constexpr bool Hears(Protocol::MessageType a_type)
 	{
 		using enum Protocol::MessageType;
@@ -69,6 +74,13 @@ namespace OldGameRules
 		case kRenamed:
 		case kPlayerLoading:
 		case kPlayerStates:
+		case kPlayerEquipment:
+		case kWorldState:
+		case kActorOwners:
+		case kActorDied:
+		case kActorHealth:
+		case kActorDamaged:
+		case kDamageAnswer:
 			return true;
 		default:
 			return false;
@@ -126,6 +138,7 @@ namespace OldGameRules
 		{
 			kNothing,
 			kStart,
+			kStillMoving,  // the same again: a graph that moves as told refuses it
 			kStop,
 		};
 
@@ -155,33 +168,127 @@ namespace OldGameRules
 			if (now == moving && told != Clock::time_point{} && a_now - told < AGAIN) {
 				return Tell::kNothing;
 			}
-			moving = now;
+			const bool same = std::exchange(moving, now) == now && told != Clock::time_point{};
 			told = a_now;
-			return now ? Tell::kStart : Tell::kStop;
+			return !now ? Tell::kStop : same ? Tell::kStillMoving : Tell::kStart;
+		}
+
+		// Whether the gait's events go with it: as they set off, in another gait, and when a moving graph took the start it
+		// was told again, as it had left its gait then. Never to a graph that refused it (Gait::Send, as on the current game).
+		// The events for walking upright end a crouch with the gun out, so the crouch's own goes with them every time.
+		[[nodiscard]] static constexpr bool SendGait(Tell a_tell, bool a_taken, bool a_moving, bool a_otherGait)
+		{
+			return a_moving && (a_otherGait || a_tell == Tell::kStart || (a_tell == Tell::kStillMoving && a_taken));
+		}
+
+		// Crouched or upright.
+		// The engine has a say in it on this game. Actor::Update (+D7B020, ID 534717) compares on every update whether the
+		// actor sneaks (its stance, which its graph's own event sets: +F6EA10, ID 280728) with whether it is meant to: its
+		// force-sneak bit (+130, bit 30, the one SetForceSneak writes, +4FFC10, ID 801971), or its package's flag. Where the
+		// two differ it performs ActionSneak. A stand-in told only by event crouched, was found sneaking without being meant
+		// to, and was stood up again at once. The current game's Actor::Update has the same rule (+C648A0, ID 2229751), but
+		// there the mod runs its own update for a stand-in in its place (Puppets::UpdateHook).
+		struct Crouch
+		{
+			bool meant = false;  // the force-sneak bit, written every frame
+			bool tell = false;   // the graph gets its event: as they crouch or stand up, and for a new body. Never again after
+		};
+		bool sneaking = false;
+		bool stanceTold = false;
+		Crouch Stance(bool a_sneaking)
+		{
+			const bool tell = !stanceTold || a_sneaking != sneaking;
+			sneaking = a_sneaking;
+			stanceTold = true;
+			return { a_sneaking, tell };
 		}
 	};
 
-	// The parts of the mod, for the log's first lines on an old game. Whoever reads a tester's log sees at once what was
-	// never meant to work.
-	struct Part
+	// When a stand-in's 3D is held through the engine's next task drain because of its gear (Drop3D::Hold, game/HeldTree.h): from
+	// the frame something is put on it or taken off, for as long as on the current game (some pieces only go once their new model is in).
+	struct GearHold
 	{
-		bool             on = false;
-		std::string_view what;
-		std::string_view why;  // when off
+		std::optional<Clock::time_point> worked;
+
+		void               Worked(Clock::time_point a_now) { worked = a_now; }
+		[[nodiscard]] bool Holds(Clock::time_point a_now) const { return worked && a_now - *worked < DeferredDelete::GEAR_QUIET; }
 	};
 
-	inline constexpr std::array PARTS{
-		Part{ true, "Joining a server by address (sServerAddress)", "" },
-		Part{ true, "Other players' stand-ins, moving", "" },
-		Part{ true, "Notices on the HUD", "" },
-		Part{ false, "Hosting from the game", "not brought over, run F4MPServer.exe" },
-		Part{ false, "Steam invites and Join Game", "never checked with the old game's Steam library" },
-		Part{ false, "The multiplayer menu, its key and pings", "their addresses are not confirmed" },
-		Part{ false, "Voice chat", "it goes over Steam's voice, never checked here" },
-		Part{ false, "Stand-ins' gear, faces, weapons, sneaking and power armor", "their addresses are not confirmed" },
-		Part{ false, "Name tags, compass and map markers", "their addresses are not confirmed" },
-		Part{ false, "Combat between players and shared enemies", "not brought over" },
-		Part{ false, "Shared loot, quests, settlements, time and weather", "not brought over" },
-		Part{ false, "Crash and freeze reports", "not brought over, use Buffout 4" },
+	// What the log says of the nodes held: that some are, and that all were let go of again.
+	struct HoldLog
+	{
+		enum class Say
+		{
+			kNothing,
+			kHolds,
+			kLetGo,
+		};
+		bool holding = false;
+
+		Say Look(std::size_t a_held)
+		{
+			const bool now = a_held != 0;
+			return std::exchange(holding, now) == now ? Say::kNothing : now ? Say::kHolds : Say::kLetGo;
+		}
+	};
+
+	// Whether the a_count-th line of its kind about one stand-in's crouch is written: the first a_first, then every 50th.
+	[[nodiscard]] constexpr bool Loggable(std::uint32_t a_count, std::uint32_t a_first)
+	{
+		return a_count <= a_first || a_count % 50 == 0;
+	}
+
+	// The addresses the menu offers beside the ini's own: the recent ones, without the ini's own again. The same one with
+	// and without the default port is one address.
+	[[nodiscard]] inline std::vector<std::string> OtherAddresses(std::string_view a_own, const std::vector<std::string>& a_recent, std::uint16_t a_port)
+	{
+		const auto same = [&](std::string_view a_one, std::string_view a_other) {
+			std::string_view oneHost;
+			std::string_view otherHost;
+			std::uint16_t    onePort = 0;
+			std::uint16_t    otherPort = 0;
+			return UiAddressEntry::Split(a_one, oneHost, onePort, a_port) && UiAddressEntry::Split(a_other, otherHost, otherPort, a_port) && onePort == otherPort &&
+			       UiAddressEntry::detail::SameAddress(oneHost, otherHost);
+		};
+		std::vector<std::string> out;
+		for (const auto& address : a_recent) {
+			if (!same(address, a_own) && std::ranges::none_of(out, [&](const std::string& a_other) { return same(address, a_other); })) {
+				out.push_back(address);
+			}
+		}
+		return out;
+	}
+
+	// A key that counts once, as it goes down. One already down at the first look doesn't count.
+	struct KeyPress
+	{
+		bool down = true;
+
+		bool Look(bool a_down)
+		{
+			return !std::exchange(down, a_down) && a_down;
+		}
+	};
+
+	// Esc while the menu is in the middle of the screen, where the game keeps it from the menu. It counts the look after the
+	// key has come up again: closed any sooner, the game's own Esc finds no menu in its way and opens the pause menu
+	// (UiPages::Frame does the same on the current game).
+	struct EscWatch
+	{
+		bool down = false;
+		bool armed = false;  // went down with the menu open
+		bool up = false;     // and has come up
+
+		bool Look(bool a_down, bool a_open)
+		{
+			const bool counts = std::exchange(up, false) && a_open;
+			if (a_down && !down) {
+				armed = a_open;
+			} else if (!a_down && down) {
+				up = std::exchange(armed, false);
+			}
+			down = a_down;
+			return counts;
+		}
 	};
 }

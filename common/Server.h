@@ -22,9 +22,14 @@
 #include <utility>
 #include <vector>
 
+namespace ServerParts
+{
+	class ServerRun;
+}
+
 // The session server: relays player state and keeps the shared world state (kills, loot, doors,
 // quests, NPC ownership). Runs on its own thread; used by the standalone F4MPServer.exe and by
-// the game plugin when a player hosts.
+// the game plugin when a player hosts. What it does with each message is in common/server (ServerRun.h says which file has what).
 class Server
 {
 public:
@@ -162,6 +167,14 @@ public:
 		// them in the first moments (UNDONE_FOR) is no news and must not push the quest forward again.
 		std::set<std::pair<std::uint32_t, std::uint32_t>> undoneStages;
 
+		// The one pile of shared storage (rules.sharedStorage; common/StoragePile.h): friends' stashes go into the host's
+		// containers, and each one's share comes back. Off, shared storage is as it was: a friend's stash is set aside while they
+		// view. Off for a dedicated server; a game that hosts turns it on (Session.cpp). What a session file has of a pile is handed out either way.
+		bool storagePile = false;
+		// How long a friend who leaves, or a stop the host planned, waits for shares to be handed out; what isn't by then
+		// waits in the session as theirs. Tests shorten it.
+		std::chrono::milliseconds pileLeaveLimit{ 10000 };
+
 		// How often the session file is checked for changes to write. Tests shorten it.
 		std::chrono::milliseconds saveInterval{ 15000 };
 
@@ -198,6 +211,12 @@ public:
 	// a dedicated server or before Start. Set before the server thread starts, read-only while it runs. Never logged.
 	[[nodiscard]] std::span<const std::uint8_t> HostToken() const;
 
+	// The host is about to stop the session: every friend here is handed their share of the one pile and let go, as if they left
+	// (Protocol::Goodbye), within Options::pileLeaveLimit. HandedOut is true once that is over; then Stop. A Stop without it loses
+	// nothing: the shares wait in the session file. Any thread.
+	void HandOut() { handOutAsked = true; }
+	[[nodiscard]] bool HandedOut() const { return handedOut; }
+
 	// Writes the session file on the server thread's next tick, changed or not (the host's game is saving:
 	// the file is then never older than the host's save). Any thread.
 	void RequestSave() { saveRequested = true; }
@@ -223,7 +242,7 @@ public:
 
 	// The host's game loaded a save in the middle of hosting: whether going back to that save's copy would change something a
 	// player sees (SessionBack::Compare), looked at on the server thread, which has the session at hand. A later one takes the
-	// place of one not looked at yet. The answer (the save's key, and whether) waits for TakeBackAnswer. Any thread.
+	// place of one not looked at yet. The answer waits for TakeBackAnswer. Any thread.
 	struct BackCheck
 	{
 		std::filesystem::path folder;
@@ -236,7 +255,7 @@ public:
 		std::lock_guard lock{ consoleMutex };
 		backCheck = std::move(a_check);
 	}
-	std::optional<std::pair<std::uint64_t, bool>> TakeBackAnswer()
+	std::optional<SessionBack::Behind> TakeBackAnswer()
 	{
 		if (!backAnswered.exchange(false)) {
 			return std::nullopt;  // (asked every frame: no lock)
@@ -304,6 +323,7 @@ public:
 		testClock.held = now != 0 ? now : 1;
 	}
 
+	// False too once the server stopped by itself, as something in it kept failing (its log says what); Stop tidies up then.
 	[[nodiscard]] bool Running() const { return running; }
 
 	// Opens the UDP port on each of a_ips (addresses of this machine) beside the running transports, or closes those
@@ -316,6 +336,8 @@ public:
 	[[nodiscard]] bool DirectOpen() const { return directOpen; }
 
 private:
+	friend class ServerParts::ServerRun;  // the thread's own part: one for each run
+
 	void Run();
 
 	struct DirectRequest
@@ -345,10 +367,10 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(backCheck, std::nullopt);
 	}
-	void AnswerBack(std::uint64_t a_key, bool a_differs)
+	void AnswerBack(SessionBack::Behind a_answer)
 	{
 		std::lock_guard lock{ consoleMutex };
-		backAnswer = { a_key, a_differs };
+		backAnswer = a_answer;
 		backAnswered = true;
 	}
 	std::vector<std::pair<std::string, bool>> TakeDevRules()
@@ -371,13 +393,15 @@ private:
 	std::atomic<bool>                             running{ false };
 	std::atomic<bool>                             stopRequested{ false };
 	std::atomic<bool>                             saveRequested{ false };
+	std::atomic<bool>                             handOutAsked{ false };
+	std::atomic<bool>                             handedOut{ false };
 	ClockControl                                  testClock;
 	std::mutex                                    consoleMutex;
 	std::vector<std::string>                      consoleLines;
 	std::vector<std::pair<std::string, bool>>     devRules;
 	std::vector<CopyRequest>                      copyRequests;
 	std::optional<BackCheck>                      backCheck;
-	std::optional<std::pair<std::uint64_t, bool>> backAnswer;
-	std::atomic<bool>                             backAnswered{ false };
+	std::optional<SessionBack::Behind> backAnswer;
+	std::atomic<bool>                  backAnswered{ false };
 	std::optional<std::string>                    allowChange;
 };

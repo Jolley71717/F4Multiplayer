@@ -5,6 +5,7 @@
 #include "IniFile.h"
 #include "JoinProof.h"
 #include "Log.h"
+#include "MainThread.h"
 #include "Name.h"
 #include "NestedPump.h"
 #include "Platform.h"
@@ -13,16 +14,29 @@
 #include "Startup.h"
 #include "Text.h"
 #include "WelcomeGate.h"
+#include "game/DrawMatch.h"
+#include "game/Drop3D.h"
 #include "game/Hud.h"
 #include "game/MirrorGait.h"
+#include "game/MoveSync.h"
 #include "game/StateBuffer.h"
+#include "game/UiAddressEntry.h"
+#include "game/UiKeyNames.h"
 #include "game/WeaponOut.h"
 #include "net/Identity.h"
 #include "net/NameChoice.h"
 #include "net/NetClient.h"
 #include "net/Refusals.h"
+#include "oldgame/Activate.h"
+#include "oldgame/Enemies.h"
 #include "oldgame/Engine.h"
+#include "oldgame/Gear.h"
+#include "oldgame/HostOptions.h"
+#include "oldgame/Menu.h"
 #include "oldgame/OldGameRules.h"
+#include "oldgame/Parts.h"
+#include "steam/Steam.h"
+#include "steam/SteamTransport.h"
 
 #include <Windows.h>
 
@@ -40,6 +54,7 @@ namespace OldGame
 		using namespace std::chrono_literals;
 
 		constexpr auto          SEND_INTERVAL = 33ms;
+		constexpr auto          GEAR_INTERVAL = 1s;  // between two looks at what our player wears
 		constexpr auto          RECONNECT_DELAY = 5s;
 		constexpr auto          FRAME_GAP = 4ms;      // at most one frame's work in this long (the driver ticks every millisecond)
 		constexpr auto          REPOST_AFTER = 2s;    // a frame message that got lost
@@ -58,9 +73,13 @@ namespace OldGame
 			StateBuffer::Buffer states;
 			RE::ObjectRefHandle actor;
 			std::uint32_t       formId = 0;
+			std::string         shownName;  // what the stand-in is called in the game
 			OldGameRules::Legs  legs;
+			Gear::Worn          worn;
 			Clock::time_point   nextIdle{};
 			Clock::time_point   nextTry{};
+			std::uint32_t       crouchLines = 0;  // changes and resends seen, for the log's limit
+			std::uint32_t       resendLines = 0;
 		};
 
 		// A stand-in on its way out: disabled, then marked deleted.
@@ -86,9 +105,14 @@ namespace OldGame
 		std::vector<Grave>              graves;
 		std::vector<Kept>               kept;
 
-		// Never deleted: its destructor waits for a thread, which can't be done while the game unloads our DLL. Done() disconnects.
-		NetClient* client = nullptr;
-		Refusals   refusals;
+		// Never deleted: their destructors wait for a thread, which can't be done while the game unloads our DLL. Done() disconnects.
+		NetClient*        byAddress = nullptr;
+		SteamClient*      overSteam = nullptr;
+		ClientConnection* client = nullptr;  // the one of the two that target needs
+		// The server in this game while we host, or null. Deleted only by StopServer, for the same reason.
+		Server*  hosted = nullptr;
+		bool     steamOn = false;  // sTransport wants it. Whether it is there: Steam::Available
+		Refusals refusals;
 
 		Protocol::Hello   sentHello;
 		JoinProof::Joiner joiner;
@@ -103,6 +127,15 @@ namespace OldGame
 		Clock::time_point savingSince{};    // a save under way, or zero
 		Clock::time_point nextConnect{};
 		Clock::time_point nextSend{};
+		Clock::time_point nextGear{};
+		std::optional<Protocol::Equipment> toldGear;  // what the others in this session were told our player wears
+		std::string       target;             // the server to be in: the ini's, one joined from the menu, a friend's game over Steam, or our own
+		bool              fromMenu = false;   // that one is kept among the recent addresses once it lets us in
+		bool              menuOn = false;     // the parts beside the core, set at load
+		bool              namesOn = false;
+		bool              useKeyOn = false;
+		bool              gearOn = false;
+		bool              enemiesOn = false;
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionAt{};
 
@@ -116,6 +149,8 @@ namespace OldGame
 		bool                           inFrame = false;   // main thread only
 		bool                           loopSeen = false;  // main thread only
 		std::uint32_t                  strangers = 0;     // main thread only: frame messages from outside the game's own loop
+		OldGameRules::HoldLog          holdLog;
+		std::uint32_t                  holds = 0;  // times it began, for the log's limit
 
 		RE::PlayerCharacter* Player()
 		{
@@ -163,8 +198,11 @@ namespace OldGame
 		void Bury(Friend& a_friend, Clock::time_point a_now)
 		{
 			if (const auto ref = a_friend.actor.get(); ref && ref->GetFormID() == a_friend.formId) {
+				Drop3D::Hold(ref.get());  // the engine drops its 3D in a task of its own (Parts.h)
 				ref->Disable();
 				graves.push_back({ a_friend.actor, a_friend.formId, a_now });
+			} else {
+				Activate::Remove(a_friend.formId);
 			}
 			a_friend.actor = {};
 			a_friend.formId = 0;
@@ -176,13 +214,16 @@ namespace OldGame
 			std::erase_if(graves, [&](const Grave& a_grave) {
 				const auto ref = a_grave.actor.get();
 				if (!ref || ref->GetFormID() != a_grave.formId) {
+					Activate::Remove(a_grave.formId);  // the number may be another's by now
 					return true;
 				}
 				if (a_now - a_grave.since < DELETE_AFTER || ref->Get3D()) {
+					Drop3D::Hold(ref.get());  // for as long as it has any
 					return false;
 				}
 				ref->SetDelete(true);
 				Engine::ClearChanges(a_grave.formId);  // marking it deleted made a record of the change
+				Activate::Remove(a_grave.formId);
 				return true;
 			});
 		}
@@ -235,6 +276,11 @@ namespace OldGame
 			a_friend.formId = actor->GetFormID();
 			a_friend.legs = {};
 			a_friend.nextIdle = {};
+			a_friend.shownName.clear();
+			Gear::Placed(a_friend.worn);
+			if (const auto placedFrom = actor->GetObjectReference(); useKeyOn && placedFrom) {
+				Activate::Add(a_friend.formId, *placedFrom);
+			}
 			Settle(*actor, a_friend, a_now);
 			REX::INFO("Old game: player {}'s stand-in is {:08X}", a_id, a_friend.formId);
 		}
@@ -249,8 +295,14 @@ namespace OldGame
 			const float speed = std::clamp(a_state.speed, 0.0f, OldGameRules::JUMPED);
 			const bool  moving = speed >= OldGameRules::MOVING;
 			const float direction = moving ? Protocol::UnpackDirection(a_state.direction) : 0.0f;
+			// Crouched with the weapon away, the Speed their own graph plays at that pace (Gait::GraphSpeed), or the legs all
+			// but stop.
+			const bool  sneaking = (a_state.flags & Protocol::kSneaking) != 0;
+			const auto  weapon = DrawMatch::StateOf(std::to_underlying(static_cast<const RE::ActorState&>(a_actor).weaponState));
+			const bool  weaponAway = weapon == DrawMatch::State::kSheathed || weapon == DrawMatch::State::kWantToDraw;
+			const float graphSpeed = moving ? Gait::GraphSpeed(speed, Gait::OwnersSneak(true, false, true, sneaking, weaponAway)) : 0.0f;
 			if (const auto process = a_actor.currentProcess; process && process->middleHigh) {
-				process->middleHigh->desiredSpeed = moving ? speed : 0.0f;
+				process->middleHigh->desiredSpeed = graphSpeed;
 				process->middleHigh->rotation.z = direction * 2.0f * std::numbers::pi_v<float>;
 			}
 			if (!a_actor.Get3D()) {
@@ -262,24 +314,53 @@ namespace OldGame
 			static const RE::BSFixedString& moveStart = *new RE::BSFixedString{ "moveStart" };
 			static const RE::BSFixedString& moveStop = *new RE::BSFixedString{ "moveStop" };
 			const auto graph = static_cast<RE::IAnimationGraphManagerHolder*>(&a_actor);
-			graph->SetGraphVariableFloat(speedVar, moving ? speed : 0.0f);
+			graph->SetGraphVariableFloat(speedVar, graphSpeed);
 			graph->SetGraphVariableFloat(directionVar, direction);
 
 			// The gait and the stance, which a graph enters by its sync variables and nothing else tells it (as
-			// Puppets::DriveAnimation has it for 1.11): walk or run, standing, facing the way it goes. Set before the start.
+			// Puppets::DriveAnimation has it for 1.11): walk or run, standing or crouched, facing the way it goes. Set before the start.
 			auto&      legs = a_friend.legs;
 			const bool otherGait = legs.Pace(speed, a_state.moveMode, a_now);
 			static const RE::BSFixedString& gaitVar = *new RE::BSFixedString{ MirrorGait::GAIT_VARIABLE };
 			static const RE::BSFixedString& weaponGaitVar = *new RE::BSFixedString{ MirrorGait::WEAPON_GAIT_VARIABLE };
+			static const RE::BSFixedString& sneakGaitVar = *new RE::BSFixedString{ MirrorGait::SNEAK_GAIT_VARIABLE };
 			static const RE::BSFixedString& inSneakVar = *new RE::BSFixedString{ "iIsInSneak" };
+			static const RE::BSFixedString& isSneakingVar = *new RE::BSFixedString{ "bIsSneaking" };
 			static const RE::BSFixedString& idleVar = *new RE::BSFixedString{ MirrorGait::IDLE_VARIABLE };
 			static const RE::BSFixedString& walkRate = *new RE::BSFixedString{ MirrorGait::WALK_RATE };
 			static const RE::BSFixedString& runRate = *new RE::BSFixedString{ MirrorGait::RUN_RATE };
 			static const RE::BSFixedString& weaponWalkRate = *new RE::BSFixedString{ MirrorGait::WEAPON_WALK_RATE };
 			static const RE::BSFixedString& weaponRunRate = *new RE::BSFixedString{ MirrorGait::WEAPON_RUN_RATE };
+
+			// Told first, so the engine's own update means the same as the graph (Legs::Stance). For the log, what was there
+			// before this frame's writes.
+			const auto crouch = legs.Stance(sneaking);
+			const auto tell = legs.Next(speed, a_now);
+			const bool resends = sneaking && tell == OldGameRules::Legs::Tell::kStillMoving;
+			const bool logged = (crouch.tell && OldGameRules::Loggable(++a_friend.crouchLines, 40)) || (resends && OldGameRules::Loggable(++a_friend.resendLines, 20));
+			std::string line;
+			if (logged) {
+				std::int32_t inSneak = 0;
+				bool         isSneaking = false;
+				const bool   hasInSneak = graph->GetGraphVariableImplInt(inSneakVar, inSneak);
+				const bool   hasIsSneaking = graph->GetGraphVariableImplBool(isSneakingVar, isSneaking);
+				const auto&  state = static_cast<const RE::ActorState&>(a_actor);
+				line = std::format("before: iIsInSneak={} bIsSneaking={} stance={} forceSneak={}; sent:", hasInSneak ? std::to_string(inSneak) : "none",
+					!hasIsSneaking ? "none" : isSneaking ? "1" : "0", std::uint32_t{ state.stance }, std::uint32_t{ state.forceSneak });
+			}
+			// Every event goes through here, so that the line has what the graph answered.
+			const auto send = [&](const RE::BSFixedString& a_event) {
+				const bool taken = graph->NotifyAnimationGraphImpl(a_event);
+				if (logged) {
+					line += std::format(" {}={}", a_event.c_str(), taken ? "taken" : "refused");
+				}
+				return taken;
+			};
+			static_cast<RE::ActorState&>(a_actor).forceSneak = crouch.meant ? 1 : 0;
 			graph->SetGraphVariableInt(gaitVar, Gait::SyncValue(legs.gait));
 			graph->SetGraphVariableInt(weaponGaitVar, Gait::WeaponState(legs.gait));
-			graph->SetGraphVariableInt(inSneakVar, 0);
+			graph->SetGraphVariableInt(sneakGaitVar, Gait::WeaponState(legs.gait));
+			graph->SetGraphVariableInt(inSneakVar, sneaking ? 1 : 0);
 			graph->SetGraphVariableInt(idleVar, moving ? 1 : 0);
 			if (moving) {
 				graph->SetGraphVariableFloat(walkRate, Gait::Playback(legs.gaitSpeed, Gait::WALK_CLIP));
@@ -287,18 +368,36 @@ namespace OldGame
 				graph->SetGraphVariableFloat(weaponWalkRate, Gait::Playback(legs.gaitSpeed, Gait::WEAPON_WALK_CLIP));
 				graph->SetGraphVariableFloat(weaponRunRate, Gait::Playback(legs.gaitSpeed, Gait::WEAPON_RUN_CLIP));
 			}
-			const auto tell = legs.Next(speed, a_now);
+			bool taken = false;
 			if (tell != OldGameRules::Legs::Tell::kNothing) {
-				graph->NotifyAnimationGraphImpl(tell == OldGameRules::Legs::Tell::kStart ? moveStart : moveStop);
+				if (tell == OldGameRules::Legs::Tell::kStart && sneaking) {
+					static const RE::BSFixedString& setOff = *new RE::BSFixedString{ MoveSync::NamesOf(MoveSync::Event::kStart, true).first };
+					send(setOff);  // what the weapon-away crouch sets off on, moveStart does not (MoveSync.h)
+				}
+				taken = send(moving ? moveStart : moveStop);
 			}
-			if (tell == OldGameRules::Legs::Tell::kStart || (moving && otherGait)) {
+			if (OldGameRules::Legs::SendGait(tell, taken, moving, otherGait)) {
 				static const RE::BSFixedString& walk = *new RE::BSFixedString{ Gait::Event(Gait::Kind::kWalk) };
 				static const RE::BSFixedString& run = *new RE::BSFixedString{ Gait::Event(Gait::Kind::kRun) };
 				static const RE::BSFixedString& weaponWalk = *new RE::BSFixedString{ Gait::WeaponEvent(Gait::Kind::kWalk) };
 				static const RE::BSFixedString& weaponRun = *new RE::BSFixedString{ Gait::WeaponEvent(Gait::Kind::kRun) };
 				const bool                      walks = legs.gait == Gait::Kind::kWalk;
-				graph->NotifyAnimationGraphImpl(walks ? walk : run);  // the graph in use takes its own one and refuses the other
-				graph->NotifyAnimationGraphImpl(walks ? weaponWalk : weaponRun);
+				send(walks ? walk : run);  // the graph in use takes its own one and refuses the other
+				send(walks ? weaponWalk : weaponRun);
+				if (sneaking) {
+					static const RE::BSFixedString& sneakWalk = *new RE::BSFixedString{ Gait::SneakEvent(Gait::Kind::kWalk) };
+					static const RE::BSFixedString& sneakRun = *new RE::BSFixedString{ Gait::SneakEvent(Gait::Kind::kRun) };
+					send(walks ? sneakWalk : sneakRun);
+				}
+			}
+			// After the legs, so a crouch taken on the move goes on moving (iSyncIdleLocomotion above).
+			if (crouch.tell) {
+				static const RE::BSFixedString& sneakStart = *new RE::BSFixedString{ "sneakStart" };
+				static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
+				send(sneaking ? sneakStart : sneakStop);
+			}
+			if (logged) {
+				REX::INFO("Old game: stand-in {:08X} {} ({}); {}", a_actor.GetFormID(), sneaking ? "crouches" : "stands", crouch.tell ? "changed" : "told again", line);
 			}
 		}
 
@@ -312,9 +411,13 @@ namespace OldGame
 				auto       actor = ActorOf(ref);
 				if (other.formId != 0 && (!actor || actor->GetFormID() != other.formId)) {
 					REX::INFO("Old game: player {}'s stand-in {:08X} is gone (its cell unloaded)", id, other.formId);
+					Activate::Remove(other.formId);
 					other.actor = {};
 					other.formId = 0;
 					actor = nullptr;
+				}
+				if (actor && other.worn.hold.Holds(a_now)) {
+					Drop3D::Hold(actor);
 				}
 				const bool show = at && OldGameRules::ShowsHere(us, { at->state.cell, at->state.worldspace, at->state.x, at->state.y, at->state.z }, actor != nullptr);
 				if (!show) {
@@ -323,6 +426,14 @@ namespace OldGame
 					Place(id, other, at->state, a_now);
 				} else {
 					Settle(*actor, other, a_now);
+					// As RemotePlayers names one on the current game: what the crosshair says over it.
+					if (namesOn && other.shownName != other.name && actor->extraList) {
+						actor->extraList->SetOverrideName(other.name.c_str());
+						other.shownName = other.name;
+					}
+					if (gearOn) {
+						Gear::Frame(*actor, other.worn, (at->state.flags & Protocol::kWeaponDrawn) != 0, a_now);
+					}
 					Move(*actor, other, at->state, a_now);
 				}
 			}
@@ -351,9 +462,15 @@ namespace OldGame
 		{
 			const auto& ini = Config::Get().playerName;
 			const char* character = NameChoice::WantsCharacter(ini) ? Player()->GetDisplayFullName() : nullptr;
-			auto        chosen = NameChoice::Choose(ini, character ? character : "", "");
+			auto        chosen = NameChoice::Choose(ini, character ? character : "", steamOn ? Steam::PersonaName() : "");
 			auto        shown = Name::Sanitize(chosen);
 			return shown.empty() ? chosen : shown;
+		}
+
+		// As on the current game: one number for each Steam account that plays here, and one without Steam.
+		std::uint64_t OurIdentity()
+		{
+			return Identity::Get(steamOn ? Steam::LocalId() : 0);
 		}
 
 		void Forget(std::uint32_t a_id, Clock::time_point a_now)
@@ -376,7 +493,7 @@ namespace OldGame
 				}
 			}
 			nextConnect = a_now + answer.retryIn;
-			for (const auto final : { Protocol::REJECT_BANNED, Protocol::REJECT_JOIN_REFUSED, Protocol::REJECT_JOIN_TIMEOUT, std::string_view{ "Wrong password" } }) {
+			for (const auto final : { Protocol::REJECT_BANNED, Protocol::REJECT_JOIN_REFUSED, Protocol::REJECT_JOIN_TIMEOUT, Protocol::REJECT_FAULT, std::string_view{ "Wrong password" } }) {
 				removed = removed || a_message.reason == final;
 			}
 		}
@@ -388,6 +505,9 @@ namespace OldGame
 			if (!type || !OldGameRules::Hears(*type) || (!welcomed && !WelcomeGate::ClientReads(*type))) {
 				return;
 			}
+			if (enemiesOn) {
+				Enemies::Hear(a_data, a_now);  // the welcome itself is told below
+			}
 			switch (*type) {
 			case MessageType::kWelcome:
 				if (const auto msg = Protocol::DecodeWelcome(a_data); msg && !welcomed) {
@@ -397,9 +517,17 @@ namespace OldGame
 					}
 					welcomed = true;
 					localId = msg->playerId;
+					toldGear.reset();
+					nextGear = {};
 					refusals.Clear();
 					REX::INFO("Old game: in the session as player {}", localId);
+					if (enemiesOn) {
+						Enemies::Welcomed(localId, msg->sessionId, a_now);
+					}
 					Notify("session.connected_own");
+					if (std::exchange(fromMenu, false)) {
+						Config::RememberAddress(target);
+					}
 					if (InWorld()) {
 						// For a test with one player: what F4MPBot is started with to walk beside them (docs/OLDGEN.md).
 						const auto spot = SpotOf(*Player());
@@ -485,6 +613,13 @@ namespace OldGame
 					}
 				}
 				break;
+			case MessageType::kPlayerEquipment:
+				if (auto msg = Protocol::DecodeEquipment(a_data)) {
+					if (const auto it = friends.find(msg->playerId); it != friends.end()) {
+						StandInGear::Report(it->second.worn.gear, std::move(msg->items), std::move(msg->mods));
+					}
+				}
+				break;
 			default:
 				break;
 			}
@@ -495,6 +630,7 @@ namespace OldGame
 			using Failure = ClientConnection::Failure;
 			if (std::exchange(welcomed, false)) {
 				REX::WARN("Old game: the connection to the server is lost{}", removed ? ", and it is not tried again this run" : "; trying again every few seconds");
+				REX::INFO("Old game: {}", Drop3D::Describe());
 				Notify("session.disconnected");
 			} else if (a_failure == Failure::kResolve && !std::exchange(failureTold, true)) {
 				Notify("session.bad_name");
@@ -506,7 +642,12 @@ namespace OldGame
 				Bury(other, a_now);
 			}
 			friends.clear();
+			if (enemiesOn) {
+				Enemies::Left(a_now);
+			}
 		}
+
+		void Leave();
 
 		void Network(Clock::time_point a_now)
 		{
@@ -521,7 +662,12 @@ namespace OldGame
 					sentHello.gameVersion = OldGameRules::GAME_VERSION;
 					sentHello.contentHash = contentHash;  // and no plugin list (OldGameRules::SessionHash)
 					sentHello.name = OurName();
-					sentHello.identity = Identity::Get(0);
+					sentHello.identity = OurIdentity();
+					if (hosted) {
+						// What makes us the host there, new each time it starts (Server::HostToken).
+						const auto token = hosted->HostToken();
+						sentHello.proof.assign(token.begin(), token.end());
+					}
 					client->Send(Protocol::Encode(sentHello), true);
 					failureTold = false;
 					break;
@@ -539,11 +685,189 @@ namespace OldGame
 				removed = true;
 				Notify("session.server_unproven");
 			}
-			const auto& address = Config::Get().serverAddress;
-			if (!removed && !address.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && a_now >= nextConnect && InWorld()) {
+			if (!removed && !target.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && a_now >= nextConnect && InWorld()) {
 				nextConnect = a_now + RECONNECT_DELAY;
-				client->Connect(address, Config::Get().port);
+				// Through the relays only, set and read back before each connection, or it is not made.
+				if (const auto host = SteamTransport::ParseAddress(target); host != 0 && !Steam::Reach(host, true)) {
+					Leave();
+					Notify("session.no_relay");
+					return;
+				}
+				client->Connect(target, Config::Get().port);
 			}
+		}
+
+		// ---- what the menu asks (Menu::Core) ----
+
+		// Out of the session, or of the try to get into one, and not back by itself. The Steam lobby is kept.
+		void LeaveServer()
+		{
+			client->Disconnect();
+			client->Poll();  // what came of it is no news
+			removed = true;
+			unproven = false;
+			fromMenu = false;
+			if (std::exchange(welcomed, false)) {
+				REX::INFO("Old game: left the session");
+				REX::INFO("Old game: {}", Drop3D::Describe());
+				Notify("session.disconnected");
+			}
+			OnDisconnected(ClientConnection::Failure::kNone, Clock::now());
+		}
+
+		// The same, and out of a friend's Steam lobby.
+		void Leave()
+		{
+			LeaveServer();
+			if (steamOn && !hosted) {
+				Steam::Leave();
+			}
+		}
+
+		// The server to be in from now on. Left the one before already (Leave).
+		void GoTo(std::string a_target)
+		{
+			target = std::move(a_target);
+			client = SteamTransport::ParseAddress(target) != 0 ? static_cast<ClientConnection*>(overSteam) : byAddress;
+			fromMenu = false;
+			removed = false;
+			failureTold = false;
+			refusals.Clear();
+			nextConnect = {};
+		}
+
+		void Join(std::string a_address)
+		{
+			Leave();
+			REX::INFO("Old game: joining an address from the menu");  // never the address
+			GoTo(std::move(a_address));
+			fromMenu = target != Config::Get().serverAddress;
+		}
+
+		// ---- hosting ----
+
+		// The server's thread writes the session file before it ends. True: there was one.
+		bool StopServer()
+		{
+			if (!hosted) {
+				return false;
+			}
+			hosted->Stop();
+			delete std::exchange(hosted, nullptr);
+			return true;
+		}
+
+		void StopHosting()
+		{
+			if (!hosted) {
+				return;
+			}
+			REX::INFO("Old game: hosting stops");
+			Leave();  // our own connection first, so the server's end doesn't count as a drop
+			StopServer();
+			Steam::StopHosting();
+		}
+
+		void Host()
+		{
+			if (hosted) {
+				return;
+			}
+			const auto failed = [](std::string_view a_key, std::initializer_list<Text::Arg> a_args = {}) {
+				Say(Text::Format("menu.host_failed", { { "error", Text::Format(a_key, a_args) } }), std::format("can't host: {}", Text::FormatEnglish(a_key, a_args)));
+			};
+			if (!InWorld()) {
+				failed("host.err_main_menu");
+				return;
+			}
+			if (!steamOn || !Steam::Available() || !Steam::HoldRelayOnly()) {
+				REX::WARN("Old game: can't host: {}", steamOn && Steam::Available() ? "Steam could not be set to use its relays only" : "no Steam");
+				Notify("session.no_steam");
+				return;
+			}
+			Leave();
+			const auto& settings = Config::Get();
+			const auto  options = OldGameRules::HostOptions({ .port = settings.port,
+				 .maxPlayers = settings.maxPlayers,
+				 .password = settings.password,
+				 .identity = OurIdentity(),
+				 .folder = Identity::DataFolder(),
+				 .saveSession = settings.saveSession });
+			std::vector<std::unique_ptr<ServerTransport>> steam;
+			steam.push_back(std::make_unique<SteamServerTransport>(options.Seats() + 2));
+			hosted = new Server([](std::string_view a_line) { REX::INFO("{}", a_line); });
+			if (!hosted->Start(options, std::move(steam))) {
+				StopServer();
+				failed("host.err_port", { { "port", settings.port } });
+				return;
+			}
+			Steam::StartHosting(options.Seats(), true);
+			REX::INFO("Old game: hosting for friends who come through Steam");
+			GoTo(std::format("127.0.0.1:{}", settings.port));
+		}
+
+		void Invite()
+		{
+			static_cast<void>(Steam::OpenInviteDialog());
+		}
+
+		// An invite accepted or Join Game (as Session's HandleSteamJoin), and why one came to nothing.
+		void SteamJoins()
+		{
+			const auto hosting = [] { Notify("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } }); };
+			if (Steam::TakeRefusedJoin()) {
+				hosting();
+			}
+			if (Steam::TakeFailedJoin()) {
+				Notify("session.cant_enter");
+			}
+			if (const auto game = Steam::TakeOtherGame()) {
+				const auto refusal = GameCheck::Refusal(*game, OldGameRules::GAME_VERSION);
+				Say(Text::Format("session.notice", { { "text", Text::Reject(refusal) } }), refusal);
+			}
+			const auto friendHost = Steam::TakeJoinTarget();
+			if (!friendHost) {
+				return;
+			}
+			if (hosted) {
+				hosting();
+				return;
+			}
+			auto address = SteamTransport::FormatAddress(*friendHost);
+			if (address == target && !removed) {
+				return;  // on the way there, or in
+			}
+			// Not Leave: it would leave the lobby just entered.
+			LeaveServer();
+			Notify("session.joining_friend");
+			GoTo(std::move(address));
+		}
+
+		Menu::Facts Now()
+		{
+			Menu::Facts facts;
+			facts.hosting = hosted != nullptr;
+			facts.canHost = steamOn && Steam::Available();
+			facts.canInvite = facts.hosting && Steam::LobbyOpen();
+			facts.active = !removed && !target.empty();
+			const std::string_view key = !facts.active ? "party.not_in_session" : welcomed ? "menu.in_session" : client->GetStatus() == ClientConnection::Status::kConnected ? "menu.connected" : "menu.connecting";
+			if (facts.hosting) {
+				facts.status = Text::Get(facts.canInvite ? "menu.hosting_steam" : "menu.hosting_steam_opening");
+				if (!welcomed) {
+					facts.status += "\n" + Text::Get("menu.own_game_connecting");
+				}
+			} else if (facts.active) {
+				// A friend's game over Steam by the friend's name, which is only shown, never logged.
+				const auto friendHost = SteamTransport::ParseAddress(target);
+				const auto name = friendHost != 0 ? Steam::NameOf(friendHost) : std::string{};
+				facts.status = Text::Format(key, { { "address", friendHost == 0 ? UiAddressEntry::Masked(target, Config::Get().port) : name.empty() ? "Steam" : name } });
+			} else {
+				facts.status = Text::Get(key);
+			}
+			for (const auto& [id, other] : friends) {
+				facts.players.push_back(other.name);
+			}
+			return facts;
 		}
 
 		void SendOurState(Clock::time_point a_now)
@@ -606,6 +930,19 @@ namespace OldGame
 			}
 		}
 
+		void SendOurGear(Clock::time_point a_now)
+		{
+			if (!gearOn || !welcomed || a_now < nextGear) {
+				return;
+			}
+			nextGear = a_now + GEAR_INTERVAL;
+			if (auto news = Gear::News(toldGear)) {
+				client->Send(Protocol::Encode(*news, Protocol::MessageType::kEquipment), true);
+				REX::INFO("Old game: told the others what our player wears ({} items)", news->items.size());
+				toldGear = std::move(news);
+			}
+		}
+
 		// ---- saves and loads ----
 
 		// The save's flag off what was kept out of it. One the engine let go of meanwhile (its cell unloaded: its form id is no
@@ -632,6 +969,9 @@ namespace OldGame
 		{
 			LetGoOfKept();
 			savingSince = Clock::now();
+			if (hosted) {
+				hosted->RequestSave();  // so the session's file is never older than the save
+			}
 			const auto keep = [](const RE::ObjectRefHandle& a_handle, std::uint32_t a_formId) {
 				if (auto ref = a_handle.get(); ref && ref->GetFormID() == a_formId) {
 					Engine::ClearChanges(a_formId);
@@ -670,9 +1010,29 @@ namespace OldGame
 				hand(grave.actor, grave.formId);
 			}
 			graves.clear();
+			Activate::Clear();
+			Gear::BeforeLoad();
+			if (enemiesOn) {
+				Enemies::BeforeLoad(Clock::now());
+			}
 		}
 
 		// ---- the frame ----
+
+		// Lets go of what the last frames held of stand-ins' 3D (Drop3D::Hold). In a load and with no world too: nothing is held
+		// anew then, so all of it is let go of within HOLD_FRAMES of our frames.
+		void LetGoOfNodes()
+		{
+			Drop3D::Frame();
+			const auto held = Drop3D::Held();
+			const auto say = holdLog.Look(held);
+			if (say == OldGameRules::HoldLog::Say::kHolds) {
+				++holds;
+			}
+			if (say != OldGameRules::HoldLog::Say::kNothing && OldGameRules::Loggable(holds, 10)) {
+				REX::INFO("Old game: {} ({}; {})", say == OldGameRules::HoldLog::Say::kHolds ? "stand-ins' 3D is held until the game is done with it" : "all held 3D is let go of again", holds, Drop3D::Describe());
+			}
+		}
 
 		void Frame()
 		{
@@ -684,13 +1044,33 @@ namespace OldGame
 				REX::WARN("Old game: a save's end was never told, going on");
 				LetGoOfKept();
 			}
+			LetGoOfNodes();
 			if (loading) {
 				return;
 			}
 			if (InWorld()) {
 				SendOurState(now);
+				SendOurGear(now);
+			}
+			if (steamOn) {
+				Steam::Frame();
+				SteamJoins();
 			}
 			Network(now);
+			if (menuOn) {
+				MainThread::RunPosted();  // what the panel hands over from the game's own menu update and input
+				Menu::Frame(InWorld());
+			}
+			if (enemiesOn) {
+				if (InWorld()) {
+					Enemies::Frame(now);
+				}
+				for (const auto& packet : Enemies::TakeOut()) {
+					if (welcomed) {
+						client->Send(packet, true);
+					}
+				}
+			}
 			if (!InWorld()) {
 				return;
 			}
@@ -718,6 +1098,9 @@ namespace OldGame
 				if (loop.Has(reinterpret_cast<std::uintptr_t>(frames[i]))) {
 					if (!std::exchange(loopSeen, true)) {
 						REX::INFO("Old game: game work runs on the main thread, between frames");
+						if (!MainThread::IsMain()) {
+							REX::ERROR("Old game: the plugin was loaded on another thread than this one, so stand-ins' 3D can't be held, and the game may crash as they change clothes");
+						}
 					}
 					return true;
 				}
@@ -809,8 +1192,12 @@ namespace OldGame
 			if (const std::unique_lock l{ lock, LOCK_LIMIT }; l) {
 				if (welcomed) {
 					REX::INFO("Old game: leaving the session, as the game closes");
+					REX::INFO("Old game: {}", Drop3D::Describe());
 				}
 				client->Disconnect();
+				if (StopServer()) {
+					REX::INFO("Old game: the server has stopped");  // the lobby goes with the game's own Steam
+				}
 			}
 			REX::INFO("Old game: the game is quitting");
 			return true;
@@ -837,8 +1224,15 @@ namespace OldGame
 			case F4SE::MessagingInterface::kGameDataReady:
 				Locked("the game's data", [] {
 					ReadLoadOrder();
-					if (Config::Get().serverAddress.empty()) {
-						REX::WARN("Old game: sServerAddress is empty in F4Multiplayer.ini, so there is no server to join");
+					target = Config::Get().serverAddress;
+					if (target.empty()) {
+						REX::WARN("Old game: sServerAddress is empty in F4Multiplayer.ini{}", menuOn ? ", so a server is joined from the menu" : ", so there is no server to join");
+					}
+					if (menuOn) {
+						Menu::Install({ .now = Now, .join = Join, .leave = Leave, .host = Host, .stopHosting = StopHosting, .invite = Invite });
+					}
+					if (enemiesOn) {
+						enemiesOn = Enemies::Install();
 					}
 					if (!FrameDriver::Start(Tick, Done)) {
 						ended = true;
@@ -858,12 +1252,33 @@ namespace OldGame
 			case F4SE::MessagingInterface::kNewGame:
 				Locked("after a load", [] {
 					loading = false;
+					if (enemiesOn) {
+						Enemies::Loaded(Clock::now());
+					}
 					Hud::OnGameLoaded();
 				});
 				break;
 			default:
 				break;
 			}
+		}
+	}
+
+	namespace
+	{
+		// Whether a part runs: it is meant to, and the installed Address Library has all it needs. Logged either way.
+		bool Starts(const OldGameRules::Part& a_part)
+		{
+			auto why = std::string{ a_part.why };
+			bool on = a_part.on;
+			for (const auto& need : a_part.needs) {
+				if (on && !Runtime::TryAddress(REL::ID{ need.id, need.current, need.current })) {
+					on = false;
+					why = std::format("this Address Library lacks {} ({})", need.name, need.id);
+				}
+			}
+			REX::INFO("Old game: {} {}{}{}{}", on ? "ON " : "OFF", a_part.what, on ? "" : " (", on ? "" : why, on ? "" : ")");
+			return on;
 		}
 	}
 
@@ -902,11 +1317,29 @@ namespace OldGame
 			return false;
 		}
 		for (const auto& part : OldGameRules::PARTS) {
-			REX::INFO("Old game: {} {}{}{}{}", part.on ? "ON " : "OFF", part.what, part.on ? "" : " (", part.why, part.on ? "" : ")");
+			const bool on = Starts(part);
+			menuOn = menuOn || (on && part.needs.data() == OldGameRules::MENU.data());
+			namesOn = namesOn || (on && part.needs.data() == OldGameRules::NAME_TAGS.data());
+			useKeyOn = useKeyOn || (on && part.needs.data() == OldGameRules::USE_KEY.data());
+			gearOn = gearOn || (on && part.needs.data() == OldGameRules::GEAR.data());
+			enemiesOn = enemiesOn || (on && part.needs.data() == OldGameRules::ENEMIES.data());
+		}
+		if (gearOn && !useKeyOn) {
+			gearOn = false;  // or a player who sneaks could pick a stand-in's pockets, and keep a friend's gear
+			REX::WARN("Old game: stand-ins' clothes and weapons are off too, because the use key can't be kept from them");
 		}
 		Config::Load();
 		Text::Load();
-		client = new NetClient();
+		byAddress = new NetClient();
+		overSteam = new SteamClient();
+		client = byAddress;
+		const auto& transport = Config::Get().transport;
+		steamOn = transport == "steam" || transport == "auto";
+		if (steamOn) {
+			Steam::UseForOldGame(OldGameRules::GAME_VERSION);
+		} else {
+			REX::INFO("Old game: sTransport = {}: no Steam invites, Join Game or hosting this run", transport);
+		}
 		const auto messaging = F4SE::GetMessagingInterface();
 		if (!messaging || !messaging->RegisterListener(OnMessage)) {
 			REX::ERROR("Old game: F4SE's messages can't be heard, so multiplayer is off this run");

@@ -7,6 +7,9 @@
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <string_view>
+#include <utility>
 
 // Stages that start a long script of the quest's own in each game, and what a friend's stages must not do to it. A stage's
 // own waits are StageRules' wait column (25 s at most, and every other quest stands still for them). These run on in a
@@ -109,5 +112,95 @@ namespace LongScripts
 		const float dy = a_y - a_row.y;
 		const float dz = a_z - a_row.z;
 		return !a_live && a_worldspace == a_row.worldspace && dx * dx + dy * dy + dz * dz < a_row.radius * a_row.radius;
+	}
+
+	// The launch as the script leaves it for a player who stands where the ship comes down: it kills them, for the save they load
+	// then to have none of it, and does nothing more. In a session they are helped up, or their god mode keeps them, and the launch
+	// is over for good: the tower is broken, and the ship is neither in it nor gone from the bank with all that is fastened to it.
+	// For a player far away the script goes on. What it does then is done here, once they are clear of the place, as it was for the
+	// far one, whom the ship doesn't come down on either:
+	//   the lifeboat and the rest fastened to the ship at the bank, and what its radar mended there, are switched off;
+	//   the landed ship is switched on;
+	//   the flying one goes, once the player is 2000 away from it (its handler's own script);
+	//   the stage that ends the quest is set, which puts Ironsides and his navigator on the landed ship;
+	//   and what followers say something at is switched on.
+	struct LandingRow
+	{
+		StageRules::File             file;
+		std::uint32_t                quest;
+		std::uint16_t                starts;    // the stage that starts the script
+		std::uint16_t                ends;      // the stage its far way ends with
+		std::uint32_t                broken;    // switched on in both ways, some seconds before the script asks a second time where the player is
+		std::uint32_t                fastened;  // switched off in the far way alone, before all else
+		std::uint32_t                landed;    // switched on in the far way alone, 4 s after that
+		std::array<std::uint32_t, 3> off;
+		std::string_view             script;  // the quest's own, which names one more to switch on
+		std::string_view             alsoOn;  // ... by this property
+	};
+	inline constexpr LandingRow LANDING{ StageRules::File::kFallout4, 0x022A02, 950, 975, 0x2469BC, 0x249CF2, 0x2496C7, { 0x249CF2, 0x0640B8, 0x107992 }, "MS11Script", "FollowerCommentMarker" };
+
+	// How the launch stands in this game.
+	struct LandingFacts
+	{
+		bool known = false;     // the quest and its three references are in this game
+		bool started = false;   // LandingRow::starts is done
+		bool broken = false;    // the references that are switched on
+		bool fastened = false;
+		bool landed = false;
+	};
+	// As the way that kills leaves it. The far way passes through it too, when the player left the place in its last seconds.
+	[[nodiscard]] constexpr bool CutShort(const LandingFacts& a_facts)
+	{
+		return a_facts.known && a_facts.started && a_facts.broken && a_facts.fastened && !a_facts.landed;
+	}
+
+	// When the rest of a launch that was cut short is done.
+	class Landing
+	{
+	public:
+		// The far way is past it after 9 s; the rest is for a game that runs slowly.
+		static constexpr auto STANDS_FOR = std::chrono::seconds(20);
+		static constexpr auto MAX_LOOK = std::chrono::seconds(1);  // as Waits
+
+		enum class Act
+		{
+			kNone,
+			kWaits,   // cut short, and the player is not clear of it: said once
+			kFinish,  // the rest is to be done now
+		};
+
+		// a_clear: the player is up, in the world, and away from where the ship comes down. a_paused: no script runs.
+		Act Look(const LandingFacts& a_facts, bool a_clear, bool a_paused, Clock::time_point a_now)
+		{
+			if (!CutShort(a_facts)) {
+				Clear();
+				return Act::kNone;
+			}
+			if (seen && !a_paused) {
+				played += (std::min)(a_now - *seen, Clock::duration(MAX_LOOK));
+			}
+			seen = a_now;
+			if (played < STANDS_FOR) {
+				return Act::kNone;
+			}
+			if (a_clear) {
+				Clear();  // should it be so again, the time is counted anew
+				return Act::kFinish;
+			}
+			return std::exchange(told, true) ? Act::kNone : Act::kWaits;
+		}
+
+		void Clear() { *this = {}; }
+
+	private:
+		Clock::duration                  played{};
+		std::optional<Clock::time_point> seen;
+		bool                             told = false;
+	};
+
+	// Whether a player is clear of where a_row's script brings something down. Indoors and in other worlds they are.
+	[[nodiscard]] constexpr bool ClearOf(const DangerRow& a_row, std::uint32_t a_worldspace, float a_x, float a_y, float a_z)
+	{
+		return !InDanger(a_row, false, a_worldspace, a_x, a_y, a_z);
 	}
 }

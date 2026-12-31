@@ -19,8 +19,8 @@
 // so), --no-shared-radio (bSharedRadio = false: every game plays its own radio), --save-on-down (bSaveOnDown),
 // --npc-level average|highest|host|own (sNpcLevel: the level every game rolls leveled NPCs at, docs/SHARED-ROLLS.md),
 // --legendary-difficulty average|host|own (sLegendaryDifficulty: whose difficulty's legendary chance they roll with;
-// with no host game, host is the average), --safe-quests (sQuests = safe: with the story shared, more quests are shared,
-// src/game/QuestFilter.h SAFE), --catch-up-xp PERCENT (iCatchUpXp: a player below the players' average level earns
+// with no host game, host is the average), --story-quests (sQuests = story: with the story shared, the story's quests
+// only, not the ones src/game/QuestFilter.h SAFE holds; --safe-quests, the default now, is still taken), --catch-up-xp PERCENT (iCatchUpXp: a player below the players' average level earns
 // that much more kill XP per level behind, common/CatchUpXp.h; 10 unless given), --group-difficulty PERCENT
 // (iGroupDifficulty: enemies that much tougher per player beyond the first, common/GroupDifficulty.h; 0 unless given),
 // --per-player-loot (bPerPlayerLoot: every player loots chests, corpses and loose items on their own),
@@ -156,6 +156,8 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (arg == "--safe-quests") {
 			options.rules.quests = Protocol::QuestRule::kSafe;
+		} else if (arg == "--story-quests") {
+			options.rules.quests = Protocol::QuestRule::kStory;
 		} else if (unsigned percent = 0; arg == "--catch-up-xp" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_CATCH_UP_XP) {
 			options.rules.catchUpXp = static_cast<std::uint8_t>(percent);
 			++i;
@@ -179,7 +181,7 @@ int main(int argc, char* argv[])
 			std::cerr << "usage: F4MPServer [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH] [--loopback-only] [--max-world-entries N] [--max-share N]\n"
 						 "                  [--no-revive] [--bleed-out SECONDS] [--revive-seconds SECONDS] [--revive-health PERCENT] [--max-revives N]\n"
 						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--no-group-restart] [--slow-vats] [--group-vats SPEED]\n"
-						 "                  [--share-guest-builds] [--container-gifts] [--no-shared-radio] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
+						 "                  [--share-guest-builds] [--container-gifts] [--no-shared-radio] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--story-quests]\n"
 						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--no-creature-kill-moves] [--allowed-addresses LIST]\n";
 			return 2;
 		}
@@ -209,11 +211,12 @@ int main(int argc, char* argv[])
 		}
 	} }.detach();
 
-	while (!quit) {
+	while (!quit && server.Running()) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(200));
 	}
 
+	const bool byItself = !quit;  // it failed and stopped (the log says at what): whatever started it may start it again
 	server.Stop();
 	stopped = true;
-	return 0;
+	return byItself ? 1 : 0;
 }

@@ -1385,3 +1385,138 @@ TEST("loot sync: a friend's take of the last and the emptying behind it in one b
 		CHECK(alice.In(CHEST, STIMPAK) == (now ? 2 : 0));
 	}
 }
+
+// ---- a companion told to loot a container ------------------------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint32_t COMPANION = 0x0001F003;
+	constexpr std::uint32_t WANDERER = 0x0001F004;  // an NPC who follows nobody
+	constexpr std::uint32_t PISTOL = 0x0001F005;
+
+	// Two players in a session, each with a copy of the same chest; COMPANION follows Alice.
+	struct TwoAtAChest
+	{
+		Fixture f;
+		Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+
+		explicit TwoAtAChest(std::int64_t a_ammo)
+		{
+			alice.Join(f, "Alice");
+			bob.Join(f, "Bob");
+			alice.companions[COMPANION] = alice.localId;
+			for (auto* game : { &alice, &bob }) {
+				game->items[AMMO] = { .kind = LootScope::Item::kAmmo };
+				game->items[PISTOL] = { .kind = LootScope::Item::kWeapon };
+				game->holders[CHEST] = { { AMMO, a_ammo } };
+			}
+		}
+
+		void Settle()
+		{
+			for (int round = 0; round < 2; ++round) {
+				alice.Receive(f);
+				bob.Receive(f);
+			}
+		}
+	};
+}
+
+TEST("companion loot: what our companion takes from a chest leaves a friend's copy too, and touches neither player's inventory")
+{
+	TwoAtAChest s{ 30 };
+	s.alice.holders[CHEST][PISTOL] = s.bob.holders[CHEST][PISTOL] = 1;
+	s.alice.NpcTakes(s.f, COMPANION, CHEST, AMMO, 12);
+	s.alice.NpcTakes(s.f, COMPANION, CHEST, PISTOL, 1);  // a weapon: each player's own, as the player's take is
+	s.Settle();
+	CHECK(s.alice.In(CHEST, AMMO) == 18);
+	CHECK(s.bob.In(CHEST, AMMO) == 18);
+	CHECK(s.bob.In(CHEST, PISTOL) == 1);
+	CHECK(s.alice.In(COMPANION, AMMO) == 12);
+	CHECK(s.alice.Carried(AMMO) == 0);
+	CHECK(s.bob.Carried(AMMO) == 0);
+	CHECK(s.alice.loot.Stats().companionSent == 1);
+}
+
+TEST("companion loot: a friend was first at the item: the companion keeps theirs, and nothing comes out of our player's inventory")
+{
+	TwoAtAChest s{ 10 };
+	s.alice.carried[AMMO] = 50;  // what a take of our player's would be put right out of
+	s.bob.Take(s.f, CHEST, AMMO, 10);
+	s.alice.NpcTakes(s.f, COMPANION, CHEST, AMMO, 10);  // Bob's take hasn't come yet
+	s.Settle();
+	CHECK(s.alice.loot.Stats().reordered >= 1);
+	CHECK(s.alice.Carried(AMMO) == 50);
+	CHECK(s.alice.loot.Stats().tookFirst == 0);
+	CHECK(s.alice.lacked == 0);
+	CHECK(s.alice.In(COMPANION, AMMO) == 10);
+	CHECK(s.bob.Carried(AMMO) == 10);
+	CHECK(s.alice.In(CHEST, AMMO) == 0);
+	CHECK(s.bob.In(CHEST, AMMO) == 0);
+}
+
+TEST("companion loot: an NPC who isn't our companion, or a companion another game runs, reports nothing")
+{
+	TwoAtAChest s{ 30 };
+	s.alice.NpcTakes(s.f, WANDERER, CHEST, AMMO, 5);
+	s.Settle();
+	CHECK(s.bob.In(CHEST, AMMO) == 30);
+	// Bob has the same companion, whom Alice's game runs: Bob's is a copy.
+	s.bob.companions[COMPANION] = s.alice.localId;
+	s.bob.NpcTakes(s.f, COMPANION, CHEST, AMMO, 5);
+	s.Settle();
+	CHECK(s.alice.In(CHEST, AMMO) == 25);  // only the wanderer's, in this world
+	CHECK(s.alice.loot.Stats().sent == 0);
+	CHECK(s.bob.loot.Stats().sent == 0);
+	// Nobody runs them yet: our own companion's take.
+	s.alice.companions[COMPANION] = 0;
+	s.alice.NpcTakes(s.f, COMPANION, CHEST, AMMO, 3);
+	s.Settle();
+	CHECK(s.bob.In(CHEST, AMMO) == 22);
+}
+
+TEST("companion loot: our player and the companion take from one stack in one frame: both go out, and only our player's is put right")
+{
+	for (const bool bobFirst : { false, true }) {
+		for (const bool playerFirst : { false, true }) {
+			TwoAtAChest s{ 10 };
+			if (bobFirst) {
+				s.bob.Take(s.f, CHEST, AMMO, 10);
+			}
+			if (playerFirst) {
+				s.alice.Take(s.f, CHEST, AMMO, 4, false);
+				s.alice.NpcTakes(s.f, COMPANION, CHEST, AMMO, 6);
+			} else {
+				s.alice.NpcTakes(s.f, COMPANION, CHEST, AMMO, 6, false);
+				s.alice.Take(s.f, CHEST, AMMO, 4);
+			}
+			s.Settle();
+			CHECK(s.alice.In(CHEST, AMMO) == 0);
+			CHECK(s.bob.In(CHEST, AMMO) == 0);
+			CHECK(s.alice.In(COMPANION, AMMO) == 6);
+			CHECK(s.alice.Carried(AMMO) == (bobFirst ? 0 : 4));
+			CHECK(s.alice.lacked == 0);
+			CHECK(s.alice.loot.Stats().sent >= 2);
+		}
+	}
+}
+
+TEST("companion loot: a companion who takes the last of a chest or a corpse empties a friend's copy, though it had rolled more")
+{
+	for (const auto holder : { CHEST, RAIDER }) {
+		TwoAtAChest s{ 0 };
+		s.alice.holders[holder] = { { AMMO, 20 } };
+		s.bob.holders[holder] = { { AMMO, 24 } };
+		if (holder == RAIDER) {
+			for (auto* game : { &s.alice, &s.bob }) {
+				game->holderFacts[RAIDER] = { .kind = LootScope::Holder::kActor };
+				game->dead.insert(RAIDER);
+			}
+		}
+		s.alice.NpcTakes(s.f, COMPANION, holder, AMMO, 20);
+		s.Settle();
+		CHECK(s.alice.loot.Stats().emptiedSent == 1);
+		CHECK(s.bob.In(holder, AMMO) == 0);
+		CHECK(s.alice.In(COMPANION, AMMO) == 20);
+	}
+}

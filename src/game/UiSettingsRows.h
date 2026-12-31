@@ -4,6 +4,7 @@
 #include "ConfigRead.h"
 #include "Text.h"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -248,7 +249,7 @@ namespace UiSettingsRows
 
 		{ "menu.per_player_loot", "menu.per_player_loot_what", "bPerPlayerLoot", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.container_gifts", "menu.container_gifts_what", "bContainerGifts", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
-		{ "menu.shared_storage", "menu.shared_storage_what", "bSharedStorage", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
+		{ "menu.shared_storage", "menu.shared_storage_what", "bSharedStorage", Page::kRulesLoot, Applies::kNow, ON_OFF },
 		{ "menu.shared_workshop", "menu.shared_workshop_what", "bSharedWorkshop", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.shared_workshop_edit", "menu.shared_workshop_edit_what", "bSharedWorkshopEdit", Page::kRulesLoot, Applies::kNow, ON_OFF },
 		// The host's server takes it as it changes (Session::SendBuilders); Host controls has it too, with the friends to choose.
@@ -262,7 +263,8 @@ namespace UiSettingsRows
 
 	// Settings the menu sets on pages of their own rather than as rows: the hotkeys (Keybinds), the password (Settings ›
 	// Password), hosting (Host a session / Stop hosting), and joins by address and the allowed addresses while hosting (Host
-	// controls), and the device friends' voices play on (a row the Voice page adds, from the devices there are).
+	// controls), the device friends' voices play on (a row the Voice page adds, from the devices there are), and the developer HUD (a row
+	// of About, by Write a bug report, as a tool for testing and not for play).
 	struct Keybind
 	{
 		const char*                        name;  // the key of its name
@@ -270,7 +272,7 @@ namespace UiSettingsRows
 		const char*                        key;
 		const char*                        what = nullptr;  // the key of what it says while chosen, if anything
 	};
-	inline constexpr std::array<Keybind, 11> KEYBINDS{ {
+	inline constexpr std::array<Keybind, 12> KEYBINDS{ {
 		{ "menu.kb_menu", &Config::Settings::keyMenu, "iKeyMenu" },
 		{ "menu.kb_list", &Config::Settings::keyPlayerList, "iKeyPlayerList" },
 		{ "menu.kb_teleport", &Config::Settings::keyTeleport, "iKeyTeleport" },
@@ -282,21 +284,28 @@ namespace UiSettingsRows
 		{ "menu.kb_cheer", &Config::Settings::keyEmoteCheer, "iKeyEmoteCheer" },
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
 		{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
+		{ "menu.developer_hud", &Config::Settings::keyDevHud, "iKeyDevHud" },  // the About row's name
 	} };
+	// Whether another of our hotkeys has the same key as that one. A key that is off (0) shares nothing.
+	[[nodiscard]] constexpr bool SharedKey(const Config::Settings& a_settings, std::uint32_t Config::Settings::* a_key)
+	{
+		return a_settings.*a_key != 0 && std::ranges::any_of(KEYBINDS, [&](const Keybind& a_bind) { return a_bind.value != a_key && a_settings.*(a_bind.value) == a_settings.*a_key; });
+	}
 	// Whether a hotkey is read while a menu is open too: the voice key alone, so friends can talk there (Voice.cpp).
 	[[nodiscard]] constexpr bool ReadInMenus(const Keybind& a_bind) { return a_bind.value == &Config::Settings::keyVoice; }
-	inline constexpr std::array<std::string_view, 5> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses", "sVoiceOutput" };
+	inline constexpr std::array<std::string_view, 6> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses", "sVoiceOutput", "bDeveloperHud" };
 
 	// Settings left to the ini, each for its reason:
-	inline constexpr std::array<std::string_view, 21> INI_ONLY{
+	inline constexpr std::array<std::string_view, 23> INI_ONLY{
 		// how the connection is made, for players who know their network (the menu's Join by address joins without them)
 		"sTransport", "iPort", "sServerAddress",
 		// a list of plugin file names and form ids in hex: typed, not chosen
 		"sIgnoredPlugins", "sQuestModsLeftOut", "iPuppetBaseForm", "iMyAppearance",
 		// a safety cap, and switches for testing on the rig (off, or on only to rule a hook out)
 		"iFastLoadingSeconds", "bMenuIcons", "bMenuBadges", "bSharedRolls", "bChainHooks",
-		// what the mod keeps for itself: the ping key's hint was shown
-		"bPingHintShown",
+		// what the mod keeps for itself: the ping key's hint was shown, the host was asked about more quests, shared
+		// storage is as the host left it
+		"bPingHintShown", "bMoreQuestsAsked", "bSharedStorageChosen",
 		// reports and the log, set when a developer asks for them
 		"iHangSeconds", "bHangDump", "bCrashReport", "bCallGuard", "sLogLevel",
 		// the developer channel (tools/devctl.ps1)

@@ -403,6 +403,18 @@ namespace Compass
 			                             std::pair{ 0u, a_cell.worldSpace ? a_cell.worldSpace->GetFormID() : 0u };
 		}
 
+		// Which way the compass is turned, in degrees: the camera's way, not the body's. In third person the player looks round while the
+		// body stands still, and the game's own compass turns by PlayerCamera::heading (+9B9650, ID 2220158; the power armor dial too:
+		// +10515A0, ID 2248874), which the camera sets each frame from the player's angle and how far it is turned from it (+1026940, ID
+		// 2248338). (There it adds the cell's north, as it does to each place's bearing: between the two it makes no difference.)
+		float CompassHeading(const RE::PlayerCharacter& a_player)
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			return (camera && std::isfinite(camera->heading) ? camera->heading : a_player.data.angle.z) * 180.0f / std::numbers::pi_v<float>;
+		}
+
+		std::atomic<float> lastHeading{ 0.0f };  // Describe
+
 		std::vector<Target> FindTargets()
 		{
 			std::vector<Target> targets;
@@ -417,7 +429,8 @@ namespace Compass
 			}
 			const auto here = PlaceOf(*cell);
 			const auto& position = player->data.location;
-			const float heading = player->data.angle.z * 180.0f / std::numbers::pi_v<float>;
+			const float heading = CompassHeading(*player);
+			lastHeading = heading;
 			const auto  add = [&](std::uint32_t a_id, bool a_ping, float a_x, float a_y, PingGestures::Level a_arrow = PingGestures::Level::kSame) {
 				const float dx = a_x - position.x;
 				const float dy = a_y - position.y;
@@ -517,9 +530,16 @@ namespace Compass
 
 	std::string Describe()
 	{
+		std::string marks;
+		{
+			std::scoped_lock l{ targetsLock };
+			for (const auto& target : latestTargets) {
+				marks += std::format("{}{}{}:{:.1f}", marks.empty() ? "" : ",", target.ping ? "ping" : "", target.id, target.x);
+			}
+		}
 		std::scoped_lock l{ threadsLock };
-		return std::format("compass: shown={} made={} skippedLoading={} skippedMenus={} frameThreads={} hudThreads={} hudAdvances={} armorShown={} armorAdvances={}",
-			hudCompass.shown.load(), made.load(), skippedLoading.load(), skippedMenus.load(), frameThreads.size(), uiThreads.size(), hudCompass.advances.load(),
+		return std::format("compass: heading={:.1f} marks={} shown={} made={} skippedLoading={} skippedMenus={} frameThreads={} hudThreads={} hudAdvances={} armorShown={} armorAdvances={}",
+			WrapDegrees(lastHeading.load()), marks.empty() ? "none" : marks, hudCompass.shown.load(), made.load(), skippedLoading.load(), skippedMenus.load(), frameThreads.size(), uiThreads.size(), hudCompass.advances.load(),
 			armorCompass.shown.load(), armorCompass.advances.load());
 	}
 }

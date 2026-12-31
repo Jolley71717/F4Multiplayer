@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "Protocol.h"
@@ -182,6 +184,82 @@ namespace DownRules
 		kNone = 0,
 		kEssential = 1,
 		kNotEssential = 2,
+	};
+
+	// A mark on the player's own base form that downed mode did not set: another co-op mod's, left in the save, or the
+	// console's. The engine takes the form's flag for the character's where the reference has no setting of its own
+	// (Actor::CalculateEssentialProtected, 1.11.240 +C5B2B0, ID 2229621). A quest's alias never writes there: the engine asks
+	// the aliases apart from it (+28F5F0, ID 2190570), and downed mode works beside one. Left alone, a mark here kept downed
+	// mode's own flag off: a lethal hit was a down with no word, no help and no end.
+	struct BaseMarks
+	{
+		bool essential = false;
+		bool protectedFlag = false;
+		bool essentialOurs = false;  // downed mode turned the essential flag on
+
+		[[nodiscard]] constexpr bool Others() const { return (essential && !essentialOurs) || protectedFlag; }
+	};
+	// With friends here it is taken off, and ours stands in for it until they are gone. Alone everything stays as it is, and
+	// so it does while a script keeps the player essential on their own reference (Self::keptEssential).
+	constexpr bool TakesMark(bool a_enabled, bool a_keptEssential, const BaseMarks& a_marks)
+	{
+		return a_enabled && !a_keptEssential && a_marks.Others();
+	}
+	// Our flag stood on the bit a mark we hold was on, and the bit is off: somebody turned it off meanwhile (the console, that
+	// mod itself). The mark is no more, and is not given back.
+	constexpr bool Cured(const BaseMarks& a_marks) { return a_marks.essentialOurs && !a_marks.essential; }
+	// The engine's own recovery from a down turned off by somebody else (Actor.SetNoBleedoutRecovery): no get-up would come.
+	constexpr bool TakesNoRecovery(bool a_enabled, bool a_keptEssential, bool a_noRecovery, bool a_ours)
+	{
+		return a_enabled && !a_keptEssential && a_noRecovery && !a_ours;
+	}
+
+	// The marks taken off, until they are given back: for a save, before a load, and once the friends are gone.
+	struct MarksHeld
+	{
+		bool          essential = false;
+		bool          protectedFlag = false;
+		bool          noRecovery = false;  // the recovery turned off (TakesNoRecovery): a script may have meant it, so alone it is off again
+		std::uint32_t taken = 0;
+
+		[[nodiscard]] constexpr bool Any() const { return essential || protectedFlag || noRecovery; }
+
+		// Whether to turn the recovery on now.
+		constexpr bool TakeNoRecovery(bool a_enabled, bool a_keptEssential, bool a_noRecovery, bool a_ours)
+		{
+			const bool takes = TakesNoRecovery(a_enabled, a_keptEssential, a_noRecovery, a_ours);
+			noRecovery = noRecovery || takes;
+			return takes;
+		}
+
+		// Before our own flag is asked for. What to turn off now.
+		struct Off
+		{
+			bool essential = false;
+			bool protectedFlag = false;
+			bool noRecovery = false;
+		};
+		constexpr Off Take(bool a_enabled, bool a_keptEssential, const BaseMarks& a_marks)
+		{
+			Drop(a_marks);
+			if (!TakesMark(a_enabled, a_keptEssential, a_marks)) {
+				return {};
+			}
+			const Off off{ a_marks.essential && !a_marks.essentialOurs, a_marks.protectedFlag };
+			essential = essential || off.essential;
+			protectedFlag = protectedFlag || off.protectedFlag;
+			++taken;
+			return off;
+		}
+		// Cured meanwhile: not ours to give back.
+		constexpr void Drop(const BaseMarks& a_marks) { essential = essential && !Cured(a_marks); }
+		// What to turn on again. Held no more.
+		constexpr Off GiveBack()
+		{
+			const Off on{ essential, protectedFlag, noRecovery };
+			essential = protectedFlag = noRecovery = false;
+			return on;
+		}
 	};
 
 	// A "not essential" a script left on our player, taken away while downed mode wants them essential (back to none: the
@@ -1217,8 +1295,8 @@ namespace DownRules
 		Clock::time_point       helpAgain{};
 	};
 
-	// Crawling while down (the session's rule, bDownedCrawl): the player's own movement input, read from the game's
-	// controls, moves their character slowly in their own game; friends see it through the position they already get,
+	// Crawling while down (the session's rule, bDownedCrawl): the player's own movement input (CrawlInput)
+	// moves their character slowly in their own game; friends see it through the position they already get,
 	// their stand-in lying where the player is (StandInDown). Forward and back crawl along the heading and sideways turns
 	// the body, since the bleed-out camera gives no direction to go by. Each step is checked against the world first
 	// (Accept): Downed.cpp casts the rays through the cell's physics and does what this answers.
@@ -1258,6 +1336,51 @@ namespace DownRules
 			return false;
 		}
 	}
+
+	// One input step's movement for the crawl, read from the step's own events, as the game drops them all while the player
+	// is down. It keeps what the game's movement handler would have put in moveInputVec: a stick's place as it is, a held
+	// key's whole way on its axis, the later event winning. The events carry the control map's names, so keys the player
+	// moved elsewhere count. Made anew each step, as the game clears its own: a key let go sends no more, and nothing stays.
+	class CrawlInput
+	{
+	public:
+		struct Axes
+		{
+			float x = 0.0f;  // -1 (left) to 1 (right)
+			float y = 0.0f;  // -1 (back) to 1 (forward)
+		};
+
+		// A button's event: its user event, how far it is pressed (0: let go) and how long it has been.
+		void Button(std::string_view a_event, float a_value, float a_heldSeconds)
+		{
+			if (a_value == 0.0f || !std::isfinite(a_value) || a_heldSeconds < 0.0f) {
+				return;
+			}
+			if (Is(a_event, "Forward")) {
+				axes.y = 1.0f;
+			} else if (Is(a_event, "Back")) {
+				axes.y = -1.0f;
+			} else if (Is(a_event, "StrafeLeft")) {
+				axes.x = -1.0f;
+			} else if (Is(a_event, "StrafeRight")) {
+				axes.x = 1.0f;
+			}
+		}
+
+		// The movement stick's event. The pad's own dead zone is already taken out of it; Crawl has its own on top.
+		void Stick(float a_x, float a_y) { axes = { a_x, a_y }; }
+
+		[[nodiscard]] Axes Get() const { return axes; }
+
+	private:
+		// The game's strings are the same whatever their case, and keep the case they were first made with.
+		static bool Is(std::string_view a_event, std::string_view a_name)
+		{
+			return std::ranges::equal(a_event, a_name, [](unsigned char a_l, unsigned char a_r) { return std::tolower(a_l) == std::tolower(a_r); });
+		}
+
+		Axes axes;
+	};
 
 	class Crawl
 	{
@@ -1406,6 +1529,84 @@ namespace DownRules
 			return "none";
 		}
 	}
+
+	// Looking around while down (GitHub #1284). The engine's bleed-out camera picks one direction as it begins and never
+	// reads the look input, so the player lay looking one way until they were up. From their first look on, the camera's
+	// direction is this one's, turned by the same look input and at the same speed as the third person's; Downed.cpp puts
+	// the camera there after the engine's own update. Until then the engine's direction stands, as it finds one with no
+	// wall in the way.
+	inline constexpr float LOOK_DOWN_MOST = 1.3962634f;  // radians (80 degrees): from almost straight above
+	inline constexpr float LOOK_UP_MOST = -0.6108652f;   // (35 degrees up): lower, the ground pushes the camera into the player
+	inline constexpr float LOOK_LIFT = 80.0f;            // units: the camera circles a place this far over the player's torso, which lies on the ground
+	inline constexpr float LOOK_LIFT_SPEED = 250.0f;     // units a second it rises there from the engine's place, once they look
+	inline constexpr float LOOK_LIFT_ROOM = 20.0f;       // kept free under a ceiling
+
+	class Look
+	{
+	public:
+		using Direction = std::array<float, 3>;
+
+		// One update of the camera. a_x (right) and a_y (up) are the look input, a_scale what the engine multiplies it by
+		// (its look speed times the frame's length), a_shown where the camera looks now, a unit direction. True while the
+		// direction is ours.
+		bool Turn(bool a_may, float a_x, float a_y, float a_scale, const Direction& a_shown)
+		{
+			if (!a_may) {
+				looking = false;
+				lift = 0.0f;
+				return false;
+			}
+			const float right = a_x * a_scale;
+			const float up = a_y * a_scale;
+			if (!std::isfinite(right) || !std::isfinite(up) || (right == 0.0f && up == 0.0f)) {
+				return looking;
+			}
+			if (!looking) {
+				if (!std::isfinite(a_shown[0]) || !std::isfinite(a_shown[1]) || !std::isfinite(a_shown[2])) {
+					return false;
+				}
+				looking = true;
+				++looks;
+				yaw = std::atan2(a_shown[0], a_shown[1]);
+				pitch = -std::asin(std::clamp(a_shown[2], -1.0f, 1.0f));
+			}
+			yaw = std::remainder(yaw + right, 6.2831853f);
+			pitch = std::clamp(pitch - up, LOOK_UP_MOST, LOOK_DOWN_MOST);
+			return true;
+		}
+
+		// How far over the torso the camera circles this frame, a_seconds after the last: it rises to LOOK_LIFT, and stays
+		// under a_ceiling (how far up something solid is, if anything is).
+		float Rise(float a_seconds, std::optional<float> a_ceiling)
+		{
+			const float most = a_ceiling ? std::clamp(*a_ceiling - LOOK_LIFT_ROOM, 0.0f, LOOK_LIFT) : LOOK_LIFT;
+			const float step = std::isfinite(a_seconds) ? (std::max)(a_seconds, 0.0f) * LOOK_LIFT_SPEED : 0.0f;
+			lift = (std::min)(lift + step, most);
+			return lift;
+		}
+
+		// The camera's axes in the world, as the rows of its rotation: to its right, where it looks, and up from it.
+		[[nodiscard]] std::array<Direction, 3> Axes() const
+		{
+			const float sy = std::sin(yaw);
+			const float cy = std::cos(yaw);
+			const float sp = std::sin(pitch);
+			const float cp = std::cos(pitch);
+			return { Direction{ cy, -sy, 0.0f }, Direction{ sy * cp, cy * cp, -sp }, Direction{ sy * sp, cy * sp, cp } };
+		}
+
+		[[nodiscard]] bool  Looking() const { return looking; }
+		[[nodiscard]] float Yaw() const { return yaw; }      // radians from north toward east
+		[[nodiscard]] float Pitch() const { return pitch; }  // radians, down is positive
+
+		std::uint32_t looks = 0;  // downs (or parts of one) the player looked around in
+
+	private:
+		bool  looking = false;
+		float yaw = 0.0f;
+		float pitch = 0.0f;
+		float lift = 0.0f;
+	};
 
 	// A friend who is down is shown down: their stand-in lies where they are, in the engine's own downed pose (its life
 	// state put to essential-down, which plays its graph's bleedout, in a power armor frame too), held there until they

@@ -1822,8 +1822,11 @@ namespace FrameLoans
 			return;
 		}
 		const auto local = a_target->GetFormID();
-		if (Spawns::CopyIdOf(local) == 0 || Spawns::FrameCopyOwnerOf(local) == 0) {
-			return;  // not a copy of a friend's frame
+		// The frame first: a friend's spawned creature or crate is a copy placed here with an owner too, and was taken for one (a
+		// player's log: a loan refused every frame for 1.7 s after our player used a friend's spawned NPC).
+		const bool frame = Equipment::IsPowerArmorFrame(a_target->GetObjectReference());
+		if (!FrameLoan::NotesActivate(frame, frame && Spawns::CopyIdOf(local) != 0, frame ? Spawns::FrameCopyOwnerOf(local) : 0)) {
+			return;
 		}
 		std::scoped_lock l{ activateLock };
 		if (activatedAt && activatedCopy == local) {
@@ -2362,9 +2365,14 @@ namespace FrameLoans
 		return recordAtSave ? FrameLoan::Encode(*recordAtSave) : std::vector<std::uint8_t>{};
 	}
 
-	void LoadRecord(const std::vector<std::uint8_t>& a_bytes, std::uint32_t a_version)
+	void LoadRecord(const std::vector<std::uint8_t>& a_bytes, std::uint32_t a_version, const SavedIds::ToOurs& a_toOurs)
 	{
 		auto record = FrameLoan::Decode(a_bytes, a_version);
+		if (record) {
+			if (const auto gone = FrameLoan::ToOurs(*record, a_toOurs); gone != 0) {
+				REX::INFO("FrameLoans: {} lent items of the save's record are of a mod that is gone; left out", gone);
+			}
+		}
 		std::scoped_lock l{ recordLock };
 		recordLoaded = std::move(record);
 	}

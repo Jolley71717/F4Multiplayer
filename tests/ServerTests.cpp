@@ -342,6 +342,35 @@ TEST("server: the weapons a player's racks show go to the others as theirs, not 
 	CHECK(Count(Received(f, 3), MT::kRackWeapons) == 0u);  // Alice's game sends it all again for her
 }
 
+TEST("server: the armor on a player's armor racks goes to the others as theirs, not back to them, and is not kept")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Bob", 0xB0B)));
+	const auto alice = f.Join(2, Fixture::MakeHello("Alice", 0xA11CE));
+	REQUIRE(alice);
+	TakeAliceJoined(f);
+
+	// Claims to be someone else's: one dressed, one bare.
+	const Protocol::RackGears gear{ 99, { { 0xFF000042, { 0x0001F276 }, { { 0x0001F276, 1, { { 0x0004F46B, 0, 1 } } } } }, { 0xFF000043, {}, {} } } };
+	f.fake->Deliver(2, Protocol::Encode(gear, MT::kReportRackGear));
+	const auto packet = f.fake->WaitFor(1, Type(MT::kRackGear));
+	REQUIRE(packet);
+	const auto relayed = Protocol::DecodeRackGears(*packet);
+	REQUIRE(relayed);
+	CHECK(relayed->playerId == alice->playerId);
+	CHECK(relayed->entries == gear.entries);
+	CHECK(Count(Received(f, 2), MT::kRackGear) == 0u);
+
+	// One naming an actor of the world (no game built it) is dropped whole.
+	auto forged = gear;
+	forged.entries[1].refId = 0x0001F2A4;
+	f.fake->Deliver(2, Protocol::Encode(forged, MT::kReportRackGear));
+	CHECK(!f.fake->WaitFor(1, Type(MT::kRackGear), std::chrono::milliseconds(300)));
+
+	REQUIRE(f.Join(3, Fixture::MakeHello("Carol", 0xCA201)));
+	CHECK(Count(Received(f, 3), MT::kRackGear) == 0u);  // Alice's game says it all again for her
+}
+
 TEST("server: the animation a player's built machines were last given goes to the others as theirs, not back to them, and is not kept")
 {
 	Fixture f;

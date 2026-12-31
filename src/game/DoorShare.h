@@ -353,16 +353,26 @@ namespace DoorShare
 		bool near = false;     // our player is within reach of it (REPORT_REACH; a gate's is SharedGates')
 		bool pending = false;  // the session's state of it waits to be applied here: what it reads now is the old one
 		bool paced = false;    // reported REPORT_BURST times lately (Pace): a change waits its turn
+		bool locked = false;   // it reads locked
 		bool used = false;     // the player used it since its state was last sent or taken as the poll's baseline: it goes once, unchanged or not, as a used door's first read did before the poll
 	};
 
 	enum class Look
 	{
 		kNothing,   // nothing new, or nothing to say yet
-		kBaseline,  // a polled door's first read: kept as where it stands, not reported
+		kBaseline,  // a polled door's first read, or a press on a lock that stays locked: kept as where it stands, not reported
 		kHold,      // changed, but we are too far for a friend to take it: kept for when we are near
 		kSend,      // report it
 	};
+
+	// The player tried a lock that stays locked (or it is locked as we first read it): no news to anyone. A used thing goes
+	// once unchanged so that a friend's differing lock is put right, and only an unlocked one does that: told as locked, it
+	// locked the door again for a friend it was open for (Vault 118's front desk, the rig, 2026-12-27). A lock put on while
+	// we watch is a change, and goes.
+	constexpr bool StaysLocked(const Watch& a_watch)
+	{
+		return a_watch.locked && (!a_watch.seen || (a_watch.used && !a_watch.changed));
+	}
 
 	constexpr Look OnLook(const Watch& a_watch)
 	{
@@ -370,6 +380,9 @@ namespace DoorShare
 			return Look::kNothing;
 		}
 		if (a_watch.quiet && !a_watch.seen) {
+			return Look::kBaseline;
+		}
+		if (StaysLocked(a_watch)) {
 			return Look::kBaseline;
 		}
 		if (!a_watch.changed && !a_watch.used) {
@@ -413,6 +426,14 @@ namespace DoorShare
 		return a_heard;
 	}
 
+	// A friend's word that a lock is locked, while ours is unlocked and the session hasn't heard so yet (a script unlocked it
+	// with our player far from it, OnLook's kHold; or the poll hasn't come round): theirs is the older, and isn't taken. Ours
+	// goes once we are near. a_said: what the session last heard of it from us, or we took; a_ours: what it reads now.
+	constexpr bool KeepsOurUnlock(const RefState& a_said, const RefState& a_ours, const RefState& a_told)
+	{
+		return a_told.locked == RefState::kYes && a_ours.locked == RefState::kNo && a_said.refId == a_told.refId && a_said.locked == RefState::kYes;
+	}
+
 	// The part of a reference's state that is shared: the lock always, the open state if it is a player's.
 	constexpr RefState Shared(RefState a_state, bool a_sharesOpen)
 	{
@@ -439,6 +460,12 @@ namespace DoorShare
 	constexpr bool TakesFriendsLock(std::uint8_t a_level, bool a_haveKey)
 	{
 		return a_haveKey || a_level <= MAX_PICKABLE_LEVEL;
+	}
+
+	// What a report says beside the state (RefState::Mark): that the lock was on just before, by what we last read or told of it.
+	constexpr std::uint8_t MarkOf(const RefState& a_before, const RefState& a_now)
+	{
+		return a_before.refId == a_now.refId && a_before.locked == RefState::kYes && a_now.locked == RefState::kNo ? RefState::kWasLocked : RefState::kPlain;
 	}
 
 	// What the session last said of each reference, as far as this game knows: what it reported itself

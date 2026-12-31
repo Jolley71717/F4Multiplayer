@@ -1,0 +1,762 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 97 and seed -6410428698915274367 with 4 workers on 12 cores with 2731MB heap and 64MB offheap memory [pid: 79049] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/PileBalance.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module PileBalance
+Starting... (2026-12-28 21:07:04)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-28 21:07:04.
+Error: Invariant OwnPays is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ srv = [ q |-> (a :> 0 @@ b :> 0),
+  out |-> (a :> 0 @@ b :> 0),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 0 @@ b :> 0),
+  held |-> 0,
+  net |-> 0,
+  hin |-> TRUE,
+  pend |-> (a :> 0 @@ b :> 0),
+  settled |-> (a :> TRUE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = <<>>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 0, drops |-> 0, merges |-> 0, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = (a :> <<>> @@ b :> <<>>)
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 2: <Find line 92, col 12 to line 93, col 86 of module PileBalance>
+/\ srv = [ q |-> (a :> 0 @@ b :> 0),
+  out |-> (a :> 0 @@ b :> 0),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 0 @@ b :> 0),
+  held |-> 0,
+  net |-> 0,
+  hin |-> TRUE,
+  pend |-> (a :> 0 @@ b :> 0),
+  settled |-> (a :> TRUE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = <<>>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 2,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 0,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 0, drops |-> 0, merges |-> 0, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = (a :> <<>> @@ b :> <<>>)
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 3: <Merge line 95, col 5 to line 99, col 72 of module PileBalance>
+/\ srv = [ q |-> (a :> 0 @@ b :> 0),
+  out |-> (a :> 0 @@ b :> 0),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 0 @@ b :> 0),
+  held |-> 0,
+  net |-> 0,
+  hin |-> TRUE,
+  pend |-> (a :> 0 @@ b :> 0),
+  settled |-> (a :> TRUE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = <<>>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 0,
+        owed |-> 0,
+        sent |-> 2,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 0,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 0, drops |-> 0, merges |-> 1, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = (a :> <<[t |-> "merge", d |-> 2, out |-> 0]>> @@ b :> <<>>)
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 4: <Load line 132, col 5 to line 137, col 67 of module PileBalance>
+/\ srv = [ q |-> (a :> 0 @@ b :> 0),
+  out |-> (a :> 0 @@ b :> 0),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 0 @@ b :> 0),
+  held |-> 0,
+  net |-> 0,
+  hin |-> TRUE,
+  pend |-> (a :> 0 @@ b :> 0),
+  settled |-> (a :> TRUE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = <<>>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 1,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> TRUE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 1, drops |-> 0, merges |-> 1, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = ( a :>
+      << [t |-> "merge", d |-> 2, out |-> 0],
+         [t |-> "ask", d |-> 1, out |-> 0] >> @@
+  b :> <<>> )
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 5: <Reads line 151, col 5 to line 170, col 60 of module PileBalance>
+/\ srv = [ q |-> (a :> 0 @@ b :> 0),
+  out |-> (a :> 2 @@ b :> 0),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 2 @@ b :> 0),
+  held |-> 2,
+  net |-> 2,
+  hin |-> TRUE,
+  pend |-> (a :> 0 @@ b :> 0),
+  settled |-> (a :> TRUE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = <<[t |-> "move", d |-> 2, out |-> 0]>>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 1,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> TRUE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 1, drops |-> 0, merges |-> 1, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<[t |-> "merged", d |-> 2, out |-> 0]>> @@ b :> <<>>)
+/\ up = (a :> <<[t |-> "ask", d |-> 1, out |-> 0]>> @@ b :> <<>>)
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 6: <Hears line 102, col 5 to line 116, col 69 of module PileBalance>
+/\ srv = [ q |-> (a :> 0 @@ b :> 0),
+  out |-> (a :> 2 @@ b :> 0),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 2 @@ b :> 0),
+  held |-> 2,
+  net |-> 2,
+  hin |-> TRUE,
+  pend |-> (a :> 0 @@ b :> 0),
+  settled |-> (a :> TRUE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = <<[t |-> "move", d |-> 2, out |-> 0]>>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 1,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> TRUE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 1, drops |-> 0, merges |-> 1, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = (a :> <<[t |-> "ask", d |-> 1, out |-> 0]>> @@ b :> <<>>)
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 7: <Out line 173, col 5 to line 177, col 70 of module PileBalance>
+/\ srv = [ q |-> (a :> 0 @@ b :> 0),
+  out |-> (a :> 2 @@ b :> 0),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 0 @@ b :> 0),
+  held |-> 0,
+  net |-> 0,
+  hin |-> TRUE,
+  pend |-> (a :> 2 @@ b :> 0),
+  settled |-> (a :> TRUE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = <<[t |-> "move", d |-> 2, out |-> 0], [t |-> "back", d |-> -2, out |-> a]>>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 1,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> TRUE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 1, drops |-> 0, merges |-> 1, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = (a :> <<[t |-> "ask", d |-> 1, out |-> 0]>> @@ b :> <<>>)
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 8: <Reads line 151, col 5 to line 170, col 60 of module PileBalance>
+/\ srv = [ q |-> (a :> 1 @@ b :> 0),
+  out |-> (a :> 2 @@ b :> 0),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 0 @@ b :> 0),
+  held |-> 0,
+  net |-> 0,
+  hin |-> TRUE,
+  pend |-> (a :> 2 @@ b :> 0),
+  settled |-> (a :> FALSE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = <<[t |-> "move", d |-> 2, out |-> 0], [t |-> "back", d |-> -2, out |-> a]>>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 1,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> TRUE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 1, drops |-> 0, merges |-> 1, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<[t |-> "sync", d |-> 1, out |-> 2]>> @@ b :> <<>>)
+/\ up = (a :> <<>> @@ b :> <<>>)
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 9: <Hears line 102, col 5 to line 116, col 69 of module PileBalance>
+/\ srv = [ q |-> (a :> 1 @@ b :> 0),
+  out |-> (a :> 2 @@ b :> 0),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 0 @@ b :> 0),
+  held |-> 0,
+  net |-> 0,
+  hin |-> TRUE,
+  pend |-> (a :> 2 @@ b :> 0),
+  settled |-> (a :> FALSE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = <<[t |-> "move", d |-> 2, out |-> 0], [t |-> "back", d |-> -2, out |-> a]>>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 1,
+        out |-> 2,
+        stash |-> 0,
+        owed |-> 1,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 1,
+        owed |-> 0,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 1, drops |-> 0, merges |-> 1, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = (a :> <<[t |-> "owes", d |-> 1, out |-> 1]>> @@ b :> <<>>)
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 10: <Merge line 95, col 5 to line 99, col 72 of module PileBalance>
+/\ srv = [ q |-> (a :> 1 @@ b :> 0),
+  out |-> (a :> 2 @@ b :> 0),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 0 @@ b :> 0),
+  held |-> 0,
+  net |-> 0,
+  hin |-> TRUE,
+  pend |-> (a :> 2 @@ b :> 0),
+  settled |-> (a :> FALSE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = <<[t |-> "move", d |-> 2, out |-> 0], [t |-> "back", d |-> -2, out |-> a]>>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 1,
+        out |-> 2,
+        stash |-> 0,
+        owed |-> 1,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 0,
+        owed |-> 0,
+        sent |-> 1,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 1, drops |-> 0, merges |-> 2, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = ( a :> <<[t |-> "owes", d |-> 1, out |-> 1]>> @@
+  b :> <<[t |-> "merge", d |-> 1, out |-> 0]>> )
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 11: <Reads line 151, col 5 to line 170, col 60 of module PileBalance>
+/\ srv = [ q |-> (a :> 1 @@ b :> 0),
+  out |-> (a :> 2 @@ b :> 1),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 0 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 0 @@ b :> 1),
+  held |-> 1,
+  net |-> 1,
+  hin |-> TRUE,
+  pend |-> (a :> 2 @@ b :> 0),
+  settled |-> (a :> FALSE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = << [t |-> "move", d |-> 2, out |-> 0],
+   [t |-> "back", d |-> -2, out |-> a],
+   [t |-> "move", d |-> 1, out |-> 0] >>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 1,
+        out |-> 2,
+        stash |-> 0,
+        owed |-> 1,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 0,
+        owed |-> 0,
+        sent |-> 1,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 1, drops |-> 0, merges |-> 2, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<>> @@ b :> <<[t |-> "merged", d |-> 1, out |-> 0]>>)
+/\ up = (a :> <<[t |-> "owes", d |-> 1, out |-> 1]>> @@ b :> <<>>)
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+State 12: <Reads line 151, col 5 to line 170, col 60 of module PileBalance>
+/\ srv = [ q |-> (a :> 1 @@ b :> 0),
+  out |-> (a :> 2 @@ b :> 1),
+  made |-> (a :> 0 @@ b :> 0),
+  nob |-> (a :> 0 @@ b :> 0),
+  other |-> (a :> 1 @@ b :> 0),
+  logged |-> (a :> 0 @@ b :> 0),
+  share |-> (a :> 0 @@ b :> 0),
+  held |-> 0,
+  net |-> 0,
+  hin |-> TRUE,
+  pend |-> (a :> 2 @@ b :> 0),
+  settled |-> (a :> TRUE @@ b :> TRUE),
+  in |-> (a :> TRUE @@ b :> TRUE) ]
+/\ hdown = << [t |-> "move", d |-> 2, out |-> 0],
+   [t |-> "back", d |-> -2, out |-> a],
+   [t |-> "move", d |-> 1, out |-> 0],
+   [t |-> "move", d |-> -1, out |-> 0] >>
+/\ hsaves = {[net |-> 0, chest |-> 0, took |-> 0]}
+/\ f = ( a :>
+      [ q |-> 1,
+        out |-> 2,
+        stash |-> 0,
+        owed |-> 1,
+        sent |-> 0,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] @@
+  b :>
+      [ q |-> 0,
+        out |-> 0,
+        stash |-> 0,
+        owed |-> 0,
+        sent |-> 1,
+        asked |-> FALSE,
+        lost |-> FALSE,
+        was |-> 0,
+        ground |-> 1,
+        conn |-> TRUE ] )
+/\ on = TRUE
+/\ h = [asked |-> FALSE, net |-> 0, chest |-> 0, took |-> 0]
+/\ n = [saves |-> 0, loads |-> 1, drops |-> 0, merges |-> 2, switches |-> 0]
+/\ x = 0
+/\ hup = <<>>
+/\ down = (a :> <<>> @@ b :> <<[t |-> "merged", d |-> 1, out |-> 0]>>)
+/\ up = (a :> <<>> @@ b :> <<>>)
+/\ odd = FALSE
+/\ saves = ( a :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } @@
+  b :>
+      { [ out |-> 0,
+          stash |-> 1,
+          owed |-> 0,
+          lost |-> FALSE,
+          was |-> 0,
+          ground |-> 1 ] } )
+
+28646 states generated, 9463 distinct states found, 3766 states left on queue.
+The depth of the complete state graph search is 12.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 7 and the 95th percentile is 4).
+Finished in 00s at (2026-12-28 21:07:04)

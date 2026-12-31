@@ -2387,6 +2387,111 @@ TEST("downed rules: new rules in the same session keep the revive count")
 	CHECK(game.body.essential);
 }
 
+// ---- looking around while down (GitHub #1284) -------------------------------------------------------------
+
+namespace
+{
+	using Look = DownRules::Look;
+
+	bool Near(float a_a, float a_b) { return std::fabs(a_a - a_b) < 0.0005f; }
+
+	bool Near(const Look::Direction& a_a, const Look::Direction& a_b)
+	{
+		return Near(a_a[0], a_b[0]) && Near(a_a[1], a_b[1]) && Near(a_a[2], a_b[2]);
+	}
+
+	// East, 30 degrees down, as the engine's camera begins.
+	constexpr Look::Direction EAST_DOWN{ 0.8660254f, 0.0f, -0.5f };
+}
+
+TEST("downed look: the engine's direction stands until the first look, and the first look goes on from it")
+{
+	Look look;
+	CHECK(!look.Turn(true, 0.0f, 0.0f, 0.05f, EAST_DOWN));
+	CHECK(!look.Looking());
+	REQUIRE(look.Turn(true, 0.001f, 0.0f, 0.05f, EAST_DOWN));
+	CHECK(Near(look.Axes()[1], EAST_DOWN));
+	// kept with no input, whatever the engine shows meanwhile (it turns away from a wall)
+	CHECK(look.Turn(true, 0.0f, 0.0f, 0.05f, { 0.0f, 1.0f, 0.0f }));
+	CHECK(Near(look.Axes()[1], EAST_DOWN));
+	CHECK(look.looks == 1);
+}
+
+TEST("downed look: right turns right, up looks up, and it stops before straight up or down")
+{
+	Look look;
+	const Look::Direction north{ 0.0f, 1.0f, 0.0f };
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.5707964f, north));
+	CHECK(Near(look.Axes()[1], { 1.0f, 0.0f, 0.0f }));  // east
+	look.Turn(true, 0.0f, 1.0f, 0.5f, north);
+	CHECK(look.Axes()[1][2] > 0.0f);
+	look.Turn(true, 0.0f, 1.0f, 50.0f, north);
+	CHECK(Near(look.Pitch(), DownRules::LOOK_UP_MOST));
+	look.Turn(true, 0.0f, -1.0f, 50.0f, north);
+	CHECK(Near(look.Pitch(), DownRules::LOOK_DOWN_MOST));
+	for (int i = 0; i < 1000; ++i) {
+		look.Turn(true, 1.0f, 0.0f, 1.0f, north);
+	}
+	CHECK(std::fabs(look.Yaw()) <= 3.1416f);
+}
+
+TEST("downed look: the axes are a rotation, right by forward by up")
+{
+	Look look;
+	REQUIRE(look.Turn(true, 0.7f, -0.4f, 1.0f, EAST_DOWN));
+	const auto [r, f, u] = look.Axes();
+	const Look::Direction cross{ r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0] };
+	CHECK(Near(cross, u));
+	CHECK(Near(r[0] * f[0] + r[1] * f[1] + r[2] * f[2], 0.0f));
+	CHECK(Near(f[0] * f[0] + f[1] * f[1] + f[2] * f[2], 1.0f));
+	CHECK(u[2] > 0.0f);
+}
+
+TEST("downed look: over once up, and the next down starts from the engine's direction again")
+{
+	Look look;
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	CHECK(!look.Turn(false, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	CHECK(!look.Looking());
+	CHECK(!look.Turn(true, 0.0f, 0.0f, 1.0f, EAST_DOWN));
+	const Look::Direction north{ 0.0f, 1.0f, 0.0f };
+	REQUIRE(look.Turn(true, 0.0001f, 0.0f, 0.01f, north));
+	CHECK(Near(look.Axes()[1], north));
+	CHECK(look.looks == 2);
+}
+
+TEST("downed look: the camera rises over the player bit by bit, under a ceiling, and anew each down")
+{
+	Look look;
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	const float first = look.Rise(0.02f, std::nullopt);
+	CHECK(first > 0.0f);
+	CHECK(first < DownRules::LOOK_LIFT / 4.0f);
+	for (int i = 0; i < 100; ++i) {
+		look.Rise(0.02f, std::nullopt);
+	}
+	CHECK(look.Rise(0.02f, std::nullopt) == DownRules::LOOK_LIFT);
+	CHECK(Near(look.Rise(0.02f, 50.0f), 50.0f - DownRules::LOOK_LIFT_ROOM));
+	CHECK(look.Rise(0.02f, 5.0f) == 0.0f);
+	CHECK(look.Rise(std::numeric_limits<float>::quiet_NaN(), std::nullopt) == 0.0f);
+	look.Rise(1.0f, std::nullopt);
+	look.Turn(false, 0.0f, 0.0f, 0.0f, {});
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	CHECK(look.Rise(0.0f, std::nullopt) == 0.0f);
+}
+
+TEST("downed look: input that is no number turns nothing")
+{
+	Look        look;
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	CHECK(!look.Turn(true, nan, 0.0f, 1.0f, EAST_DOWN));
+	CHECK(!look.Turn(true, 1.0f, 0.0f, 1.0f, { nan, 0.0f, 0.0f }));
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	const float yaw = look.Yaw();
+	CHECK(look.Turn(true, 0.0f, nan, 1.0f, EAST_DOWN));
+	CHECK(look.Yaw() == yaw);
+}
+
 // ---- crawling while down (bDownedCrawl) ------------------------------------------------------------------
 
 namespace
@@ -2414,6 +2519,70 @@ namespace
 	{
 		return { .may = a_self.MayCrawl(), .x = a_x, .y = a_y, .seconds = a_seconds };
 	}
+}
+
+TEST("downed crawl: the movement keys' events give the axes the game's own movement input has")
+{
+	using Input = DownRules::CrawlInput;
+	const auto held = [](std::string_view a_event) {
+		Input input;
+		input.Button(a_event, 1.0f, 0.5f);
+		return input.Get();
+	};
+	CHECK(held("Forward").y == 1.0f);
+	CHECK(held("Forward").x == 0.0f);
+	CHECK(held("Back").y == -1.0f);
+	CHECK(held("StrafeLeft").x == -1.0f);
+	CHECK(held("StrafeRight").x == 1.0f);
+	CHECK(held("StrafeRight").y == 0.0f);
+	CHECK(held("strafeleft").x == -1.0f);  // the game's strings keep the case they were first made with
+	// Anything else the player presses moves nothing, nor does an event an input layer turned off.
+	for (const auto other : { "Jump", "Forward2", "Attack", "DISABLED", "" }) {
+		CHECK(held(other).x == 0.0f);
+		CHECK(held(other).y == 0.0f);
+	}
+
+	// Two keys at once, and of two against each other the later, as in the game.
+	Input both;
+	both.Button("Forward", 1.0f, 0.0f);
+	both.Button("StrafeLeft", 1.0f, 0.0f);
+	CHECK(both.Get().x == -1.0f);
+	CHECK(both.Get().y == 1.0f);
+	both.Button("Back", 1.0f, 0.0f);
+	CHECK(both.Get().y == -1.0f);
+}
+
+TEST("downed crawl: a key let go gives nothing, and a step without events has none")
+{
+	using Input = DownRules::CrawlInput;
+	Input released;
+	released.Button("Forward", 0.0f, 1.5f);
+	CHECK(released.Get().y == 0.0f);
+	released.Button("Forward", 1.0f, -1.0f);
+	CHECK(released.Get().y == 0.0f);
+	released.Button("Forward", std::numeric_limits<float>::quiet_NaN(), 1.0f);
+	CHECK(released.Get().y == 0.0f);
+	// One key let go does not end the other.
+	released.Button("Back", 1.0f, 1.0f);
+	released.Button("Forward", 0.0f, 1.0f);
+	CHECK(released.Get().y == -1.0f);
+
+	CHECK(Input{}.Get().x == 0.0f);
+	CHECK(Input{}.Get().y == 0.0f);
+}
+
+TEST("downed crawl: the stick's place is the input, and moves the player as far as it is pushed")
+{
+	Game game;
+	auto now = Start();
+	DownIn(game, now);
+	DownRules::CrawlInput input;
+	input.Stick(-0.5f, 0.75f);
+	const auto pushed = Crawl::Wanted(Pushing(game.self, input.Get().x, input.Get().y));
+	CHECK(Close(pushed.turn, -0.5f * DownRules::CRAWL_TURN * 0.05f));
+	CHECK(Close(pushed.forward, 0.75f * DownRules::CRAWL_SPEED * 0.05f));
+	input.Stick(0.0f, 0.0f);
+	CHECK(!Crawl::Wanted(Pushing(game.self, input.Get().x, input.Get().y)).Any());
 }
 
 TEST("downed crawl: forward input moves along the heading at crawl speed, backward at half")
@@ -3819,6 +3988,140 @@ TEST("downed: a 'not essential' is left alone while downed mode doesn't want the
 	CHECK(!left.Frame(true, EssentialOverride::kNotEssential, now + 7s));
 	CHECK(left.Frame(true, EssentialOverride::kNotEssential, now + 7200ms));
 	CHECK(left.cleared == 1);
+}
+
+// ---- a mark somebody else left on the player's form (another co-op mod's in the save, the console's) -------------------------------
+
+TEST("downed: another's essential or protected mark is taken off while friends are here, and ours stands in for it")
+{
+	using DownRules::BaseMarks;
+	const BaseMarks foreign{ .essential = true };
+	CHECK(!BaseMarks{}.Others());
+	CHECK(foreign.Others());
+	CHECK(BaseMarks{ .protectedFlag = true }.Others());
+	const BaseMarks ours{ .essential = true, .essentialOurs = true };
+	CHECK(!ours.Others());
+	CHECK(DownRules::TakesMark(true, false, foreign));
+	CHECK(!DownRules::TakesMark(false, false, foreign));  // alone, or with revive off: left as it is
+	CHECK(!DownRules::TakesMark(true, true, foreign));    // a script keeps them essential on their reference (DiMA's memories)
+
+	DownRules::MarksHeld held;
+	CHECK(!held.Take(false, false, foreign).essential);
+	CHECK(!held.Any());
+	const auto off = held.Take(true, false, BaseMarks{ .essential = true, .protectedFlag = true });
+	CHECK(off.essential);
+	CHECK(off.protectedFlag);
+	CHECK(held.taken == 1);
+	// Ours is on the same bit now: nothing more to take, and what is held stays held.
+	const auto again = held.Take(true, false, BaseMarks{ .essential = true, .essentialOurs = true });
+	CHECK(!again.essential);
+	CHECK(!again.protectedFlag);
+	CHECK(held.Any());
+	CHECK(held.taken == 1);
+	// A down is ours from here on: said, and helped or ended like any other.
+	DownRules::Self self;
+	const auto      now = Start();
+	CHECK(self.Frame({ .enabled = true }, now).essential == std::optional<bool>{ true });
+	CHECK(self.Frame({ .enabled = true, .essential = true, .down = true }, now + FRAME).wentDown);
+	CHECK(self.WaitsForHelp());
+}
+
+TEST("downed: another's mark is in the save as it was, and taken off again after it")
+{
+	using DownRules::BaseMarks;
+	DownRules::MarksHeld held;
+	(void)held.Take(true, false, BaseMarks{ .essential = true, .protectedFlag = true });
+	held.Drop(BaseMarks{ .essential = true, .essentialOurs = true });  // the save's look first: ours still on the bit
+	const auto on = held.GiveBack();
+	CHECK(on.essential);
+	CHECK(on.protectedFlag);
+	CHECK(!held.Any());
+	CHECK(!held.GiveBack().essential);  // once
+	// The frame after the save: the mark is there again, ours is not.
+	const auto off = held.Take(true, false, BaseMarks{ .essential = true, .protectedFlag = true });
+	CHECK(off.essential);
+	CHECK(off.protectedFlag);
+	CHECK(held.taken == 2);
+}
+
+TEST("downed: before a load another's mark goes back, and nothing of it is held into the loaded game")
+{
+	using DownRules::BaseMarks;
+	DownRules::MarksHeld held;
+	(void)held.Take(true, false, BaseMarks{ .protectedFlag = true });
+	const auto on = held.GiveBack();
+	CHECK(!on.essential);  // only what was taken
+	CHECK(on.protectedFlag);
+	// The loaded character has none: none is made up, alone or with friends.
+	CHECK(!held.Take(true, false, BaseMarks{}).protectedFlag);
+	const auto none = held.GiveBack();
+	CHECK(!none.essential);
+	CHECK(!none.protectedFlag);
+	CHECK(held.taken == 1);
+}
+
+TEST("downed: a mark turned off by the console while ours stood on its bit is not given back")
+{
+	using DownRules::BaseMarks;
+	const BaseMarks cured{ .essentialOurs = true };
+	CHECK(DownRules::Cured(cured));
+	CHECK(!DownRules::Cured(BaseMarks{ .essential = true, .essentialOurs = true }));
+	CHECK(!DownRules::Cured(BaseMarks{}));
+	DownRules::MarksHeld held;
+	(void)held.Take(true, false, BaseMarks{ .essential = true, .protectedFlag = true });
+	(void)held.Take(true, false, cured);
+	const auto on = held.GiveBack();
+	CHECK(!on.essential);
+	CHECK(on.protectedFlag);
+	// The console's word and the save in one frame: the save's own look finds it.
+	(void)held.Take(true, false, BaseMarks{ .essential = true });
+	held.Drop(cured);
+	CHECK(!held.Any());
+}
+
+TEST("downed: the engine's recovery turned off by somebody else is on again while friends are here")
+{
+	CHECK(DownRules::TakesNoRecovery(true, false, true, false));
+	CHECK(!DownRules::TakesNoRecovery(true, false, true, true));    // our own stay-down
+	CHECK(!DownRules::TakesNoRecovery(false, false, true, false));  // alone
+	CHECK(!DownRules::TakesNoRecovery(true, true, true, false));    // a script's own down
+	CHECK(!DownRules::TakesNoRecovery(true, false, false, false));
+
+	// Taken once, and off again for a save and once the friends are gone: a script may have meant it.
+	DownRules::MarksHeld held;
+	CHECK(!held.TakeNoRecovery(false, false, true, false));
+	CHECK(!held.Any());
+	CHECK(held.TakeNoRecovery(true, false, true, false));
+	CHECK(!held.TakeNoRecovery(true, false, false, false));  // on by now
+	CHECK(!held.TakeNoRecovery(true, false, true, true));    // our own stay-down is never taken for theirs
+	const auto on = held.GiveBack();
+	CHECK(on.noRecovery);
+	CHECK(!on.essential);
+	CHECK(!held.GiveBack().noRecovery);
+	// Our own alone: nothing is given back.
+	CHECK(!held.TakeNoRecovery(true, false, true, true));
+	CHECK(!held.GiveBack().noRecovery);
+}
+
+TEST("downed: a friend who joins as another's mark holds the player down gets a down of ours, essential from that frame on")
+{
+	DownRules::MarksHeld held;
+	DownRules::Self      self;
+	auto                 now = Start();
+	// Alone, down by the mark: theirs, nothing of ours.
+	CHECK(!self.Frame({ .down = true }, now).wentDown);
+	// The friend is here. The mark comes off before the step, and the step asks for ours in the same frame.
+	now += FRAME;
+	CHECK(held.Take(true, false, DownRules::BaseMarks{ .essential = true }).essential);
+	const auto joined = self.Frame({ .enabled = true, .down = true }, now);
+	CHECK(joined.essential == std::optional<bool>{ true });
+	CHECK(!joined.wentDown);
+	// The next one finds ours on, and the down is said, held and waited in like any other.
+	now += FRAME;
+	const auto ours = self.Frame({ .enabled = true, .essential = true, .down = true }, now);
+	CHECK(ours.wentDown);
+	CHECK(ours.stayDown == std::optional<bool>{ true });
+	CHECK(self.WaitsForHelp());
 }
 
 TEST("downed: a help-up is taken only from a friend beside us, never from across the map or another space")

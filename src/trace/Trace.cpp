@@ -12,6 +12,8 @@
 #include <Windows.h>
 #include <winternl.h>
 
+#include <intrin.h>
+
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -46,6 +48,7 @@ namespace Trace
 			REL::ID{ 2229759 },  // +C66910 Actor_MoveStep
 			REL::ID{ 2230460 },  // +CAB070 Actor::ApplyMovementDelta
 			REL::ID{ 2229706 },  // +C60B50 Actor::SetPosition
+			REL::ID{ 2201138 },  // +513DB0 TESObjectREFR_SetLocationOnReference
 			REL::ID{ 2230399 },  // +CA5F90 Actor_Swim
 			REL::ID{ 2315168 },  // +211D030 VM_DispatchMethodCall (IVirtualMachine slot 0x2D)
 			REL::ID{ 2230557 },  // +CB3560 Actor_Subgraph_CB3560
@@ -179,7 +182,7 @@ namespace Trace
 			return FormIdAt(form);
 		}
 
-		std::uint32_t Pick(Probes::Arg a_arg, std::uint64_t a_rcx, std::uint64_t a_rdx, std::uint64_t a_r8)
+		std::uint32_t Pick(Probes::Arg a_arg, std::uint64_t a_rcx, std::uint64_t a_rdx, std::uint64_t a_r8, std::uint32_t a_caller)
 		{
 			std::uint64_t value = 0;
 			switch (a_arg.from) {
@@ -194,6 +197,8 @@ namespace Trace
 			case Probes::From::kR8:
 				value = a_r8;
 				break;
+			case Probes::From::kCaller:
+				return a_caller;
 			}
 			switch (a_arg.as) {
 			case Probes::As::kForm:
@@ -205,6 +210,10 @@ namespace Trace
 			}
 		}
 
+		// The game's image, set before a stub is written (Record runs on any thread).
+		std::uintptr_t imageBegin = 0;
+		std::uintptr_t imageEnd = 0;
+
 		// What every stub calls (Stub.h), on whatever thread the engine ran the probed code. No lock, no allocation. A wrap's
 		// stub calls it again as the function returns, with Stub::EXIT in a_probe: that row's extra is 1 (0 as it entered).
 		void Record(std::uint32_t a_probe, std::uint64_t a_rcx, std::uint64_t a_rdx, std::uint64_t a_r8)
@@ -215,9 +224,13 @@ namespace Trace
 				return;
 			}
 			const auto& probe = PROBES[i];
+			std::uint32_t caller = 0;
+			if (!returned && probe.kind != Kind::kWrap && (probe.tag.from == Probes::From::kCaller || probe.extra.from == Probes::From::kCaller)) {
+				caller = Stub::CallerRva(static_cast<const std::uint64_t*>(_AddressOfReturnAddress())[Stub::CALLER_SLOT], imageBegin, imageEnd);
+			}
 			const auto  thread = static_cast<std::uint32_t>(GetCurrentThreadId());
-			const auto  tag = returned ? 0 : Pick(probe.tag, a_rcx, a_rdx, a_r8);
-			const auto  extra = probe.kind == Kind::kWrap ? (returned ? 1u : 0u) : Pick(probe.extra, a_rcx, a_rdx, a_r8);
+			const auto  tag = returned ? 0 : Pick(probe.tag, a_rcx, a_rdx, a_r8, caller);
+			const auto  extra = probe.kind == Kind::kWrap ? (returned ? 1u : 0u) : Pick(probe.extra, a_rcx, a_rdx, a_r8, caller);
 			recorder.Record(i, Frame32(), thread, thread == mainThread.load(std::memory_order_relaxed), tag, extra);
 		}
 
@@ -425,6 +438,8 @@ namespace Trace
 		{
 			const auto& probe = PROBES[a_i];
 			const auto  image = ImageBase();
+			imageEnd = image + reinterpret_cast<const IMAGE_NT_HEADERS*>(image + reinterpret_cast<const IMAGE_DOS_HEADER*>(image)->e_lfanew)->OptionalHeader.SizeOfImage;
+			imageBegin = image;
 			const REL::ID id{ probe.id };
 			const bool    offset = probe.kind == Kind::kCall || probe.kind == Kind::kWrap;  // the place is at + past the ID's function
 			if (static_cast<std::uint32_t>(id.offset()) != (offset ? probe.rva - probe.at : probe.rva)) {

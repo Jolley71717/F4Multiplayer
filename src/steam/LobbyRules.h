@@ -1,7 +1,11 @@
 #pragma once
 
 #include <chrono>
+#include "GameCheck.h"
+
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <utility>
 
 // What becomes of a Steam lobby our player asked for, made or joined. Free of Steam and of the game, so the tests run all of it;
@@ -20,6 +24,22 @@ namespace LobbyRules
 	[[nodiscard]] constexpr bool SomebodyElses(std::uint64_t a_owner, std::uint64_t a_self)
 	{
 		return a_owner != 0 && a_owner != a_self;
+	}
+
+	// The lobby data that names the host's game version. Only old Fallout 4 sets it: a lobby without it is the current game's.
+	inline constexpr auto GAME_KEY = "f4mp_game";
+
+	// The version a lobby's mark names, as a person reads it. One that is no version is told as the current game's, and never
+	// counts as anybody's own (SameGame).
+	[[nodiscard]] inline std::string GameOf(std::string_view a_mark)
+	{
+		return GameCheck::Said(a_mark).value_or(std::string{ GameCheck::TESTED });
+	}
+
+	[[nodiscard]] inline bool SameGame(std::string_view a_mark, std::string_view a_ours)
+	{
+		const auto game = GameCheck::Said(a_mark);
+		return game && *game == a_ours;
 	}
 
 	// The lobby our player asked to join, until Steam answers. Steam turns down one that is gone, full or closed, and may not

@@ -46,7 +46,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a
 	Run([](auto a_data) { return Protocol::DecodeDropListWithReceivers(a_data); }, data);
 	for (const bool globals : { false, true }) {
 		for (const bool pickers : { false, true }) {
-			Run([&](auto a_data) { return Protocol::DecodeKeptWorldState(a_data, globals, pickers); }, data);
+			for (const bool marks : { false, true }) {
+				Run([&](auto a_data) { return Protocol::DecodeKeptWorldState(a_data, globals, pickers, marks); }, data);
+			}
 		}
 	}
 	return 0;

@@ -51,6 +51,7 @@
 #include "game/MenuMessages.h"
 #include "game/MenuBadges.h"
 #include "game/PlacingPreview.h"
+#include "game/VehicleModels.h"
 #include "game/FriendMap.h"
 #include "game/MenuIcons.h"
 #include "game/MenuInput.h"
@@ -61,6 +62,7 @@
 #include "game/MovedObjects.h"
 #include "game/FrameStats.h"
 #include "game/GpuWatch.h"
+#include "game/UiDevHud.h"
 #include "game/UiPingHud.h"
 #include "game/UiTalkHud.h"
 #include "game/Perf.h"
@@ -299,7 +301,8 @@ namespace DevCommands
 				return "reset";
 			}
 			if (!a_args.empty()) {
-				return "usage: perf [reset]";
+				const auto part = Perf::Global().DescribePart(a_args);
+				return part.empty() ? std::string{ "error: no part of that name has run; usage: perf [reset | <part>]" } : part;
 			}
 			return Perf::Global().Describe();
 		}
@@ -2051,6 +2054,18 @@ namespace DevCommands
 			return out + " held:" + Equipment::DescribeHeld(actor) + " hands:" + Equipment::DescribeHands(actor);
 		}
 
+		// biped [refHex]: which worn piece and addon hold each armor slot of an actor's body (default: the player), with a model
+		// or not, and the slots more than one piece wants. The same on a friend's stand-in as on the friend.
+		std::string Biped(std::string_view a_args)
+		{
+			RE::Actor* actor = RE::PlayerCharacter::GetSingleton();
+			if (!a_args.empty()) {
+				const auto id = ParseHex(a_args);
+				actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
+			}
+			return actor ? Equipment::DescribeBiped(actor) : "error: no such actor";
+		}
+
 		// inventory [refHex]: what an actor (default: the player) carries and wears, read only: stack and item counts, a
 		// checksum of every stack, the Pip-Boy (and whether it is worn), the caps, and the equipped armor and weapons.
 		// Taken before and after a friend joins, the two must match.
@@ -3681,7 +3696,7 @@ namespace DevCommands
 				const bool ai = has("ai");
 				const auto way = has("activate") ? Puppets::Entry::kActivate : Puppets::Entry::kSnap;
 				if (!Puppets::Enter(actor, furniture, way)) {
-					return "error: could not ask (no script object, or activation is only for plain furniture)";
+					return "error: refused at once (no 3D, no free place, or activation is only for plain furniture)";
 				}
 				if (ai) {
 					Puppets::AllowAI(actor, std::chrono::duration_cast<std::chrono::milliseconds>(StandInSeat::ENTRY_WAIT));
@@ -3904,15 +3919,18 @@ namespace DevCommands
 				return "error: at most 2 bool arguments";
 			}
 
+			// Names that end: the game's string is made from the pointer alone, so a word of the line would run on to the line's
+			// end ("Actor IsDisabled").
+			const std::string script{ args[1] }, function{ args[2] };
 			// The handle type must match the object's real script type.
 			const auto call = [&](auto* a_object) {
 				switch (bools.size()) {
 				case 0:
-					return Papyrus::CallMethod(a_object, args[1], args[2], true);
+					return Papyrus::CallMethod(a_object, script, function, true);
 				case 1:
-					return Papyrus::CallMethod(a_object, args[1], args[2], true, static_cast<bool>(bools[0]));
+					return Papyrus::CallMethod(a_object, script, function, true, static_cast<bool>(bools[0]));
 				default:
-					return Papyrus::CallMethod(a_object, args[1], args[2], true, static_cast<bool>(bools[0]), static_cast<bool>(bools[1]));
+					return Papyrus::CallMethod(a_object, script, function, true, static_cast<bool>(bools[0]), static_cast<bool>(bools[1]));
 				}
 			};
 
@@ -4156,6 +4174,13 @@ namespace DevCommands
 				}
 			}
 			return "error: usage: wsnumbers [<benchHex>] | bar on|off";
+		}
+
+		// wsracks <refHex>: one of our armor racks, and why friends are told or not told what it wears (WorkshopSync::DescribeRack).
+		std::string WsRacks(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return WorkshopSync::DescribeRack(args.size() == 1 ? LookupRef(args[0]) : nullptr);
 		}
 
 		// wsputaway: what is put away of our own pieces at the host's settlements. wsputaway <refHex> cull|collision|both|off: one
@@ -6596,6 +6621,15 @@ namespace DevCommands
 			return "error: saveguard [strays | rtti <offset> | exclude <ref> | poison <ref> <name>]";
 		}
 
+		// devhud [on|off]: the developer HUD's state, turned on or off for this run if asked (the ini is left alone).
+		std::string DevHudState(std::string_view a_args)
+		{
+			if (a_args == "on" || a_args == "off") {
+				Config::Mutable().developerHud = a_args == "on";
+			}
+			return UiDevHud::Describe();
+		}
+
 		std::string TalkHudState(std::string_view)
 		{
 			return UiTalkHud::Describe();
@@ -6614,6 +6648,7 @@ namespace DevCommands
 
 		constexpr std::array COMMANDS{
 			Entry{ "status", Status },
+			Entry{ "devhud", DevHudState },
 			Entry{ "talkhud", TalkHudState },
 			Entry{ "pinghud", PingHudState },
 			Entry{ "frames", Frames },
@@ -6672,6 +6707,7 @@ namespace DevCommands
 			Entry{ "combat", Combat },
 			Entry{ "enemies", Enemies },
 			Entry{ "equipped", Equipped },
+			Entry{ "biped", Biped },
 			Entry{ "inventory", Inventory },
 			Entry{ "contents", Contents },
 			Entry{ "drops", DropsList },
@@ -6799,6 +6835,7 @@ namespace DevCommands
 			Entry{ "wslink", WsLink },
 			Entry{ "wsinfo", WsInfo },
 			Entry{ "wsputaway", WsPutAway },
+			Entry{ "wsracks", WsRacks },
 			Entry{ "wsres", WsRes },
 			Entry{ "wsnumbers", WsNumbers },
 			Entry{ "wswire", WsWire },
@@ -6817,6 +6854,8 @@ namespace DevCommands
 			Entry{ "menuicons", MenuIconsCommand },
 			Entry{ "menubadges", MenuBadgesCommand },
 			Entry{ "placing", PlacingCommand },
+			Entry{ "vehicles", [](std::string_view) { return VehicleModels::Describe(); } },
+			Entry{ "vehiclebody", [](std::string_view) { return VehicleModels::DescribeOurs(); } },
 			Entry{ "friendmap", FriendMapCommand },
 			Entry{ "input", Input },
 			Entry{ "controls", Controls },

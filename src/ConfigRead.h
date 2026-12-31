@@ -30,6 +30,9 @@ namespace Config
 	// The tests hold this list to every key of the file: one that reads unlike a missing key and is not here fails.
 	inline constexpr std::pair<std::string_view, std::string_view> WHEN_ABSENT[] = {
 		{ "sPlayerName", "" },
+		{ "sQuests", "story" },           // an older file: nothing changes unasked
+		{ "bMoreQuestsAsked", "false" },  // an older file: its host is asked once
+		{ "bSharedStorageChosen", "false" },  // an older file: shared storage is turned on once (SettleStorage)
 	};
 
 	// What Read says of a line: a_warn for a value it could not use, otherwise a note.
@@ -92,6 +95,17 @@ namespace Config
 			return a_value.empty() ? "(none)" : "(an address)";
 		}
 		return a_value;
+	}
+
+	// Shared storage is on by default since 0.45.0. A file from before has the old default, off, written out, which nobody
+	// need have chosen: it is on until the host turns it off (the menu, or the file with bSharedStorageChosen = true). Run
+	// once the file is read; the file itself is written as hosting starts (Session), where the host is told.
+	inline void SettleStorage(Settings& a_settings)
+	{
+		a_settings.sharedStorageTurnedOn = !a_settings.sharedStorageChosen && !a_settings.sharedStorage;
+		if (a_settings.sharedStorageTurnedOn) {
+			a_settings.sharedStorage = true;
+		}
 	}
 
 	// Reads a_text ("key = value" lines; '#' or ';' start a comment) into a_settings: a key it has sets its setting,
@@ -221,6 +235,8 @@ namespace Config
 				a_settings.shareGuestBuilds = detail::ParseBool(value);
 			} else if (key == "bSharedStorage") {
 				a_settings.sharedStorage = detail::ParseBool(value);
+			} else if (key == "bSharedStorageChosen") {
+				a_settings.sharedStorageChosen = detail::ParseBool(value);
 			} else if (key == "bSharedWorkshop") {
 				a_settings.sharedWorkshop = detail::ParseBool(value);
 			} else if (key == "bSharedWorkshopEdit") {
@@ -285,8 +301,12 @@ namespace Config
 				a_settings.runInBackground = detail::ParseBool(value);
 			} else if (key == "bCompassMarkers") {
 				a_settings.compassMarkers = detail::ParseBool(value);
+			} else if (key == "bDeveloperHud") {
+				a_settings.developerHud = detail::ParseBool(value);
 			} else if (key == "bTalkHud") {
 				a_settings.talkHud = detail::ParseBool(value);
+			} else if (key == "bMoreQuestsAsked") {
+				a_settings.moreQuestsAsked = detail::ParseBool(value);
 			} else if (key == "bPingHintShown") {
 				a_settings.pingHintShown = detail::ParseBool(value);
 			} else if (key == "bMenuIcons") {
@@ -355,6 +375,8 @@ namespace Config
 				detail::ParseInt(value, a_settings.keyPing, 16);
 			} else if (key == "iKeyWhere") {
 				detail::ParseInt(value, a_settings.keyWhere, 16);
+			} else if (key == "iKeyDevHud") {
+				detail::ParseInt(value, a_settings.keyDevHud, 16);
 			} else if (key == "iKeyEmotePoint") {
 				detail::ParseInt(value, a_settings.keyEmotePoint, 16);
 			} else if (key == "iKeyEmoteCheer") {

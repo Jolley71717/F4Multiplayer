@@ -5,10 +5,15 @@
 #include "SourceTree.h"
 #include "StartupCheck.h"
 #include "oldgame/OldGameRules.h"
+#include "oldgame/Parts.h"
 
 #include <cmath>
+#include <format>
+#include <fstream>
 #include <limits>
 #include <numbers>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -146,8 +151,11 @@ TEST("old game: only what the core handles is heard")
 	CHECK(OldGameRules::Hears(MT::kPasswordProof));
 	CHECK(OldGameRules::Hears(MT::kPlayerStates));
 	CHECK(OldGameRules::Hears(MT::kPlayerLoading));
-	CHECK(!OldGameRules::Hears(MT::kWorldState));
-	CHECK(!OldGameRules::Hears(MT::kActorDied));
+	CHECK(OldGameRules::Hears(MT::kPlayerEquipment));
+	CHECK(OldGameRules::Hears(MT::kWorldState));
+	CHECK(OldGameRules::Hears(MT::kActorDied));
+	CHECK(OldGameRules::Hears(MT::kActorDamaged));
+	CHECK(!OldGameRules::Hears(MT::kSpawned));
 	CHECK(!OldGameRules::Hears(MT::kQuestStage));
 	CHECK(!OldGameRules::Hears(MT::kPlayerDamaged));
 	CHECK(!OldGameRules::Hears(MT::kPluginTable));
@@ -195,7 +203,7 @@ TEST("old game: the legs are told once as they start or stop, and again now and 
 	CHECK(legs.Next(0.0f, start + 100ms) == Tell::kNothing);
 	CHECK(legs.Next(200.0f, start + 200ms) == Tell::kStart);
 	CHECK(legs.Next(200.0f, start + 300ms) == Tell::kNothing);
-	CHECK(legs.Next(200.0f, start + 2300ms) == Tell::kStart);
+	CHECK(legs.Next(200.0f, start + 2300ms) == Tell::kStillMoving);
 	CHECK(legs.Next(0.0f, start + 2400ms) == Tell::kStop);
 	CHECK(legs.Next(std::numeric_limits<float>::quiet_NaN(), start + 2500ms) == Tell::kNothing);  // no speed: standing
 }
@@ -215,6 +223,199 @@ TEST("old game: the legs walk or run by the friend's pace, and a new body's grap
 	CHECK(legs.Pace(100.0f, Gait::MOVE_WALKING, start + 2100ms));  // the friend's own game says walking
 	CHECK(legs.gait == Gait::Kind::kWalk);
 	CHECK(OldGameRules::Legs{}.Next(100.0f, start) == OldGameRules::Legs::Tell::kStart);  // a new body is told, whatever the last one was
+}
+
+TEST("old game: a stand-in crouches and stands up as its friend does, and a new body is told which")
+{
+	OldGameRules::Legs legs;
+	CHECK(legs.Stance(false).tell);  // a new body: upright, whatever it was built with
+	CHECK(!legs.Stance(false).tell);
+	CHECK(legs.Stance(true).tell);
+	CHECK(legs.sneaking);
+	CHECK(!legs.Stance(true).tell);
+	CHECK(legs.Stance(false).tell);
+	CHECK(!legs.sneaking);
+	legs = {};
+	CHECK(legs.Stance(true).tell);  // placed while they crouch
+}
+
+TEST("old game: a crouch holds against the engine's own update, and is told once")
+{
+	// The engine's side, as Actor::Update has it (+D7B020, ID 534717): an actor that sneaks and is not meant to, or the other
+	// way round, is made to by ActionSneak. The graph's own event sets the stance.
+	struct Engine
+	{
+		bool meant = false;
+		bool stance = false;
+		int  actions = 0;
+
+		void Update()
+		{
+			if (meant != stance) {
+				stance = meant;
+				++actions;
+			}
+		}
+	};
+	Engine             engine;
+	OldGameRules::Legs legs;
+	int                told = 0;
+	int                stood = 0;
+	for (int frame = 0; frame < 600; ++frame) {  // 10 s of a friend who crouches, then 10 s upright
+		const bool sneaks = frame < 300;
+		const auto crouch = legs.Stance(sneaks);
+		engine.meant = crouch.meant;
+		if (crouch.tell) {
+			++told;
+			engine.stance = sneaks;
+		}
+		engine.Update();
+		stood += engine.stance != sneaks ? 1 : 0;
+	}
+	CHECK(told == 2);
+	CHECK(stood == 0);
+	CHECK(engine.actions == 0);
+}
+
+TEST("old game: the gait's events go to a graph that set off or had left its gait, and not to one that refused")
+{
+	using Legs = OldGameRules::Legs;
+	CHECK(Legs::SendGait(Legs::Tell::kStart, false, true, false));
+	CHECK(Legs::SendGait(Legs::Tell::kNothing, false, true, true));
+	CHECK(Legs::SendGait(Legs::Tell::kStillMoving, true, true, false));
+	CHECK(!Legs::SendGait(Legs::Tell::kStillMoving, false, true, false));
+	CHECK(!Legs::SendGait(Legs::Tell::kNothing, false, true, false));
+	CHECK(!Legs::SendGait(Legs::Tell::kStop, true, false, true));
+}
+
+TEST("old game: the crouch's lines in the log thin out")
+{
+	int lines = 0;
+	for (std::uint32_t i = 1; i <= 5000; ++i) {
+		lines += OldGameRules::Loggable(i, 20) ? 1 : 0;
+	}
+	CHECK(OldGameRules::Loggable(20, 20));
+	CHECK(!OldGameRules::Loggable(21, 20));
+	CHECK(lines == 120);
+}
+
+TEST("old game: every address a part needs was read in both games' code")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);  // run the tests from the repository or its build folder
+	std::ifstream           file(*root / "tools/oldgen/read.tsv");
+	std::set<std::pair<std::uint64_t, std::uint64_t>> read;
+	for (std::string line; std::getline(file, line);) {
+		std::uint64_t      current = 0;
+		std::uint64_t      old = 0;
+		std::istringstream fields(line);
+		if (fields >> current >> old) {
+			read.emplace(old, current);
+		}
+	}
+	REQUIRE(read.size() > 40u);
+	int needs = 0;
+	for (const auto& part : OldGameRules::PARTS) {
+		CHECK(part.on || part.needs.empty());
+		for (const auto& need : part.needs) {
+			++needs;
+			if (!read.contains({ need.id, need.current })) {
+				Test::Fail(__FILE__, __LINE__, std::format("{} ({}) is needed by a part that is on and is not in tools/oldgen/read.tsv", need.name, need.id));
+			}
+		}
+	}
+	CHECK(needs > 50);
+}
+
+TEST("old game: the menu offers an address once")
+{
+	using List = std::vector<std::string>;
+	const auto others = [](std::string_view a_own, const List& a_recent) { return OldGameRules::OtherAddresses(a_own, a_recent, 7779); };
+	CHECK((others("127.0.0.1", { "127.0.0.1", "10.0.0.2" }) == List{ "10.0.0.2" }));
+	CHECK((others("127.0.0.1", { "127.0.0.1:7779", "127.0.0.1:7780" }) == List{ "127.0.0.1:7780" }));  // the ini's port
+	CHECK((others("Example.org:7779", { "example.org" }).empty()));
+	CHECK((others("", { "example.org", "example.org:7779", "10.0.0.2" }) == List{ "example.org", "10.0.0.2" }));
+	CHECK(others("127.0.0.1", {}).empty());
+}
+
+TEST("old game: the menu key counts as it goes down, not while it is held or as the game starts")
+{
+	OldGameRules::KeyPress key;
+	CHECK(!key.Look(true));  // held as the first look is taken
+	CHECK(!key.Look(false));
+	CHECK(key.Look(true));
+	CHECK(!key.Look(true));
+	CHECK(!key.Look(false));
+}
+
+TEST("old game: Esc closes the menu a look after it comes up, and only if it went down with the menu open")
+{
+	OldGameRules::EscWatch esc;
+	CHECK(!esc.Look(true, true));
+	CHECK(!esc.Look(false, true));
+	CHECK(esc.Look(false, true));
+	CHECK(!esc.Look(false, true));  // once
+	CHECK(!esc.Look(true, false));  // down in play, and the menu opened under it
+	CHECK(!esc.Look(false, true));
+	CHECK(!esc.Look(false, true));
+	CHECK(!esc.Look(true, true));
+	CHECK(!esc.Look(false, true));
+	CHECK(!esc.Look(false, false));  // closed by something else meanwhile
+}
+
+TEST("old game: a stand-in's 3D is held from its gear's change on, for five seconds after the last one")
+{
+	const OldGameRules::Clock::time_point start{ 100h };
+	OldGameRules::GearHold                hold;
+	CHECK(!hold.Holds(start));  // nothing was done to it
+	hold.Worked(start);
+	CHECK(hold.Holds(start));  // the same frame
+	CHECK(hold.Holds(start + 4999ms));
+	CHECK(!hold.Holds(start + 5s));
+	hold.Worked(start + 4s);  // the gun's new copy
+	CHECK(hold.Holds(start + 8s));
+	CHECK(!hold.Holds(start + 9s));
+	hold = {};  // a new stand-in
+	CHECK(!hold.Holds(start + 4s));
+}
+
+TEST("old game: the log says once that 3D is held, and once that all of it was let go of")
+{
+	using Say = OldGameRules::HoldLog::Say;
+	OldGameRules::HoldLog log;
+	CHECK(log.Look(0) == Say::kNothing);
+	CHECK(log.Look(67) == Say::kHolds);
+	CHECK(log.Look(69) == Say::kNothing);
+	CHECK(log.Look(0) == Say::kLetGo);
+	CHECK(log.Look(0) == Say::kNothing);
+	CHECK(log.Look(1) == Say::kHolds);
+}
+
+// That code runs only in the old game, so here it is held where it is written.
+TEST("old game: 3D is held before the engine is asked to drop it, let go of in every frame, and the main thread is known by then")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto body = [](const std::string& a_code, std::string_view a_from, std::string_view a_to) {
+		const auto from = a_code.find(a_from);
+		const auto to = from == std::string::npos ? from : a_code.find(a_to, from);
+		return to == std::string::npos ? std::string{} : a_code.substr(from, to - from);
+	};
+	const auto core = SourceTree::Read(*root / "src/oldgame/OldGame.cpp");
+	const auto gear = SourceTree::Read(*root / "src/oldgame/Gear.cpp");
+	const auto plugin = SourceTree::Read(*root / "src/main.cpp");
+	const auto bury = body(core, "void Bury(", "void Graves(");
+	CHECK(bury.find("Drop3D::Hold(ref.get())") < bury.find("ref->Disable()"));
+	CHECK(body(core, "void Graves(", "void Settle(").contains("Drop3D::Hold(ref.get())"));
+	CHECK(body(core, "void StandIns(", "// ---- the session ----").contains("worn.hold.Holds(a_now)"));
+	const auto dress = body(gear, "void Dress(", "void Draw(");
+	CHECK(dress.find("hold.Worked(a_now)") < dress.find("DressByEngine("));
+	CHECK(dress.find("Drop3D::Hold(&a_standIn)") < dress.find("DressByEngine("));
+	const auto frame = body(core, "void Frame()", "NestedPump::Range FunctionAt(");
+	CHECK(frame.find("LetGoOfNodes();") < frame.find("if (loading)"));  // in a load and at the main menu too
+	CHECK(frame.find("LetGoOfNodes();") < frame.find("StandIns(now)"));
+	const auto load = body(plugin, "F4SE_PLUGIN_LOAD(", "CrashWatch::Install()");
+	CHECK(load.find("mainThread = std::this_thread::get_id()") < load.find("OldGame::Load("));  // or Hold does nothing there
 }
 
 TEST("old game: every part that is off says why")

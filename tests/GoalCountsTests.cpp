@@ -18,6 +18,7 @@
 #include <initializer_list>
 #include <map>
 #include <optional>
+#include <vector>
 
 namespace
 {
@@ -368,6 +369,85 @@ TEST("settlement goals: only the settlement the host's figures name is theirs, a
 	CHECK(!GoalCounts::KindOf(20));  // Nuka-World's outposts: the happiness target
 }
 
+TEST("settlement goals: a job whose target each game worked out reads the host's own percent in every game")
+{
+	constexpr std::uint32_t FOOD_PERCENT = 0x0016'1D51;
+	constexpr std::uint32_t FOOD_COUNT = 0x0016'1D50;
+	WorkshopNumbers::Reporter reporter;
+	WorkshopNumbers::Heard    heard;
+	const auto                now = [&](std::optional<float> a_shown) {
+		auto figures = HostHas(SANCTUARY, 0);
+		GoalCounts::Jobs jobs;
+		if (a_shown) {
+			jobs.Set(ResourceMirror::kFood, GoalCounts::JobWord(*a_shown));
+		}
+		jobs.PutOn(figures);
+		for (const auto& word : reporter.Update(std::array{ figures })) {
+			const auto back = Protocol::DecodeBenchNumbers(Protocol::Encode(word, Protocol::MessageType::kBenchNumbers));
+			REQUIRE(back);
+			(void)heard.Take(*back);
+		}
+		return GoalCounts::JobPercent(heard.Of(SANCTUARY), ResourceMirror::kFood);
+	};
+	// The friend's own settlement is short of nothing: a target of 4 with 4 there, where the host's asks for 15 and has 12.
+	const GoalCounts::Script friends{ FOOD_COUNT, 0.0f, 4.0f };
+	GoalCounts::Book         book;
+	float                    percent = 0.0f;
+	const auto               read = [&](std::uint32_t a_global) { return std::optional{ a_global == FOOD_COUNT ? 4.0f : percent }; };
+	const auto               write = [&](std::uint32_t, float a_value) { percent = a_value; };
+	const auto               look = [&](std::optional<float> a_want) { (void)book.Look(FOOD_PERCENT, friends, a_want, false, read, write); };
+
+	// Just taken: the host's script shows 0, though 12 of 15 would be 80.
+	look(now(0.0f));
+	CHECK(percent == 0.0f);
+	look(now(86.67f));  // a crop planted: 13 of 15
+	CHECK(percent == 86.0f);
+	(void)book.PutBack(read, write);  // a save holds the friend's own
+	CHECK(percent == 0.0f);
+	look(now(86.67f));
+	CHECK(percent == 86.0f);
+	// The host's job is over: nothing to go by, the friend's own again.
+	CHECK(!now(std::nullopt));
+	look(std::nullopt);
+	CHECK(percent == 0.0f);
+}
+
+TEST("settlement goals: a job is told for its own kind alone, and 0 percent is not no job")
+{
+	CHECK(GoalCounts::JobWord(0.0f) == 1);
+	CHECK(GoalCounts::JobWord(-3.0f) == 1);
+	CHECK(GoalCounts::JobWord(99.9f) == 100);
+	CHECK(GoalCounts::JobWord(100.0f) == Protocol::BenchFigures::MAX_JOB);
+	CHECK(GoalCounts::JobWord(250.0f) == Protocol::BenchFigures::MAX_JOB);
+	CHECK(GoalCounts::JobWord(std::nanf("")) == 0);
+
+	CHECK(!GoalCounts::JobPercent(std::nullopt, ResourceMirror::kFood));
+	for (const auto kind : { ResourceMirror::kFood, ResourceMirror::kWater, ResourceMirror::kPower }) {
+		CHECK(GoalCounts::IsJobKind(kind));
+		GoalCounts::Jobs jobs;
+		jobs.Set(kind, GoalCounts::JobWord(40.0f));
+		auto figures = std::optional{ HostHas(SANCTUARY, 3) };
+		CHECK(!GoalCounts::JobPercent(figures, kind));
+		jobs.PutOn(*figures);
+		for (const auto other : { ResourceMirror::kFood, ResourceMirror::kWater, ResourceMirror::kSafety, ResourceMirror::kBeds, ResourceMirror::kPower, ResourceMirror::kPowerNeeded }) {
+			CHECK(GoalCounts::JobPercent(figures, other) == (other == kind ? std::optional{ 40.0f } : std::nullopt));
+		}
+	}
+	CHECK(!GoalCounts::IsJobKind(ResourceMirror::kBeds));
+	CHECK(!GoalCounts::IsJobKind(ResourceMirror::kSafety));
+
+	// A job's target can come out as the plugin's value by chance; an attack's defense goal keeps the plugin's.
+	CHECK(!GoalCounts::FixedTarget(true, true, ResourceMirror::kFood));
+	CHECK(GoalCounts::FixedTarget(true, true, ResourceMirror::kSafety));
+	CHECK(GoalCounts::FixedTarget(true, false, ResourceMirror::kFood));  // Sanctuary's own food goal
+	CHECK(!GoalCounts::FixedTarget(false, false, ResourceMirror::kFood));
+
+	// The water job behind the food job's row: the one started, and of two started the one the host tells.
+	CHECK(GoalCounts::Rank(true, false) > GoalCounts::Rank(false, false));
+	CHECK(GoalCounts::Rank(true, true) > GoalCounts::Rank(true, false));
+	CHECK(GoalCounts::Rank(false, true) == GoalCounts::Rank(false, false));
+}
+
 TEST("settlement goals: the percent is whole, within 0 to 100, and 100 only at the target")
 {
 	CHECK(GoalCounts::Percent(0, 0, 5) == 0.0f);
@@ -538,4 +618,30 @@ TEST("settlement goals: a goal whose script names no done stage is left alone")
 	CHECK(!GoalCounts::HasDoneStage(0));    // what a struct reads for a stage left out
 	CHECK(!GoalCounts::HasDoneStage(-1));
 	CHECK(!GoalCounts::HasDoneStage(0x1'0000));
+}
+
+TEST("settlement goals: running quests without a script never keep a later one from being read")
+{
+	// As in the game: 76 running quests without a script, and some with one, come before the settlement jobs in its list.
+	std::vector<bool> bound(300, true);
+	for (std::size_t i = 0; i < 76; ++i) {
+		bound[i * 3] = false;
+	}
+	std::vector<bool> read(bound.size(), false);
+	int               looks = 0;
+	for (; looks < 10 && !read.back(); ++looks) {
+		GoalCounts::NewQuests fresh{ 64 };
+		int                   readNow = 0;
+		for (std::size_t i = 0; i < bound.size(); ++i) {
+			if (read[i] || !fresh.Room()) {
+				continue;
+			}
+			fresh.Read(bound[i]);
+			read[i] = bound[i];  // one without a script is asked again at the next look
+			readNow += bound[i] ? 1 : 0;
+		}
+		CHECK(readNow <= 64);
+	}
+	CHECK(read.back());
+	CHECK(looks == 4);  // 224 with a script, 64 a look
 }

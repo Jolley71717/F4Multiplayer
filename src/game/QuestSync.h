@@ -47,6 +47,10 @@ namespace QuestSync
 	// (QuestNpcHold: our game does not offer to run one meanwhile). Empty with nothing waiting, as nearly always.
 	[[nodiscard]] std::unordered_map<std::uint32_t, QuestNpcHold::Cause> WaitedNpcs();
 
+	// A mark of a count the session shares (QuestTally.h), told as our own stages are, though it is none: never set in a game
+	// and never the quest's current stage.
+	void ReportMark(const RE::TESQuest* a_quest, std::uint16_t a_mark);
+
 	// The last word on a stage of ours that the others wait with (StageMoves.h): behind the stage and the word ahead of it, over
 	// the same outbox and with the same marks, so that whatever becomes of the link they arrive in that order or not at all.
 	void SendStageWord(std::uint32_t a_quest, std::vector<std::uint8_t> a_word);

@@ -19,8 +19,16 @@ namespace Gifts
 {
 	// ---- the session (Session.cpp) ------------------------------------------------------------------------
 
-	// We were welcomed as a_playerId; a_rule: the host's bContainerGifts.
-	void OnWelcome(std::uint32_t a_playerId, bool a_rule);
+	// We were welcomed as a_playerId in a_sessionId; a_rule: the host's bContainerGifts.
+	void OnWelcome(std::uint32_t a_playerId, std::uint64_t a_sessionId, bool a_rule);
+
+	// What our player gave and nobody has taken yet, and all of it asked back at once, wherever it lies (the menu's button).
+	[[nodiscard]] std::size_t Own();
+	void                      TakeHome();
+
+	// Every frame in the world outside a session: a container that holds gifts in our player's session says so when they
+	// look into it (GiftNotes.h), as its menu does.
+	void AloneFrame();
 
 	// The server's messages about gifts (a drop with a holder; a loose drop's are Drops'). OnPlaced: false when the drop is
 	// Drops' to handle (a loose one, a gift whose container went among them, unless our take of it waits: Claiming). OnGone:
@@ -31,6 +39,12 @@ namespace Gifts
 
 	// Our take of the gift waits for its answer: the drop is ours to settle, even lying loose (Session keeps it from Drops).
 	[[nodiscard]] bool Claiming(std::uint32_t a_dropId);
+
+	// Once, with the game's data ready: the view closes as its container's cell detaches.
+	void Install();
+
+	// Main thread: we are about to move our player far away: our copies leave the container the quick list shows.
+	void Travelling();
 
 	// Every frame while welcomed and in the game.
 	void Frame();
@@ -51,6 +65,10 @@ namespace Gifts
 
 	// Our player moved a_count of a_base between their inventory and a_holder (+: put in, -: taken out).
 	void OnMoved(std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count);
+
+	// Someone or something else took a_count of a_base out of a_holder (the event comes before the item has left, with the
+	// container's inventory locked: only noted here).
+	void OnMovedAway(std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count);
 
 	// Whether this thread is making one of Gifts' own inventory changes (WorldSync's ContainerWatcher leaves them out).
 	[[nodiscard]] bool Applying();

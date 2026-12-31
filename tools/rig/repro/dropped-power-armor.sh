@@ -16,7 +16,7 @@
 # REPRO: YES when a look fails (each one said), NO when all pass, VOID when the scene couldn't be made. Nothing is saved.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-HELM=${HELM:-00154ABF}; HELM_NAME=${HELM_NAME:-'.*(T-45|Helm).*'}; GIVERS=${GIVERS:-host vm}; KINDS=${KINDS:-plain modded damaged}
+HELM=${HELM:-00154ABF}; HELM_NAME=${HELM_NAME:-'.*(T-45|Helm).*'}; GIVERS=${1:-${GIVERS:-host vm}}; KINDS=${2:-${KINDS:-plain modded damaged}}   # or as its two arguments
 MODS=${MODS:-00182D1D 001A5D1E 001CFEAF 0023AB90}   # PA_T45: Helmet_Lining_F, Helmet_Headlamp_Blue, Helmet_Misc_Sensor, Material_Minuteman
 PIP=${PIP:-root.Menu_mc.CurrentPage.List_mc}
 run_cap 1500; REPRO_YES_EXIT=1   # a plan's `expect exit 0` fails on a YES

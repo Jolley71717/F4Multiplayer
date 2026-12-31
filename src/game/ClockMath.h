@@ -22,4 +22,32 @@ namespace ClockMath
 		}
 		return delta;
 	}
+
+	// The hours to move for a clock ahead of the owner's (a_hours below 0), its whole days taken off: a clock only goes back
+	// within its day, so it would never get back over days (a friend who slept two through). It stays that many days on and
+	// follows the rest, back or waiting: never moved forward for it.
+	inline double WholeDaysOff(double a_hours)
+	{
+		return a_hours <= -24.0 ? std::fmod(a_hours, 24.0) : a_hours;
+	}
+
+	// The game's clock tick (+C1F3D0, ID 2228558) adds real seconds x time scale / 3600 to the hour, a float, and starts the
+	// new day once the sum is over MIDNIGHT. Near midnight a float hour moves in steps of about 0.000002, so a time scale
+	// far below 1 adds nothing at all at an ordinary frame rate (Workshop Plus freezes time in workshop mode at 0.1), and a
+	// clock put just before midnight stays there. A clock put just past it is rolled over by the next tick at any time scale.
+	inline constexpr float MIDNIGHT = 24.0f;
+	inline constexpr float PAST_MIDNIGHT = 24.0005f;
+	inline constexpr float SLOWEST_ROLLING = 1.0f;  // real time: 23.99 to midnight in 36 seconds
+
+	// Whether a clock waiting just before midnight can't be left to the game at this time scale (no number counts as one).
+	inline bool NeverRollsOver(float a_timeScale)
+	{
+		return !(a_timeScale >= SLOWEST_ROLLING);
+	}
+
+	// Whether a clock at a_localHour can go back by a_hours (below 0) and stay on its day; else it waits.
+	inline bool BackToday(double a_localHour, double a_hours)
+	{
+		return a_localHour + a_hours >= 0.0;
+	}
 }

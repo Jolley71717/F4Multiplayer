@@ -347,6 +347,8 @@ namespace SessionBack
 		std::size_t                                      reversed = 0;   // container changes undone
 		std::size_t                                      returned = 0;   // stacks given back to friends
 		std::size_t                                      piecesGone = 0; // the host's settlement pieces built since
+		std::size_t                                      relocked = 0;   // locks opened since that friends' games lock again
+		bool                                             beyond = false; // something undone that a friend's running game can't take back
 	};
 
 	namespace detail
@@ -403,6 +405,21 @@ namespace SessionBack
 		out.healable = a_copy.healable;
 		out.hostDeaths = a_copy.hostDeaths;
 		out.refStates = a_copy.refStates;
+		// A lock the copy doesn't know was first touched since. Where the session knows it was locked then (or went back to it
+		// before), friends' games are told to lock it again; the host's own never is, its save has it as it was (Server's
+		// sendWorldState). Of any other nothing is known, and nothing said.
+		{
+			std::set<std::uint32_t> known;
+			for (const auto& state : a_copy.refStates) {
+				known.insert(state.refId);
+			}
+			for (const auto& state : a_current.refStates) {
+				if (state.mark != Protocol::RefState::kPlain && !known.contains(state.refId)) {
+					out.refStates.push_back({ .refId = state.refId, .locked = Protocol::RefState::kYes, .mark = Protocol::RefState::kWentBack });
+					merged.relocked += state.mark == Protocol::RefState::kWasLocked;
+				}
+			}
+		}
 		out.questStages = a_copy.questStages;
 		out.questAliasDeaths = a_copy.questAliasDeaths;
 		out.hostQuestAliasDeaths = a_copy.hostQuestAliasDeaths;
@@ -746,6 +763,29 @@ namespace SessionBack
 				}
 			}
 		}
+
+		// What a friend's running game keeps of what was undone: the server has no way to take a stage, a found place, a wreck, a
+		// spent trap or something the host picked up back in it, so that game tells its player (Protocol::Welcome). Locks go back,
+		// and so do the dead once the host's game runs them (a character of a story, which stays, is that game's to tell).
+		{
+			const auto undone = [](const auto& a_now, const auto& a_back, auto a_key) {
+				using K = std::invoke_result_t<decltype(a_key), decltype(*a_now.begin())>;
+				std::set<K> left;
+				for (const auto& entry : a_back) {
+					left.insert(a_key(entry));
+				}
+				return std::ranges::any_of(a_now, [&](const auto& a_entry) { return !left.contains(a_key(a_entry)); });
+			};
+			merged.beyond = !merged.undone.empty() ||
+			                undone(a_current.markers, out.markers, [](const auto& a_marker) { return std::pair<std::uint32_t, std::uint8_t>{ a_marker }; }) ||
+			                undone(a_current.destructions, out.destructions, [](const Protocol::Destruction& a_wreck) { return std::pair{ a_wreck.refId, a_wreck.destroyed }; }) ||
+			                undone(a_current.traps, out.traps, [](const Protocol::TrapState& a_trap) { return std::pair{ a_trap.refId, a_trap.state }; }) ||
+			                undone(a_current.pickedUp, out.pickedUp, [](std::uint32_t a_id) { return a_id; });
+			++out.wentBack;
+			if (merged.beyond) {
+				out.wentBackBeyond = out.wentBack;
+			}
+		}
 		return merged;
 	}
 
@@ -902,8 +942,8 @@ namespace SessionBack
 			a_log("the kept session is set aside, but the one from the save could not take its place yet");
 			return false;
 		}
-		a_log(std::format("the session is back at the save's copy {:016X} ({} dead, {} quest stages undone, {} of the host's container moves undone, {} stacks given back to friends, {} settlement pieces gone)",
-			a_offer.info.key, a_offer.merged.session.deadActors.size(), a_offer.merged.undone.size(), a_offer.merged.reversed, a_offer.merged.returned, a_offer.merged.piecesGone));
+		a_log(std::format("the session is back at the save's copy {:016X} ({} dead, {} quest stages undone, {} of the host's container moves undone, {} stacks given back to friends, {} settlement pieces gone, {} locks locked again for friends)",
+			a_offer.info.key, a_offer.merged.session.deadActors.size(), a_offer.merged.undone.size(), a_offer.merged.reversed, a_offer.merged.returned, a_offer.merged.piecesGone, a_offer.merged.relocked));
 		return true;
 	}
 
@@ -946,6 +986,8 @@ namespace SessionBack
 			key = std::exchange(saved, 0);
 			hosted = a_hosting;
 		}
+		// The key of the save being loaded, before Started; 0: none.
+		[[nodiscard]] std::uint64_t SavedKey() const { return saved; }
 		// Hosting runs in this world: it goes its own way from here.
 		void Hosting() { hosted = true; }
 		// The key of a save made now with a copy, or 0 for one without.
@@ -976,10 +1018,17 @@ namespace SessionBack
 
 	// ---- a load in the middle of hosting -------------------------------------------------------------------------------
 
-	// Such a load asks nothing. The host is told how to be asked, when going back to the loaded save would change something a
-	// player sees, and once for each hosted session at most, so reloading after a death doesn't nag. The server's thread compares
-	// (Server::CheckBack), so the load waits for nothing.
-	class LoadNotice
+	// What the server's thread found for the save a_key was loaded from (Server::CheckBack), so the load waits for nothing.
+	struct Behind
+	{
+		std::uint64_t key = 0;
+		bool          differs = false;  // going back to that save would change something a player sees
+		bool          quests = false;   // ... quest stages among it: a mission that went on, or failed, since the save
+	};
+
+	// The host is asked whether to carry on or to go back when quests would go back with the save, at every such load: a mission
+	// failed since is why they loaded it. For anything else once for each hosted session, so reloading after a death doesn't nag.
+	class LoadAsk
 	{
 	public:
 		// Hosting started: a new hosted session.
@@ -991,23 +1040,90 @@ namespace SessionBack
 		// A save with a_key was loaded in the middle of hosting. True: the server is to compare.
 		[[nodiscard]] bool OnLoad(std::uint64_t a_key)
 		{
-			asked = told ? 0 : a_key;
+			asked = a_key;
 			return asked != 0;
 		}
-		// The server's answer for a_key. True: tell the player now. An answer about a load before the last one counts for nothing.
-		[[nodiscard]] bool OnAnswer(std::uint64_t a_key, bool a_differs)
+		// The server's answer. True: ask the player now. An answer about a load before the last one counts for nothing.
+		[[nodiscard]] bool OnAnswer(const Behind& a_answer)
 		{
-			if (asked == 0 || a_key != asked) {
+			if (asked == 0 || a_answer.key != asked) {
 				return false;
 			}
 			asked = 0;
-			told = a_differs;
-			return a_differs;
+			if (!a_answer.differs || (told && !a_answer.quests)) {
+				return false;
+			}
+			told = true;
+			return true;
 		}
 
 	private:
 		bool          told = false;
 		std::uint64_t asked = 0;  // the loaded save's key the server compares now
+	};
+
+	// The host said yes: the session's stages and dead are in the loaded world by then, so the same save is loaded once more, and as
+	// that load ends hosting stops and starts again in the clean world, going back with it. Friends' games join again by themselves.
+	class LoadAgain
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		static constexpr auto LOADS_WITHIN = std::chrono::seconds{ 60 };
+
+		void Ask(std::uint64_t a_character, std::uint64_t a_key, Clock::time_point a_now)
+		{
+			character = a_character;
+			key = a_key;
+			until = a_now + LOADS_WITHIN;
+			agreed = 0;
+		}
+		// A message box is up. It can be the game's own, asking whether to load a save made without Creations (+BF9980): the
+		// load waits for the player's answer there, so the time runs from when the box is gone.
+		void OnBoxOpen(Clock::time_point a_now)
+		{
+			if (key != 0 && a_now <= until) {
+				until = (std::max)(until, a_now + LOADS_WITHIN);
+			}
+		}
+		// A load began: in time, whatever it is.
+		void OnLoadBegins(Clock::time_point a_now)
+		{
+			if (key != 0 && a_now <= until) {
+				until = Clock::time_point::max();
+			}
+		}
+		enum class Loaded
+		{
+			kNotAsked,  // no load was waited for
+			kSame,      // the save asked for: hosting is to stop now
+			kOther,     // another world (an autosave took the save's slot, or the player loaded something else): it is over, and they are told
+		};
+		// A load ended with this world.
+		[[nodiscard]] Loaded OnLoaded(bool a_newGame, std::uint64_t a_character, std::uint64_t a_key)
+		{
+			const auto wanted = std::exchange(key, 0);
+			const bool same = wanted != 0 && !a_newGame && a_character == character && a_key == wanted;
+			agreed = same ? a_key : 0;
+			return same ? Loaded::kSame : wanted != 0 ? Loaded::kOther : Loaded::kNotAsked;
+		}
+		// The load never began. True once.
+		[[nodiscard]] bool Late(Clock::time_point a_now)
+		{
+			if (key == 0 || a_now <= until) {
+				return false;
+			}
+			key = 0;
+			return true;
+		}
+		// Hosting starts and the save a_key was loaded from is behind the session: whether the player said yes to that one already.
+		[[nodiscard]] bool TakeYes(std::uint64_t a_key) { return a_key != 0 && std::exchange(agreed, 0) == a_key; }
+		[[nodiscard]] bool Waiting() const { return key != 0; }
+
+	private:
+		std::uint64_t     character = 0;
+		std::uint64_t     key = 0;     // the copy's key of the save to load again; 0: none
+		std::uint64_t     agreed = 0;  // loaded again: hosting goes back without a question
+		Clock::time_point until{};
 	};
 
 	// ---- the question ------------------------------------------------------------------------------------------------

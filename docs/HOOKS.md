@@ -80,7 +80,8 @@ file, which says what a launch there would (every 1.11 version in `GameVersions:
 Run it before a version is tried in a game.
 
 Without the last variable the same tests (`F4MPTests.exe "engine ids"`) check every version's file and say which IDs it
-lacks and which functions have another length there. Without the files they are skipped.
+lacks and which functions have another length there. Without the files they are skipped, so run them with the files after
+adding an ID: one that 1.10.980 and 1.10.984 have under another number needs a row in `EngineIds::FAMILY_IDS`.
 
 **Next-gen, 1.10.980 and 1.10.984, is only looked at.** The mod loads there, compares the code, writes the result to its
 log and stays off with a box. The functions are there under the same numbers and `EngineIds::FAMILY_IDS` has the other
@@ -122,7 +123,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | CellEffects.cpp:157 | BSTempEffectDebris's constructor +76C390 (ID 2212059) | debris spawn +42D500, shell casing +476060 | 2 | Common |
 | CellEffects.cpp:171 | QueueNodeAttach +C45970 (ID 2229188) | an effect's attach +771440 (ID 2212112) | 1 | |
 | CellEffects.cpp:133 | an explosion's strike +E287D0 (ID 2236666), its reach +E2A960 (ID 2236677) | Explosion's update +E265D0 (ID 2236648), its first step +E2B7A0 (ID 2236681) | 2 | no, one hook each |
-| CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323) | 1 | |
+| CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323), Actor::DoHitMe +CD2CA0 (ID 2231148) | 2 | no, one hook each |
 | ConsoleQueue.cpp:155 | +1036880 (ID 2248538) | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
 | CreatureKills.cpp:36 | whether an actor may be killed +C5B410 (ID 2229623) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | CreatureKills.cpp:259 | InitializeHitData +E36AD0 (ID 2236845) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
@@ -133,6 +134,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | Equipment.cpp:3075 | player furniture use +D5D6B0 (ID 2232956) | TESFurniture::Activate +44CA40 (ID 2198054) | 1 | |
 | Equipment.cpp:3080 | HUD message +A37270 (ID 2222440) | player furniture enter +D69B80 (ID 2233039) | 1 | |
 | EventTap.cpp:243 | BSTEventSource Notify +546930 (ID 2202308) | the two hit event sends +52CF80, +52D0B0 | 2 | Common |
+| ExitAnimation.cpp (Install) | queue a send-out +C4CC60 (ID 2229314) | furniture that goes +55F7B0 (ID 2202575) | 1 | |
 | ExitInventory.cpp:77 | remove all agents +3486A0 (ID 2194033) | list destructor +34D730 (ID 2194154) | 1 | |
 | Face.cpp:161 | UsesPreprocessedHead +6DF3A0 (ID 2209308) | six head builds | 6 | Common |
 | FriendBlasts.cpp:415 | ProcessTargets +E27B70 (ID 2236664) | explosion update +E287D0 (ID 2236666) | 1 | |
@@ -143,6 +145,8 @@ All of these already checked the call and stepped aside. Now each chains to what
 | ItemRollHook.cpp:293 | ten roll functions (random float +165B6A0, inventory start +504D80, leveled entries +5045B0, outfit +989D90, death items +CBF220, leveled list +317630, levels +562AA0, +30A7E0, +C633E0) | 43 calls | 43 | Common per group |
 | KillBlasts.cpp:85 | AI process test +CD5A30 (ID 2231157) | console kill +5C03D0, Actor.Kill +1108D30 | 2 | Pick and Joins |
 | KillMoveSync.cpp:287 | Actor::RewardExperience +CA71B0 (ID 2230428) | the kill +CA00C0 (ID 2230339) | 1 | |
+| PatrolSleep.cpp:51 | seconds since an NPC's last update +CEFF90 (ID 2231540) | the patrol package's update +7376E0 (ID 2211148) | 1 | |
+| Puppets.cpp:3903 | an actor's place +513DB0 (ID 2201138) | the actors' places after the physics +E1BE80 (ID 2236494) | 1 | |
 | Puppets.cpp:3647 | movement step +C66910 (ID 2229759) | the actor's movement and animation step +C66160 (ID 2229753) | 1 | |
 | RollHook.cpp:687 | IsResolved +5639E0 (ID 2202656) | leveled actor resolve +309B10 (ID 2192884) | 1 | |
 | Storage.cpp:517 | Workshop::AddOtherContainers +38A140 (ID 2195029) | workshop mode +392130, crafting +B28540 | 2 | Pick and Joins |
@@ -154,11 +158,12 @@ All of these already checked the call and stepped aside. Now each chains to what
 | WorkshopSync.cpp:8720 | the picks' own calls (runs +3ABF60 +3AB130, cast sort +12A44E0, body ref +6AD2F0, filters +3BF6F0) | two picks | 8 | Pick and Joins per shared original |
 | WorkshopSync.cpp:10049 | Local Leader rank +C923C0, caravan filter +B3ABF0, transfer event | caravan menu +B39C70 | 3 | all or none |
 | WorkshopSync.cpp:10267 | send give command +52C310 (ID 2201591) | command mode +D733A0 (ID 2233152) | 1 | |
+| WorkshopSync.cpp (InstallProduce) | IsPowered +382530 (ID 2194916) | can produce +3868C0 (ID 2194986) | 1 | |
 | WorkshopSync.cpp:10803 | IsPowered +382530 (ID 2194916) | light generation +454880 (ID 2198256) | 1 | |
 | WorkshopSync.cpp:10941 | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
 | WorkshopSync.cpp:10956 | IsActivationBlocked +514430 (ID 2201146) | find nearby workshop +37D5C0 (ID 2194879) | 1 | |
 | WorkshopSync.cpp (InstallBenchDoor) | Workshop::StartWorkshop +3960A0 (ID 2195134) | start nearby workshop +37D640 (ID 2194880), +37E390 (ID 2194903; a tail jump, hooked as one) | 2 | Pick and Joins |
-| WorkshopSync.cpp:11034 | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 1 | |
+| WorkshopSync.cpp:11034 | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 2 | the second for a power armor frame's station |
 
 ## Slot and pointer hooks (`WriteSafeData`)
 
@@ -174,6 +179,7 @@ INFO line when the slot already held another plugin's hook.
 | WorkshopSync.cpp:10048 | a reference's GetActorValue +507ED0 (ID 2201003) | checked |
 | WorkshopSync.cpp:10287 | Actor's HasKeyword thunk (vtable ID 48089 slot 1) | checked. The thunk's own bytes are still checked too. |
 | WorkshopSync.cpp:11008 | the console's ScrapAll execute +5FA9A0 (ID 2205648) | checked |
+| Dialogue.cpp (Install) | the player's SetCurrentScene +C5C390 (ID 4484329), PlayerCharacter slot 0x5D | checked |
 | Compass.cpp:371, 392 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
 | Equipment.cpp:3054, 3058 | ContainerMenu ProcessMessage and AdvanceMovie | chained |
 | Trades.cpp | the container menu's list filter +1041000 (ID 2248640), slot 0 of nsContainerMenu::ValidFunc | chained |
@@ -182,6 +188,8 @@ INFO line when the slot already held another plugin's hook.
 | SaveGuard.cpp:157 | an actor's AllowPromoteToPersistent 0x59 | chained |
 | UiMainMenuEntry.cpp:328, 332 | MainMenu and PauseMenu AdvanceMovie and destructor | chained |
 | WeaponFire.cpp:486, 870 | the player's and NPCs' animation event sink ProcessEvent | chained |
+| Downed.cpp (InstallLook) | the bleed-out camera state's Update +101FB70 (ID 2248253), slot 0x0B | chained |
+| Downed.cpp (InstallInput) | the player's input +DDBE50 (ID 2234814), PlayerControls slot 0 | chained, to ActivateWatch's hook too (dev channel) |
 | Downed.cpp | the IsEssential condition +5A3090 (ID 2203930), its entry in the script function table | chained |
 | CreatureKills.cpp | the ShouldAttackKill condition +5AA0B0 (ID 2204092), its entry in the script function table; KillActorHandler's call +DFDA90 (ID 2235293) and KillMoveEndHandler's +DFEB20 (ID 2235327), slot 1 of each | chained |
 | Achievements.cpp | Game.AddAchievement's native, through a copy of its vtable (MarshallAndDispatch, slot 0x16) | chained to the slot as read. Now it calls the shared vtable's slot as it is at each call, so a plugin that hooks that slot later still runs for this native too. |

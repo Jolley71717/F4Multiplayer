@@ -54,6 +54,10 @@ namespace WorldSync
 	// Whether the session shares a_item held in a_container (LootScope's kShared for a take of it, its quest alias aside).
 	[[nodiscard]] bool                                    Shares(std::uint32_t a_container, std::uint32_t a_item);
 	[[nodiscard]] std::optional<Protocol::StorageListing> StorageListing(std::uint32_t a_container);
+	// The one pile (Storage): a container of the host's world put right by the session's count, and how far our world has the
+	// session's container changes.
+	void                                                  CorrectStorage(const Protocol::ContainerChange& a_change);
+	[[nodiscard]] Protocol::PileDone                      StorageDone();
 	void                                                  QueueEvent(std::vector<std::uint8_t> a_packet);
 
 	// Another player's game reported a death, or the server replays one it knows (no player named): killed
@@ -209,13 +213,22 @@ namespace WorldSync
 	// still lacks among them).
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
+	// Whether, since the last call, a character of a story the session had dead before our link went was heard alive in the
+	// host's game and left lying dead here: the session went back to before that death (WentBack::Notice).
+	[[nodiscard]] bool TakeStoryBodyLeft();
+
 	// Forget what we know about the world (on disconnect and after loading a save). The record of
 	// which container changes the world contains is kept: that belongs to the world, not the connection.
 	void Reset();
 
 	// Save-game record (F4SE co-save): which session container changes this save contains.
-	void SaveResyncPoint(const F4SE::SerializationInterface* a_intfc);
-	void LoadResyncPoint(const F4SE::SerializationInterface* a_intfc, std::uint32_t a_version, std::uint32_t a_length);
+	struct SavedPoint
+	{
+		std::uint32_t             version = 0;
+		std::vector<std::uint8_t> bytes;  // empty: nothing to write
+	};
+	SavedPoint SaveResyncPoint();
+	void       LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_toOurs);
 	void RevertResyncPoint();
 
 	// True when remote changes can be applied (in the world, no loading screen).

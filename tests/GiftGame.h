@@ -99,6 +99,7 @@ namespace GiftTest
 		std::uint64_t                                             nonces = 0;
 		std::array<std::uint32_t, static_cast<std::size_t>(GiftBook::Notice::kCount)> notices{};
 		std::optional<std::uint32_t>                              menu;
+		std::vector<std::size_t>                                  home;  // what each "take home" brought, as our player is told
 		std::uint32_t                                             addsToPlayer = 0;  // items the session put in our player's inventory
 		// Containers players built, as WorkshopSync knows them here (GiftBook::Engine::BuiltKey): our own piece (builder 0, its
 		// own ID) or our copy of a friend's (the piece's key), by our reference.
@@ -191,6 +192,14 @@ namespace GiftTest
 			}
 			gifts.Open(a_holder);
 			SendOut(a_f);
+		}
+
+		// The quick list shows a_holder (Gifts::Glance): no menu, so nothing of shared storage. It ends with Close.
+		bool Look(Fixture& a_f, std::uint32_t a_holder)
+		{
+			const bool viewed = gifts.Glance(a_holder);
+			SendOut(a_f);
+			return viewed;
 		}
 
 		// WorldSync's MenuWatcher: Storage::OnMenuClosed, then Gifts::OnMenuClosed.
@@ -544,6 +553,7 @@ namespace GiftTest
 		void Send(std::vector<std::uint8_t> a_packet) override { outbox.push_back(std::move(a_packet)); }
 
 		void Notify(GiftBook::Notice a_notice) override { ++notices[static_cast<std::size_t>(a_notice)]; }
+		void Home(std::size_t a_got) override { home.push_back(a_got); }
 
 		std::uint64_t NewNonce() override { return (identity << 32) | ++nonces; }
 

@@ -1,12 +1,14 @@
 #include "game/Gifts.h"
 
 #include "MainThread.h"
+#include "Platform.h"
 #include "Text.h"
 #include "game/BaseScripts.h"
 #include "game/Drops.h"
 #include "game/Equipment.h"
 #include "game/FrameLoans.h"
 #include "game/GiftBook.h"
+#include "game/GiftNotes.h"
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
@@ -20,7 +22,9 @@
 #include <cmath>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <random>
+#include <set>
 #include <vector>
 
 namespace Gifts
@@ -45,6 +49,7 @@ namespace Gifts
 
 		std::mutex                 inboxLock;
 		GiftBook::Inbox            inbox;                  // under inboxLock
+		GiftBook::Inbox            awayInbox;              // what someone else than our player took out of it
 		std::atomic<bool>          listening{ false };     // welcomed: the menu's entry points post
 		std::atomic<std::uint32_t> viewed{ 0 };            // the container our view watches (0: none): only its moves are kept
 
@@ -53,6 +58,8 @@ namespace Gifts
 			std::uint32_t refusedOwn = 0;  // inventory changes OwnGear refused (must stay 0)
 			std::uint32_t inboxDropped = 0;
 		} counts;
+
+		bool glancing = false;  // main thread: our view is the quick list's, not a menu's
 
 		RE::TESObjectREFR* Ref(std::uint32_t a_id)
 		{
@@ -74,6 +81,20 @@ namespace Gifts
 			return a_ref && a_object ? static_cast<std::int64_t>(a_ref->GetInventoryObjectCount(a_object)) : 0;
 		}
 
+		// The quick list keeps quiet about what is taken from it (+A0A5C0 holds this over its take), and so do we about the take
+		// held back and granted under it. The container menu hides the messages itself.
+		struct Quiet
+		{
+			explicit Quiet(std::uint32_t a_id)
+			{
+				if (glancing && a_id == PLAYER) {
+					context.emplace(true, true);
+				}
+			}
+
+			std::optional<RE::PlayerCharacter::ScopedInventoryChangeMessageContext> context;
+		};
+
 		// The change OwnGear judges: our player's take of a gift, or a gift's copy in a container.
 		bool MayChange(RE::TESObjectREFR* a_ref, std::uint32_t a_id)
 		{
@@ -82,6 +103,14 @@ namespace Gifts
 			}
 			++counts.refusedOwn;
 			return false;
+		}
+
+		// The open menu draws its lists again; the quick list does by itself.
+		void RedrawMenu()
+		{
+			if (!glancing) {
+				Equipment::RedrawContainerMenu();
+			}
 		}
 
 		std::string_view TextKey(GiftBook::Notice a_notice)
@@ -173,10 +202,11 @@ namespace Gifts
 					return false;
 				}
 				Guard                              guard;
+				Quiet                              quiet{ a_ref };
 				RE::TESObjectREFR::RemoveItemData data{ object, 1 };
 				data.stackData.push_back(a_stack);
 				ref->RemoveItem(data);
-				Equipment::RedrawContainerMenu();  // the open menu shows it gone now, not at the player's next move
+				RedrawMenu();  // the open menu shows it gone now, not at the player's next move
 				return CountIn(ref, object) == before - 1;
 			}
 
@@ -189,8 +219,9 @@ namespace Gifts
 				}
 				const auto before = CountIn(ref, object);
 				Guard      guard;
+				Quiet      quiet{ a_ref };
 				const bool added = Drops::AddOneTo(ref, a_item) && CountIn(ref, object) == before + 1;
-				Equipment::RedrawContainerMenu();  // a copy put in, or a take granted, shows in the open menu now
+				RedrawMenu();  // a copy put in, or a take granted, shows in the open menu now
 				return added;
 			}
 
@@ -257,6 +288,14 @@ namespace Gifts
 
 			void Notify(GiftBook::Notice a_notice) override { Hud::Notify(Text::Get(TextKey(a_notice))); }
 
+			void Home(std::size_t a_got) override
+			{
+				REX::INFO("Gifts: {} of our player's own came back to them", a_got);
+				if (a_got != 0) {
+					Hud::Notify(Text::Format("gifts.home", { { "n", a_got } }));
+				}
+			}
+
 			std::uint64_t NewNonce() override
 			{
 				static std::mt19937_64 random{ (std::uint64_t{ std::random_device{}() } << 32) | std::random_device{}() };
@@ -280,6 +319,42 @@ namespace Gifts
 		bool              devView = false;   // `gifts view`: a view with no menu, until `gifts close`
 		std::optional<Clock::time_point> menuGoneSince;
 
+		// The quick list, read from the copy of its state the game keeps for the favorites' keys (it is set and cleared with
+		// the list: +A0FE40 tells +A05910, from the list's own refresh, +A07610). The list draws the container's inventory and
+		// draws it again on the container's change event (+A09060), so a copy put in shows, and is taken as any item is (+A0A5C0).
+		constexpr auto    GLANCE_RETRY = std::chrono::milliseconds{ 500 };  // a container that shows no gift is asked about again
+		constexpr auto    GLANCE_READ = std::chrono::milliseconds{ 100 };   // its inventory is read this often, or on a move
+		std::uint32_t     glanced = 0;       // the container last asked about
+		Clock::time_point glancedAt{};
+		Clock::time_point glanceRead{};
+
+		// The container the quick list shows (0: none, or a list of something else than what lies in a container).
+		std::uint32_t QuickListContainer()
+		{
+			const auto favorites = RE::FavoritesManager::GetSingleton();
+			if (!favorites) {
+				return 0;
+			}
+			RE::ObjectRefHandle shown;
+			{
+				auto&            sink = favorites->quickContainerMode;
+				RE::BSAutoLock   l{ sink.dataLock };
+				const auto&      state = sink.eventDataStruct.optionalValue;
+				if (!state.has_value()) {
+					return 0;
+				}
+				const auto& list = state.value();
+				const auto  mode = list.mode.get();
+				// A take goes by containerRef, the rows by inventoryRef: another reference (a settlement's workbench) is no gift's place.
+				if ((mode != RE::QuickContainerMode::kLoot && mode != RE::QuickContainerMode::kStealing) || list.isLocked || list.containerRef != list.inventoryRef) {
+					return 0;
+				}
+				shown = list.containerRef;
+			}
+			const auto ref = shown.get();
+			return ref && !ref->IsDeleted() ? ref->GetFormID() : 0;
+		}
+
 		// The container our view watches, for the event watch's thread.
 		void Publish()
 		{
@@ -287,15 +362,27 @@ namespace Gifts
 		}
 
 		// Our player's moves the event watch saw, before anything here looks at the container.
-		void Drain()
+		// True: there were some.
+		bool Drain()
 		{
 			GiftBook::Inbox moves;
+			GiftBook::Inbox away;
+			bool            any = false;
 			{
 				std::scoped_lock l{ inboxLock };
 				std::swap(moves, inbox);
-				counts.inboxDropped += moves.TakeDropped();
+				std::swap(away, awayInbox);
+				counts.inboxDropped += moves.TakeDropped() + away.TakeDropped();
 			}
-			moves.Drain([](std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count) { client.Moved(a_holder, a_base, a_count); });
+			moves.Drain([&any](std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count) {
+				any = true;
+				client.Moved(a_holder, a_base, a_count);
+			});
+			away.Drain([&any](std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count) {
+				any = true;
+				client.MovedAway(a_holder, a_base, a_count);
+			});
+			return any;
 		}
 
 		void Close()
@@ -303,8 +390,109 @@ namespace Gifts
 			Drain();
 			client.Close();
 			devView = false;
+			glancing = false;
 			menuGoneSince.reset();
 			Publish();
+		}
+
+		// The view follows the quick list: open while the list shows a container a gift lies in, closed the frame it no longer
+		// does (at once, not after a while: our player may be on their way out of the cell).
+		void Glance(Clock::time_point a_now)
+		{
+			const auto shown = QuickListContainer();
+			if (glancing && client.Viewing() != shown) {
+				Close();
+			}
+			if (shown == 0) {
+				glanced = 0;
+				return;
+			}
+			if (client.Viewing() || (shown == glanced && a_now - glancedAt < GLANCE_RETRY)) {
+				return;
+			}
+			glanced = shown;
+			glancedAt = a_now;
+			glancing = client.Glance(shown);
+			glanceRead = a_now;
+		}
+
+		// The cell of the container we view is about to detach (kPreDetach), before it can unload: under a quick list our player can
+		// travel, and the frame that would close the view comes after the loading screen.
+		class CellSink :
+			public RE::BSTEventSink<RE::CellAttachDetachEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::CellAttachDetachEvent& a_event, RE::BSTEventSource<RE::CellAttachDetachEvent>*) override
+			{
+				if (viewed.load() != 0 && a_event.cell && a_event.type == RE::CellAttachDetachEvent::EVENT_TYPE::kPreDetach) {
+					if (MainThread::IsMain()) {
+						Leaving(a_event.cell);
+					} else {
+						++offThread;
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			std::atomic<std::uint32_t> offThread{ 0 };
+
+		private:
+			static void Leaving(const RE::TESObjectCELL* a_cell)
+			{
+				const auto viewing = client.Viewing();
+				const auto ref = viewing ? Ref(*viewing) : nullptr;
+				if (ref && ref->parentCell == a_cell) {
+					Close();
+				}
+			}
+		};
+		CellSink cellSink;
+
+		// ---- playing alone (GiftNotes.h) ------------------------------------------------------------------------
+
+		constexpr std::string_view NOTES_FILE = "Data/F4SE/Plugins/F4Multiplayer.gifts";
+		constexpr auto             NOTE_EVERY = std::chrono::seconds{ 5 };
+		constexpr auto             SOLO_LOOK = std::chrono::milliseconds{ 250 };
+
+		std::optional<GiftNotes::Book> notes;          // read at its first use
+		std::uint64_t                  session = 0;    // the one we are welcomed in
+		Clock::time_point              notedAt{};
+		Clock::time_point              soloLookedAt{};
+		std::set<std::uint32_t>        told;           // containers our player was told of since the last load or session
+
+		GiftNotes::Book& Notes()
+		{
+			if (!notes) {
+				notes = GiftNotes::ReadFile(Platform::GamePath(NOTES_FILE));
+			}
+			return *notes;
+		}
+
+		// Where the session's gifts lie, for when our player plays alone. Nothing before the server's list is in: an empty
+		// list then would read as "none left".
+		void NoteDown()
+		{
+			if (session == 0 || !client.Listed() || !Notes().Note(Drops::WorldKey(), session, GiftNotes::PlacesOf(client.Lying(), client.LocalId()))) {
+				return;
+			}
+			if (!GiftNotes::WriteFile(Platform::GamePath(NOTES_FILE), Notes())) {
+				static bool said = false;
+				if (!std::exchange(said, true)) {
+					REX::WARN("Gifts: {} could not be written: a chest opened alone won't say what lies in it in the session", NOTES_FILE);
+				}
+			}
+		}
+
+		// Our player, alone, looks into a_ref: told once of what lies in it in their session.
+		void TellAlone(std::uint32_t a_ref)
+		{
+			if (a_ref == 0 || told.contains(a_ref)) {
+				return;
+			}
+			if (const auto n = Notes().In(Drops::WorldKey(), a_ref); n != 0) {
+				told.insert(a_ref);
+				Hud::NotifyToRead(Text::Format("gifts.in_session", { { "n", n } }));
+			}
 		}
 
 		std::uint32_t ParseHex(std::string_view a_text)
@@ -315,8 +503,10 @@ namespace Gifts
 		}
 	}
 
-	void OnWelcome(std::uint32_t a_playerId, bool a_rule)
+	void OnWelcome(std::uint32_t a_playerId, std::uint64_t a_sessionId, bool a_rule)
 	{
+		session = a_sessionId;
+		told.clear();
 		client.Welcome(a_playerId, a_rule);
 		listening = true;
 		REX::INFO("Gifts: weapons and armor put in a container are {}", a_rule ? "given (the host's bContainerGifts)" : "kept in our game (the host's bContainerGifts off)");
@@ -357,10 +547,62 @@ namespace Gifts
 		Publish();
 	}
 
-	void Frame()
+	void Install()
+	{
+		RE::CellAttachDetachEventSource::CellAttachDetachEventSourceSingleton::GetSingleton().source.RegisterSink(&cellSink);
+	}
+
+	void Travelling()
+	{
+		if (glancing) {
+			Close();
+		}
+	}
+
+	void AloneFrame()
+	{
+		const auto now = Clock::now();
+		if (now - soloLookedAt < SOLO_LOOK || Notes().Empty()) {
+			return;
+		}
+		soloLookedAt = now;
+		TellAlone(QuickListContainer());
+	}
+
+	std::size_t Own()
+	{
+		return client.Own().size();
+	}
+
+	void TakeHome()
 	{
 		Drain();
-		if (client.Viewing() && !devView) {
+		client.TakeHome();
+		Publish();
+	}
+
+	void Frame()
+	{
+		const bool moved = Drain();
+		const auto now = Clock::now();
+		if (now - notedAt >= NOTE_EVERY) {
+			notedAt = now;
+			NoteDown();
+		}
+		if (!devView && !OpenMenus::Open(OpenMenus::Menu::kContainer)) {
+			Glance(now);
+		}
+		if (glancing && OpenMenus::Open(OpenMenus::Menu::kContainer)) {
+			Close();  // another container's menu, or a trade: not the list's any more (this container's own took the view over, OnMenuShown)
+		}
+		if (glancing) {
+			// Play goes on under a quick list, as it doesn't under the menu: what the container holds isn't read every frame.
+			if (!moved && now - glanceRead < GLANCE_READ) {
+				Publish();
+				return;
+			}
+			glanceRead = now;
+		} else if (client.Viewing() && !devView) {
 			if (OpenMenus::Open(OpenMenus::Menu::kContainer)) {
 				menuGoneSince.reset();
 			} else if (!menuGoneSince) {
@@ -389,9 +631,13 @@ namespace Gifts
 		{
 			std::scoped_lock l{ inboxLock };
 			inbox.Clear();
+			awayInbox.Clear();
 		}
 		client.GameLoaded();
+		told.clear();
 		devView = false;
+		glancing = false;
+		glanced = 0;
 		menuGoneSince.reset();
 		Publish();
 	}
@@ -400,9 +646,13 @@ namespace Gifts
 	{
 		listening = false;
 		Drain();
+		NoteDown();
+		session = 0;
 		client.Reset();
 		outgoing.clear();
 		devView = false;
+		glancing = false;
+		glanced = 0;
 		menuGoneSince.reset();
 		Publish();
 	}
@@ -410,12 +660,18 @@ namespace Gifts
 	void OnMenuShown(RE::ObjectRefHandle a_container)
 	{
 		if (!listening) {
+			MainThread::Post([a_container] {
+				if (const auto ref = listening ? nullptr : a_container.get()) {
+					TellAlone(ref->GetFormID());
+				}
+			});
 			return;
 		}
 		MainThread::Post([a_container] {
 			if (const auto ref = a_container.get()) {
 				Drain();
 				devView = false;
+				glancing = false;  // the menu's from here on, also of the container the quick list showed
 				menuGoneSince.reset();
 				client.Open(ref->GetFormID());
 				Publish();
@@ -446,6 +702,15 @@ namespace Gifts
 		inbox.Add(a_holder, a_base, a_count);
 	}
 
+	void OnMovedAway(std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count)
+	{
+		if (!listening || a_holder == 0 || a_holder != viewed.load()) {
+			return;
+		}
+		std::scoped_lock l{ inboxLock };
+		awayInbox.Add(a_holder, a_base, a_count);
+	}
+
 	bool Applying()
 	{
 		return applying;
@@ -461,12 +726,12 @@ namespace Gifts
 		const auto& s = client.Counters();
 		const auto  viewing = client.Viewing();
 		return std::format("gifts={} viewing={} copies={} claims={} puts={} lying={} views={} ownPuts={} put={} notGiven={} overflow={} reported={} refused={} given={} kept={} "
-						   "lateOffers={} shown={} unplaceable={} notGear={} addUndone={} copyMissing={} taken={} unsignaled={} unheld={} received={} giveFailed={} takenFirst={} givenBack={} takenBack={} "
-						   "dupRisk={} loosened={} inboxDropped={} ownRefused={} {}",
-			client.Rule() ? "on" : "off", viewing ? std::format("{:08X}", *viewing) : "-", client.Copies(), client.Claims(), client.Puts(), client.Lying().size(), s.views, s.ownPuts,
-			s.puts, s.notGiven, s.overflow, s.reported, s.refused, s.given, s.kept, s.lateOffers, s.shown, s.unplaceable, s.notGear, s.addUndone, s.copyMissing, s.taken,
+						   "lateOffers={} shown={} unplaceable={} notGear={} addUndone={} copyMissing={} taken={} takenByNpc={} unsignaled={} unheld={} received={} giveFailed={} takenFirst={} givenBack={} takenBack={} "
+						   "dupRisk={} loosened={} strays={}/{} offThread={} inboxDropped={} ownRefused={} {}",
+			client.Rule() ? "on" : "off", viewing ? std::format("{:08X}{}", *viewing, glancing ? "(quick list)" : "") : "-", client.Copies(), client.Claims(), client.Puts(), client.Lying().size(), s.views, s.ownPuts,
+			s.puts, s.notGiven, s.overflow, s.reported, s.refused, s.given, s.kept, s.lateOffers, s.shown, s.unplaceable, s.notGear, s.addUndone, s.copyMissing, s.taken, s.takenByNpc,
 			s.unsignaled, s.unheld, s.received,
-			s.giveFailed, s.takenFirst, s.givenBack, s.takenBack, s.dupRisk, s.loosened, counts.inboxDropped, counts.refusedOwn, Equipment::DescribeContainerRedraw());
+			s.giveFailed, s.takenFirst, s.givenBack, s.takenBack, s.dupRisk, s.loosened, s.straysOut, s.strays, cellSink.offThread.load(), counts.inboxDropped, counts.refusedOwn, Equipment::DescribeContainerRedraw());
 	}
 
 	std::string Command(std::string_view a_args)
@@ -510,6 +775,7 @@ namespace Gifts
 		if (args[0] == "view") {
 			Drain();
 			client.Open(id);
+			glancing = false;
 			Publish();
 			devView = client.Viewing() == id;
 			return devView ? std::format("viewing {:08X}: {} copies", id, client.Copies()) : std::format("not viewed: {:08X} is no gift's place (or the session isn't on)", id);

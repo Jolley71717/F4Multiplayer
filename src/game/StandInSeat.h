@@ -24,7 +24,8 @@
 // the game so it can be tested.
 namespace StandInSeat
 {
-	using Duration = std::chrono::steady_clock::duration;
+	using Clock = std::chrono::steady_clock;
+	using Duration = Clock::duration;
 
 	// The engine's sit and sleep states (RE::SIT_SLEEP_STATE in 1.11.240).
 	enum class SitState : std::int32_t
@@ -172,14 +173,54 @@ namespace StandInSeat
 		return a_tries % WAYS == 0 ? Duration{ ROUND_WAIT } : Duration{ ENTRY_WAIT };
 	}
 
+	// Furniture that travels with its player: a mod's car, bike or boat is furniture the mod moves with the player sitting in
+	// it. The place told moves with them then, so their spot is always near it, and a stand-in held beside furniture that
+	// isn't here stood where they got in for the whole drive. So a seat whose told place went TRAVEL from where it was first
+	// told, across the ground, has travelled, until they use other furniture or none. By what it does, never by whose
+	// furniture it is, so it holds for any mod's. Across the ground: a chair on an elevator goes up and down, and is a
+	// seat all the way.
+	constexpr float TRAVEL = 64.0f;
+	// The place told has not changed for this long: it stands.
+	constexpr auto REST = std::chrono::seconds(2);
+
+	class Travel
+	{
+	public:
+		// The seat their status names now, or none.
+		void Hear(const std::optional<Protocol::Seat>& a_seat, Clock::time_point a_now)
+		{
+			if (!a_seat || !last || a_seat->ref != last->ref || a_seat->base != last->base) {
+				first = a_seat;
+				travelled = false;
+				movedAt = a_now;
+			} else if (*a_seat != *last) {
+				movedAt = a_now;
+				travelled = travelled || std::hypot(a_seat->x - first->x, a_seat->y - first->y) >= TRAVEL;
+			}
+			last = a_seat;
+		}
+
+		[[nodiscard]] bool Travelled() const { return travelled; }
+		[[nodiscard]] bool Resting(Clock::time_point a_now) const { return a_now - movedAt >= REST; }
+
+	private:
+		std::optional<Protocol::Seat> first;  // as it was first told
+		std::optional<Protocol::Seat> last;
+		Clock::time_point             movedAt{};
+		bool                          travelled = false;
+	};
+
 	struct Facts
 	{
 		bool     wanted = false;    // their status names a seat
 		bool     refused = false;   // ... one no stand-in is put in (NeverSeats): it is not looked for
 		bool     found = false;     // ... and it is here (Pick)
 		bool     near = false;      // their spot is within NEAR of it (of where they said it stands while none is found)
+		bool     travelled = false;  // it travelled with them (Travel)
+		bool     resting = true;     // ... and stands now
 		bool     ready = true;      // the stand-in has had its 3D and its AI process READY_AFTER: it can be sent in
 		bool     inArmor = false;   // the stand-in is in power armor: the frames' own
+		bool     vehicle = false;   // that seat is the mod's vehicle of theirs shown here (VehicleModels), which has the stand-in
 		bool     inTarget = false;  // the stand-in is in that furniture
 		bool     inOther = false;   // the stand-in is in other furniture (not a seat on an actor)
 		int      tries = 0;         // ways into it tried for this seat on this stand-in
@@ -242,12 +283,26 @@ namespace StandInSeat
 		if (!a_facts.wanted) {
 			return a_facts.inTarget || a_facts.inOther ? Act::kStand : Act::kFollow;
 		}
+		if (a_facts.vehicle) {
+			// Not looked for as furniture, moving or not: held for it, the stand-in stood until the car first moved.
+			return a_facts.inTarget || a_facts.inOther ? Act::kStand : Act::kFollow;
+		}
 		if (a_facts.refused) {
 			// Never in it: out of any furniture (that one too, if it got in somehow), else held where it stood beside it.
 			if (a_facts.inTarget || a_facts.inOther) {
 				return Act::kStand;
 			}
 			return a_facts.near ? Act::kHold : Act::kFollow;
+		}
+		if (a_facts.travelled) {
+			// Ours of it goes along (a ship that sails in every game) or it was left behind.
+			if (a_facts.inTarget) {
+				return a_facts.near ? Act::kHold : Act::kStand;
+			}
+			// Not here, elsewhere, or on its way: they are followed. It may be sent into ours once that stands with them.
+			if (!a_facts.inOther && (!a_facts.found || !a_facts.near || !a_facts.resting)) {
+				return Act::kFollow;
+			}
 		}
 		if (a_facts.inTarget) {
 			return Act::kHold;

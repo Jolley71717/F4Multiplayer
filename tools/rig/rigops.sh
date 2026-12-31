@@ -25,6 +25,8 @@
 # request the same owner opened in a repository $STAGE/extra-builds.conf names, its hashes as that run printed them, in dll.lock.
 # The joiner's Steam link needs the host's Steam id: HOST_STEAMID64 in the stage's rig.conf (never in the repository).
 # VM_STEAM in rig.conf overrides where Steam is on the VM.
+# VM_JOIN=dev in rig.conf: the joiner enters the lobby by its game's own dev command (steam join <lobby>), so its Steam client is sent no
+# link and HOST_STEAMID64 isn't needed. The game then does what it does for a link or an invite (Steam.cpp JoinLobby).
 [ -n "$RIG" ] || . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 VM_STEAM=${VM_STEAM:-C:\\Program Files (x86)\\Steam\\steam.exe}
 VM_SCRIPTS=${VM_SCRIPTS:-C:\\F4MP}
@@ -34,7 +36,7 @@ HOST_INI="$HOST_PLUGINS/F4Multiplayer.ini"   # as backup.sh's
 ops_say() { echo "rigops: $*"; }
 declare -F field >/dev/null || field() { grep -oE "(^|[] [(;|,:])$2=[^] ;|,)]*" <<<"$1" | head -1 | sed 's/^[^=]*=//'; }   # as assert.sh's
 # _menus_clear <who>: no menu open but the HUD's and the cursor's ("open=Name:...,Name:..." in `menus`)
-_menus_clear() { local o; o=$(dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'); [ -z "$(tr ',' '\n' <<<"$o" | cut -d: -f1 | grep -vxE 'HUDMenu|F4MPTalkHud|F4MPPingHud|CursorMenu|')" ]; }
+_menus_clear() { local o; o=$(dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'); [ -z "$(tr ',' '\n' <<<"$o" | cut -d: -f1 | grep -vxE 'HUDMenu|F4MPTalkHud|F4MPPingHud|F4MPDevHud|CursorMenu|')" ]; }
 sha_host() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 # sha_vm <path on the VM>: lower case, empty when the file isn't there or ssh gave no answer
 sha_vm() { vmssh "\$p = '$1'; if (Test-Path -LiteralPath \$p) { (Get-FileHash -Algorithm SHA256 -LiteralPath \$p).Hash.ToLower() }" | tail -1 | tr -d ' '; }
@@ -171,9 +173,11 @@ ops_vm_join() {  # the VM joins the host's lobby by Steam; tried twice: Steam so
 }
 _vm_join_once() {  # waits for status=joined
 	local lobby i
-	[ -n "$HOST_STEAMID64" ] || { ops_say "HOST_STEAMID64 is not set in rig.conf: the VM can't be sent the host's lobby"; return 1; }
+	[ "$VM_JOIN" = dev ] || [ -n "$HOST_STEAMID64" ] || { ops_say "HOST_STEAMID64 is not set in rig.conf: the VM can't be sent the host's lobby"; return 1; }
 	lobby=$(field "$(dc host 'net status')" lobby); [ -n "$lobby" ] || { ops_say "the host's net status has no lobby="; return 1; }
-	vmssh "powershell -NoProfile -File $VM_SCRIPTS\\in-vm-run.ps1 -Name F4MP-Join-$(date +%H%M%S) -Exe '$VM_STEAM' -Arguments steam://joinlobby/377160/$lobby/$HOST_STEAMID64" >/dev/null
+	if [ "$VM_JOIN" = dev ]; then dc vm "steam join $lobby" >/dev/null
+	else vmssh "powershell -NoProfile -File $VM_SCRIPTS\\in-vm-run.ps1 -Name F4MP-Join-$(date +%H%M%S) -Exe '$VM_STEAM' -Arguments steam://joinlobby/377160/$lobby/$HOST_STEAMID64" >/dev/null
+	fi
 	for i in $(seq 1 20); do dc vm 'net status' | grep -q 'status=joined' && { ops_say "the VM joined"; return 0; }; sleep 3; done
 	ops_say "the VM did not join (its net status: $(dc vm 'net status' | cut -c1-120))"; return 1
 }

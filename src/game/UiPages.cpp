@@ -1,3 +1,4 @@
+#include "game/Clipboard.h"
 #include "game/Trades.h"
 #include "game/UiPages.h"
 
@@ -10,6 +11,7 @@
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/GameKeys.h"
+#include "game/Gifts.h"
 #include "game/UiKeyNames.h"
 #include "AddressAllowList.h"
 #include "game/UiAddressEntry.h"
@@ -40,16 +42,6 @@
 #include <iterator>
 #include <map>
 #include <random>
-
-// user32/kernel32 (windows.h clashes with CommonLibF4's names): the clipboard, for a pasted address or password.
-extern "C" {
-__declspec(dllimport) int __stdcall OpenClipboard(void* a_owner);
-__declspec(dllimport) int __stdcall CloseClipboard();
-__declspec(dllimport) void* __stdcall GetClipboardData(unsigned int a_format);
-__declspec(dllimport) void* __stdcall GlobalLock(void* a_memory);
-__declspec(dllimport) int __stdcall GlobalUnlock(void* a_memory);
-__declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int a_page, unsigned long a_flags, const wchar_t* a_wide, int a_wideLength, char* a_out, int a_outLength, const char* a_default, int* a_usedDefault);
-}
 
 namespace UiPages
 {
@@ -479,7 +471,7 @@ namespace UiPages
 			} else {
 				Config::Mutable().host = true;  // as bHost would at startup, for this launch: hosting follows a character change
 				if (Session::AsksToGoBack()) {
-					return;  // the menu closes, so the question about an earlier save can be put up
+					return;  // the menu closes, so the question (an earlier save, or more quests) can be put up
 				}
 			}
 			nextPage.keepRow = inPanel;
@@ -1234,6 +1226,16 @@ namespace UiPages
 				rows.push_back({ Text::Get("menu.release_notes"), ShowReleaseNotes });
 			}
 			rows.push_back({ Text::Get("menu.bug_report"), WriteBugReport, Text::Get("menu.bug_report_hint") });
+			// The developer HUD, a tool for testing and bug reports rather than for play, so here and not in Settings. F11
+			// flips it too.
+			const bool hud = Config::Get().developerHud;
+			rows.push_back({ Text::Format("menu.setting_button", { { "name", Text::Get("menu.developer_hud") }, { "state", OnOff(hud) } }), [hud] {
+								Config::Mutable().developerHud = !hud;
+								Config::Write("bDeveloperHud", !hud ? "true" : "false");
+								nextPage.keepRow = true;
+								ShowAbout();
+							},
+				Text::Get("menu.developer_hud_what") });
 			if (Session::GetStatus().link == Session::Status::Link::kJoined && !RemotePlayers::List().empty()) {
 				rows.push_back({ Text::Get("menu.report_friends"), AskFriendReports, Text::Get("menu.report_friends_hint") });
 			}
@@ -1294,6 +1296,12 @@ namespace UiPages
 										   ShowMain();
 									   } });
 				}
+				if (const auto own = Gifts::Own(); own != 0) {
+					entries.push_back({ Text::Format("menu.gifts_home", { { "n", own } }), [] {
+										   Gifts::TakeHome();
+										   ShowMain();
+									   } });
+				}
 			}
 			entries.push_back({ Text::Get("menu.settings"), [] { ShowSettings(0); } });
 			if (inPanel) {
@@ -1344,26 +1352,6 @@ namespace UiPages
 		// recent list while its button is held).
 
 		// What the clipboard holds as text, at most a few hundred characters; "" for anything else. Nothing of it is logged.
-		std::string ReadClipboard()
-		{
-			std::string text;
-			if (!OpenClipboard(nullptr)) {  // 13 is CF_UNICODETEXT, 65001 CP_UTF8
-				return text;
-			}
-			if (const auto data = GetClipboardData(13)) {
-				if (const auto wide = static_cast<const wchar_t*>(GlobalLock(data))) {
-					const auto length = std::min<std::size_t>(wcsnlen(wide, 512), 512);
-					if (length > 0) {
-						text.resize(static_cast<std::size_t>(WideCharToMultiByte(65001, 0, wide, static_cast<int>(length), nullptr, 0, nullptr, nullptr)));
-						WideCharToMultiByte(65001, 0, wide, static_cast<int>(length), text.data(), static_cast<int>(text.size()), nullptr, nullptr);
-					}
-					GlobalUnlock(data);
-				}
-			}
-			CloseClipboard();
-			return text;
-		}
-
 		void ShowJoinByAddress(bool a_reveal);
 
 		// The dialog to type an address in: the whole address shows, as it comes.
@@ -1622,6 +1610,13 @@ namespace UiPages
 					settings.engineMovement = false;
 					Config::Write(a_row.key, "false");
 				}
+			} else if (key == "sQuests") {
+				settings.moreQuestsAsked = true;  // chosen here: nothing left to ask as hosting starts
+				Config::Write("bMoreQuestsAsked", "true");
+			} else if (key == "bSharedStorage") {
+				settings.sharedStorageChosen = true;  // chosen here: never turned on again by itself
+				settings.sharedStorageTurnedOn = false;
+				Config::Write("bSharedStorageChosen", "true");
 			} else if (key == "sWhoBuilds") {
 				(void)Session::SendBuilders({});  // while hosting, at once; otherwise the next session hosted starts with it
 			}
@@ -2040,7 +2035,7 @@ namespace UiPages
 		if (!inPanel || typing == Typing::kNone) {
 			return;
 		}
-		const auto text = ReadClipboard();  // nothing of it is logged
+		const auto text = Clipboard::Read();  // nothing of it is logged
 		if (typing == Typing::kChat) {
 			typedChat = ChatRules::Cleaned(typedChat + text);
 			static_cast<void>(DrawChat());

@@ -208,12 +208,14 @@ TEST("live rules: the rules for being down go to every game, and those that need
 	asked.rules.perPlayerLoot = false;
 	asked.rules.sharedStorage = !options.rules.sharedStorage;
 	asked.rules.sharedWorkshop = !options.rules.sharedWorkshop;
-	asked.rules.quests = Protocol::QuestRule::kSafe;
+	asked.rules.quests = Protocol::QuestRule::kStory;
 	Set(f, HOST_PEER, asked);
 	const auto told = Rules(Received(f, FRIEND_PEER));
 	REQUIRE(told.size() == 1);
 	auto expected = options.rules;
 	expected.maxRevives = 2;
+	expected.sharedStorage = asked.rules.sharedStorage;  // turned as the session runs
+	expected.storageKept = true;                         // and kept from then on, on or off
 	expected.bleedOutSeconds = Protocol::SessionRules::MAX_BLEED_OUT;
 	CHECK(told[0].rules == expected);
 	const auto welcome = f.Join(OTHER_PEER, Fixture::MakeHello("Carol", OTHER_ID));

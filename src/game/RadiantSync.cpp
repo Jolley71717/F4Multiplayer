@@ -68,10 +68,13 @@ namespace RadiantSync
 			return quest && (quest->data.flags & 1) != 0 && !MayShare(quest);
 		}
 
-		void NotShared(const RE::TESQuest* a_quest, std::string_view a_text)
+		// A friend's job that runs here with other targets, once for the run (it is declined: RadiantRules::Book::OnStart).
+		void TellDiffers(const RE::TESQuest* a_quest, bool a_attack)
 		{
-			if (const char* name = PlannedOf(a_quest) ? a_quest->GetFullName() : nullptr; name && *name) {
-				Hud::Notify(Text::Format(a_text, { { "quest", RadiantWaits::PlainName(name) } }));
+			const char* name = a_quest ? a_quest->GetFullName() : nullptr;
+			const auto  plain = RadiantWaits::PlainName(name ? name : "");
+			if (RadiantWaits::TellsDiffers(plain, a_attack)) {
+				Hud::Notify(Text::Format("story.picks_differ", { { "quest", plain } }));
 			}
 		}
 
@@ -116,6 +119,7 @@ namespace RadiantSync
 		std::vector<std::vector<std::uint8_t>> outgoing;
 		std::deque<Protocol::RadiantStart>     pending;  // friends' runs to start or compare here, in the order they came
 		RadiantWaits::List                     waits;    // friends' runs the game refused to start, asked again later
+		RadiantWaits::LivingVictims            victims;  // ... of a death whose victim lived here when they came
 		std::set<std::uint32_t>                stopped;  // shared runs' quests seen stopped at the last poll: ended at this one
 		std::uint64_t                          session = 0;  // the session welcomed into last (0: none since another server)
 		// The runs shared in the world a save loaded (its record), or when the session ended: shared again as they were on the
@@ -2050,6 +2054,7 @@ namespace RadiantSync
 		{
 			book.Refuse(a_quest, a_run);
 			waits.Drop(a_quest, a_run);
+			victims.Forget(a_quest, a_run);
 			++declined;
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
 			REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' isn't shared here, each player's own: {}", a_run.origin, a_run.serial, a_quest, QuestName(quest), a_why);
@@ -2149,6 +2154,7 @@ namespace RadiantSync
 		void Share(std::uint32_t a_quest, const Run& a_run, std::vector<std::uint16_t> a_stages, std::string_view a_how, std::span<const Protocol::RadiantFill> a_fills)
 		{
 			waits.Drop(a_quest, a_run);
+			victims.Forget(a_quest, a_run);
 			const bool again = book.Join(a_quest, a_run, a_fills);
 			++joined;
 			if (a_run.origin != self && Spawned(a_quest)) {
@@ -2276,14 +2282,30 @@ namespace RadiantSync
 			                : "this game's player isn't the Overboss of Nuka-World's gangs (a raider's gang job)";
 		}
 
-		// Friends' runs of a death whose victim lived here when their turn came, by quest and run: since when.
-		std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, Clock::time_point> victimWaits;
+		// Why a friend's run of a death, whose victim lived here when it came and is dead now, isn't started here: our own player
+		// killed them, and theirs names another killer (RadiantRules::KillerFits). Empty: it may be.
+		std::string OtherKiller(const RE::TESQuest* a_quest, const Run& a_run, std::span<const Alias> a_rules, const RadiantRules::Plan& a_plan)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !victims.Lived(a_quest->GetFormID(), a_run)) {
+				return {};
+			}
+			for (const auto victim : RadiantRules::Victims(a_rules, a_plan)) {
+				const auto actor = SaveGuard::LookUp<RE::Actor>(victim);
+				const bool ours = actor && actor->IsDead(false) && actor->myKiller.get().get() == player;
+				if (!RadiantRules::KillerFits(RadiantRules::PlayerKilled(a_rules, a_plan), ours)) {
+					return std::format("its victim {:08X} was killed by this game's player, and theirs names another killer", victim);
+				}
+			}
+			return {};
+		}
 
-		// Whether a friend's run of a death waits for its turn again: its victim lives here, and the session's word of the
-		// death has had less than RadiantRules::VICTIM_WAIT to come. After that it is processed, and turned down (VictimLives).
+		// Whether a friend's run of a death waits for its turn again (RadiantWaits::LivingVictims): its victim lives here, and the
+		// session's word of the death has had less than RadiantRules::VICTIM_WAIT to come, or they died here only now. After that
+		// it is processed: with the victim alive still, asked again later (VictimLives).
 		bool VictimWaitsHere(const Protocol::RadiantStart& a_start, Clock::time_point a_now)
 		{
-			const auto key = std::tuple{ a_start.quest, a_start.playerId, a_start.serial };
+			const Run  run{ a_start.playerId, a_start.serial };
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_start.quest);
 			const auto entry = RadiantSync::EntryOf(quest);
 			if (!quest || !entry || !entry->kill || !Calibrated()) {
@@ -2292,49 +2314,50 @@ namespace RadiantSync
 			const auto aliases = AliasesOf(quest);
 			const auto rules = Rules(aliases);
 			const auto plan = PlanHere(quest, aliases, rules, a_start.fills);
-			if (!plan.Ok() || VictimLives(quest, rules, plan).empty()) {
-				victimWaits.erase(key);
+			if (!plan.Ok()) {
 				return false;
 			}
-			const auto [since, added] = victimWaits.try_emplace(key, a_now);
-			if (added) {
+			const bool known = victims.Lived(a_start.quest, run);
+			const bool wait = victims.Waits(a_start.quest, run, !VictimLives(quest, rules, plan).empty(), a_now);
+			if (wait && !known) {
 				REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' waits up to {} s for its victim's death here", a_start.playerId, a_start.serial, a_start.quest,
 					QuestName(quest), RadiantRules::VICTIM_WAIT.count());
 			}
-			if (RadiantRules::VictimWaits(a_now - since->second)) {
-				return true;
-			}
-			victimWaits.erase(since);
-			return false;
+			return wait;
 		}
 
-		// Why a friend's run can't be started here with its fills (empty: it can be tried), asked before StartHere stops
+		// Why a friend's run can't be started here with its fills (no value: it can be tried), asked before StartHere stops
 		// anything.
-		std::string CannotStart(RE::TESQuest* a_quest, const Protocol::RadiantStart& a_start)
+		struct Cannot
+		{
+			std::string                        why;
+			std::optional<RadiantWaits::Cause> cause;  // whether it may another time; nothing: not a matter of the fills, each player's own
+		};
+		std::optional<Cannot> CannotStart(RE::TESQuest* a_quest, const Protocol::RadiantStart& a_start)
 		{
 			// Every start would be refused (QuestStart::Usable): ours stopped for theirs could never be started again either.
 			if (!QuestStart::Usable()) {
-				return std::string{ NOT_USABLE };
+				return Cannot{ std::string{ NOT_USABLE }, std::nullopt };
 			}
 			if (!Calibrated()) {
-				return "this game's aliases can't be read";
+				return Cannot{ "this game's aliases can't be read", std::nullopt };
 			}
 			const auto aliases = AliasesOf(a_quest);
 			const auto rules = Rules(aliases);
 			const auto plan = PlanHere(a_quest, aliases, rules, a_start.fills);
 			if (!plan.Ok()) {
-				return plan.fallback;
+				return Cannot{ plan.fallback, plan.never ? RadiantWaits::Cause::kNever : RadiantWaits::Cause::kLater };
 			}
 			if (auto lives = VictimLives(a_quest, rules, plan); !lives.empty()) {
-				return lives;
+				return Cannot{ std::move(lives), RadiantWaits::Cause::kLater };
 			}
 			if (auto off = OffRaiderPath(a_quest); !off.empty()) {
-				return off;
+				return Cannot{ std::move(off), std::nullopt };
 			}
 			if (!CanForce(a_quest, plan)) {
-				return "an alias of theirs couldn't be forced here";
+				return Cannot{ "an alias of theirs couldn't be forced here", RadiantWaits::Cause::kLater };
 			}
-			return {};
+			return std::nullopt;
 		}
 
 		// What a running quest here holds in its aliases that reserve what they hold (RadiantRules::ALIAS_RESERVES).
@@ -2410,7 +2433,11 @@ namespace RadiantSync
 				return;
 			}
 			if (const auto lives = VictimLives(a_quest, rules, plan); !lives.empty()) {
-				decline(lives);
+				failed(RadiantWaits::Cause::kLater, lives);
+				return;
+			}
+			if (const auto other = OtherKiller(a_quest, a_run, rules, plan); !other.empty()) {
+				decline(other);
 				return;
 			}
 			if (const auto off = OffRaiderPath(a_quest); !off.empty()) {
@@ -2572,8 +2599,15 @@ namespace RadiantSync
 		{
 			// Theirs must be one this game can start with their fills before ours is stopped; one that still fails once ours
 			// has stopped (the game's start picks others, or none in time) starts ours again (RestartOwn).
-			if (const auto why = CannotStart(a_quest, a_start); !why.empty()) {
-				Decline(a_start.quest, a_run, std::format("it runs here already with other targets ({}), and theirs can't start here: {}", a_why, why));
+			if (const auto cannot = CannotStart(a_quest, a_start)) {
+				const auto why = std::format("it runs here already with other targets ({}), and theirs can't start here: {}", a_why, cannot->why);
+				if (!cannot->cause) {
+					Decline(a_start.quest, a_run, why);
+					return;
+				}
+				// Asked again later, ours running on. Each try comes through Process, which looks at ours anew.
+				Failed(a_start, *cannot->cause, why);
+				waits.BesideOurs(a_start.quest, a_run);
 				return;
 			}
 			Starting next{ a_start.quest, a_run, a_start };
@@ -2611,6 +2645,10 @@ namespace RadiantSync
 				return;
 			}
 			const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
+			if (waits.OursEnded(a_start.quest, run, running)) {
+				Decline(a_start.quest, run, "this game's own run of it, which stood in its place, has ended meanwhile");
+				return;
+			}
 			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now(), a_start.fresh);
 			// A raider's gang job where this game's player isn't one: declined before anything here is joined or stopped (a
 			// job of ours with the same targets isn't shared, one with others isn't replaced by a run that can't start).
@@ -2637,10 +2675,10 @@ namespace RadiantSync
 						yielded = true;
 						yieldedOurs = clash.ours;
 						++triggerYields;
-					} else if (const auto why = CannotStart(quest, a_start); !why.empty()) {
+					} else if (const auto why = CannotStart(quest, a_start)) {
 						// Ours is stopped only for a run that can start here: else both stay, each player's own (StartHere declines it).
 						REX::INFO("RadiantSync: player {}'s run {} of {:08X} runs at the trigger of our {:08X}, which would give way, but theirs can't start here ({}): ours stays",
-							run.origin, run.serial, a_start.quest, clash.quest, why);
+							run.origin, run.serial, a_start.quest, clash.quest, why->why);
 					} else {
 						// Stopped first, theirs started once that stop is over (StartHere waits for it: StartWaitsHere), so their
 						// stage 10 switches the trigger off after our 1000 has switched it on, not racing it.
@@ -2693,7 +2731,7 @@ namespace RadiantSync
 						Replace(quest, a_start, run, FirstDecisive(mismatches));
 					} else {
 						Decline(a_start.quest, run, std::format("it runs here already with other targets ({})", FirstDecisive(mismatches)));
-						NotShared(quest, "story.picks_differ");
+						TellDiffers(quest, entry && entry->attack);
 					}
 					return;
 				}
@@ -3557,6 +3595,12 @@ namespace RadiantSync
 		if (waits.Heard(a_start, Clock::now())) {
 			return;  // refused here before, and asked again in its time with what this send brings
 		}
+		// Another run of the quest from the same friend: their older one is over, though its end wasn't heard. In line, it is
+		// started no more; one whose start waits for a stop here isn't either (StoppedForThem).
+		std::erase_if(pending, [&](const Protocol::RadiantStart& a_older) { return RadiantRules::Replaced(a_older, a_start); });
+		if (starting && RadiantRules::Replaced(starting->start, a_start)) {
+			starting->over = true;
+		}
 		// The run sent again while its first send is being started here, or waits its turn: the newer fills are kept (an
 		// actor of theirs shared since, to force our copy in once it runs) and its stages join those that came meanwhile.
 		if (starting && starting->run == run && starting->quest == a_start.quest) {
@@ -3592,6 +3636,7 @@ namespace RadiantSync
 				return;
 			}
 			const bool waited = waits.Drop(a_stage.quest, run);
+			victims.Forget(a_stage.quest, run);
 			const bool queued = std::erase_if(pending, [&](const Protocol::RadiantStart& a_start) { return a_start.quest == a_stage.quest && Run{ a_start.playerId, a_start.serial } == run; }) != 0;
 			if (starting && starting->run == run && starting->quest == a_stage.quest) {
 				starting->over = true;
@@ -3896,11 +3941,15 @@ namespace RadiantSync
 				} else if (now - starting->since >= limit) {
 					const auto stuck = std::move(*starting);
 					starting.reset();
-					Failed(WholeStart(stuck), RadiantWaits::Cause::kLater,
-						StopUnderWay(quest)            ? std::format("the last run of it here didn't come to an end ({})", QuestStartRules::Why(QuestStart::Judge(quest))) :
-						HoldersStopping(stuck.holders) ? std::string{ "a job of ours holding its target here didn't come to an end" } :
-						                                 std::string{ "a Rogue Robot job of ours at its trigger didn't come to an end" },
-						stuck.replaced);
+					if (stuck.over) {
+						Decline(stuck.quest, stuck.run, "it is over, or replaced by a newer one of theirs");
+					} else {
+						Failed(WholeStart(stuck), RadiantWaits::Cause::kLater,
+							StopUnderWay(quest)            ? std::format("the last run of it here didn't come to an end ({})", QuestStartRules::Why(QuestStart::Judge(quest))) :
+							HoldersStopping(stuck.holders) ? std::string{ "a job of ours holding its target here didn't come to an end" } :
+							                                 std::string{ "a Rogue Robot job of ours at its trigger didn't come to an end" },
+							stuck.replaced);
+					}
 					if (stuck.replaced && !running) {
 						if (stuck.uncount) {
 							CountOff(stuck.quest);
@@ -3955,7 +4004,7 @@ namespace RadiantSync
 			if (!Enabled()) {
 				pending.clear();
 				waits.EndSession();
-				victimWaits.clear();
+				victims.Clear();
 			}
 			return;
 		}
@@ -4054,7 +4103,7 @@ namespace RadiantSync
 		AbortStart();
 		pending.clear();
 		waits.EndSession();
-		victimWaits.clear();
+		victims.Clear();
 		if (session != 0) {
 			// Shared again as they were if the player comes back to this session (Adopt), with any kept from another.
 			auto ending = book.Save(session);
@@ -4085,7 +4134,7 @@ namespace RadiantSync
 		AbortStart();
 		pending.clear();
 		waits.Clear();
-		victimWaits.clear();
+		victims.Clear();
 		book.Clear();
 		followed.Clear();
 		forced.clear();
@@ -4112,7 +4161,7 @@ namespace RadiantSync
 		repairAt.reset();
 		pending.clear();
 		waits.EndSession();
-		victimWaits.clear();
+		victims.Clear();
 		book.Reloaded();
 		seenStopped.clear();
 		followed.Reset();  // a friend's run the save shares again is followed again when their game sends it (kTake)
@@ -4221,11 +4270,13 @@ namespace RadiantSync
 		return out.shared.empty() && out.finished.empty() && out.intros.empty() ? std::vector<std::uint8_t>{} : RadiantRules::Encode(out);
 	}
 
-	void LoadRecord(std::span<const std::uint8_t> a_bytes)
+	void LoadRecord(std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs)
 	{
 		auto saved = RadiantRules::Decode(a_bytes);
 		if (!saved) {
 			REX::WARN("RadiantSync: ignoring an unreadable record of radiant runs");
+		} else if (const auto gone = RadiantRules::ToOurs(*saved, a_toOurs); gone != 0) {
+			REX::INFO("RadiantSync: {} quests of the save's record are of a mod that is gone; left out", gone);
 		}
 		std::scoped_lock l{ loadLock };
 		loaded = std::move(saved);

@@ -1,0 +1,43 @@
+# talk-scene.plan: a talk keeps its choices with two people of a street chat behind the one our player talks to. On the Intel PC:
+#     bash tools/rig/runplan.sh talk-scene --pr <the pull request>
+# About 5 to 11 minutes, one pass: nothing starts the chat but the city itself. Nothing is saved.
+#
+# CLAIM     The game gives our player the scene of whoever is under the crosshair, and that scene has no choices for them. Our
+#           player is kept out of it, and the choices of their own talk come.
+# HAPPENED  "Dialogue: our player is kept out of scene", and the choices come once the host looks at Arturo again.
+# OTHER WAY Without the change (played 2026-12-28) playerScene= turns to the chat's scene and allowInput stays false until the
+#           chat ends or the stall guard ends the talk after 45 s: repro/talk-scene.sh says YES.
+# BACK      The talk is ended by a pressed answer, and our player is in no scene.
+# The host talks to Arturo Rodriguez (00002CB9) in Diamond City's market. The friend stays in Sanctuary, so all are the host's.
+# Set-up by console: the way there, and where the host and one of the two stand. The talk is opened by the dev channel's
+# activate, not a press: the crosshair has to be on the other one, not on Arturo.
+# Not covered: a real press, the friend's side (the same code).
+
+title  A talk keeps its choices with a street scene under the crosshair
+cell   SanctuaryExt
+restore latest
+timeline host 'Dialogue: '
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
+dc host god on
+dc host console 'set gamehour to 11' -- the market's people are out (set-up)
+dc host console 'player.moveto 00002CB9 -300 -400 0' -- the host goes to the market (set-up)
+wait 20
+need host 'refinfo 00002CB9' ' 3d=true ' -- set-up: Arturo stands loaded
+need host 'dialogue' 'dialogueMenu=false .*playerScene=00000000' -- set-up: the host is in no talk and no scene
+
+step behind
+run repro/talk-scene.sh 420
+expect exit 0 -- kept out of the chat's scene, choices shown, out by a pressed answer
+expect host has 'Dialogue: our player is kept out of scene'
+expect host none 'Dialogue: ended a conversation that held our player' -- the stall guard had nothing to end
+
+step back
+dc host dialogue
+expect reply 'dialogueMenu=false .*inDialogue=false .*playerScene=00000000' -- out of the talk and in no scene
+dc host 'net status'
+expect reply 'scenesRefused=[1-9]'
+
+final
+report host 'Dialogue: '

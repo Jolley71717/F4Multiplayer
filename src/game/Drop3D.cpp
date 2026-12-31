@@ -160,6 +160,11 @@ namespace Drop3D
 		return journal;
 	}
 
+	std::size_t Held()
+	{
+		return held.Size();
+	}
+
 	std::string Describe()
 	{
 		return std::format("drop3d: noted={} offMain={} rebuildsNotRun={} rebuiltSameRoot={} held={} heldEver={} heldMost={} heldCapped={}", noted, offMain, rebuildsNotRun, rebuiltSameRoot,

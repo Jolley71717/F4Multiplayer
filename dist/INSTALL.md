@@ -180,7 +180,7 @@ you pick another.
 
 Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
 `sIgnoredPlugins`, `sQuestModsLeftOut`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
-`iFastLoadingSeconds`, `bPingHintShown` (kept by the mod itself), and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
+`iFastLoadingSeconds`, `bPingHintShown` and `bMoreQuestsAsked` (kept by the mod itself), and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
 `bSharedRolls`, `bChainHooks`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
 
 ### Host settings
@@ -213,7 +213,7 @@ host: choose *Stop hosting*, then *Host a session* again.
   server, the first player with it on decides. A mission that takes a player somewhere takes everyone along after a
   warning, wherever they are. The game's own quests are shared as they are without it. Mod authors
   can add a small text file for what can't be read off their scripts (`docs/COOP-RULES.md` in the repository).
-- `sQuests` (story): with `sStory = shared`, `safe` shares more quests with the story: the misc quests and Far Harbor's
+- `sQuests` (safe): with `sStory = shared`, `safe` shares more quests with the story: the misc quests and Far Harbor's
   and Nuka-World's own quests that play out the same in every game (Diamond City's and Goodneighbor's errands, the
   "talk to" pointers, Nuka-World's park quests), and the places' own quests that show no objective (a dungeon's
   events, the Castle's waves, the Prydwen's arrival). Whoever moves one on moves everyone along, and a joiner is caught
@@ -221,8 +221,9 @@ host: choose *Stop hosting*, then *Host a session* again.
   quests that turn a faction hostile or change who owns a settlement, survival mode's and your dog's, and quests that
   teleport you or your companion or deal with your own gear or rank stay each player's own. Your companion may still
   react to what a shared quest does, as to the story's quests, and a quest's reward item is given in each game.
-  `story` (the default) shares the story's quests only.
-  The F1 menu's *More quests* switch sets it. The dedicated server takes it as `--safe-quests`.
+  `story` shares the story's quests only. It was the default before 0.44.0. A settings file
+  from then keeps it, and the next time you host you are asked once whether to share more.
+  The F1 menu's *More quests* switch sets it. The dedicated server takes `--story-quests` for `story`.
 - `sQuestModsLeftOut` (empty): with `bShareModQuests`, the quest mods to leave out, comma-separated plugin names. Each
   player keeps their own story of them. The host's, from the next session hosted.
 - `sIgnoredPlugins` (empty): plugins, comma-separated, that guests may have different. A guest is not told about
@@ -253,7 +254,8 @@ host: choose *Stop hosting*, then *Host a session* again.
 - `bSharedAttacks` (true): an attack on one of the host's settlements is the host's alone. Guests see it on their HUD
   as it begins and ends and fight the host's attackers when they are there, and their own game never starts an attack
   of its own there or rolls its damage. Off: each game keeps its own settlement attacks.
-- `bSharedStorage` (false, experimental): on, a container in a home or a settlement (one a player owns, or one in a
+- `bSharedStorage` (true since 0.45.0; a settings file from before is turned on once, as you next host, and stays off if you
+  turn it off in the F1 menu after that): a container in a home or a settlement (one a player owns, or one in a
   settlement they own) has one copy for everyone, the host's. A guest who opens theirs sees what is in the host's, and
   what one player takes is gone for everyone. Only ammo, aid and junk are shared this way; weapons, armor, keys and
   notes stay in each player's own copy. Off, each player keeps their own copy, and loot taken from one is taken from
@@ -267,9 +269,9 @@ host: choose *Stop hosting*, then *Host a session* again.
     is away or has just loaded a save, a guest builds from their own materials until the workbench is shared again
     (a notice says so).
   - A guest's own stash: the ammo, aid and junk a guest had in their own copy of a container before it was shared
-    stay in their copy, but out of reach. While the host keeps that container the guest sees the host's things in it,
-    not their own. Their own things come back when the host turns this setting off, or when the guest plays that save
-    alone.
+    go into the host's the first time the guest looks into it, for everyone to use. The session counts how much each
+    of you put in. What is left of yours comes back to your own copy when you leave, when the host stops the session,
+    or when the host turns this setting off.
   - Turning it on in a session you played with 0.9.x: what a guest put into one of the host's containers back then is
     still in the guest's own copy (their stash, out of reach as above), so it leaves the host's copy the first time the
     host comes near that container. Chests at a shared base can look emptier than before. Nothing is lost: what
@@ -280,8 +282,8 @@ host: choose *Stop hosting*, then *Host a session* again.
   - After the host loads a save, a guest's menu on a shared container closes with a notice until the host comes near
     it again. A take that loses a race to another player's take is undone: the guest gets nothing, and the item stays
     in the container.
-  - Turning it off again: each player has their own copy again. The session remembers which containers were shared,
-    so turning it back on carries on where it left off. A session that has used this setting can't be opened by an
+  - The host can turn it on and off as you play. Off, each player has their own copy of those containers again and gets back
+    what is left of theirs. On again, everyone's things go into the host's as they next look into it. A session that has used this setting can't be opened by an
     older version of the mod.
   A session on the dedicated server (`F4MPServer.exe`) has no host's game to keep the copy, so it never shares storage.
 - `bSharedRadio` (true; the menu's *Everyone hears the same radio*): a station plays the same song and the same DJ line, at the
@@ -375,7 +377,10 @@ These change only your own game. Set them as you like; friends don't need the sa
 - `sPlayerName` (character): the name others see. See above.
 - `sLanguage` (empty, the game's language): the language of the mod's messages and menu.
 - `iKeyMenu`, `iKeyPlayerList`, `iKeyTeleport`, `iKeyPing`, `iKeyWhere`, `iKeyChat`, `iKeyTogether`, `iKeyEmotePoint`, `iKeyEmoteCheer`,
-  `iKeyEmoteClap` and `iKeyVoice`: your hotkeys. See [Hotkeys](#hotkeys).
+  `iKeyEmoteClap`, `iKeyDevHud` and `iKeyVoice`: your hotkeys. See [Hotkeys](#hotkeys).
+- `bDeveloperHud` (false): live numbers at the top right of the screen, for testing and bug reports: the
+  connection, each player's distance and how fresh their position is, frame rate and where you are. Also a row
+  of the menu's About page, and F11.
 - `bVoiceChat` (true), `bVoiceOpenMic` (false) and `fVoiceRange` (60): your voice chat. See [Voice chat](#voice-chat).
   `fVoiceRange` is how far away you can still hear a friend (0: you hear everyone, wherever they are). It changes
   only what you hear, not how far your voice carries to friends.
@@ -498,8 +503,9 @@ At start-up the mod checks the game's version (1.11.240, or one of the [experime
 | Y | Text chat. Opens a box to type a line to everybody in the session, with the last lines above it. Enter sends, Esc closes and keeps what you typed. A friend's line shows at the top left. The game goes on while you type. `bTextChat = false` turns it off. Letters your keyboard makes with an input window (Chinese, Japanese) or with an accent key first can be pasted with Ctrl+V |
 | H | Hugs, high fives and holding hands. **Tap** to ask the friend you are looking at for a hug, **hold** for a list with a hug, a high five, holding hands and the emotes. Under **More emotes** you can salute, nod, shake your head, boo, strike a victory pose, sit on the ground, do push-ups, kneel and pray, put your hands up or cower. A pose lasts until you move or tap H. Your friend sees who asks, and taps H for yes. A hug ends as soon as either of you walks, is hit or taps H. Holding hands, you can both walk around, and a tap lets go. Not in power armor or in a fight. Pick another key in the F1 menu under Controls |
 | F10 | Where are my friends: a line each with their distance and direction ("Sam: 240 m NE"), or the place they are in when it is elsewhere |
+| F11 | Developer HUD on or off (`bDeveloperHud`): live numbers at the top right, for testing and bug reports. A screenshot of it says your version, the connection and how each player's game is doing. It does nothing while another of these keys is F11 too (an ini from before 0.8.5 has the clap there) |
 
-Change them in `F4Multiplayer.ini` (`iKeyPlayerList`, `iKeyTeleport`, `iKeyPing`, `iKeyWhere`, `iKeyChat`, `iKeyTogether`, `iKeyEmotePoint`, `iKeyEmoteCheer`, `iKeyEmoteClap`). They don't
+Change them in `F4Multiplayer.ini` (`iKeyPlayerList`, `iKeyTeleport`, `iKeyPing`, `iKeyWhere`, `iKeyChat`, `iKeyTogether`, `iKeyEmotePoint`, `iKeyEmoteCheer`, `iKeyEmoteClap`, `iKeyDevHud`). They don't
 work while a menu or the console is open.
 
 ### Voice chat
@@ -705,7 +711,9 @@ another character (a solo playthrough, or a new one) hosts that character's own 
 co-op character's is kept for later. If the shared world has moved on since the save the host loaded,
 the game asks as hosting starts whether to carry on or to go back to how it was at that save. To be
 asked, stop hosting, load the save and host again. A load in the middle of hosting carries on without
-a question, and a notice tells you so once if the shared world has moved on since that save. A joined friend who loads a save of another character leaves the session. Delete a character's file to start its session over. The save before the last one is
+a question, and a notice tells you so once if the shared world has moved on since that save. If the world goes
+back while a friend plays on, a message in their game asks them to load a save of theirs from before that point when
+something can't be put back without it. A joined friend who loads a save of another character leaves the session. Delete a character's file to start its session over. The save before the last one is
 kept beside it (`.bak`): if the file is ever damaged, the host carries on from that, and the damaged
 file is kept as `.corrupt`.
 
@@ -734,9 +742,9 @@ Each player's own, always:
 - Your character: level, SPECIAL, perks, caps, inventory, weapons and armor.
 - Companions and romance: each game keeps its own affinity.
 - Keys, notes, holotapes, bobbleheads and magazines: each of you collects your own.
-- A settlement's workbench storage (unless the host's `bSharedStorage` shares it), vendors, survival needs. A radio station
+- A settlement's workbench storage (unless the host's `bSharedStorage` shares it, as it does by default), vendors, survival needs. A radio station
   plays the same for everyone who listens to it (the host's `bSharedRadio`), but who listens to what is each player's own.
-- Misc quests (unless the host sets `sQuests = safe`), and the radiant quests not listed above (the Castle's defense,
+- Misc quests (if the host sets `sQuests = story`), and the radiant quests not listed above (the Castle's defense,
   for example).
 - Attacks on a settlement a friend owns: each game runs its own (attacks on the host's settlements are the host's,
   `bSharedAttacks`).
@@ -791,7 +799,7 @@ welcome.
 
 ## Dedicated server (optional)
 
-`F4Multiplayer\F4MPServer.exe [--port 7779] [--max-players 4] [--password X] [--friendly-fire] [--own-story] [--safe-quests]` runs a server
+`F4Multiplayer\F4MPServer.exe [--port 7779] [--max-players 4] [--password X] [--friendly-fire] [--own-story] [--story-quests]` runs a server
 without playing (over UDP only). Everyone, including you, then joins by address, from the F1 menu or with
 `sServerAddress` in the ini (see [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn)).
 Its connections are encrypted as a host's are, so players and the server all need 0.36.0 or newer.

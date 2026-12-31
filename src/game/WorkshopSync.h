@@ -33,6 +33,11 @@ namespace WorkshopSync
 	// no-op after.
 	void InstallLights();
 
+	// Patches the engine's produce check's power check, so a piece the plugins placed at the host's settlement (the Castle's
+	// radio transmitter) can produce here while the host's game powers it. At plugin load (it takes a trampoline call stub);
+	// no-op after.
+	void InstallProduce();
+
 	// Patches the activate event the engine sends the scripts (TESObjectREFR::ActivateRef), so a friend's E at a workbench of a
 	// settlement the host owns, which their own game doesn't, opens workshop mode there (SharedWorkshop::OpensHostBench) instead
 	// of the vanilla refusal, without their game claiming anything. At plugin load (it takes a trampoline call stub); no-op
@@ -63,6 +68,10 @@ namespace WorkshopSync
 	// The piece our player holds in workshop mode, a new piece's ghost or one they grabbed, as it is drawn now: for the others to
 	// see (PlacingPreview). None: nothing held, a wire, or an object no recipe makes. Main thread.
 	[[nodiscard]] std::optional<PlacingRules::Held> HeldPiece();
+
+	// The workbench of the settlement an NPC is a settler of: the one it is linked to here, else the one the host's game named it
+	// at, else that of the settlement it stands in. Main thread.
+	[[nodiscard]] RE::NiPointer<RE::TESObjectREFR> BenchOfSettler(const RE::Actor& a_actor, std::uint32_t a_sessionId);
 
 	// ---- The host's settlement figures (WorkshopNumbers.h) ------------------------------------------------
 	//
@@ -127,6 +136,15 @@ namespace WorkshopSync
 	// A friend's game: the host's game named the settlers it has loaded at one of its settlements (kSettlers; workbench 0:
 	// forget them all). In workshop mode there, Command is offered on them (SettlerRoster.h). The main thread.
 	void OnSettlers(const Protocol::BenchSettlers& a_list);
+	// A friend's game: which of the host's pieces have a settler (kTakenPieces; common/TakenPieces.h). The workshop card's
+	// warning is kept off those (InstallTaken, at plugin load). The main thread.
+	void InstallTaken();
+	void OnTakenPieces(const Protocol::TakenPieces& a_list);
+	// A friend's game: the host's settlers, loaded or not, and the job each does (kSettlerJobs; common/SettlerJobs.h). The
+	// workshop card names that job, and a condition that asks whether one of them is a settler hears yes (InstallJobs, at
+	// plugin load). The main thread.
+	void InstallJobs();
+	void OnSettlerJobs(const Protocol::SettlerJobs& a_list);
 	// Whether our player may build at the host's settlements, as the server says (kBuildRight). Taken away while workshop mode
 	// is open at one, workshop mode is left at the next frame. The main thread.
 	void OnBuildRight(bool a_mayBuild);
@@ -310,6 +328,16 @@ namespace WorkshopSync
 	// Which of another player's pieces their game powers.
 	void ApplyPower(const Protocol::PowerStates& a_power);
 
+	// What another player's armor racks wear in their game: our copies of them show it (RackGearShare.h). a_us: our own number.
+	void ApplyRackGear(const Protocol::RackGears& a_gear, std::uint32_t a_us);
+
+	// The game moved an item between two inventories (or out of one, or into the world as a_ref). True when it is our work on a
+	// friend's armor rack's copy, or something that got out of or into one, which is put right on the main thread. Any thread.
+	[[nodiscard]] bool OnRackMoved(std::uint32_t a_from, std::uint32_t a_to, std::uint32_t a_item, std::int32_t a_count, std::uint32_t a_ref);
+
+	// A save comes: no friend's armor rack's copy goes into it dressed. AfterSave lets them be dressed again.
+	void BeforeSaveRacks();
+
 	// Which of another player's pieces are damaged or destroyed in their game, and how far (WorkshopDamage.h): our copies
 	// of them show that and nothing else, wrecked or mended to it. Our own pieces' damage is sent to the others the same way.
 	void ApplyDamage(const Protocol::PieceDamages& a_damage);
@@ -406,6 +434,8 @@ namespace WorkshopSync
 	// that the others hold copies of, or an NPC as any other. One shared as a piece is never shared as a spawn too
 	// (Spawns::Share asks). The main thread.
 	[[nodiscard]] BuiltWalk::ActorPiece PieceActor(RE::Actor& a_actor);
+	// Whether the actor is our copy of a friend's armor rack: nothing goes into it or comes out of it (ArmorRacks.h). Any thread.
+	[[nodiscard]] bool IsFriendsRack(RE::Actor& a_actor);
 	// Whether the spawn our game shares this actor of ours under ends, as it is a piece we reported since (BuiltWalk::EndsSpawn).
 	// The main thread.
 	[[nodiscard]] bool EndsSpawn(RE::Actor& a_actor);
@@ -422,6 +452,8 @@ namespace WorkshopSync
 	// Dev: what is put away of ours at the host's settlements (PutAway.h); and one reference by hand, for the experiment of
 	// putting a piece away: 'cull', 'collision' or 'both' hide it, 'off' shows it. Said back: its 3D, culled, position.
 	[[nodiscard]] std::string DescribePutAway();
+	// Dev: an armor rack as our game sees it when it tells friends what its own racks wear: ours, linked, listed, worn, told.
+	[[nodiscard]] std::string DescribeRack(RE::TESObjectREFR* a_ref);
 	[[nodiscard]] std::string PutAwayByHand(RE::TESObjectREFR* a_ref, std::string_view a_mode);
 	// Dev: each copy here, and whose piece it is: "copy=builder:theirRef".
 	[[nodiscard]] std::string DescribeCopies();

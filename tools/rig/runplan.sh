@@ -688,8 +688,9 @@ trap finish EXIT
 mkdir -p "$A_OUT/ctx"; NOTES="$A_OUT/notes.txt"; : > "$NOTES"
 echo "runplan: $PLAN_NAME, $BUILD_SAID, DLL sha256 $BUILD_SHA" | tee "$A_OUT/build.txt"
 
+# (without the random id the game writes itself on its first start: nobody's setting)
 ini_hashes() {  # each machine's Fallout4*.ini, "who name sha256"
-	local f; for f in "$(dirname "$HOST_F4SE")"/Fallout4*.ini; do [ -f "$f" ] && echo "host $(basename "$f") $(sha_host "$f")"; done
+	local f; for f in "$(dirname "$HOST_F4SE")"/Fallout4*.ini; do [ -f "$f" ] && echo "host $(basename "$f") $(grep -av '^uPersistentUuidData' "$f" | sha256sum | cut -d' ' -f1)"; done
 	vmssh "Get-ChildItem -LiteralPath '$(_vm_win "$(dirname "$VM_F4SE")")' -Filter 'Fallout4*.ini' | ForEach-Object { 'vm ' + \$_.Name + ' ' + (Get-FileHash -Algorithm SHA256 -LiteralPath \$_.FullName).Hash.ToLower() }"
 }
 
@@ -1050,6 +1051,10 @@ if ! grep -qiE '^[[:blank:]]*bDevChannel[[:blank:]]*=[[:blank:]]*true' "$HOST_IN
 	grep -qiE '^[[:blank:]]*bDevChannel[[:blank:]]*=' "$HOST_INI" || { rig_fault setup "dev channel" "the host's F4Multiplayer.ini has no bDevChannel line to turn on"; exit 3; }
 	sed -i -E 's/^([[:blank:]]*bDevChannel[[:blank:]]*=[[:blank:]]*).*/\1true/I' "$HOST_INI"   # backup.sh restore puts the file back byte for byte
 fi
+# A host whose file still has sQuests = story is asked once about More quests, and hosting waits for the answer: answered already here.
+if grep -qiE '^[[:blank:]]*bMoreQuestsAsked[[:blank:]]*=' "$HOST_INI"; then ini_set "$HOST_INI" bMoreQuestsAsked true; else printf "\nbMoreQuestsAsked = true\n" >> "$HOST_INI"; fi
+# A file from before shared storage was the default has it turned on once at the first hosting: a run keeps what the ini or the plan says.
+if grep -qiE '^[[:blank:]]*bSharedStorageChosen[[:blank:]]*=' "$HOST_INI"; then ini_set "$HOST_INI" bSharedStorageChosen true; else printf "\nbSharedStorageChosen = true\n" >> "$HOST_INI"; fi
 # the plan's `hostini` lines: a setting only a new session reads, set before the game starts (the same restore puts it back)
 for x in "${PLAN_INI[@]}"; do
 	k=${x%% *}; v=${x#* }

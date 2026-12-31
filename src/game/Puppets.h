@@ -41,6 +41,9 @@ namespace Puppets
 		// Put on its path this update even while gliding, and glided on afresh after: a stand-in whose 3D is being swapped
 		// (into or out of its power armor frame) is not blended across the swap.
 		bool place = false;
+		// Its height is the one given here, with no footing on our ground (StandInMove::OwnsHeight). Not told as kInAir in the
+		// flags, which would have its graph play a jump or a fall.
+		bool ownHeight = false;
 	};
 
 	// How a puppet's update moves it to its target's path. kPlace: put where the path is at FrameClock::PlaceAt every frame
@@ -94,6 +97,9 @@ namespace Puppets
 	// The actor's movement step hooked at its one call (+C66160 -> +C66910), after its bytes are checked; at load, before
 	// any actor job runs. Without it puppetdrive move stays off.
 	void InstallMoveStep();
+	// At plugin load: a driver's stand-in is left where our update put it (StandInMove::KeepsPlace) by the engine's last write of
+	// an actor's place in a frame.
+	void InstallControllerPlace();
 	// Whether a live puppet is moved by the engine's own movement step with our step (EngineDrive.h) instead of put on its
 	// path every frame, its swim started and stopped by the engine's own call. Off by default. False: not hooked, refused.
 	// Dev: puppetdrive move on|off. Any thread.
@@ -270,6 +276,15 @@ namespace Puppets
 	};
 	[[nodiscard]] EngineMoves EngineMovesOf(const RE::Actor* a_actor);
 
+	// Dev (vehicles): how often the physics' place for one at a height of its own was left out (StandInMove::KeepsPlace), and the
+	// last one, up or down from where our update had put it.
+	struct Pushes
+	{
+		std::uint32_t kept = 0;
+		float         up = 0.0f;
+	};
+	[[nodiscard]] Pushes PushesOf(const RE::Actor* a_actor);
+
 	// Which locomotion graph any actor has (MirrorGait::Identify), and for a creature's the variable its state is in.
 	// Three variable reads: its users keep the answer per actor (a puppet's entry, NpcSync's owned entry), asking again
 	// only while it was kNone, since a graph loads after its actor.
@@ -366,11 +381,11 @@ namespace Puppets
 	// The ways a puppet is sent into furniture, tried in this order, in rounds (StandInSeat::SnapNext, MAX_TRIES).
 	enum class Entry
 	{
-		kSnap,      // Papyrus Actor.SnapIntoInteraction: straight into it, as scenes put NPCs in their seats
+		kSnap,      // Actor.SnapIntoInteraction's own work: straight into it, as scenes put NPCs in their seats
 		kActivate,  // the furniture activated by it (the console's activate, no OnActivate script), as an NPC uses one
 	};
-	// Asks the engine to put the puppet in the furniture, and holds it (Hold). It takes a frame or more: see FurnitureOf.
-	// False if it could not be asked.
+	// Asks the engine to put the puppet in the furniture, and holds it (Hold). It can take a frame or more: see FurnitureOf.
+	// False if it could not be asked, or the engine said no at once (kSnap). Main thread.
 	bool Enter(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, Entry a_way);
 
 	// Takes the puppet out of the furniture it is in at once, standing where it is (as a mirror is stood up when its owner's

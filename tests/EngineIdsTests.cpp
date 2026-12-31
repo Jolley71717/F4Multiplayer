@@ -31,6 +31,13 @@ namespace
 		"NiObjectNET", "NiNode" };
 	constexpr std::array<std::string_view, 3> LIBRARY_TYPES{ "TESObjectREFR", "TESForm", "IMenu" };
 
+	// What a version's file may lack, all of it CreationsReply's, which is then off (EngineCheck::Install) and looks up neither.
+	// 1.11.240 alone has 11752899 (+B04960), its callback for the Creations server's answer: up to 1.11.221 another function,
+	// 4483068, is in its place. Next-gen has no function at all there, between 2224556 and 2224557, and no vtable like the
+	// callback's (4824486, +253FF98) between 550000 and 1208104, so there is no number for either to stand in FAMILY_IDS.
+	constexpr std::array<std::uint32_t, 1> NOT_BEFORE_240{ 11752899 };
+	constexpr std::array<std::uint32_t, 2> NOT_IN_NEXT_GEN{ 4824486, 11752899 };
+
 	std::string FileName(const Version& a_version) { return std::format("version-{}-{}-{}-{}.bin", a_version.major, a_version.minor, a_version.build, a_version.sub); }
 
 	std::string ReadFile(const std::filesystem::path& a_file) { return SourceTree::Read(a_file); }
@@ -382,9 +389,12 @@ namespace
 			// number starts a byte later, and what is read here is the offset and a line number (2317872 once, from [rsp+30h]).
 			const bool store = three == 0xC7 && ((two >> 6 == 1 && (two & 7) != 4) || (two >> 6 == 0 && (two & 7) == 4));
 			// C7 stores a number only with 0 in its ModRM byte's reg field. A call after an instruction that ends in C7 (movaps xmm0, xmm7)
-			// has E8 there, and its distance was an ID's number once (2196504).
-			const bool plain = two == 0xC7 && (one & 0x38) == 0;
-			if ((one >= 0xB8 && one <= 0xBF) || plain || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0)) {
+			// has E8 there, and its distance was an ID's number once (2196504). The number follows the ModRM byte only when that byte names
+			// a register or an address with no offset: after 05 comes the distance to a global (4784456 once).
+			const bool plain = two == 0xC7 && (one & 0x38) == 0 && (one >> 6 == 3 || (one >> 6 == 0 && (one & 7) != 4 && (one & 7) != 5));
+			// A stored REL::ID starts at a multiple of 8, and so can the end of a text ("...ce)" is 2712931). Eight letters before it say so.
+			const bool text = i >= 8 && std::ranges::all_of(std::string_view{ bytes }.substr(i - 8, 8), [](char a_char) { return a_char >= 0x20 && a_char < 0x7F; });
+			if ((one >= 0xB8 && one <= 0xBF) || plain || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0 && !text)) {
 				found.insert(value);
 			}
 		}
@@ -635,7 +645,14 @@ TEST("engine ids: in every supported version's Address Library file, only what i
 			Numbers(missing).c_str(), Numbers(resized).c_str());
 		CHECK(core == 0);  // the mod would stay off there
 		CHECK(version != GameVersions::TESTED || (missing.empty() && resized.empty()));
-		CHECK(missing.size() <= (family == GameVersions::Family::kNextGen ? 3u : 1u));
+		if (version != GameVersions::TESTED) {
+			const auto known = family == GameVersions::Family::kNextGen ? std::span<const std::uint32_t>{ NOT_IN_NEXT_GEN } : std::span<const std::uint32_t>{ NOT_BEFORE_240 };
+			CHECK(std::ranges::equal(missing, known));  // another one may have its own number there: EngineIds::FAMILY_IDS
+			for (const auto id : known) {
+				const auto row = RowOf(id);
+				CHECK(row && row->features == Bit(Feature::kCreationsReply));
+			}
+		}
 	}
 }
 

@@ -315,7 +315,7 @@ rig_input_ready() {
 	dc "$w" focus >/dev/null
 	while :; do
 		m=$(dc "$w" menus | grep -oE 'open=[^ ]*'); [ -n "$m" ] || break
-		open=$(tr ',' '\n' <<<"${m#open=}" | cut -d: -f1 | grep -vxE 'HUDMenu|F4MPTalkHud|F4MPPingHud|CursorMenu|PowerArmorHUDMenu|none' | tr '\n' ' '); open=${open% }
+		open=$(tr ',' '\n' <<<"${m#open=}" | cut -d: -f1 | grep -vxE 'HUDMenu|F4MPTalkHud|F4MPPingHud|F4MPDevHud|CursorMenu|PowerArmorHUDMenu|none' | tr '\n' ' '); open=${open% }
 		[ -z "$open" ] && break
 		if [ $((SECONDS - t0)) -ge "$limit" ]; then INPUT_READY="${did:+closed$did; }${waited:+waited for$waited; }still open after $limit s: $open"; return 1; fi
 		dc "$w" focus >/dev/null
@@ -1361,19 +1361,44 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	t "baseline: a metric with no tolerance" "$(bk 'untol[host]')" UNCHECKED
 	t "baseline: the gate" "$(tail -1 "$bl/diff.tsv")" "GATE: FAIL 13 regressions, 2 fixed, 3 inconclusive"
 	# the rerun of the inconclusive checks' steps: judged again from it where it has them
+	# the reruns re-measure a counter, so they get a run file for it too (the counters live there, as in the first runs)
 	bl_side_mk "$A/rerun" "$(bl_rows x 'PASS|join|pass-rig|x' 'PASS|join|rig-pass|x')" "join${T}60"
+	mkdir -p "$A/rerun/run"; printf '%s\n' 'COUNTER host snapBacks 1' > "$A/rerun/run/run-final-121000.txt"
 	bl_side_mk "$B/rerun" "$(bl_rows x 'PASS|join|pass-rig|x' 'FAIL|join|rig-pass|now it fails')" "join${T}60"
+	mkdir -p "$B/rerun/run"; printf '%s\n' 'COUNTER host snapBacks 9' > "$B/rerun/run/run-final-121000.txt"
 	bl_compare "$A" "$B" > "$bl/diff2.tsv"
 	bk2() { awk -F'\t' -v k="$1" '$3 == k { print $1 "|" $6; exit }' "$bl/diff2.tsv"; }
 	t "baseline: rerun, PASS on both now" "$(bk2 join::pass-rig)" "SAME|after a rerun"
 	t "baseline: rerun, the candidate fails it" "$(bk2 join::rig-pass)" "REGRESSION|after a rerun: now it fails"
 	t "baseline: rerun, made on neither side" "$(bk2 join::pass-missing)" "INCONCLUSIVE|the rerun made it on neither side; not made by the candidate"
-	t "baseline: the gate after the rerun" "$(tail -1 "$bl/diff2.tsv")" "GATE: FAIL 14 regressions, 2 fixed, 1 inconclusive"
+	t "baseline: a metric the first run left SAME but the rerun made worse, judged from the rerun" \
+		"$(awk -F'\t' '$3 == "snapBacks[host]" { print $1, $4, $5 }' "$bl/diff2.tsv")" "REGRESSION 1 9"
+	t "baseline: ... and says so in the note" \
+		"$(awk -F'\t' '$3 == "snapBacks[host]" { print $6 }' "$bl/diff2.tsv" | grep -c ', from the rerun')" 1
+	t "baseline: the gate counts the rerun's regression too, a check and the metric" \
+		"$(tail -1 "$bl/diff2.tsv")" "GATE: FAIL 15 regressions, 2 fixed, 1 inconclusive"
 	rm -rf "$A/rerun" "$B/rerun"
 	# the gate's other two reasons, and a pass
 	t "baseline: a build against itself, 1 inconclusive of 1 allowed" "$(bl_compare "$A" "$A" | tail -1)" "GATE: PASS 0 regressions, 0 fixed, 1 inconclusive"
 	X=$bl/x; Y=$bl/y; bl_side_mk "$X" "$(bl_rows x 'PASS|s|p1|x' 'PASS|s|p2|x' 'PASS|s|p3|x')" "s${T}60"; bl_side_mk "$Y" "$(bl_rows x 'RIG|s|p1|x' 'RIG|s|p2|x' 'PASS|s|p3|x')" "s${T}60"
 	t "baseline: more inconclusive than allowed" "$(bl_compare "$X" "$Y" | tail -1)" "GATE: FAIL 0 regressions, 0 fixed, 2 inconclusive (more than the 1 inconclusive allowed: too little was compared)"
+	# The rerun clears the inconclusive checks. Only the first run's counter should block the gate.
+	for side in "$X" "$Y"; do
+		bl_side_mk "$side/rerun" "$(bl_rows x 'PASS|s|p1|x' 'PASS|s|p2|x')" "s${T}60"
+		printf '%s\n' 'COUNTER host snapBacks 1' > "$side/rerun/run/run-final-121000.txt"
+	done
+	printf '%s\n' 'COUNTER host snapBacks 1' > "$X/run/run-final-120000.txt"
+	printf '%s\n' 'COUNTER host snapBacks 9' > "$Y/run/run-final-120000.txt"
+	bl_compare "$X" "$Y" > "$bl/first-bad.tsv"
+	t "baseline: a good rerun keeps the first run's regression and values" \
+		"$(awk -F'\t' '$3 == "snapBacks[host]" { print $1, $4, $5 }' "$bl/first-bad.tsv")" "REGRESSION 1 9"
+	t "baseline: a good rerun cannot clear a bad first run" "$(tail -1 "$bl/first-bad.tsv")" "GATE: FAIL 1 regressions, 0 fixed, 0 inconclusive"
+	printf '%s\n' 'COUNTER host snapBacks 8' > "$Y/rerun/run/run-final-121000.txt"
+	t "baseline: the same metric failing twice counts once" "$(bl_compare "$X" "$Y" | tail -1)" "GATE: FAIL 1 regressions, 0 fixed, 0 inconclusive"
+	printf '%s\n' 'COUNTER host snapBacks 1' > "$Y/run/run-final-120000.txt"
+	printf '%s\n' 'COUNTER host snapBacks 1' > "$Y/rerun/run/run-final-121000.txt"
+	t "baseline: two good runs pass after the rerun resolves the checks" "$(bl_compare "$X" "$Y" | tail -1)" "GATE: PASS 0 regressions, 0 fixed, 0 inconclusive"
+	X=$bl/empty-base; Y=$bl/empty-cand
 	bl_side_mk "$Y" "$(bl_rows x 'RIG|s|p1|x')" "s${T}60"; bl_side_mk "$X" "$(bl_rows x 'PASS|s|p1|x')" "s${T}60"; BL_TOL0=$BL_TOL; BL_TOL=$bl/none.tol; : > "$BL_TOL"
 	t "baseline: nothing compared" "$(bl_compare "$X" "$Y" | tail -1)" "GATE: FAIL 0 regressions, 0 fixed, 1 inconclusive (no check was made on both sides: nothing was compared)"
 	BL_TOL=$BL_TOL0

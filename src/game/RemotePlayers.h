@@ -1,13 +1,18 @@
 ﻿#pragma once
 
 #include <chrono>
+#include <functional>
 
 #include "game/Equipment.h"
 #include "game/NetSim.h"
 #include "game/RemoteEdits.h"
+#include "game/SavedIds.h"
 #include "game/ShotAim.h"
+#include "game/VehicleRules.h"
 
 #include "Protocol.h"
+
+#include <chrono>
 
 // Other players in the session, shown in our world as puppet actors.
 // All functions must be called from the game's main thread.
@@ -61,6 +66,18 @@ namespace RemotePlayers
 	// The furniture they sit, lie or work in (a chair, a bed, a workbench, a terminal; not a power armor frame), or none:
 	// their stand-in is put in our copy of it, and stood up as they get up (StandInSeat.h).
 	void SetSeat(std::uint32_t a_id, const std::optional<Protocol::Seat>& a_seat);
+	// How they are drawn this frame while their state says they drive a mod's vehicle (VehicleModels), in our sight or not.
+	struct Driver
+	{
+		std::optional<VehicleRules::Drawn> drawn;
+		RE::NiPointer<RE::Actor>           figure;             // their stand-in, if any
+		bool                               able = false;       // it could sit in it now
+		bool                               loading = false;    // their game loads (SetLoading)
+		bool                               placeless = false;  // somewhere our game lacks (NoteUnplaced)
+	};
+	[[nodiscard]] Driver DriverOf(std::uint32_t a_id);
+	// Every friend's stand-in there is, with its player: those in use, and those that still stand while they wait to be taken away.
+	void EachStandIn(const std::function<void(std::uint32_t a_id, RE::Actor& a_actor)>& a_each);
 	// The form ID of a player's stand-in, or 0 when they have none right now.
 	std::uint32_t ActorIdOf(std::uint32_t a_id);
 
@@ -79,6 +96,7 @@ namespace RemotePlayers
 		RE::Actor*                           actor = nullptr;  // their stand-in, if spawned
 		std::uint8_t                         menu = 0;         // the menu they are in (Protocol::MenuKind), from their status
 		bool                                 unreachable = false;  // their latest state names a place our game does not have (NoteUnplaced)
+		std::chrono::steady_clock::time_point heardAt{};          // their latest state's time on our clock (never: the epoch)
 		std::chrono::steady_clock::time_point statusAt{};  // when their latest status came (SetMenu, called for each); none yet: the epoch
 		bool                                 loading = false;      // their game is loading (their notice, SetLoading), until a later state of theirs
 		std::uint8_t                         loadingKind = 0;      // what it loads (Protocol::LoadingKind), while loading
@@ -189,7 +207,7 @@ namespace RemotePlayers
 	void BeforeSave();
 	// The co-save's record of them: written with each save, read back with that save alone (cleared by any load or new game).
 	[[nodiscard]] std::vector<std::uint8_t> SaveRecord();
-	void LoadRecord(const std::vector<std::uint8_t>& a_bytes);
+	void LoadRecord(const std::vector<std::uint8_t>& a_bytes, const SavedIds::ToOurs& a_toOurs);
 	void RevertRecord();
 	// As a load comes (after DespawnAll): who was being sent out of a copy, and the copies just got out of, are forgotten
 	// (their ids name the loaded game's forms), and a send-out call still queued in the VM is not to take effect after it.

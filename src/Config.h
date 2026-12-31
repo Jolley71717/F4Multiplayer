@@ -51,10 +51,14 @@ namespace Config
 		// player plays their own ("own"; side quests are shared either way).
 		bool sharedStory = true;
 
-		// When hosting, with the story shared: the story's quests only ("story", the default), or also every quest a rule
-		// finds the same in every game ("safe": misc quests, Far Harbor's and Nuka-World's quests under no type;
+		// When hosting, with the story shared: the story's quests only ("story"), or also every quest a rule
+		// finds the same in every game ("safe", what a new settings file has since 0.44.0: misc quests, Far Harbor's and Nuka-World's quests under no type;
 		// src/game/QuestFilter.h SAFE). Sent to everyone in the welcome (Protocol::SessionRules::quests).
+		// False here is what a file without the key means: one from before 0.14.0, whose host is asked too.
 		bool safeQuests = false;
+		// Whether the host has been asked about safeQuests (MoreQuestsQuestion below; bMoreQuestsAsked, written by the mod). A
+		// file from before 0.44.0 has "story" written out whether anybody chose it or not, and lacks this key.
+		bool moreQuestsAsked = false;
 		// The stories of quest mods the session's players all have, and of the add-ons' quests filed under no type (Vault-Tec
 		// Workshop's), are shared too, by a plan the host's game makes (StoryShare). The host's, read as hosting starts.
 		bool shareModQuests = true;
@@ -115,6 +119,9 @@ namespace Config
 		// is behind loading-screen crashes.
 		bool compassMarkers = true;
 
+		// Live numbers at the top right of the screen (bDeveloperHud; UiDevHud).
+		bool developerHud = false;
+
 		// A microphone and its level near the bottom of the screen while transmitting (bTalkHud; UiTalkHud).
 		bool talkHud = true;
 
@@ -164,6 +171,8 @@ namespace Config
 		std::uint32_t keyEmotePoint = 0x71;  // F2: point (F9 is the game's quickload)
 		std::uint32_t keyEmoteCheer = 0x72;  // F3: cheer
 		std::uint32_t keyEmoteClap = 0x73;   // F4: clap
+		std::uint32_t keyDevHud = 0x7A;      // F11: the developer HUD on or off (F12 is Steam's screenshot key)
+
 		// Text chat with everybody in the session (Chat.h): off, the key does nothing and no line is shown.
 		bool          textChat = true;
 		std::uint32_t keyChat = 0x59;        // Y: type a line to everybody
@@ -220,7 +229,13 @@ namespace Config
 		// What a guest built in their own save before joining is shared too, not only the host's (BuiltWalk.h).
 		bool shareGuestBuilds = false;
 		// A home's or a settlement's storage has one true copy, the host's game's, that friends take from and put into (StorageView.h).
-		bool sharedStorage = false;
+		bool sharedStorage = true;
+		// Whether sharedStorage in the file is the host's own choice (bSharedStorageChosen, written by the mod). A file from
+		// before 0.45.0 has "false", the default then, written out whether anybody chose it or not, and lacks this key:
+		// SettleStorage (ConfigRead.h) turns it on, once.
+		bool sharedStorageChosen = false;
+		// Not in the file: SettleStorage turned it on in this run, and the host is told as hosting starts.
+		bool sharedStorageTurnedOn = false;
 		// At a settlement the host owns, what a friend builds or wires is made by the host's game as the host's own piece, on the
 		// host's power grid; the friend sees a copy, as of any of the host's pieces (SharedWorkshop.h). Off: a friend's piece
 		// there stays their own, which can't be wired to the host's.

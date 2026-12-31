@@ -191,3 +191,32 @@ TEST("server settlement figures: a malformed report changes nothing")
 	REQUIRE(carol.size() == 1);
 	CHECK(carol[0].benches == std::vector<Figures>{ Built(SANCTUARY) });
 }
+
+TEST("server settlement power: only the host's game says whether a piece the plugins placed is powered, and only while its settlements are shared")
+{
+	constexpr std::uint32_t TRANSMITTER = 0x0009FF48;  // the Castle's
+	constexpr std::uint32_t LAMP = 0xFF000A01;
+	const auto              powers = [](Fixture& a_f, PeerId a_peer) {
+		return Decoded(Received(a_f, a_peer), MT::kWorkshopPower, [](auto a_data) { return Protocol::DecodePowerStates(a_data); });
+	};
+	const auto packet = Protocol::Encode(Protocol::PowerStates{ 0, { { TRANSMITTER, true }, { LAMP, true } } }, MT::kReportWorkshopPower);
+	for (const bool shared : { true, false }) {
+		Fixture f{ Hosted(shared) };
+		JoinHost(f, 1);
+		JoinAs(f, 2, "Bob", 0x22);
+		Clear(f, { 1, 2 });
+
+		f.fake->Deliver(1, packet);
+		const auto bob = powers(f, 2);
+		REQUIRE(bob.size() == 1);
+		CHECK(bob[0].entries.size() == (shared ? 2u : 1u));
+		CHECK((bob[0].entries.back() == Protocol::PowerState{ LAMP, true }));
+
+		f.fake->Deliver(2, packet);
+		const auto host = powers(f, 1);
+		REQUIRE(host.size() == 1);
+		CHECK((host[0].entries == std::vector<Protocol::PowerState>{ { LAMP, true } }));
+		f.fake->Deliver(2, Protocol::Encode(Protocol::PowerStates{ 0, { { TRANSMITTER, false } } }, MT::kReportWorkshopPower));
+		CHECK(powers(f, 1).empty());
+	}
+}

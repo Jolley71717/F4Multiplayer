@@ -11,8 +11,11 @@
 
 #include "ServerFixture.h"
 
+#include "game/CompanionRules.h"
 #include "game/LootSync.h"
 #include "game/ResyncRecord.h"
+#include "game/StashWorld.h"
+#include "game/StorageRecord.h"
 #include "game/StorageView.h"
 #include "game/SupplyLines.h"
 
@@ -50,6 +53,7 @@ namespace LootTest
 		std::set<std::uint32_t>                                   away;         // holders not loaded here
 		Stock                                 holders;
 		std::map<std::uint32_t, std::int64_t> carried;
+		std::map<std::uint32_t, std::uint32_t> companions;  // our player's (CurrentCompanionFaction) -> the player whose game runs them (0: nobody yet)
 		std::set<std::uint32_t>               dead;  // actors dead here (WorldSync's dead set; the kill is applied)
 		LootSync::Loot                        loot;
 		Clock::time_point                     now{};  // the game's clock: tests move it on
@@ -99,14 +103,57 @@ namespace LootTest
 			std::vector<Protocol::ContainerChange> unanswered;
 			std::vector<std::uint32_t>             lacks;      // and our numbered moves its world lacks
 			std::uint32_t                          lacksFrom = 0;
+			std::vector<std::uint32_t>             gaveBack;   // and our takes whose shortfall it gave back
+			StorageView::PileStash::Kept           pile;       // and our stash in the one pile
+			std::map<StashWorld::Key, std::int64_t> stashLater;  // what waits for its container (StashWorld::Record)
 			BuiltHolders::Book                     book;  // WorldSync's session record, version 2
 			std::map<std::uint32_t, BuiltHolders::Key> built;
 			std::uint32_t                          version = 0;  // the session record's (ResyncRecord::VersionFor)
+			StashWorld::Mirrored                   mirrored = {};  // what the session put into our copies (StashWorld::Record)
 		};
 
 		Game(PeerId a_peer, std::uint64_t a_identity) :
 			peer(a_peer), identity(a_identity)
-		{}
+		{
+			storage.SetOurs([this](std::uint32_t a_id) { return loot.Ours(a_id); });
+		}
+
+		// The one pile (StorageView::Engine, "the one pile"): off, our game has no part in it.
+		bool                    pools = false;
+		bool                    related = false;  // our save comes from the host's, or theirs from ours
+		std::set<std::uint32_t> used;             // containers our player used
+
+		// Storage's stash at a container that isn't in memory (a cell nobody is in): changed once it is.
+		std::set<std::uint32_t> unloaded;
+		StashWorld::Later       stashLater;
+		StashWorld::Mirrored    mirrored;  // what the session put into our own copies
+
+		void         CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours) override { mirrored.Moved({ a_change.container, a_change.item }, a_change.count, a_ours); }
+		std::int64_t MirroredIn(std::uint32_t a_container, std::uint32_t a_item) override { return mirrored.Of({ a_container, a_item }); }
+		void         Unput(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count, bool a_ours) override { mirrored.Unput({ a_container, a_item }, a_count, a_ours); }
+		std::optional<std::int64_t> PutThere(std::uint32_t a_container, std::uint32_t a_item) override { return mirrored.Now({ a_container, a_item }); }
+
+		std::int64_t ChangeStash(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override
+		{
+			return stashLater.Change(
+				a_container, a_item, a_count, !unloaded.contains(a_container), [this](auto a_c, auto a_i, auto a_n) { return ChangeCopy(a_c, a_i, a_n); },
+				[this](auto a_c, auto a_i, auto a_n) { storage.StashShort(a_c, a_i, a_n); });
+		}
+
+		void SettleStash()
+		{
+			stashLater.Settle([this](std::uint32_t a_c) { return !unloaded.contains(a_c) && !storage.State().Views(a_c); },
+				[this](auto a_c, auto a_i, auto a_n) { return ChangeCopy(a_c, a_i, a_n); }, [this](auto a_c, auto a_i, auto a_n) { storage.StashShort(a_c, a_i, a_n); });
+		}
+
+		bool Pools() override { return pools; }
+		bool Related() override { return related; }
+		bool Used(std::uint32_t a_container) override { return used.contains(a_container); }
+		bool UsedByUs(std::uint32_t a_container) override { return used.contains(a_container); }
+		bool Named(std::uint32_t a_item) override { return !untranslatable.contains(a_item); }
+		bool PileChange(const Protocol::IndexedContainerChange& a_change) override { return storage.PileChange(a_change); }
+		bool PileBack(std::uint32_t a_index) override { return storage.PileBack(a_index); }
+		void Rewound(std::uint32_t a_next) override { storage.Rewound(a_next); }
 
 		// Connects and says hello with what our world has, as Session does; returns the player ID.
 		std::uint32_t Join(Fixture& a_f, const std::string& a_name)
@@ -121,7 +168,9 @@ namespace LootTest
 			lootRule.OnWelcome(rules.perPlayerLoot);  // WorldSync::OnWelcome: the host's rule, never our own ini's
 			connected = true;
 			loot.OnWelcome(sessionId, localId);
-			storage.OnWelcome(welcome->rules.sharedStorage, host, sessionId);
+			mirrored.Play(sessionId);  // Storage::OnWelcome
+			storage.OnWelcome(welcome->rules.KeepsStorage(), host, sessionId);
+			storage.SetShared(welcome->rules.sharedStorage, std::nullopt, false);
 			heard.Clear();  // Storage::OnWelcome
 			reporter.Forget();
 			supply.clear();
@@ -142,6 +191,7 @@ namespace LootTest
 			connected = false;
 			menu.reset();
 			a_f.fake->Drop(peer);
+			REQUIRE(a_f.fake->Settle());  // else what the server still sends the old link would come over the next one
 			a_f.fake->Take(peer);
 		}
 
@@ -154,6 +204,20 @@ namespace LootTest
 			have -= n;
 			carried[a_item] += n;
 			Moved(a_f, { a_holder, a_item, -static_cast<std::int32_t>(n) }, a_frame);
+		}
+
+		// An NPC of this game takes from a holder (a companion told to loot it, or anyone else): WorldSync's NoteTaken.
+		void NpcTakes(Fixture& a_f, std::uint32_t a_npc, std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count, bool a_frame = true)
+		{
+			const auto n = -Change(holders[a_holder][a_item], -a_count);
+			holders[a_npc][a_item] += n;
+			Moved(a_f, { a_holder, a_item, -static_cast<std::int32_t>(n), a_npc }, a_frame);
+		}
+
+		bool OurCompanion(std::uint32_t a_taker) override
+		{
+			const auto it = companions.find(a_taker);
+			return CompanionRules::TakesForUs(it != companions.end(), it != companions.end() ? it->second : 0, localId);
 		}
 
 		void Put(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count, bool a_frame = true)
@@ -239,6 +303,12 @@ namespace LootTest
 							}
 						}
 					}
+				} else if (IsType(packet, MT::kStorageEarlier)) {
+					if (const auto msg = Protocol::DecodeStorageListing(packet)) {
+						for (const auto& stack : msg->stacks) {
+							mirrored.AtLeast({ msg->container, stack.item }, stack.count);  // Storage::OnEarlier
+						}
+					}
 				} else if (IsType(packet, MT::kStorageContents)) {
 					if (const auto msg = Protocol::DecodeStorageListing(packet)) {
 						if (benchView && msg->container != *benchView && storage.State().Shows(msg->container)) {
@@ -262,6 +332,28 @@ namespace LootTest
 						} else {
 							storage.OnRefused(*msg);
 						}
+					}
+				} else if (IsType(packet, MT::kPileMarks)) {
+					if (const auto msg = Protocol::DecodePileMarks(packet)) {
+						storage.OnMarks(*msg);
+					}
+				} else if (IsType(packet, MT::kPileTotals)) {
+					if (const auto msg = Protocol::DecodePileTotals(packet)) {
+						for (const auto& stack : storage.OnTotals(*msg, loot.Numbers().Numbers().Next(), loot.Numbers().Numbers().Waiting() != 0)) {
+							loot.Correct({ stack.container, stack.item, stack.count }, *this);
+						}
+					}
+				} else if (IsType(packet, MT::kStashRefused)) {
+					if (const auto msg = Protocol::DecodeStashRefusal(packet)) {
+						storage.OnStashRefused(*msg);
+					}
+				} else if (IsType(packet, MT::kSessionRules)) {
+					if (const auto msg = Protocol::DecodeSessionRules(packet)) {
+						OnRules(msg->rules);
+					}
+				} else if (IsType(packet, MT::kGoodbye)) {
+					if (const auto msg = Protocol::DecodeGoodbye(packet)) {
+						storage.OnGoodbye(*msg);
 					}
 				} else if (IsType(packet, MT::kStorageCaughtUp)) {
 					// Storage::OnCaughtUp: our moves at a friend's storage settle once the world state answers our latest request.
@@ -297,6 +389,20 @@ namespace LootTest
 
 		void Handle(Fixture& a_f, const Packets& a_packets) { Handle(&a_f, a_packets); }
 
+		// Storage::OnRuleChanged: the host turned shared storage on or off as the session runs.
+		void OnRules(const Protocol::SessionRules& a_rules)
+		{
+			if (a_rules.KeepsStorage() != storage.State().Rule()) {
+				storage.OnDisconnected();
+				heard.Clear();
+				reporter.Forget();
+				supply.clear();
+				supplyViews.Clear();
+				storage.OnWelcome(a_rules.KeepsStorage(), host, sessionId);
+			}
+			storage.SetShared(a_rules.sharedStorage, menu, menu && Keeper(*menu) == StorageView::Keeper::kFriend);
+		}
+
 		void Receive(Fixture& a_f) { Handle(a_f, Fetch(a_f)); }
 
 		// WorldSync::Frame and Storage::Frame (and Session sending what they queued): the moves since the last frame are
@@ -314,6 +420,7 @@ namespace LootTest
 			if (connected) {
 				storage.Frame();
 				storage.RetryCaughtUp(loot.Asked(), loot.Numbers().Numbers().Next(), loot.Numbers().Numbers().Waiting() != 0);
+				storage.TellDone(loot.PileDone(*this));
 				OpenSupply();
 			}
 			ListStorage();
@@ -595,6 +702,7 @@ namespace LootTest
 			for (const auto& change : std::exchange(local, {})) {
 				storage.Local(change.holder, change.item, change.count);  // Storage's GameEngine::FlushLoot: DrainLocal
 			}
+			SettleStash();
 		}
 
 		bool Reported(const Protocol::ContainerChange& a_change) override { return loot.Unreport(a_change); }
@@ -626,6 +734,10 @@ namespace LootTest
 
 		void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { storage.OwnStorage(a_change, a_lacking); }
 
+		void CopyShort(std::uint32_t a_holder) override { storage.CopyShort(a_holder); }
+
+		void OwnPut(std::uint32_t a_holder) override { storage.State().OwnPut(a_holder, now); }
+
 		void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing) override
 		{
 			outbox.push_back(Protocol::Encode(Protocol::StorageShort{ a_index, a_missing }));
@@ -656,8 +768,11 @@ namespace LootTest
 			auto point = loot.Point();
 			point.sessionId = record->session;
 			point.containerFrom = record->next;
-			return { holders, carried, point, std::move(record->waiting), storage.State().MovesSession(), storage.State().Unanswered(), storage.State().Lacking(), storage.State().LacksFrom(),
-				std::move(record->book), built, version };
+			const auto saved = StorageRecord::Of(storage.State(), storage.Stash());
+			const auto kept = StorageRecord::Decode(StorageRecord::VersionFor(saved), StorageRecord::Encode(saved));
+			REQUIRE(kept);
+			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack, kept->pile, stashLater.Waiting(),
+				std::move(record->book), built, version, mirrored };
 		}
 
 		// Loads a save while connected: Session::OnBeforeSaveOrLoad, the co-save records (F4SE reverts them
@@ -666,6 +781,7 @@ namespace LootTest
 		{
 			BeforeSaveOrLoad(a_f);
 			Restore(a_save);
+			mirrored.Play(sessionId);  // Storage::OnGameLoaded
 			reporter.Forget();  // Storage::OnGameLoaded: our world's supply lines may differ
 			outbox.push_back(Protocol::Encode(loot.AfterLoad(sessionId, localId, now)));
 			++requests;
@@ -941,10 +1057,14 @@ namespace LootTest
 			dead.clear();  // WorldSync::Reset
 			loot.LoadRecord(0, 0, {});
 			built = a_save.built;
+			stashLater.Set(a_save.stashLater);  // Storage::LoadWorldRecord
+			mirrored = a_save.mirrored;
 			loot.LoadRecord(a_save.point.sessionId, a_save.point.containerFrom, a_save.waiting, a_save.book);
 			const auto session = connected ? sessionId : a_save.movesSession;
 			const bool same = a_save.movesSession == session;
-			storage.OnLoad(session, same ? a_save.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0);
+			storage.OnLoad(session, same ? a_save.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0,
+				loot.Point().sessionId == session ? loot.Point().containerFrom : 0, same ? a_save.gaveBack : std::vector<std::uint32_t>{},
+				a_save.pile, same);
 		}
 	};
 }

@@ -132,7 +132,8 @@ namespace
 		std::array<int, PLAYERS + 1>                              said{};
 		std::array<DoorShare::Book, PLAYERS + 1>                  book;
 
-		static RefState Door(int a_open) { return { DOOR, static_cast<std::uint8_t>(a_open), RefState::kNo, 0 }; }
+		// A door with no lock, as the model has it: an unlock said again is passed on (Server.cpp, handleRefState), an open state is not.
+		static RefState Door(int a_open) { return { DOOR, static_cast<std::uint8_t>(a_open), RefState::kUnknown, 0 }; }
 
 		// Both games join with the container holding a_items of the item in their copies (the model's Init).
 		std::string Start(std::int64_t a_items)

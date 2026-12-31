@@ -35,6 +35,7 @@
 #include "game/SaveGuard.h"
 #include "game/ThroughSave.h"
 #include "game/SaveStrays.h"
+#include "game/Seats.h"
 #include "game/StandInCalm.h"
 #include "game/StandInClimb.h"
 #include "game/StandInDraw.h"
@@ -70,6 +71,7 @@
 #include "game/Rolls.h"
 #include "game/Spawns.h"
 #include "game/Together.h"
+#include "game/VehicleModels.h"
 #include "game/WeaponFire.h"
 
 #include <atomic>
@@ -165,6 +167,8 @@ namespace RemotePlayers
 			const char*          noStandIn = "";        // why the stand-ins' pass last left them without one
 			StandInGear::Gear    gear;  // what they wear and hold, and what the stand-in was dressed in
 			StandInLoaded::State loadTold;  // its dressings, and the last one the game's load event was sent again for
+			std::vector<std::uint32_t> tiesSaid;  // the armor whose contested biped slots were last logged, sorted
+			std::vector<std::uint32_t> leftOffSaid;  // the pieces last logged as left off (Equipment::LeftOff)
 			StateBuffer::Buffer  states;  // what they sent lately, and how far in the past it is drawn
 			FriendPlace::Track   place;   // their latest state named a place our game lacks: `states` is where they were, not where they are
 			RE::ObjectRefHandle  actor;
@@ -231,9 +235,8 @@ namespace RemotePlayers
 			const RE::NiAVObject* parkedCollisionOff = nullptr;  // its 3D whose collision we turned off; only compared
 			std::optional<Protocol::ParkedFrame> parkedTaken;    // the parked frame whose copy somebody here got into: none placed for it again
 			std::optional<Protocol::Seat> seat;          // the furniture they use, as their status names it (see UpdateSeat)
-			RE::ObjectRefHandle  seatRef;                // ours of it, once found (StandInSeat::Pick)
-			Clock::time_point    seatLookAt{};           // none found yet: looked for again then
-			int                  seatLooks = 0;          // looks that found none, for this seat
+			StandInSeat::Travel  seatTravel;             // whether it travels with them (a mod's vehicle)
+			Seats::Search        seatSearch;             // our copy of it, once found
 			std::uint32_t        seatActor = 0;          // the stand-in the tries below are for
 			int                  seatTries = 0;          // ways into it tried for this seat on that stand-in (Puppets::Entry)
 			int                  seatTryLogged = 0;      // the last of those whose progress was logged (StandInSeat::ProgressDue)
@@ -243,6 +246,8 @@ namespace RemotePlayers
 			bool                 seatLogged = false;     // whether it got in, or did not, was logged for this seat
 			std::uint8_t         menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
 			Clock::time_point    statusAt{};             // when their latest status came (one comes every 2 s while their game runs, a menu open or not)
+			std::optional<VehicleRules::Drawn> vehicleDrawn;  // where their states have them this frame, with the vehicle they drive (DriverOf)
+			bool                                able = false;  // their stand-in could sit in it now (DriverOf)
 			LoadingNotice::Track loading;                // their game is loading (their notice), until a state from after it comes
 			StandInPipboy::Track pipboy;                 // the Pip-Boy raised on their stand-in while they are in theirs
 			DownRules::StandInDown standInDown;         // the stand-in lying down while they are down (Puppets::SetDown)
@@ -830,13 +835,25 @@ namespace RemotePlayers
 			return ArmorFrames::Kept(a_items, a_dress, KindOf);
 		}
 
+		// What of that a stand-in can wear at once in this game: out of a frame, without the pieces that this game's records
+		// would have the engine take the friend's outfit off for (Equipment::LeftOff).
+		std::vector<std::uint32_t> Fitting(const std::vector<std::uint32_t>& a_items, ArmorFrames::Dress a_dress)
+		{
+			auto out = Kept(a_items, a_dress);
+			if (a_dress == ArmorFrames::Dress::kClothes) {
+				const auto off = Equipment::LeftOff(out);
+				std::erase_if(out, [&](std::uint32_t a_item) { return std::ranges::contains(off, a_item); });
+			}
+			return out;
+		}
+
 		// What a stand-in should wear now, dressed as the engine has it (ArmorFrames::ChooseDress): out of a frame, all the
 		// owner has on but the power armor pieces and the frame (their gear list names those while they are in theirs, and
 		// the stand-in is not in its own until both are loaded, or ever, should the switch not take); in its frame, their
 		// pieces and weapons.
 		std::vector<std::uint32_t> Outfit(const RemotePlayer& a_player, ArmorFrames::Dress a_dress)
 		{
-			return Kept(a_player.gear.items, a_dress);
+			return Fitting(a_player.gear.items, a_dress);
 		}
 
 		std::vector<std::uint32_t> Wearable(const std::vector<std::uint32_t>& a_items)
@@ -1624,7 +1641,7 @@ namespace RemotePlayers
 			const auto  worn = Equipment::Read(a_actor);
 			const auto  pick = Equipment::FramePick(a_actor);
 			// What it was dressed in, as an NPC's inventory shows it (Wearable), sorted as Read gives it.
-			auto dressedIn = Wearable(Kept(a_player.gear.worn, ArmorFrames::Dress::kClothes));
+			auto dressedIn = Wearable(Fitting(a_player.gear.worn, ArmorFrames::Dress::kClothes));
 			std::ranges::sort(dressedIn);
 			ArmorFrames::PickFacts facts{
 				.named = theirs != 0,
@@ -2036,120 +2053,13 @@ namespace RemotePlayers
 		std::uint32_t seatsEntered = 0;  // stand-ins the engine put in their friend's furniture
 		std::uint32_t seatsMissed = 0;   // ... and left beside it: the ways in did not take, or no such furniture here
 		std::uint32_t seatsLeft = 0;     // stood up out of it as their friend got up
-		constexpr auto SEAT_LOOK_INTERVAL = 1s;  // none found: looked for again this often (its 3D may still be coming)
 
 		void ForgetSeat(RemotePlayer& a_player)
 		{
-			a_player.seatRef = {};
-			a_player.seatLookAt = {};
-			a_player.seatLooks = 0;
+			a_player.seatSearch = {};
 			a_player.seatTries = 0;
 			a_player.seatTryLogged = 0;
 			a_player.seatLogged = false;
-		}
-
-		// The stand-in can be sent into furniture: its 3D is in and it has the AI process furniture use works on
-		// (Puppets::FurnitureOf reads the seat from it), and has had both StandInSeat::READY_AFTER of play.
-		bool SeatReady(RemotePlayer& a_player, RE::Actor* a_actor, ArmorFrames::PlayTime a_played)
-		{
-			const auto process = a_actor->currentProcess;
-			if (!a_actor->Get3D() || !process || !process->middleHigh || a_actor->IsDisabled()) {
-				a_player.seatReadySince.reset();
-				return false;
-			}
-			if (!a_player.seatReadySince) {
-				a_player.seatReadySince = a_played;
-			}
-			return a_played - *a_player.seatReadySince >= StandInSeat::READY_AFTER;
-		}
-
-		bool IsSeatBase(const RE::TESBoundObject* a_base)
-		{
-			// A plain seat or bed only, whatever a friend's game names: never a terminal, a workbench or a station (see
-			// StandInSeat.h), and never a power armor frame, which is furniture of the same kind: a stand-in put into one
-			// would hold its marker (TESFurniture::Activate turns our player away without a word while another actor uses
-			// it) and be switched into the armor by the engine. Their status names none (StandInSeat::Tell); one named by
-			// an older or another game's build is refused here, where the stand-in is sent in.
-			const auto type = a_base ? a_base->GetFormType() : RE::ENUM_FORM_ID::kNONE;
-			return type == RE::ENUM_FORM_ID::kFURN && static_cast<const RE::TESFurniture*>(a_base)->wbData.type == RE::WorkbenchData::Type::kNone && !Equipment::IsPowerArmorFrame(a_base);
-		}
-
-		// Furniture the stand-in can be put in: enabled, its 3D in, and where the stand-in is.
-		bool UsableSeat(RE::TESObjectREFR* a_ref, const RE::Actor* a_actor)
-		{
-			if (!a_ref || a_ref->IsDisabled() || a_ref->IsDeleted() || !a_ref->Get3D() || !IsSeatBase(a_ref->GetObjectReference())) {
-				return false;
-			}
-			const auto cell = a_ref->GetParentCell();
-			const auto ourCell = a_actor->GetParentCell();
-			if (!cell || !ourCell) {
-				return false;
-			}
-			return ourCell->IsInterior() ? cell == ourCell : !cell->IsInterior() && cell->worldSpace == ourCell->worldSpace;
-		}
-
-		// Our copy of the furniture their status names (StandInSeat::Pick), kept once found.
-		RE::NiPointer<RE::TESObjectREFR> FindSeat(RemotePlayer& a_player, const RE::Actor* a_actor, Clock::time_point a_now)
-		{
-			const auto& seat = *a_player.seat;
-			if (const auto kept = a_player.seatRef.get()) {
-				const auto base = kept->GetObjectReference();
-				if (base && base->GetFormID() == seat.base && UsableSeat(kept.get(), a_actor)) {
-					return kept;
-				}
-			}
-			a_player.seatRef = {};
-			if (a_now < a_player.seatLookAt) {
-				return {};
-			}
-			a_player.seatLookAt = a_now + SEAT_LOOK_INTERVAL;
-			std::vector<StandInSeat::Candidate> candidates;
-			const auto add = [&](RE::TESObjectREFR* a_ref) {
-				const auto base = a_ref->GetObjectReference();
-				const auto& at = a_ref->data.location;
-				candidates.push_back({ .id = a_ref->GetFormID(), .base = base ? base->GetFormID() : 0, .x = at.x, .y = at.y, .z = at.z, .usable = UsableSeat(a_ref, a_actor) });
-			};
-			if (seat.ref != 0) {
-				if (const auto named = SaveGuard::LookUp<RE::TESObjectREFR>(seat.ref)) {
-					add(named);
-				}
-			}
-			if (const auto tes = RE::TES::GetSingleton()) {
-				tes->ForEachReferenceInRange(RE::NiPoint3{ seat.x, seat.y, seat.z }, StandInSeat::MATCH_RADIUS, [&](RE::TESObjectREFR* a_ref) {
-					const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
-					if (base && base->GetFormID() == seat.base && a_ref->GetFormID() != seat.ref) {
-						add(a_ref);
-					}
-					return RE::BSContainer::ForEachResult::kContinue;
-				});
-			}
-			const auto picked = StandInSeat::Pick(seat, candidates);
-			const auto ref = picked ? SaveGuard::LookUp<RE::TESObjectREFR>(*picked) : nullptr;
-			if (!ref) {
-				++a_player.seatLooks;
-				return {};
-			}
-			a_player.seatRef = ref->GetHandle();
-			return RE::NiPointer<RE::TESObjectREFR>{ ref };
-		}
-
-		// The furniture classes a base carries (its FurnitureClass* keywords: Relaxation, Work, ...), for the log.
-		std::string FurnitureClasses(const RE::TESBoundObject* a_base)
-		{
-			std::string out;
-			const auto  keywords = a_base ? a_base->As<RE::BGSKeywordForm>() : nullptr;
-			if (!keywords) {
-				return "no keywords";
-			}
-			constexpr std::string_view PREFIX = "FurnitureClass";
-			for (std::uint32_t i = 0; i < keywords->GetNumKeywords(); ++i) {
-				const auto keyword = keywords->GetKeywordAt(i).value_or(nullptr);
-				const std::string_view name = keyword && keyword->formEditorID.c_str() ? keyword->formEditorID.c_str() : "";
-				if (name.starts_with(PREFIX)) {
-					out += std::format("{}{}", out.empty() ? "" : "/", name.substr(PREFIX.size()));
-				}
-			}
-			return out.empty() ? "no furniture class" : "class " + out;
 		}
 
 		// Puts the stand-in in the furniture their status names, holds it there, and stands it up as they get up
@@ -2168,7 +2078,7 @@ namespace RemotePlayers
 			}
 			const auto in = Puppets::FurnitureOf(a_actor);
 			const bool refused = a_player.seat && StandInSeat::NeverSeats(a_player.seat->base);  // a memory's lounger: not looked for
-			const auto target = a_player.seat && !refused ? FindSeat(a_player, a_actor, a_now) : RE::NiPointer<RE::TESObjectREFR>{};
+			const auto target = a_player.seat && !refused ? Seats::Find(a_player.seatSearch, *a_player.seat, a_actor, a_now) : RE::NiPointer<RE::TESObjectREFR>{};
 			StandInSeat::Facts facts;
 			facts.wanted = a_player.seat.has_value();
 			facts.refused = refused;
@@ -2177,8 +2087,11 @@ namespace RemotePlayers
 				const auto at = target ? target->data.location : RE::NiPoint3{ a_player.seat->x, a_player.seat->y, a_player.seat->z };
 				facts.near = a_spot.GetDistance(at) <= StandInSeat::NEAR;
 			}
-			facts.ready = SeatReady(a_player, a_actor, a_played);
+			facts.travelled = a_player.seatTravel.Travelled();
+			facts.resting = a_player.seatTravel.Resting(a_now);
+			facts.ready = Seats::Ready(a_player.seatReadySince, a_actor, a_played);
 			facts.inArmor = Equipment::InPowerArmor(a_actor);
+			facts.vehicle = a_player.seat && VehicleModels::Shows(a_player.id, a_player.seat->base);
 			facts.inTarget = in && target && in.get() == target.get();
 			facts.inOther = in && !facts.inTarget && !in->As<RE::Actor>();
 			facts.tries = a_player.seatTries;
@@ -2190,10 +2103,10 @@ namespace RemotePlayers
 				a_player.seatTryLogged = facts.tries;
 				const auto sit = static_cast<std::int32_t>(a_actor->DoGetSitSleepState());
 				const auto base = target->GetObjectReference();
-				REX::INFO("RemotePlayers: player {} stand-in {:08X} is not in furniture {:08X} (base {:08X}, {}) {:.1f} s after try {} of {} by {}: sit state {}, {}{}", a_player.id,
-					a_actor->GetFormID(), target->GetFormID(), base ? base->GetFormID() : 0, FurnitureClasses(base), std::chrono::duration<float>(facts.sinceTried).count(), facts.tries,
+				REX::INFO("RemotePlayers: player {} stand-in {:08X} is not in furniture {:08X} (base {:08X}, {}) {:.1f} s after try {} of {} by {}: sit state {}, {}{}; {}", a_player.id,
+					a_actor->GetFormID(), target->GetFormID(), base ? base->GetFormID() : 0, Seats::Classes(base), std::chrono::duration<float>(facts.sinceTried).count(), facts.tries,
 					StandInSeat::MAX_TRIES, StandInSeat::SnapNext(facts.tries - 1) ? "SnapIntoInteraction" : "activation", sit, StandInSeat::EntryStopped(sit),
-					in ? std::format(" (in {:08X})", in->GetFormID()) : std::string{});
+					in ? std::format(" (in {:08X})", in->GetFormID()) : std::string{}, Seats::UsersOf(target.get()));
 			}
 
 			switch (StandInSeat::Choose(facts)) {
@@ -2211,6 +2124,9 @@ namespace RemotePlayers
 				return false;
 			case StandInSeat::Act::kEnter:
 				{
+					if (const auto room = Seats::MakeRoom(target.get()); !room.empty()) {
+						REX::INFO("RemotePlayers: furniture {:08X} had no room for player {}'s stand-in {:08X}: {}", target->GetFormID(), a_player.id, a_actor->GetFormID(), room);
+					}
 					const auto way = StandInSeat::SnapNext(a_player.seatTries) ? Puppets::Entry::kSnap : Puppets::Entry::kActivate;
 					++a_player.seatTries;
 					a_player.seatTriedAt = a_played;
@@ -2219,7 +2135,7 @@ namespace RemotePlayers
 					a_player.seatHeld = true;
 					const auto base = target->GetObjectReference();
 					REX::INFO("RemotePlayers: player {} uses furniture {:08X} (base {:08X}, theirs {:08X}); stand-in {:08X} sent in by {} (try {} of {}{})", a_player.id, target->GetFormID(), base ? base->GetFormID() : 0,
-						a_player.seat->ref, a_actor->GetFormID(), way == Puppets::Entry::kSnap ? "SnapIntoInteraction" : "activation", a_player.seatTries, StandInSeat::MAX_TRIES, asked ? "" : ", could not be asked");
+						a_player.seat->ref, a_actor->GetFormID(), way == Puppets::Entry::kSnap ? "SnapIntoInteraction" : "activation", a_player.seatTries, StandInSeat::MAX_TRIES, asked ? "" : ", refused at once");
 					return true;
 				}
 			case StandInSeat::Act::kHold:
@@ -2235,7 +2151,7 @@ namespace RemotePlayers
 					a_player.seatLogged = true;
 					++seatsEntered;
 					REX::INFO("RemotePlayers: player {} stand-in {:08X} is in furniture {:08X} (sit state {}) after {} way(s) in", a_player.id, a_actor->GetFormID(), in->GetFormID(), static_cast<int>(a_actor->DoGetSitSleepState()), a_player.seatTries);
-				} else if (!a_player.seatLogged && ((facts.found && StandInSeat::Spent(facts)) || (!facts.found && a_player.seatLooks >= 3))) {
+				} else if (!a_player.seatLogged && ((facts.found && StandInSeat::Spent(facts)) || (!facts.found && a_player.seatSearch.looks >= Seats::LOOKS_SAID))) {
 					a_player.seatLogged = true;
 					++seatsMissed;
 					REX::WARN("RemotePlayers: player {} uses furniture {:08X} (base {:08X}); {}: stand-in {:08X} is left standing where it was as they sat down", a_player.id, a_player.seat->ref, a_player.seat->base,
@@ -3380,6 +3296,7 @@ namespace RemotePlayers
 			if (!remote.states.snapshots.empty()) {
 				// Not while they are somewhere our game lacks: that state is where they were.
 				info.state = remote.place.Where(std::optional{ remote.states.snapshots.back().state });
+				info.heardAt = remote.states.snapshots.back().stamp;
 			}
 			info.unreachable = remote.place.beyond;
 			info.statusAt = remote.statusAt;
@@ -4244,9 +4161,10 @@ namespace RemotePlayers
 		return FriendFrame::Encode(keptAtSave);
 	}
 
-	void LoadRecord(const std::vector<std::uint8_t>& a_bytes)
+	void LoadRecord(const std::vector<std::uint8_t>& a_bytes, const SavedIds::ToOurs& a_toOurs)
 	{
 		keptLoaded = FriendFrame::Decode(a_bytes);
+		FriendFrame::ToOurs(keptLoaded, a_toOurs);
 	}
 
 	void RevertRecord()
@@ -4394,6 +4312,30 @@ namespace RemotePlayers
 		}
 	}
 
+	Driver DriverOf(std::uint32_t a_id)
+	{
+		const auto it = players.find(a_id);
+		return it != players.end() ? Driver{ .drawn = it->second.vehicleDrawn, .figure = RE::NiPointer<RE::Actor>{ GetActor(it->second) }, .able = it->second.able, .loading = it->second.loading.Now(Clock::now()).has_value(), .placeless = it->second.place.beyond } : Driver{};
+	}
+
+	void EachStandIn(const std::function<void(std::uint32_t, RE::Actor&)>& a_each)
+	{
+		for (const auto& [id, player] : players) {
+			if (const RE::NiPointer<RE::Actor> actor{ GetActor(player) }) {
+				a_each(id, *actor);
+			}
+		}
+		for (const auto& grave : graveyard) {
+			if (!grave.puppet || grave.disabledAt) {
+				continue;
+			}
+			const auto ref = grave.actor.get();
+			if (const auto actor = ref && !ref->IsDeleted() ? ref->As<RE::Actor>() : nullptr) {
+				a_each(grave.player, *actor);
+			}
+		}
+	}
+
 	std::uint32_t ActorIdOf(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);
@@ -4469,6 +4411,12 @@ namespace RemotePlayers
 	void SetSeat(std::uint32_t a_id, const std::optional<Protocol::Seat>& a_seat)
 	{
 		if (const auto it = players.find(a_id); it != players.end() && it->second.seat != a_seat) {
+			auto&      travel = it->second.seatTravel;
+			const bool before = travel.Travelled();
+			travel.Hear(a_seat, Clock::now());
+			if (!before && travel.Travelled()) {
+				REX::INFO("RemotePlayers: player {}'s furniture (theirs {:08X}, base {:08X}) travels with them: their stand-in follows them", a_id, a_seat->ref, a_seat->base);
+			}
 			it->second.seat = a_seat;
 			ForgetSeat(it->second);  // other furniture, or none: looked for and tried afresh (see UpdateSeat)
 		}
@@ -5077,6 +5025,11 @@ namespace RemotePlayers
 				state->y = at->y;
 				state->z = at->z;
 			}
+			remote.vehicleDrawn.reset();
+			remote.able = false;
+			if (state && state->vehicle) {
+				remote.vehicleDrawn = VehicleRules::Drawn{ .cell = state->cell, .worldspace = state->worldspace, .at = { state->x, state->y, state->z }, .vehicle = state->vehicle };
+			}
 
 			// A frame copy the engine unloaded with its cell (we walked or travelled off): back under its id with the cell, it
 			// is held again; gone, it is forgotten and its record dropped, so the cell never brings it back beside a new one.
@@ -5394,7 +5347,7 @@ namespace RemotePlayers
 			// Held for their furniture, or climbing, it is not where its target is: no hold to check.
 			// On a vertibird: in a seat of our bird, carried by the engine (Rides), or not drawn while we have none.
 			const bool inArmor = Equipment::InPowerArmor(actor);
-			const bool riding = !climbing && Rides::UpdateStandIn(remote.id, actor, SeatReady(remote, actor, playedNow), inArmor,
+			const bool riding = !climbing && Rides::UpdateStandIn(remote.id, actor, Seats::Ready(remote.seatReadySince, actor, playedNow), inArmor,
 			                                                   !switching ? RideRules::Armor::kNone : inArmor ? RideRules::Armor::kUnderWay : RideRules::Armor::kDue);
 			if (climbing || riding || UpdateSeat(remote, actor, spot, now, playedNow)) {
 				remote.lastTarget.reset();
@@ -5456,8 +5409,12 @@ namespace RemotePlayers
 			const auto dress = ArmorFrames::ChooseDress(inArmor, inArmor && OnArmorSkeleton(remote, actor, playedNow) && !gearWaits);
 			const auto shown = [&] { return dress == ArmorFrames::Dress::kArmor ? Kept(Equipment::Read(actor), dress) : Equipment::Read(actor); };
 			const auto dressing = StandInGear::Dress(remote.gear, dress, !climbing && actor->Get3D() != nullptr && Equipment::ReadyForItems(actor, "stand-in dressing"), now, HandWeapon,
-				[&](const std::vector<std::uint32_t>& a_worn) { return StandInGear::Wears(Wearable(shown()), Wearable(Kept(a_worn, dress)), HandWeapon); });
-			switch (dressing.put) {
+				[&](const std::vector<std::uint32_t>& a_worn) { return StandInGear::Wears(Wearable(shown()), Wearable(Fitting(a_worn, dress)), HandWeapon); });
+			// A change is put on last, which gives a biped slot two pieces want equally to the wrong one when the owner's order
+			// says otherwise. Only then is it dressed afresh for a change. That is once for each change they report, so no more
+			// often than any change goes on, and its gun stays in its hand.
+			const auto put = dressing.put == StandInGear::Put::kWear && Equipment::OrderLost(actor, Outfit(remote, dress), remote.gear.mods) ? StandInGear::Put::kApply : dressing.put;
+			switch (put) {
 			case StandInGear::Put::kApply:
 				if (Equipment::Apply(actor, Outfit(remote, dress), remote.gear.mods)) {
 					StandInGear::TookAway(remote.gear, now);
@@ -5485,13 +5442,34 @@ namespace RemotePlayers
 						armor.push_back(item);
 					}
 				}
+				if (dress == ArmorFrames::Dress::kClothes) {
+					if (auto off = Equipment::LeftOff(Kept(remote.gear.items, dress)); off != remote.leftOffSaid) {
+						std::string names;
+						for (const auto item : off) {
+							const auto form = RE::TESForm::GetFormByID(item);
+							names += std::format(" {:08X} '{}'", item, form ? RE::TESFullName::GetFullName(*form) : std::string_view{});
+						}
+						if (!off.empty()) {
+							REX::WARN("RemotePlayers: player {} wears pieces together that this game's records don't allow at once; their stand-in {:08X} keeps the outfit and goes without{} (a mod that "
+									  "changes armor slots runs in one game only, or another plugin overrides it here)",
+								remote.id, actor->GetFormID(), names);
+						}
+						remote.leftOffSaid = std::move(off);
+					}
+				}
 				std::ranges::sort(armor);
-				StandInLoaded::Dressed(remote.loadTold, now, std::move(armor), dressing.put == StandInGear::Put::kApply);
+				StandInLoaded::Dressed(remote.loadTold, now, std::move(armor), put == StandInGear::Put::kApply);
 			}
 			if (StandInLoaded::Pending(remote.loadTold) &&
 				StandInLoaded::Due(remote.loadTold, actor->Get3D() != nullptr, Equipment::BipedHolds(actor, Outfit(remote, dress)), now)) {
 				Equipment::SendLoaded(actor);
 				++loadsTold;
+				if (remote.tiesSaid != remote.loadTold.armor) {
+					remote.tiesSaid = remote.loadTold.armor;
+					if (const auto ties = Equipment::DescribeTies(actor); !ties.empty()) {
+						REX::INFO("RemotePlayers: player {} stand-in {:08X} wears pieces that want the same biped slots (item/addon): {}", remote.id, actor->GetFormID(), ties);
+					}
+				}
 			}
 			gearChanges += dressing.change;
 			// Gear put on or taken off, a gun drawn again: what its tree becomes is not a rebuild of ours coming in (a swap of
@@ -5510,17 +5488,17 @@ namespace RemotePlayers
 				++equipmentFixesTotal;
 				std::string worn, wanted;
 				for (const auto item : Wearable(shown())) worn += std::format("{:08X} ", item);
-				for (const auto item : Wearable(Kept(remote.gear.worn, dress))) wanted += std::format("{:08X} ", item);
+				for (const auto item : Wearable(Fitting(remote.gear.worn, dress))) wanted += std::format("{:08X} ", item);
 				REX::INFO("RemotePlayers: player {} stand-in isn't wearing their gear; dressing it again (wears {} wants {})", remote.id, worn, wanted);
 			}
 
 			// In their Pip-Boy: the stand-in checks its own wrist, again and again, and lowers it as they close theirs
-			// (StandInPipboy). Only standing on its own feet and still: not in its frame or furniture, not down.
+			// (StandInPipboy). Only standing on its own feet and still: not in its frame, furniture or vehicle, not down.
 			StandInPipboy::Facts pipboyFacts;
 			pipboyFacts.inPipboy = remote.menu == Protocol::MenuKind::kPipboy;
 			pipboyFacts.standIn = actor->GetFormID();
 			pipboyFacts.ready = actor->Get3D() && !climbing && !riding && !inArmor && !remote.inPowerArmor && !remote.powerArmorOn && !remote.seat && !remote.seatHeld && !remote.downed &&
-			                    remote.health > 0 && state->speed < 1.0f;
+			                    !VehicleModels::Sits(remote.id) && remote.health > 0 && state->speed < 1.0f;
 			const auto pipboyDo = StandInPipboy::Frame(remote.pipboy, pipboyFacts, now);
 			if (pipboyDo != StandInPipboy::Do::kNothing) {
 				ClickWatch::Note(ClickRates::Source::kEmote);
@@ -5551,12 +5529,30 @@ namespace RemotePlayers
 			// data.location, +CBFDB0), and Actor::SetPosition (+C60B50, ID 2229706) with no controller sets the reference alone.
 			// Not one marked for deletion, nor while it is held for furniture or switching into its power armor frame (both
 			// place it themselves), nor while it is seated in a bird (held). One that waits for its seat goes with the bird.
-			if (!actor->Get3D() && !actor->IsDeleted() && !(riding && Puppets::IsHeld(actor)) && !remote.seat && !remote.seatHeld && !switching && !climbing) {
+			if (!actor->Get3D() && !actor->IsDeleted() && !(riding && Puppets::IsHeld(actor)) && (!remote.seat || remote.seatTravel.Travelled()) && !remote.seatHeld && !switching && !climbing) {
 				actor->SetPosition(spot, true);
 			}
 
 			// From its set-up on, the climb has it: at the frame's entry point, then wherever the clips take it.
 			if (climbing && remote.climb.phase != StandInClimb::Phase::kWanted && remote.climb.phase != StandInClimb::Phase::kFrame) {
+				continue;
+			}
+
+			// Driving a mod's vehicle: whether it could sit in the one shown here (VehicleModels), and once it does, it goes with that
+			// one, put each frame where the same state puts the vehicle. (VehicleModels::Sits is of the frame before.)
+			const auto& drives = remote.vehicleDrawn;
+			remote.able = actor->Get3D() && Seats::Ready(remote.seatReadySince, actor, playedNow) && !actor->IsDead(false) && !inArmor && !remote.inPowerArmor && !switching && !climbing && !riding &&
+			              !remote.seatHeld && !remote.downed && !DownRules::IsDownState(LifeState(actor)) && !Puppets::FurnitureOf(actor) && !Together::PlaceOf(remote.id);
+			if (drives && drives->vehicle && remote.able && VehicleModels::Sits(remote.id)) {
+				const float heading = VehicleRules::HeadingOf(drives->vehicle->rotation);
+				const auto  shift = VehicleRules::Turned(VehicleModels::ShiftOf(remote.id), heading);
+				Puppets::SetTarget(actor, Puppets::Motion{
+					.position = { spot.x + shift[0], spot.y + shift[1], spot.z + shift[2] },
+					.heading = heading,
+					.rate = RealTime::PlayerRate(remote.id),
+					.place = true,
+					.ownHeight = true,  // on the seat, not on our ground
+				});
 				continue;
 			}
 
@@ -5585,6 +5581,7 @@ namespace RemotePlayers
 				.path = sampled->PathFrom(spot.x, spot.y, spot.z),
 				.rate = RealTime::PlayerRate(remote.id),
 				.place = switching,  // not glided across the swap of its 3D (Puppets::Drive)
+				.ownHeight = remote.vehicleDrawn && remote.vehicleDrawn->vehicle,  // drives one that isn't shown here: at their seat's height
 			});
 		}
 		// Each friend near us, shown or not: after the pass above, whichever way it left them (StandInDraw.h).
@@ -5639,13 +5636,13 @@ namespace RemotePlayers
 			}
 			// The furniture they use: theirs (reference, base), ours of it, and whether the stand-in is held for it and in it.
 			if (remote.seat) {
-				const auto ourSeat = remote.seatRef.get();
+				const auto ourSeat = remote.seatSearch.ref.get();
 				const auto seatIn = actor ? Puppets::FurnitureOf(actor) : RE::NiPointer<RE::TESObjectREFR>{};
-				armor += std::format(" seat={:08X}/{:08X} ours={:08X} held={} in={:08X} tries={}", remote.seat->ref, remote.seat->base, ourSeat ? ourSeat->GetFormID() : 0, remote.seatHeld, seatIn ? seatIn->GetFormID() : 0, remote.seatTries);
+				armor += std::format(" seat={:08X}/{:08X} ours={:08X} held={} in={:08X} tries={} travels={}", remote.seat->ref, remote.seat->base, ourSeat ? ourSeat->GetFormID() : 0, remote.seatHeld, seatIn ? seatIn->GetFormID() : 0, remote.seatTries, remote.seatTravel.Travelled());
 			}
 			// The menu they are in, and the Pip-Boy raises (and early lowers) played on their stand-ins.
 			if (remote.menu != Protocol::MenuKind::kNone || remote.pipboy.raises) {
-				armor += std::format(" menu={} pipboyRaises={} lowers={} raised={}", remote.menu, remote.pipboy.raises, remote.pipboy.lowers, remote.pipboy.raised);
+				armor += std::format(" menu={} pipboyRaises={} lowers={} raised={}", remote.menu ? Protocol::MenuKind::Name(remote.menu) : std::string_view{ "none" }, remote.pipboy.raises, remote.pipboy.lowers, remote.pipboy.raised);
 			}
 			// Moving, found elsewhere than its last update put it (Puppets::EngineMovesOf): the engine moved it between our updates.
 			const auto moves = actor ? Puppets::EngineMovesOf(actor) : Puppets::EngineMoves{};

@@ -19,6 +19,8 @@ namespace NpcSync
 
 	// Our player ID once welcomed, 0 otherwise.
 	void SetLocalPlayer(std::uint32_t a_id);
+	// Let into a session (Welcome::sessionId): the same as before, or another.
+	void OnWelcome(std::uint64_t a_sessionId);
 	[[nodiscard]] std::uint32_t LocalPlayer();
 
 	void ApplyOwners(const std::vector<Protocol::ActorOwner>& a_owners);
@@ -72,6 +74,9 @@ namespace NpcSync
 
 	// The name the session has for an NPC (common/NpcNames.h): our copy shows it while we mirror it.
 	void ApplyName(const Protocol::NpcName& a_name);
+
+	// The furniture an NPC sits in in its owner's game, or none (NpcSeatRules.h): our copy is put in the same.
+	void ApplySeat(const Protocol::NpcSeat& a_seat);
 
 	// A friend's NPC died (WorldSync's death from its game): what the dressings gave our copy of it is forgotten
 	// (RolledGear::Given), so the copy a cell's reset brings back with a fresh roll on the same reference is dressed afresh.
@@ -164,6 +169,8 @@ namespace NpcSync
 	// that is a power armor frame our game made counts as our player's own from the next scan, and is shared as a spawn
 	// with its pieces (FrameKit.h), as one they got into is. A frame our player dresses without ever getting in is shown too.
 	void OnPlayerPutInMade(std::uint32_t a_container);
+	// The frames a plugin placed that our game runs and our player calls theirs: used this session, or ParkedSuits::Mine.
+	[[nodiscard]] std::vector<std::uint32_t> OwnParkedFrames();
 
 	// Whether an actor of ours (not our player) is in this power armor frame.
 	[[nodiscard]] bool InFrame(const RE::TESObjectREFR* a_frame);

@@ -6,6 +6,12 @@
 // Main thread only, except where noted.
 namespace Steam
 {
+	// The game is old Fallout 4, a_version (docs/OLDGEN.md). Its Steam library is asked another way (OldLibrary.h). Every
+	// connection goes through Steam's relays only, which is set and read back each time, or there is no Steam. Our lobby is
+	// marked with the version, and one marked otherwise isn't joined.
+	// Before anything else here.
+	void UseForOldGame(std::string_view a_version);
+
 	// Every frame: finishes setting up once the game has started Steam, then handles lobby events.
 	void Frame();
 
@@ -20,6 +26,12 @@ namespace Steam
 
 	// The lobby the player asked to join couldn't be entered: it is gone, full or closed, or Steam didn't answer. Returned once.
 	[[nodiscard]] bool TakeFailedJoin();
+
+	// The lobby the player asked to join is another game version's, this one, and was left (UseForOldGame only). Once.
+	[[nodiscard]] std::optional<std::string> TakeOtherGame();
+
+	// UseForOldGame: sets every connection made from now on to go through Steam's relays only, and reads that back.
+	[[nodiscard]] bool HoldRelayOnly();
 
 	[[nodiscard]] SteamApi::SteamId LocalId();
 	[[nodiscard]] std::string       PersonaName();

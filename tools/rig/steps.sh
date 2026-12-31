@@ -2397,21 +2397,40 @@ _qa_shoot() {
 	fi
 	_qa_all_dead host "$1"
 }
+# _qa_copy <who> <the other game's ref>: that game's own creature for it (its copy or its twin); nothing when it has none. An id `describe`
+# answers with itself is no copy: an unknown one, or a reference of that game's own that happens to have the number.
+_qa_copy() { local c; c=$(field "$(dc "$1" "describe $2")" ref); [ -n "$c" ] && [ "$c" != "$2" ] && echo "$c"; }
+# _qa_one <alias> <host's ref> <vm's ref>: one creature in both games, for _qa_diff
+_qa_one() {
+	local h v; h=$(actor_hp host "$2"); v=$(actor_hp vm "$3")
+	if [ -z "$h" ] && [ -z "$v" ]; then QA_GONE=$((QA_GONE + 1)); return; fi   # gone from both games (its quest stopped and let it go)
+	QA_N=$((QA_N + 1))
+	if [ "$(field "$h" dead)" != "$(field "$v" dead)" ]; then QA_BAD=$((QA_BAD + 1)); QA_ODD="$QA_ODD alias $1 $2/$3 dead=$(field "$h" dead)/$(field "$v" dead);"
+	elif [ "$(field "$h" dead)" = false ] && ! awk -v a="$(field "$h" hp)" -v b="$(field "$v" hp)" -v t="$T_HP_DIFF" 'BEGIN{d=a-b; if(d<0)d=-d; exit !(a!="" && b!="" && d<=t)}'; then
+		QA_BAD=$((QA_BAD + 1)); QA_ODD="$QA_ODD alias $1 $2/$3 hp=$(field "$h" hp)/$(field "$v" hp);"
+	fi
+}
+# _qa_alone <alias> <who> <ref>: a creature with no copy in the other game: right only once it is dead (its copy is let go then)
+_qa_alone() {
+	[ "$(field "$(actor_hp "$2" "$3")" dead)" = false ] || return 0
+	QA_N=$((QA_N + 1)); QA_BAD=$((QA_BAD + 1)); QA_ODD="$QA_ODD alias $1 $3 alive in the $2's game, no copy in the other;"
+}
 # _qa_diff <host lines> <vm lines>: each alias's creature in both games, alive or dead alike, the same health while alive. Sets QA_N
 # (compared), QA_BAD (differ), QA_ODD (how) and QA_GONE (gone from both); true when some were compared and none differ.
+# An alias can hold another creature in each game: one game refilled it after its creature died and the other did not (yet), and the new
+# one is shared plain ("shares that alias's already"). Each is then compared with its own copy in the other game, not with each other
+# (0.45.1-rc1's gate: alias 23 held the host's dead FF00187F and the VM's new, living FF0017F1; both were alike in both games).
 _qa_diff() {
-	local a r rv h v
+	local a r rv cv ch
 	QA_N=0; QA_BAD=0; QA_ODD=""; QA_GONE=0
 	while read -r a r; do
 		[ -z "$r" ] && continue; rv=$(awk -v a="$a" '$1 == a { print $2 }' <<<"$2")
 		if [ -z "$rv" ]; then QA_ODD="$QA_ODD alias $a: none in the VM's game;"; QA_BAD=$((QA_BAD + 1)); continue; fi
-		h=$(actor_hp host "$r"); v=$(actor_hp vm "$rv")
-		if [ -z "$h" ] && [ -z "$v" ]; then QA_GONE=$((QA_GONE + 1)); continue; fi   # gone from both games (its quest stopped and let it go)
-		QA_N=$((QA_N + 1))
-		if [ "$(field "$h" dead)" != "$(field "$v" dead)" ]; then QA_BAD=$((QA_BAD + 1)); QA_ODD="$QA_ODD alias $a $r/$rv dead=$(field "$h" dead)/$(field "$v" dead);"
-		elif [ "$(field "$h" dead)" = false ] && ! awk -v a="$(field "$h" hp)" -v b="$(field "$v" hp)" -v t="$T_HP_DIFF" 'BEGIN{d=a-b; if(d<0)d=-d; exit !(a!="" && b!="" && d<=t)}'; then
-			QA_BAD=$((QA_BAD + 1)); QA_ODD="$QA_ODD alias $a $r/$rv hp=$(field "$h" hp)/$(field "$v" hp);"
-		fi
+		cv=$(_qa_copy vm "$r"); ch=$(_qa_copy host "$rv")
+		if [ "$cv" = "$rv" ] || [ "$ch" = "$r" ] || [ -z "$cv$ch" ]; then _qa_one "$a" "$r" "$rv"; continue; fi
+		echo "quest actors: alias $a holds another creature in each game (host $r, its copy in the VM ${cv:-none}; VM $rv, its copy in the host's ${ch:-none}): each compared with its copy"
+		if [ -n "$cv" ]; then _qa_one "$a" "$r" "$cv"; else _qa_alone "$a" host "$r"; fi
+		if [ -n "$ch" ]; then _qa_one "$a" "$ch" "$rv"; else _qa_alone "$a" vm "$rv"; fi
 	done <<<"$1"
 	[ $QA_N -gt 0 ] && [ $QA_BAD -eq 0 ]
 }
@@ -3238,6 +3257,7 @@ _sws_no_copy() {  # that game answered, and holds no copy of it (no answer from 
 _sws_wire_answered() { grep -qE "WorkshopSync: request [0-9]+ \(wire\) at workbench [0-9A-F]{8}: applied" "$(win_read sws "$1")"; }
 _sws_built() { grep -qE "WorkshopSync: [0-9A-F]{8} \(base $2\) built for player [0-9]+ at workbench" "$(win_read sws "$1")"; }
 _sws_answered() { grep -qE "WorkshopSync: request [0-9]+ \((build|wire)\) at workbench [0-9A-F]{8}: applied" "$(win_read sws "$1")"; }
+_sws_shown_again() { grep -qE "WorkshopSync: our copy $1 .* switched back on" "$(win_read sws vm)"; }   # the VM's copy, switched off by something else, is back on (HiddenCopies.h)
 _sws_lit() {  # that game's copy shows its builder's power: a light (a LIGH: wsinfo says lit=) has its light made; a piece that shows power by its graph (the construction light) was told Powered
 	local i l; i=$(dc "$1" "wsinfo $2"); l=$(field "$i" lit)
 	[ "$(field "$i" theirPower)" = on ] || return 1
@@ -3277,6 +3297,10 @@ _sws_one_way() {  # _sws_one_way <generator's game> <light's game>: the generato
 		if wait_for 20 _sws_built host "$SWS_WIRED_LIGHT"; then pass "$label: the host built the VM's light for it" "host log: built for player"; else fail "$label: the host built the VM's light for it" "no 'built for player' line for base $SWS_WIRED_LIGHT on the host"; return 1; fi
 		if wait_for 10 _sws_answered vm; then pass "$label: the VM's request was answered applied and its light adopted as the host's copy" "$(grep -oE 'WorkshopSync: our [0-9A-F]{8} .* is the host.s piece now[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1 | cut -c1-160)"
 		else fail "$label: the VM's request was answered applied and its light adopted as the host's copy" "$(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|')"; return 1; fi
+		# switched off right after it was taken over, as Workshop Plus's layers do with a piece told scrapped: back on (HiddenCopies.h)
+		vm "console $l.disable" >/dev/null
+		if wait_for 10 _sws_shown_again "$l"; then pass "$label: the VM's light, switched off by something else after the takeover, is switched back on" "$(vm "wsmode" | grep -oE 'hidden: [^|]*' | head -1)"
+		else fail "$label: the VM's light, switched off by something else after the takeover, is switched back on" "$(vm "wsinfo $l" | cut -c1-200)"; fi
 		lc=$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $SWS_WIRED_LIGHT\) built" "$A_OUT/windelta-sws-host.txt" | head -1 | cut -d' ' -f2); _sws_placed host "$lc"  # the host's light
 		gc=$g
 	fi
@@ -5328,6 +5352,7 @@ _sws_owner_of() { dc "$1" "wsinfo $2" | grep -oE ' owner=[0-9A-F]+' | head -1 | 
 _sws_owned_by() { local o; o=$(_sws_owner_of "$1" "$2"); [ -n "$o" ] && { [ "$o" = "$3" ] || [ "$o" = "$4" ]; }; }
 _sws_takeovers() { dc "$1" 'net status' | grep -oE 'settlerTakeovers=[0-9]+' | head -1 | cut -d= -f2; }
 _sws_offered() { [[ ",$(dc "$1" wsmode | grep -oE 'offeredIds=[^ ]*' | cut -d= -f2)," == *",$2,"* ]]; }   # that game's workshop mode offers the actor Command (the host's word)
+_sws_taken_here() { [ "$(_sws_counter "$1" takenHere)" -ge 1 ] 2>/dev/null; }
 _sws_none_offered() { [ "$(_sws_counter "$1" offered)" = 0 ]; }
 _sws_settler_of() { [ "$(field "$(dc "$1" "scriptvars $2 WorkshopNPCScript workshopID")" workshopID)" = "$(field "$(dc "$1" "scriptvars $SANCT_BENCH WorkshopScript workshopID")" workshopID)" ]; }
 # Codsworth is let go whichever way the body returns (he is held in its set-up: _sws_codsworth_hold)
@@ -5473,6 +5498,10 @@ _sws_assign_body() {
 		# the assignment is the host's: its bed owned by Codsworth (the scripts run a moment after the answer); the VM's copy as it was
 		if wait_for 20 _sws_owned_by host "$hb" $CODSWORTH "$cbase"; then pass "$label: the host's bed is Codsworth's (the workshop's own script assigned him)" "owner ${o0:-none} -> $(_sws_owner_of host "$hb") (Codsworth $CODSWORTH, base $cbase)"
 		else fail "$label: the host's bed is Codsworth's (the workshop's own script assigned him)" "owner ${o0:-none} -> '$(_sws_owner_of host "$hb")' (want Codsworth $CODSWORTH or his base $cbase): $(host "wsinfo $hb" | cut -c1-200)"; fi
+		# the host says which of its pieces have a settler (common/TakenPieces.h): the VM's workshop card is to see its copy of the bed as one
+		expect_eq "$label: the VM's game has the workshop card's question hooked" "$(_sws_counter vm takenHook)" true
+		if wait_for 10 _sws_taken_here vm; then pass "$label: the VM's workshop mode takes the bed's copy as one with a settler" "takenHere=$(_sws_counter vm takenHere)"
+		else fail "$label: the VM's workshop mode takes the bed's copy as one with a settler" "VM: $(vm wsmode | grep -oE 'takenHook=.*'); host: $(host wsmode | grep -oE 'takenHook=.*')"; fi
 	fi
 	o1=$(_sws_owner_of vm "$bc")
 	if [ "$(field "$(vm "wsinfo $bc")" deleted)" = false ] && [ "$o1" = "$vo0" ]; then pass "$label: the VM's copy of the bed has the owner it had (nothing was assigned in the VM's game)" "owner ${vo0:-none} -> ${o1:-none}"
@@ -10312,6 +10341,9 @@ SWS_VENDOR_SAVE=${SWS_VENDOR_SAVE:-f4mp_sharedws_vendor}
 _vend_in() { local o; o=$(dc "$1" "vendorinfo $2" | sed -E 's/.* in=//; s/ synced=.*//' | grep -oE '[0-9A-F]{8}\(chest [0-9A-F]{8}' | sed -E 's/\(chest /\>/' | sort | paste -sd, -); echo "${o:-none}"; }
 _vend_same() { [ "$(_vend_in host "$1")" = "$(_vend_in vm "${2:-$1}")" ] && [ "$(_vend_in host "$1")" != none ]; }
 _vend_both_none() { [ "$(_vend_in host "$1")" = none ] && [ "$(_vend_in vm "${2:-$1}")" = none ]; }
+# _vend_links <who> <ref>: how many level chests that game's settler sells from beside the faction's (vendorinfo's links=)
+_vend_links() { dc "$1" "vendorinfo $2" | grep -oE 'links=[0-9A-F]{8}\(stacks [0-9]+\)(,[0-9A-F]{8}\(stacks [0-9]+\))*' | grep -oE '[0-9A-F]{8}\(' | grep -vc '00000000('; }
+_vend_same_links() { local h; h=$(_vend_links host "$1"); [ "$h" -gt 0 ] && [ "$h" = "$(_vend_links vm "${2:-$1}")" ]; }
 _vend_host_has() { [ "$(_vend_in host "$1")" != none ]; }
 # _vend_chest <who> <ref>: the chest that game's barter menu shows with the actor (its barter opened by console, read, closed), or ""
 _vend_chest() {
@@ -10426,6 +10458,7 @@ _sws_vendor_body() {
 	_vend_assign $hs $ref1
 	if wait_for 15 _vend_host_has $hs; then pass "$label: the host's scripts put the generic settler in the general store's faction" "$(_vend_in host $hs)"; else fail "$label: the host's scripts put the generic settler in the general store's faction" "$(dc host "vendorinfo $hs" | cut -c1-200)"; fi
 	if wait_for 30 _vend_same $hs "$c"; then pass "$label: the VM's copy of the generic settler is in the same vendor faction" "host $(_vend_in host $hs) | vm $(_vend_in vm $c)"; else fail "$label: the VM's copy of the generic settler is in the same vendor faction" "host $(_vend_in host $hs) | vm $(_vend_in vm $c)"; fi
+	if wait_for 20 _vend_same_links $hs "$c"; then pass "$label: the VM's copy of the generic settler sells from as many level chests as the host's settler" "$(_vend_links vm "$c")"; else fail "$label: the VM's copy of the generic settler sells from as many level chests as the host's settler" "host $(dc host "vendorinfo $hs" | grep -oE 'links=.*') | vm $(dc vm "vendorinfo $c" | grep -oE 'links=.*')"; fi
 	vc=$(_vend_chest vm "$c"); hc=$(_vend_in host $hs); hc=${hc##*>}
 	if [ -n "$vc" ] && [ "$vc" = "$hc" ]; then pass "$label: ... and the VM's barter with its copy shows the store's chest" "chest $vc"; else fail "$label: ... and the VM's barter with its copy shows the store's chest" "vm chest '$vc', want $hc"; fi
 	host "wsscrap $ref1" >/dev/null
@@ -10439,6 +10472,8 @@ _sws_vendor_body() {
 		if ! wait_for 8 _vend_host_has $CODSWORTH; then warn "$label ($kind): the host's scripts put Codsworth in no vendor faction at $base (not a store, or the job was refused): not compared" "host $(_vend_in host $CODSWORTH)"; host "wsscrap $ref1" >/dev/null; wait_for 8 _vend_both_none $CODSWORTH; continue; fi
 		if wait_for 25 _vend_same $CODSWORTH; then pass "$label ($kind, $base): the VM's game has Codsworth in the same vendor faction as the host's" "$(_vend_in host $CODSWORTH)"
 		else fail "$label ($kind, $base): the VM's game has Codsworth in the same vendor faction as the host's" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"; fi
+		if wait_for 20 _vend_same_links $CODSWORTH; then pass "$label ($kind, $base): the VM's Codsworth sells from as many level chests as the host's" "$(_vend_links vm $CODSWORTH)"
+		else fail "$label ($kind, $base): the VM's Codsworth sells from as many level chests as the host's" "host $(dc host "vendorinfo $CODSWORTH" | grep -oE 'links=.*') | vm $(dc vm "vendorinfo $CODSWORTH" | grep -oE 'links=.*')"; fi
 		host "wsscrap $ref1" >/dev/null
 		wait_for 20 _vend_both_none $CODSWORTH || fail "$label ($kind): the store scrapped, the vendor faction is out of both games" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"
 	done

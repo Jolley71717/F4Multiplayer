@@ -338,6 +338,21 @@ TEST("own gear: every change and every verdict has a log name of its own, so a r
 	}
 }
 
+TEST("own gear: only our copy of a friend's armor rack is dressed as their rack, never a rack of our own")
+{
+	Target rack;
+	rack.madeHere = true;
+	CHECK(OwnGear::Judge(Change::kDressRack, rack) == Verdict::kNotCopy);  // one our player built
+	rack.friendsRack = true;
+	CHECK(OwnGear::Judge(Change::kDressRack, rack) == Verdict::kGo);
+	rack.madeHere = false;
+	CHECK(OwnGear::Judge(Change::kDressRack, rack) == Verdict::kNotCopy);
+	CHECK(OwnGear::Judge(Change::kDressRack, Player()) == Verdict::kOurPlayer);
+	CHECK(OwnGear::Judge(Change::kDressRack, StandIn()) == Verdict::kWrongActor);
+	CHECK(OwnGear::Judge(Change::kDressRack, Mirrored()) == Verdict::kWrongActor);
+	CHECK(OwnGear::Name(Change::kDressRack) == "dressRack");
+}
+
 TEST("own gear: a friend's rack weapon's copy that an inventory took is taken back from it, never from a stand-in")
 {
 	CHECK(OwnGear::Judge(Change::kRackCopy, Player()) == Verdict::kGo);  // our player picked it up past its block

@@ -85,15 +85,20 @@
 #include "game/MovedObjects.h"
 #include "game/WorkshopSync.h"
 #include "game/PlacingPreview.h"
+#include "game/VehicleModels.h"
 #include "game/Voice.h"
 #include "game/Overboss.h"
+#include "game/ParkedSuits.h"
 #include "game/Party.h"
+#include "game/WentBack.h"
 #include "game/WorldClock.h"
 #include "game/NpcSync.h"
+#include "game/PartGuard.h"
 #include "game/Perf.h"
 #include "game/OpenMenus.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
+#include "game/QuestTallies.h"
 #include "game/QuestWatch.h"
 #include "game/RackDisplays.h"
 #include "game/RadiantSync.h"
@@ -104,6 +109,7 @@
 #include "game/Rides.h"
 #include "game/RollHook.h"
 #include "game/SaveGuard.h"
+#include "game/SaveReload.h"
 #include "game/StandInSeat.h"
 #include "game/Spawns.h"
 #include "game/StageBoxes.h"
@@ -170,6 +176,8 @@ namespace Session
 		LinkOutbox::Outbox<std::vector<std::uint8_t>> worldOut{ LinkOutbox::Outbox<std::vector<std::uint8_t>>::UNLIMITED };
 		LinkOutbox::Sessions keptFor;  // the session what worldOut and the quests' outbox keep is for
 		std::uint32_t     localId = 0;
+		std::uint32_t     hostId = 0;    // the welcome's: the host's game's player number (0: a dedicated server)
+		Clock::time_point heardAt{};     // the last packet from the server, for the developer HUD
 		std::uint32_t     sequence = 0;
 		std::uint32_t     loadsTold = 0;  // our loads the others were told of (OnLoadStarting)
 		Clock::time_point nextSend{};
@@ -218,6 +226,12 @@ namespace Session
 		// server says it is wrong (net/JoinPassword.h).
 		JoinPassword joinPassword;
 		bool                              removedAfterPoll = false;
+		// A message that matters could not be taken in (PartGuard::LossOf): joined again after the poll, for the whole world, or
+		// the session is left when that didn't help.
+		bool                              rejoinAfterPoll = false;
+		bool                              faultAfterPoll = false;
+		PartGuard::Losses                 losses;
+		std::unordered_map<Protocol::MessageType, PartGuard::Watch> messageFailures;
 		Clock::time_point nextHostAttempt{};  // bHost: when Frame may try to start the server again
 		std::string       lastHostError;      // what went wrong the last time (said once, not at every try)
 		// Going back to an earlier save (common/SessionBack.h): the loaded world's key, the question hosting waits for, and what a
@@ -227,15 +241,29 @@ namespace Session
 		std::optional<SessionBack::Offer>                 backOffer;
 		bool                                              backRemember = false;  // the menu's Host started it (StartHosting's a_remember)
 		std::string                                       backSilent;            // why hosting asked nothing, said once for each load
-		SessionBack::LoadNotice                           backNotice;            // a load in the middle of hosting
+		SessionBack::LoadAsk                              backAsk;               // a load in the middle of hosting
+		SessionBack::LoadAgain                            backAgain;             // ... whose host goes back: the same save once more
+		bool                                              backHosted = false;    // the question open is about such a load, and hosting goes on behind it
+		std::string                                       loadedSave;            // the file our world was loaded from; "": a new game
+		bool                                              startAgain = false;    // hosting stopped to go back with it, and starts again once we are in it
+		WentBack::Notice                                  wentBackNotice;        // a friend's session that went back while our world stood
 		std::set<std::pair<std::uint32_t, std::uint32_t>> backUndone;            // for the next server started
 		std::uint32_t                                     hostInfoAsked = 0;     // our kRequestHostInfo of this connection (Server::KeepCopy)
 
-		// The box's press, on whichever thread runs the menu; it waits for Frame.
-		class BackCallback final : public RE::IMessageBoxCallback
+		// The question whether to share more quests (HostRules::AsksForMoreQuests), which hosting waits for too. Its first
+		// button is yes.
+		SessionBack::Question          questsQuestion;
+		bool                           questsRemember = false;  // as backRemember
+		bool                           questsLeft = false;      // no answer in time: not asked again until the next launch
+		constexpr std::uint32_t        MORE_QUESTS_YES = SessionBack::Question::CARRY_ON;
+		constexpr std::uint32_t        MORE_QUESTS_NO = SessionBack::Question::GO_BACK;
+
+		// A box's press, on whichever thread runs the menu; it waits for Frame. One kind for each question.
+		template <int Which>
+		class BoxCallback final : public RE::IMessageBoxCallback
 		{
 		public:
-			explicit BackCallback(std::uint32_t a_serial) :
+			explicit BoxCallback(std::uint32_t a_serial) :
 				serial(a_serial)
 			{}
 
@@ -251,6 +279,8 @@ namespace Session
 		private:
 			std::uint32_t serial;
 		};
+		using BackCallback = BoxCallback<0>;
+		using QuestsCallback = BoxCallback<1>;
 
 		std::uint64_t RandomKey()
 		{
@@ -265,7 +295,9 @@ namespace Session
 		void DropBackQuestion()
 		{
 			backQuestion.Drop();
+			backHosted = false;
 			backOffer.reset();
+			questsQuestion.Drop();
 		}
 		// bHost is written only once hosting works, and a start leaves a marker until then (HostStart.h).
 		HostStart::Tracker hostStart;
@@ -807,6 +839,7 @@ namespace Session
 		// Every packet we get: in our numbering, or not at all when what it is about has none here.
 		void Receive(std::span<const std::uint8_t> a_data)
 		{
+			heardAt = Clock::now();
 			// Before our welcome only what the join needs is read (common/WelcomeGate.h): anything else is not the server's
 			// answer to our hello.
 			if (!welcomed) {
@@ -879,7 +912,9 @@ namespace Session
 					sentFace.reset();
 					saidFactions.reset();
 					localId = msg->playerId;
+					hostId = msg->hostId;
 					NpcSync::SetLocalPlayer(localId);
+					NpcSync::OnWelcome(msg->sessionId);
 					Sneaking::Started();
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
@@ -888,7 +923,7 @@ namespace Session
 					Spawns::OnWelcome();  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
-					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
+					Gifts::OnWelcome(msg->playerId, msg->sessionId, msg->rules.containerGifts);
 					Trades::OnWelcome(msg->playerId);
 					Equipment::OnSessionStart();
 					Story::SetShared(msg->sharedStory);
@@ -896,7 +931,7 @@ namespace Session
 					HostRules::Set(msg->rules, msg->sessionId);
 					WorkshopSync::OnWelcome(msg->hostId, msg->playerId, !empty.world);  // whose game the shared workshop asks (none on a dedicated server)
 					RollHook::OnWelcome(msg->sessionId, msg->rules.npcLevel);  // its level follows (kSessionWorld)
-					Storage::OnWelcome(msg->rules.sharedStorage, hostedServer != nullptr, msg->sessionId);
+					Storage::OnWelcome(msg->rules.KeepsStorage(), msg->rules.sharedStorage, hostedServer != nullptr, msg->sessionId);
 					SettlementAttacks::OnWelcome(hostedServer != nullptr);
 					refusals.Clear();
 					const bool tellMods = hostMods.OnWelcome();
@@ -904,6 +939,10 @@ namespace Session
 					                          (msg->friendlyFire ? "session.connected_own_fire" : "session.connected_own"));
 					if (tellMods) {
 						NotifyMods();  // the list that came before the welcome, after the line saying we are in
+					}
+					if (wentBackNotice.OnWelcome(hostedServer != nullptr, msg->sessionId, msg->wentBack, msg->wentBackBeyond)) {
+						REX::INFO("Session: the session went back with a save of the host's, further than our world can follow");
+						Notify("back.friend_load");
 					}
 					rulesSayAt.reset();
 					// A joiner is told the host's rules for being down and per-player loot, once a session (not again at each
@@ -922,8 +961,7 @@ namespace Session
 				break;
 			case MessageType::kSessionRules:
 				// The rules changed as the session runs (the host's menu, or the dev channel's `rules set`): played by from here, as a
-				// welcome that carried them would have set them. Shared storage turned is its rejoin's storage part
-				// (Storage::OnRuleChanged): the owner table and the catch-up to settle against follow from the server.
+				// welcome that carried them would have set them. Shared storage opens or closes (Storage::OnRuleChanged).
 				if (const auto msg = Protocol::DecodeSessionRules(a_data); msg && welcomed) {
 					if (!hostedServer) {
 						// The host may press through several values: said once they have settled.
@@ -935,7 +973,9 @@ namespace Session
 					WorldSync::OnRules(msg->rules.perPlayerLoot);
 					HostRules::Set(msg->rules, welcomedTo);
 					RollHook::OnRule(msg->rules.npcLevel);
-					Storage::OnRuleChanged(msg->rules.sharedStorage);
+					if (Storage::OnRuleChanged(msg->rules.KeepsStorage(), msg->rules.sharedStorage)) {
+						Notify(msg->rules.sharedStorage ? "session.storage_on" : "session.storage_off");  // everyone, the host included
+					}
 					if (WorldSync::OnFriendlyFire(msg->friendlyFire)) {
 						Notify(msg->friendlyFire ? "session.friendly_fire_on" : "session.friendly_fire_off");  // everyone, the host included
 					}
@@ -949,6 +989,10 @@ namespace Session
 				break;
 			case MessageType::kReject:
 				if (const auto msg = Protocol::DecodeReject(a_data)) {
+					if (msg->reason == Protocol::REJECT_FAULT) {
+						faultAfterPoll = true;  // left for good, and said so there
+						break;
+					}
 					const auto answer = refusals.OnReject(msg->reason);
 					// Refused for our load order: the list just before it names every plugin that differs, so the HUD says
 					// that (one message) in place of the refusal's text.
@@ -1084,6 +1128,7 @@ namespace Session
 					Rides::Left(msg->playerId);
 					WorkshopSync::OnPlayerLeft(msg->playerId);  // their copies' power, shown no more
 					PlacingPreview::OnPlayerLeft(msg->playerId);  // the piece they held
+					VehicleModels::OnPlayerLeft(msg->playerId);   // and the vehicle they drove
 					MovedObjects::OnPlayerLeft(msg->playerId);
 					EncounterRuns::OnPlayerLeft(msg->playerId);  // their encounters' runs we follow end here
 					StoryShare::OnPlayerLeft(msg->playerId);
@@ -1128,6 +1173,11 @@ namespace Session
 					Storage::OnBenchLinks(*msg);  // the host's supply lines: viewed with the workbench at our builds there
 				}
 				break;
+			case MessageType::kStorageEarlier:
+				if (const auto msg = Protocol::DecodeStorageListing(a_data)) {
+					Storage::OnEarlier(*msg);
+				}
+				break;
 			case MessageType::kStorageContents:
 				if (const auto msg = Protocol::DecodeStorageListing(a_data)) {
 					Storage::OnContents(*msg);
@@ -1140,6 +1190,31 @@ namespace Session
 					} else {
 						Storage::OnRefused(*msg);
 					}
+				}
+				break;
+			case MessageType::kPileMarks:
+				if (const auto msg = Protocol::DecodePileMarks(a_data)) {
+					Storage::OnMarks(*msg);  // which of the changes that follow are the shared pile's
+				}
+				break;
+			case MessageType::kPileTotals:
+				if (const auto msg = Protocol::DecodePileTotals(a_data)) {
+					Storage::OnTotals(*msg);
+				}
+				break;
+			case MessageType::kStashRefused:
+				if (const auto msg = Protocol::DecodeStashRefusal(a_data)) {
+					Storage::OnStashRefused(*msg);
+				}
+				break;
+			case MessageType::kGoodbye:
+				if (const auto msg = Protocol::DecodeGoodbye(a_data)) {
+					Storage::OnGoodbye(*msg);
+				}
+				break;
+			case MessageType::kWorldOrigin:
+				if (const auto msg = Protocol::DecodeWorldOrigin(a_data)) {
+					Storage::OnWorldOrigin(*msg);
 				}
 				break;
 			case MessageType::kStorageCaughtUp:
@@ -1291,6 +1366,16 @@ namespace Session
 					WorkshopSync::OnSettlers(*msg);  // the host's settlers: workshop mode offers Command on them there
 				}
 				break;
+			case MessageType::kSettlerJobs:
+				if (const auto msg = Protocol::DecodeSettlerJobs(a_data)) {
+					WorkshopSync::OnSettlerJobs(*msg);  // the host's settlers: the workshop card names their jobs, and a recruit asks nobody again
+				}
+				break;
+			case MessageType::kTakenPieces:
+				if (const auto msg = Protocol::DecodeTakenPieces(a_data)) {
+					WorkshopSync::OnTakenPieces(*msg);  // the host's pieces with a settler: the workshop card doesn't warn of those
+				}
+				break;
 			case MessageType::kHostSettlements:
 				if (const auto msg = Protocol::DecodeHostSettlements(a_data)) {
 					WorkshopSync::OnHostSettlements(*msg);  // the host's settlements: a supply line's or a move's list there
@@ -1328,7 +1413,11 @@ namespace Session
 				break;
 			case MessageType::kFrameKit:
 				if (const auto msg = Protocol::DecodeFrameKit(a_data); msg && msg->playerId != localId) {
-					Spawns::OnFrameKit(*msg);
+					if (Protocol::IsSpawnRef(msg->spawnId)) {
+						Spawns::OnFrameKit(*msg);
+					} else {
+						ParkedSuits::OnFrameKit(*msg);
+					}
 				}
 				break;
 			case MessageType::kActorStatesRelay:
@@ -1374,6 +1463,11 @@ namespace Session
 			case MessageType::kPlacing:
 				if (const auto msg = Protocol::DecodePlacing(a_data)) {
 					PlacingPreview::Hear(*msg);
+				}
+				break;
+			case MessageType::kVehicle:
+				if (const auto msg = Protocol::DecodeVehicle(a_data)) {
+					VehicleModels::Hear(*msg);
 				}
 				break;
 			case MessageType::kPingWordOf:
@@ -1440,6 +1534,11 @@ namespace Session
 			case MessageType::kNpcName:
 				if (const auto msg = Protocol::DecodeNpcName(a_data)) {
 					NpcSync::ApplyName(*msg);
+				}
+				break;
+			case MessageType::kNpcSeat:
+				if (const auto msg = Protocol::DecodeNpcSeat(a_data)) {
+					NpcSync::ApplySeat(*msg);
 				}
 				break;
 			case MessageType::kNpcIdentity:
@@ -1514,6 +1613,11 @@ namespace Session
 			case MessageType::kWorkshopDamage:
 				if (const auto msg = Protocol::DecodePieceDamages(a_data)) {
 					WorkshopSync::ApplyDamage(*msg);
+				}
+				break;
+			case MessageType::kRackGear:
+				if (const auto msg = Protocol::DecodeRackGears(a_data)) {
+					WorkshopSync::ApplyRackGear(*msg, LocalId());
 				}
 				break;
 			case MessageType::kWorkshopRequest:
@@ -1638,6 +1742,8 @@ namespace Session
 			case MessageType::kRackWeapons:
 				if (const auto msg = Protocol::DecodeRackWeapons(a_data)) {
 					RackDisplays::OnList(*msg);
+				} else {
+					RackDisplays::OnUnread();
 				}
 				break;
 			case MessageType::kWorldState:
@@ -1807,6 +1913,23 @@ namespace Session
 		float                   echoOffsetX = 0.0f;
 		float                   echoOffsetY = 0.0f;
 
+		// The clean-up lists: OnDisconnected and SwitchServer (the session is left), OnBeforeSaveOrLoad, OnGameLoaded. Each part has a
+		// step of its own there, so one that throws doesn't keep the rest from running, which would leave a session's state in a
+		// solo game or the old world's in the loaded one. A part that runs each frame is on all three, or tests/CleanUpListsTests.cpp
+		// says why it isn't.
+		constexpr std::string_view LEAVE = "leaving the session";
+		constexpr std::string_view LOADED = "after the load";
+
+		template <class Work>
+		void Guarded(std::string_view a_list, std::string_view a_part, Work&& a_work)
+		{
+			try {
+				std::forward<Work>(a_work)();
+			} catch (...) {
+				REX::ERROR("Session: {}, {}: {}", a_list, a_part, PartGuard::What());
+			}
+		}
+
 		void OnDisconnected()
 		{
 			if (welcomed) {
@@ -1822,59 +1945,62 @@ namespace Session
 			unwelcomedLogged = false;
 			formPluginsLogged.clear();
 			localId = 0;
+			hostId = 0;
 			hostInfoAsked = 0;
-			Drops::Reset();  // our copies of what lies about go (the record stays: it is our world's)
-			Trades::Reset();  // the window closes, what is in it back with our player; what waits is the server's to keep
-			Gifts::Reset();  // our copies of gifts leave the container; nothing is given back (the server waits for our record)
-			Traps::Reset();
-			DeathDrops::Reset();
-			RackDisplays::Reset();
-			RadiantSync::SetLocalPlayer(0);
-			EncounterRuns::SetLocalPlayer(0);
-			Storage::OnDisconnected();  // before WorldSync forgets: the session's things leave a friend's copy we view
-			RemotePlayers::RemoveAll();
-			Rides::Reset();
-			WorldSync::Reset();
-			CopyWatch::DropPlayerHits(false);  // the rig's `hitevents off` ends with the session: the next one hears our hits
-			SessionSteps::OnDisconnected(WorldSync::Loot());
-			FrameLoans::Reset();  // before Spawns: a frame lent to us and not worn yet is emptied while our copy of it is there
-			Spawns::Reset(std::exchange(lastHeard, std::nullopt).value_or(std::chrono::steady_clock::now()));  // our copies of friends' spawns go (before NpcSync forgets their mirrors)
-			NpcSync::Reset();
-			Sneaking::Reset();
-			Overboss::Reset();
-			WeaponFire::EndAllShields();
-			InertShots::ForgetExpected();  // no stand-in of this session fires again
-			WeaponFire::DropHandThrowables();
-			MenuBadges::DropAll();
-			MenuBadges::Release();  // the model and our node it hangs under go with the session
-			Chat::Reset();
-			Together::Reset();  // our player out of a hug, before the friends' figures go
-			PlacingPreview::Release();  // and the pieces friends were placing
-			Party::Reset();
-			WorldClock::Reset();
-			Voice::Reset();
-			FriendReports::Reset();  // no yes outlives the session it was given in
-			MapShare::Reset();
-			WorkshopSync::Reset();
-			Conversations::Reset();
-			RadioTogether::Reset();
-			Companions::Reset();
-			SettlementAttacks::Reset();  // our mirrors of the host's attacks end, defused, while the world is still ours to change
-			RealTime::OnSessionEnded();  // friends in VATS and the group's slow motion are forgotten
-			MovedObjects::Reset();
-			Destructibles::Reset();
-			KillMoveSync::BeforeSaveOrLoad();  // replays let go: no copy stays held in a solo game
-			GrabSync::BeforeSaveOrLoad(false);  // nor our player, nor a stand-in, in a grab
-			TerminalSync::Reset();
+			Guarded(LEAVE, "Drops", [&] { Drops::Reset(); });  // our copies of what lies about go (the record stays: it is our world's)
+			Guarded(LEAVE, "Trades", [&] { Trades::Reset(); });  // the window closes, what is in it back with our player; what waits is the server's to keep
+			Guarded(LEAVE, "Gifts", [&] { Gifts::Reset(); });  // our copies of gifts leave the container; nothing is given back (the server waits for our record)
+			Guarded(LEAVE, "Traps", [&] { Traps::Reset(); });
+			Guarded(LEAVE, "DeathDrops", [&] { DeathDrops::Reset(); });
+			Guarded(LEAVE, "RackDisplays", [&] { RackDisplays::Reset(); });
+			Guarded(LEAVE, "RadiantSync", [&] { RadiantSync::SetLocalPlayer(0); });
+			Guarded(LEAVE, "EncounterRuns", [&] { EncounterRuns::SetLocalPlayer(0); });
+			Guarded(LEAVE, "Storage", [&] { Storage::OnDisconnected(); });  // before WorldSync forgets: the session's things leave a friend's copy we view
+			Guarded(LEAVE, "RemotePlayers", [&] { RemotePlayers::RemoveAll(); });
+			Guarded(LEAVE, "Rides", [&] { Rides::Reset(); });
+			Guarded(LEAVE, "WorldSync", [&] { WorldSync::Reset(); });
+			Guarded(LEAVE, "CopyWatch", [&] { CopyWatch::DropPlayerHits(false); });  // the rig's `hitevents off` ends with the session: the next one hears our hits
+			Guarded(LEAVE, "SessionSteps", [&] { SessionSteps::OnDisconnected(WorldSync::Loot()); });
+			Guarded(LEAVE, "FrameLoans", [&] { FrameLoans::Reset(); });  // before Spawns: a frame lent to us and not worn yet is emptied while our copy of it is there
+			Guarded(LEAVE, "Spawns", [&] { Spawns::Reset(std::exchange(lastHeard, std::nullopt).value_or(std::chrono::steady_clock::now())); });  // our copies of friends' spawns go (before NpcSync forgets their mirrors)
+			Guarded(LEAVE, "NpcSync", [&] { NpcSync::Reset(); });
+			Guarded(LEAVE, "ParkedSuits", [&] { ParkedSuits::Reset(); });  // our own pieces show again on the frames a friend used
+			Guarded(LEAVE, "Sneaking", [&] { Sneaking::Reset(); });
+			Guarded(LEAVE, "Overboss", [&] { Overboss::Reset(); });
+			Guarded(LEAVE, "WeaponFire", [&] { WeaponFire::EndAllShields(); });
+			Guarded(LEAVE, "InertShots", [&] { InertShots::ForgetExpected(); });  // no stand-in of this session fires again
+			Guarded(LEAVE, "WeaponFire", [&] { WeaponFire::DropHandThrowables(); });
+			Guarded(LEAVE, "MenuBadges", [&] { MenuBadges::DropAll(); });
+			Guarded(LEAVE, "MenuBadges", [&] { MenuBadges::Release(); });  // the model and our node it hangs under go with the session
+			Guarded(LEAVE, "Chat", [&] { Chat::Reset(); });
+			Guarded(LEAVE, "Together", [&] { Together::Reset(); });  // our player out of a hug, before the friends' figures go
+			Guarded(LEAVE, "PlacingPreview", [&] { PlacingPreview::Release(); });  // and the pieces friends were placing
+			Guarded(LEAVE, "VehicleModels", [&] { VehicleModels::Release(); });  // and the vehicles they drove
+			Guarded(LEAVE, "Party", [&] { Party::Reset(); });
+			Guarded(LEAVE, "WorldClock", [&] { WorldClock::Reset(); });
+			Guarded(LEAVE, "Voice", [&] { Voice::Reset(); });
+			Guarded(LEAVE, "FriendReports", [&] { FriendReports::Reset(); });  // no yes outlives the session it was given in
+			Guarded(LEAVE, "MapShare", [&] { MapShare::Reset(); });
+			Guarded(LEAVE, "WorkshopSync", [&] { WorkshopSync::Reset(); });
+			Guarded(LEAVE, "Conversations", [&] { Conversations::Reset(); });
+			Guarded(LEAVE, "RadioTogether", [&] { RadioTogether::Reset(); });
+			Guarded(LEAVE, "Companions", [&] { Companions::Reset(); });
+			Guarded(LEAVE, "SettlementAttacks", [&] { SettlementAttacks::Reset(); });  // our mirrors of the host's attacks end, defused, while the world is still ours to change
+			Guarded(LEAVE, "RealTime", [&] { RealTime::OnSessionEnded(); });  // friends in VATS and the group's slow motion are forgotten
+			Guarded(LEAVE, "MovedObjects", [&] { MovedObjects::Reset(); });
+			Guarded(LEAVE, "Destructibles", [&] { Destructibles::Reset(); });
+			Guarded(LEAVE, "KillMoveSync", [&] { KillMoveSync::BeforeSaveOrLoad(); });  // replays let go: no copy stays held in a solo game
+			Guarded(LEAVE, "GrabSync", [&] { GrabSync::BeforeSaveOrLoad(false); });  // nor our player, nor a stand-in, in a grab
+			Guarded(LEAVE, "TerminalSync", [&] { TerminalSync::Reset(); });
 			// Nothing of the session reaches a solo game: no stage still waiting is set, and the story is our own.
-			QuestSync::OnSessionEnded();
-			StoryShare::OnSessionEnded();
-			SettlementGoals::OnSessionEnded();  // each settlement goal's percent is our own game's again
-			QuestRewards::OnSessionEnded();
-			Story::SetShared(false);
-			HostRules::Clear();  // out of a session, nothing of the host's rules applies
-			RollHook::Clear();   // and every game rolls its own leveled NPCs again
-			ItemRollHook::Clear();  // and its own leveled items
+			Guarded(LEAVE, "QuestSync", [&] { QuestSync::OnSessionEnded(); });
+			Guarded(LEAVE, "StoryShare", [&] { StoryShare::OnSessionEnded(); });
+			Guarded(LEAVE, "SettlementGoals", [&] { SettlementGoals::OnSessionEnded(); });  // each settlement goal's percent is our own game's again
+			Guarded(LEAVE, "QuestRewards", [&] { QuestRewards::OnSessionEnded(); });
+			Guarded(LEAVE, "Story", [&] { Story::SetShared(false); });
+			Guarded(LEAVE, "HostRules", [&] { HostRules::Clear(); });  // out of a session, nothing of the host's rules applies
+			Guarded(LEAVE, "RollHook", [&] { RollHook::Clear(); });   // and every game rolls its own leveled NPCs again
+			Guarded(LEAVE, "ItemRollHook", [&] { ItemRollHook::Clear(); });  // and its own leveled items
 			if (echo) {
 				RemotePlayers::Add(ECHO_ID, "Echo", DefaultAppearance());
 				sentEquipment.reset();
@@ -1891,20 +2017,70 @@ namespace Session
 			return udpClient;
 		}
 
+		// Our player asked to leave, or to stop hosting: the shares of the shared containers are handed out first (Storage::Leave,
+		// Server::HandOut). Asked again, or past `by`, it happens at once.
+		struct Going
+		{
+			Clock::time_point tellAt;
+			Clock::time_point by;
+			bool              told = false;
+		};
+		std::optional<Going> going;
+
+		constexpr auto GOING_WITHIN = std::chrono::seconds(14);        // past the server's own limit and the game's (12 s)
+		constexpr auto GOING_TOLD_AFTER = std::chrono::milliseconds(600);  // nothing to hand out: over before a notice would show
+
+		void SwitchServer(std::string a_address);
+
+		void LeaveNow()
+		{
+			Steam::Leave();
+			SwitchServer({});
+		}
+
+		void StopHostingNow()
+		{
+			SwitchServer({});  // our own connection first, so the server's stop doesn't count as a drop
+			hostedServer->Stop();
+			hostedServer.reset();
+			if (steamMode) {
+				Steam::StopHosting();
+			}
+		}
+
+		void GoingFrame(Clock::time_point a_now)
+		{
+			if (!going) {
+				return;
+			}
+			if (hostedServer ? hostedServer->HandedOut() || !hostedServer->Running() || a_now >= going->by : Storage::MayGo() || a_now >= going->by) {
+				if (a_now >= going->by) {
+					REX::WARN("Session: the shares of the shared containers were not all handed out in time; the rest waits in the session");
+				}
+				hostedServer ? StopHostingNow() : LeaveNow();
+			} else if (a_now >= going->tellAt && !std::exchange(going->told, true)) {
+				Notify(hostedServer ? "session.stopping" : "session.leaving");
+			}
+		}
+
 		// Leaves the current session (if any) and joins another.
 		void SwitchServer(std::string a_address)
 		{
+			going.reset();
+			rejoinAfterPoll = false;
+			faultAfterPoll = false;
+			losses.NewSession();  // a first loss in the next session is one to join again for
 			client->Disconnect();
 			client->Poll();
 			OnDisconnected();
 			blastCasts.Clear();
-			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
-			WorkshopSync::OnSessionLeft();  // nothing asked of the last session's host is asked again (a link failure alone keeps it)
-			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
-			Spawns::OnServerChanged();     // ... nor is the next session a rejoin of our encounter runs
+			Guarded(LEAVE, "WorldSync", [&] { WorldSync::OnSessionLeft(); });    // the last session's loot rule (bPerPlayerLoot) holds no more
+			Guarded(LEAVE, "WorkshopSync", [&] { WorkshopSync::OnSessionLeft(); });  // nothing asked of the last session's host is asked again (a link failure alone keeps it)
+			Guarded(LEAVE, "QuestSync", [&] { QuestSync::OnServerChanged(); });  // what was kept for the last session isn't the next one's
+			Guarded(LEAVE, "Spawns", [&] { Spawns::OnServerChanged(); });     // ... nor is the next session a rejoin of our encounter runs
 			worldOut.NewSession();         // ... nor what our world did while the link was down
 			keptFor.Left();
-			QuestRewards::OnServerChanged();
+			Guarded(LEAVE, "QuestRewards", [&] { QuestRewards::OnServerChanged(); });
 			serverAddress = std::move(a_address);
 			client = &ConnectionFor(serverAddress);
 			nextConnectAttempt = {};
@@ -1912,7 +2088,7 @@ namespace Session
 			lastFailure = ClientConnection::Failure::kNone;
 			failureTold = false;
 			joiningTyped = false;
-			SessionSteps::OnServerChanged(binding, WorldSync::Loot());
+			Guarded(LEAVE, "SessionSteps", [&] { SessionSteps::OnServerChanged(binding, WorldSync::Loot()); });
 			hostMods.Reset();  // what we knew of the last host's mods
 		}
 
@@ -2084,15 +2260,30 @@ namespace Session
 				return;
 			}
 			if (step == Step::kShow) {
-				if (const auto manager = RE::MessageMenuManager::GetSingleton(); manager && backOffer) {
+				if (const auto manager = RE::MessageMenuManager::GetSingleton(); manager && (backOffer || backHosted)) {
 					auto body = Text::Get("back.ask");
-					if (const auto n = backOffer->merged.piecesGone; n != 0) {
+					if (const auto n = backOffer ? backOffer->merged.piecesGone : 0; n != 0) {
 						body += "\n\n" + Text::Format("back.ask_pieces", { { "n", n } });
 					}
 					const auto carry = Text::Get("back.carry_on");
 					const auto back = Text::Get("back.go_back");
 					manager->Create("F4Multiplayer", body.c_str(), new BackCallback(backQuestion.Serial()), RE::WARNING_TYPES::kDefault, carry.c_str(), back.c_str(), nullptr, nullptr);
 					REX::INFO("Session: the question whether to go back with the save is shown");
+				}
+				return;
+			}
+			if (std::exchange(backHosted, false)) {
+				if (step != Step::kGoBack) {
+					REX::INFO("Session: the shared session carries on after the load ({})", step == Step::kTimeUp ? "no answer in time" : "the player's answer");
+					if (step == Step::kTimeUp) {
+						Notify("back.no_answer");
+					}
+				} else if (hostedServer && !going && backWorld.LoadedKey() != 0 && SaveReload::Queue(loadedSave)) {
+					REX::INFO("Session: going back with the save: it is loaded once more, and hosting starts again with it ({:016X})", backWorld.LoadedKey());
+					backAgain.Ask(CharacterBinding::Character(CurrentCharacter()), backWorld.LoadedKey(), a_now);
+				} else {
+					REX::WARN("Session: the save to go back to can't be loaded again: the shared session carries on");
+					Notify("back.hosting");
 				}
 				return;
 			}
@@ -2120,6 +2311,51 @@ namespace Session
 			}
 			backWorld.Hosting();  // asked once for each load
 			if (auto error = StartHosting(backRemember); !error.empty()) {
+				Hud::Notify(Text::Format("session.notice", { { "text", error } }));  // Frame tries again while hosting is wanted
+				lastHostError = std::move(error);
+			}
+		}
+
+		// The same for more quests. A yes is written to the settings; either answer is, so it is asked once ever.
+		void QuestsFrame(Clock::time_point a_now)
+		{
+			std::optional<std::pair<std::uint32_t, std::uint32_t>> press;
+			{
+				std::scoped_lock l{ QuestsCallback::lock };
+				press = std::exchange(QuestsCallback::pressed, std::nullopt);
+			}
+			if (press) {
+				static_cast<void>(questsQuestion.Answer(press->first, press->second));  // (too late: the switch is in the menu)
+			}
+			using Step = SessionBack::Question::Step;
+			const auto step = questsQuestion.Next(a_now, InGame() && Hud::IsSettled() && !OpenMenus::Open(OpenMenus::Menu::kMessageBox) && !UiPanel::Showing());
+			if (step == Step::kNone) {
+				return;
+			}
+			if (step == Step::kShow) {
+				if (const auto manager = RE::MessageMenuManager::GetSingleton()) {
+					const auto body = Text::Get("quests.ask");
+					const auto yes = Text::Get("quests.ask_yes");
+					const auto no = Text::Get("quests.ask_no");
+					manager->Create("F4Multiplayer", body.c_str(), new QuestsCallback(questsQuestion.Serial()), RE::WARNING_TYPES::kDefault, yes.c_str(), no.c_str(), nullptr, nullptr);
+					REX::INFO("Session: the question whether to share more quests is shown");
+				}
+				return;
+			}
+			if (step == Step::kTimeUp) {
+				questsLeft = true;
+				REX::INFO("Session: no answer in time about more quests; hosting with sQuests = story, asked again after the next launch");
+			} else {
+				const bool yes = step == Step::kCarryOn;  // the first button's
+				REX::INFO("Session: more quests: the host says {}", yes ? "yes" : "no");
+				if (yes) {
+					Config::Mutable().safeQuests = true;
+					Config::Write("sQuests", "safe");
+				}
+				Config::Mutable().moreQuestsAsked = true;
+				Config::Write("bMoreQuestsAsked", "true");
+			}
+			if (auto error = StartHosting(questsRemember); !error.empty()) {
 				Hud::Notify(Text::Format("session.notice", { { "text", error } }));  // Frame tries again while hosting is wanted
 				lastHostError = std::move(error);
 			}
@@ -2158,6 +2394,9 @@ namespace Session
 
 	std::string StartHosting(bool a_remember)
 	{
+		if (hostedServer && going) {
+			StopHostingNow();  // stopping still, and to be hosted again: the stop is finished first
+		}
 		if (hostedServer) {
 			return {};
 		}
@@ -2183,7 +2422,7 @@ namespace Session
 		}
 		// A save of this character with the session moved on since it was made: the player says first which it is to be, and
 		// nothing is shared before that.
-		if (backQuestion.Open()) {
+		if (backQuestion.Open() || questsQuestion.Open()) {
 			return {};
 		}
 		const auto notAsked = [](std::string a_why) {
@@ -2219,8 +2458,18 @@ namespace Session
 					backOffer->merged.undone.size(), backOffer->merged.reversed, backOffer->merged.returned, backOffer->merged.piecesGone);
 				backRemember = a_remember;
 				backQuestion.Ask(Clock::now());
+				if (backAgain.TakeYes(backOffer->info.key)) {
+					static_cast<void>(backQuestion.Answer(backQuestion.Serial(), SessionBack::Question::GO_BACK));  // said before this load
+				}
 				return {};
 			}
+		}
+		// The session's rules are set as it starts, so this is asked before.
+		if (HostRules::AsksForMoreQuests(settings) && !questsLeft) {
+			REX::INFO("Session: sQuests = story from an older settings file; asking once whether to share more quests");
+			questsRemember = a_remember;
+			questsQuestion.Ask(Clock::now());
+			return {};
 		}
 		// From here a crash is a crash while hosting starts: the marker says so to the next launch until our game is in.
 		DoHostSteps(hostStart.Starting(a_remember));
@@ -2240,6 +2489,7 @@ namespace Session
 		options.friendlyFire = settings.friendlyFire;
 		options.sharedStory = settings.sharedStory;
 		options.rules = HostRules::FromSettings(settings);
+		options.storagePile = true;  // our game knows the one pile (Storage); there is one only while shared storage is on
 		options.sharedRadio = settings.sharedRadio;
 		options.groupVatsSpeed = TimeScaleBook::GroupSpeed(settings.groupVatsSlowdown, settings.groupVatsSpeed);
 		options.ignoredPlugins = settings.ignoredPlugins;
@@ -2280,7 +2530,7 @@ namespace Session
 			return Text::Format("host.err_port", { { "port", settings.port } });
 		}
 		backWorld.Hosting();
-		backNotice.Hosting();
+		backAsk.Hosting();
 		backUndone.clear();
 		if (steamMode) {
 			Steam::StartHosting(options.Seats(), settings.forceSteamRelay);
@@ -2300,6 +2550,18 @@ namespace Session
 		if (serverAddress != own) {
 			SwitchServer(own);
 		}
+		// Shared storage from here on is as the file says: an older file's is written on, and its host told, this once.
+		if (!settings.sharedStorageChosen) {
+			auto& mine = Config::Mutable();
+			if (mine.sharedStorageTurnedOn) {
+				Config::Write("bSharedStorage", "true");
+				Notify("session.storage_on");
+				REX::INFO("Session: shared storage was turned on for a settings file from before it was the default");
+			}
+			mine.sharedStorageTurnedOn = false;
+			mine.sharedStorageChosen = true;
+			Config::Write("bSharedStorageChosen", "true");
+		}
 		return {};
 	}
 
@@ -2311,12 +2573,13 @@ namespace Session
 		if (!hostedServer) {
 			return;
 		}
-		SwitchServer({});  // our own connection first, so the server's stop doesn't count as a drop
-		hostedServer->Stop();
-		hostedServer.reset();
-		if (steamMode) {
-			Steam::StopHosting();
+		if (a_byPlayer && !going && hostedServer->Running()) {
+			const auto now = Clock::now();
+			going = Going{ now + GOING_TOLD_AFTER, now + GOING_WITHIN };
+			hostedServer->HandOut();
+			return;
 		}
+		StopHostingNow();
 	}
 
 	std::string SetDirectJoin(bool a_on)
@@ -2363,8 +2626,17 @@ namespace Session
 		if (hostedServer) {
 			return;  // the host leaves by stopping
 		}
-		Steam::Leave();
-		SwitchServer({});
+		if (welcomed && !going && !Storage::Leave()) {
+			const auto now = Clock::now();
+			going = Going{ now + GOING_TOLD_AFTER, now + GOING_WITHIN };
+			return;
+		}
+		LeaveNow();
+	}
+
+	bool NamesForm(std::uint32_t a_id)
+	{
+		return forms.Identity() || forms.ToSession(a_id).has_value();
 	}
 
 	bool DropConnection()
@@ -2476,7 +2748,940 @@ namespace Session
 		status.retrySoon = refusals.RetrySoon();
 		status.inWorld = InGame();
 		status.hostWaiting = !hostedServer && Config::Get().host;
+		status.localId = welcomed ? localId : 0;
+		status.hostId = welcomed ? hostId : 0;
+		status.heardAt = heardAt;
 		return status;
+	}
+
+	namespace
+	{
+		// A frame's work, part by part, in the order they run (FRAME_PARTS below, which says each part's name).
+
+		// One message, under a guard of its own: one that throws doesn't take the frame's others with it.
+		void ReceiveGuarded(std::span<const std::uint8_t> a_data)
+		{
+			const auto type = Protocol::PeekType(a_data);
+			auto&      watch = messageFailures[type.value_or(Protocol::MessageType{})];
+			bool       failed = false;
+			PartGuard::Run(
+				watch, Clock::now(),
+				[&] {
+					failed = true;
+					Receive(a_data);
+					failed = false;
+				},
+				[&](std::string_view a_what, std::uint32_t a_failures) {
+					REX::ERROR("Session: a message of type {} could not be taken in ({} so far): {}", type ? static_cast<int>(*type) : -1, a_failures, a_what);
+				});
+			if (!failed || !type || hostedServer) {
+				return;  // (our own server shares this game's world: joining it again would bring nothing new)
+			}
+			if (rejoinAfterPoll) {
+				return;  // several of one poll: one joining again has them all
+			}
+			switch (losses.Lost(PartGuard::LossOf(*type), Clock::now())) {
+			case PartGuard::Remedy::kJoinAgain:
+				rejoinAfterPoll = true;
+				break;
+			case PartGuard::Remedy::kLeave:
+				faultAfterPoll = true;
+				break;
+			case PartGuard::Remedy::kNone:
+				break;
+			}
+		}
+
+		void DoStory(Clock::time_point now)
+		{
+			WeaponFire::Install();  // no-op once hooked; the player may not exist at startup
+			// First: the rest of the session checks it. A new character with no name yet is held wherever it is, but on the dev
+			// channel: the rig's coc character never gets a name, and its files are its own.
+			Story::Frame(!Config::Get().devChannel && InGame() && binding.Unnamed(CurrentCharacter()));
+			if (Story::InVaultStart()) {
+				binding.OnVaultOpening();  // a Vault 111 start is held as it always was, and no longer (not a walk into the vault)
+			}
+			if (Story::Why() != Story::Opening::kUnnamed || Story::InVaultPlaces()) {
+				unnamedSince.reset();  // nor in the vault's places: a vanilla start is unnamed there until the Vault-Tec form
+			} else if (!unnamedSince) {
+				unnamedSince = now;
+			} else if (now - *unnamedSince >= UNNAMED_NOTICE_AFTER && (Config::Get().host || !serverAddress.empty()) && !std::exchange(unnamedTold, true)) {
+				Notify("session.unnamed_waits");  // a start that never asks for a name: the session would wait for good
+			}
+		}
+
+		void DoSteam(Clock::time_point)
+		{
+			if (steamMode) {
+				Steam::Frame();
+				HandleSteamJoin();
+			}
+		}
+
+		void DoPackets(Clock::time_point)
+		{
+			// Our hits on copies the engine has told us of are booked before any packet of this frame is heard: a runner's
+			// health report heard first would heal a shot back whose event was not booked yet (CopyHealth::Book::Heard).
+			CopyWatch::TakeHits();
+
+			// Events first: reconnecting must not happen before a disconnect has been handled.
+			for (auto& event : client->Poll()) {
+				if (leaveAfterPoll || unprovenAfterPoll) {
+					break;  // nothing more of this connection is taken
+				}
+				switch (event.type) {
+				case ClientConnection::Event::Type::kConnected:
+					{
+						lastFailure = ClientConnection::Failure::kNone;
+						joiner.Reset();
+						const auto& settings = Config::Get();
+						Protocol::Hello hello;
+						hello.contentHash = contentHash;
+						hello.name = PlayerName();
+						sentName = hello.name;
+						BugReport::Note(sentName, BugReport::Name::kOwn);  // the name the others see us by (a character's, or the ini's): out of the bug report
+						// The password never travels as typed: it answers the server's challenge (kChallenge), so a server we join
+						// never reads it. Our own server (in this game, over this machine's loopback) is shown its host token for
+						// this run instead, which makes us the host there and needs no password; read each time, so a server
+						// started again has its new one.
+						if (hostedServer) {
+							const auto token = hostedServer->HostToken();
+							hello.proof.assign(token.begin(), token.end());
+						}
+						hello.appearance = settings.myAppearance ? settings.myAppearance : DefaultAppearance();
+						hello.world = SessionSteps::OnHello(binding, WorldSync::Loot(), CurrentCharacter());
+						hello.identity = OurIdentity();
+						hello.plugins = plugins;
+						// Only a game the mod is not built for says its version (Protocol::Hello::gameVersion).
+						if (const auto game = Startup::GetGameVersion(); game != StartupCheck::GAME) {
+							hello.gameVersion = StartupCheck::Name(game);
+						}
+						sentHello = hello;
+						SendOut(Protocol::Encode(hello), true);
+						REX::INFO("[tla] g hello");  // the TLA+ check of a run (Drops.cpp, specs/tla/README.md)
+						hostMods.OnConnected();
+					}
+					break;
+				case ClientConnection::Event::Type::kDisconnected:
+					{
+						const bool wasWelcomed = welcomed;
+						OnDisconnected();
+						lastFailure = event.failure;
+						// The host's allowed addresses keep ours out: said like a refusal (the menu shows it too), and tried again in
+						// a minute rather than every few seconds.
+						if (lastFailure == ClientConnection::Failure::kNotAllowed && !hostedServer) {
+							const auto answer = refusals.OnReject(AddressAllowList::REFUSAL);
+							if (answer.notify) {
+								Say(Text::Format("session.notice", { { "text", Text::Reject(AddressAllowList::REFUSAL) } }),
+									Text::FormatEnglish("session.notice", { { "text", Text::Reject(AddressAllowList::REFUSAL, Text::OwnVersion(), true) } }));
+							}
+							nextConnectAttempt = Clock::now() + answer.retryIn;
+						}
+						// A friend who typed a wrong address is told once; the game goes on trying every few seconds.
+						const bool nothingCame = lastFailure == ClientConnection::Failure::kResolve || lastFailure == ClientConnection::Failure::kNoAnswer;
+						if (!wasWelcomed && nothingCame && !failureTold && !hostedServer && !serverAddress.empty() && !SteamTransport::ParseAddress(serverAddress)) {
+							failureTold = true;
+							std::string_view host;
+							std::uint16_t    port = Config::Get().port;
+							static_cast<void>(UiAddressEntry::Split(serverAddress, host, port, Config::Get().port));
+							Notify(lastFailure == ClientConnection::Failure::kResolve ? "session.bad_name" : "session.no_answer", { { "port", port } });
+						}
+					}
+					break;
+				case ClientConnection::Event::Type::kPacket:
+					lastHeard = std::chrono::steady_clock::now();
+					Spawns::Heard(*lastHeard);
+					ReceiveGuarded(event.data);
+					break;
+				}
+			}
+		}
+
+		void DoLeaving(Clock::time_point now)
+		{
+			if (std::exchange(leaveAfterPoll, false)) {
+				LeaveNow();
+				Notify("session.host_other_session");
+			}
+			if (std::exchange(removedAfterPoll, false)) {
+				REX::INFO("Session: the host removed us or refused us for a ban; not reconnecting");
+				LeaveNow();
+			}
+			if (std::exchange(unprovenAfterPoll, false)) {
+				// Someone who doesn't have the password answers at that address (or the host changed it): not joined, not retried.
+				REX::WARN("Session: the server did not prove it has the session's password; left, not reconnecting");
+				if (!joiner.WasAsked()) {
+					joinPassword.NotAsked(serverAddress);  // the host may have taken the password off: joining again is the player's choice
+				}
+				LeaveNow();
+				Notify("session.server_unproven");
+			}
+			if (std::exchange(faultAfterPoll, false)) {
+				rejoinAfterPoll = false;
+				REX::ERROR("Session: joining again did not help; leaving the session");
+				LeaveNow();
+				Notify("session.fault_left");
+			}
+			// (False when the link is down already: its end was one of the poll's events, and the game joins again by itself.)
+			if (std::exchange(rejoinAfterPoll, false) && DropConnection()) {
+				REX::WARN("Session: joining again, for the session's whole world");
+			}
+			if (hostedServer && !hostedServer->Running() && !going) {
+				REX::ERROR("Session: our server stopped by itself; hosting stops");
+				Config::Mutable().host = false;  // for this run only, as in EndForPart
+				StopHostingNow();
+				Notify("session.fault_stopped");
+			}
+			GoingFrame(now);
+		}
+
+		void DoHosting(Clock::time_point now)
+		{
+			BackFrame(now);
+			QuestsFrame(now);
+			if (hostedServer) {
+				if (const auto answer = hostedServer->TakeBackAnswer(); answer && backAsk.OnAnswer(*answer)) {
+					REX::INFO("Session: asking whether the shared session goes back with the save loaded while hosting{}", answer->quests ? " (quests would)" : "");
+					backHosted = true;
+					backQuestion.Ask(now);
+				}
+			}
+			if (backAgain.Waiting() && OpenMenus::Open(OpenMenus::Menu::kMessageBox)) {
+				backAgain.OnBoxOpen(now);
+			}
+			if (backAgain.Late(now)) {
+				REX::WARN("Session: the save to go back to was not loaded in time: the shared session carries on");
+				Notify("back.hosting");
+			}
+			if (startAgain && InGame()) {
+				startAgain = false;
+				if (auto error = StartHosting(); !error.empty()) {
+					Hud::Notify(Text::Format("session.notice", { { "text", error } }));
+					lastHostError = std::move(error);
+				}
+			}
+			// Once a second, hosting follows the character that is loaded (CharacterBinding::Tracker::Check). Steam's lobby
+			// and rich presence come with the server, so friends can't even try before our own game is in.
+			if (now >= nextCharacterCheck) {
+				nextCharacterCheck = now + CHARACTER_CHECK_INTERVAL;
+				// Our name, once a second while in the session: a joiner who connected before naming a new character
+				// in the opening said hello under the Steam name, and sends the character's once it is there. Only in
+				// the world: at the main menu or between saves the character's name may be missing, and the others
+				// would see us renamed to the Steam name and back.
+				if (welcomed && InGame()) {
+					if (auto name = PlayerName(); name != sentName) {
+						sentName = std::move(name);
+						BugReport::Note(sentName, BugReport::Name::kOwn);
+						REX::INFO("Session: our name changed; telling the others");
+						SendOut(Protocol::Encode(Protocol::Rename{ 0, sentName }, Protocol::MessageType::kRename), true);
+					}
+				}
+				const auto unnamed = binding.UnnamedId();
+				const auto step = binding.Check(LinkNow(), { CurrentCharacter(), InGame(), Story::InOpening() });
+				if (unnamed && !binding.UnnamedId()) {
+					REX::INFO("Session: the new character is named: {:016X} -> {:016X} (in the opening: {})", *unnamed, CurrentCharacter(), Story::Why() == Story::Opening::kVault);
+				}
+				if (InGame() && !binding.UnnamedId()) {
+					Storage::PlayedAs(static_cast<std::uint32_t>(CharacterBinding::Character(CurrentCharacter())));  // before its name the ID is the last character's
+				}
+				switch (step) {
+				case CharacterBinding::Step::kStopHosting:
+					StopHosting(false);
+					Notify("session.character_changed_host");
+					break;
+				case CharacterBinding::Step::kStartHosting:
+					if (now >= nextHostAttempt) {
+						nextHostAttempt = now + RECONNECT_DELAY;
+						auto error = StartHosting();
+						if (!error.empty() && error != lastHostError) {
+							Hud::Notify(Text::Format("session.notice", { { "text", error } }));  // StartHosting logged the English
+						}
+						lastHostError = std::move(error);
+					}
+					break;
+				default:
+					break;
+				}
+			}
+
+			if (!serverAddress.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && now >= nextConnectAttempt && InGame()) {
+				nextConnectAttempt = now + RECONNECT_DELAY;
+				CallGuardSetup::LookForHooks("connecting");  // a hook put on the network functions since the last look
+				if (const auto host = SteamTransport::ParseAddress(serverAddress); host != 0 && !Steam::Reach(host, Config::Get().forceSteamRelay)) {
+					Leave();
+					Notify("session.no_relay");
+				} else {
+					client->Connect(serverAddress, Config::Get().port);
+				}
+			}
+		}
+
+		void DoOurState(Clock::time_point now)
+		{
+			if ((welcomed || echo) && now >= nextSend) {
+				// On schedule rather than "a full interval after this frame": at 60 fps that would
+				// often wait an extra frame and send at 20 Hz.
+				nextSend += SEND_INTERVAL;
+				if (nextSend <= now) {
+					nextSend = now + SEND_INTERVAL;  // fell behind (a hitch or the first send)
+				}
+				if (auto state = SampleLocalState(now)) {
+					if (welcomed) {
+						// The vehicle our player drives goes in the same state, so friends never draw the two apart; which one, in a word of its own.
+						if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+							const auto said = VehicleModels::Say(*player, { state->x, state->y, state->z });
+							state->vehicle = said.state;
+							if (!state->IsFinite()) {
+								state->vehicle.reset();
+							}
+							if (said.word) {
+								SendOut(Protocol::Encode(*said.word), true);
+							}
+						}
+						SendOut(Protocol::Encode(*state), false);
+					}
+					if (echo) {
+						state->x += echoOffsetX;
+						state->y += echoOffsetY;
+						RemotePlayers::PushState(ECHO_ID, *state);
+					}
+				}
+			}
+		}
+
+		void DoWeapons(Clock::time_point)
+		{
+			// Shots: ours and those of NPCs we run. Unreliable: a late shot is worse than a lost one. Each
+			// carries the shooter's gun sound, which others' copies of the gun can't pick (no mods), and for the same reason
+			// what the gun fires (the gun's record at the send, read once for all its shots; a gunshot of ours only: a swing
+			// fires nothing); ours say where we aimed as each left too (one entry a shot: ShotAim::Sent, none for a swing).
+			const auto shots = WeaponFire::TakeShots();
+			if (!shots.aims.empty()) {
+				CopyWatch::OurShots();  // a drop on a copy it points at, with no hit event, is the shot's (CopyHealth::SHOT_REACH)
+			}
+			const auto npcShots = WeaponFire::TakeNpcShots();
+			if (rulesSayAt && Clock::now() >= *rulesSayAt) {
+				rulesSayAt.reset();
+				if (const auto notice = HostRules::ChangeNotice(rulesBefore, HostRules::Get()); HostRules::InSession() && !notice.empty()) {
+					Hud::Notify(notice);
+				}
+			}
+			const auto killMoves = KillMoveSync::TakeReports();  // taken out of a session too, so none waits for one
+			const auto grabs = GrabSync::TakeReports(localId);
+			const auto vitals = CreatureKills::TakeVitals();
+			const auto sound = shots.aims.empty() ? 0 : WeaponFire::ShotSound(RE::PlayerCharacter::GetSingleton());
+			const auto projectile = shots.fires == 0 ? 0 : WeaponFire::ShotProjectile(RE::PlayerCharacter::GetSingleton());
+			if (welcomed) {
+				for (const auto& move : killMoves) {
+					SendOut(Protocol::Encode(move, Protocol::MessageType::kReportKillMove), true);
+				}
+				for (const auto& grab : grabs) {
+					SendOut(Protocol::Encode(grab, Protocol::MessageType::kReportPlayerGrab), true);
+				}
+				if (vitals) {
+					SendOut(Protocol::Encode(*vitals, Protocol::MessageType::kReportVitals), true);
+				}
+				for (std::size_t i = 0; i < shots.aims.size(); ++i) {
+					const auto& aim = shots.aims[i];
+					SendOut(Protocol::Encode(Protocol::Shot{ 0, 0, Protocol::ShotAction::kShot, sound, aim.heading, aim.pitch, ShotAim::ProjectileOf(i, shots.fires, projectile) }, Protocol::MessageType::kReportShot), false);
+				}
+				// One our game made at runtime fires under the spawn id we share it as.
+				for (const auto id : npcShots) {
+					const auto wire = Protocol::IsSpawnRef(id) ? Spawns::OwnIdOf(id) : id;
+					if (wire && NpcSync::RunsLocally(wire)) {
+						const auto npcSound = WeaponFire::ShotSound(SaveGuard::LookUp<RE::Actor>(id));
+						SendOut(Protocol::Encode(Protocol::Shot{ 0, wire, Protocol::ShotAction::kShot, npcSound }, Protocol::MessageType::kReportShot), false);
+					}
+				}
+			}
+			if (echo) {
+				for (std::size_t i = 0; i < shots.aims.size(); ++i) {
+					RemotePlayers::PlayShot(ECHO_ID, sound, shots.aims[i], ShotAim::ProjectileOf(i, shots.fires, projectile));
+				}
+			}
+
+			// The explosions our player and our NPCs set off: the others set them off at the same spot. Reliable, unlike shots:
+			// the game that runs an NPC one reaches deals its blow there, and a lost report was a blow dealt nowhere.
+			WeaponFire::Frame();
+			CastBlasts();
+			for (const auto& explosion : WeaponFire::TakeExplosions()) {
+				if (welcomed) {
+					SendOut(Protocol::Encode(explosion, Protocol::MessageType::kReportExplosion), true);
+				}
+			}
+
+			// Reloads and aiming (ours and our NPCs'). The Pip-Boy light travels in the status message.
+			auto actions = WeaponFire::TakeActions();
+			const auto npcActions = WeaponFire::TakeNpcActions();
+			if (welcomed) {
+				for (const auto action : actions) {
+					SendOut(Protocol::Encode(Protocol::Shot{ 0, 0, action }, Protocol::MessageType::kReportShot), false);
+				}
+				for (const auto& [id, action] : npcActions) {
+					const auto wire = Protocol::IsSpawnRef(id) ? Spawns::OwnIdOf(id) : id;
+					if (wire && NpcSync::RunsLocally(wire)) {
+						SendOut(Protocol::Encode(Protocol::Shot{ 0, wire, action }, Protocol::MessageType::kReportShot), false);
+					}
+				}
+			}
+			if (echo) {
+				for (const auto action : actions) {
+					RemotePlayers::PlayAction(ECHO_ID, action);
+				}
+			}
+		}
+
+		void DoOurLook(Clock::time_point now)
+		{
+			// Getting into a power armor frame is told at once, not at the next check: friends' stand-ins climb in with them.
+			if (const bool entering = (welcomed || echo) && InGame() && Equipment::FrameEntered(RE::PlayerCharacter::GetSingleton()); entering != enteringFrame) {
+				enteringFrame = entering;
+				if (entering) {
+					nextEquipmentCheck = now;
+				}
+			}
+			if ((welcomed || echo) && now >= nextEquipmentCheck && InGame()) {
+				nextEquipmentCheck = now + EQUIPMENT_INTERVAL;
+				// Our look, once per session (and again after a plastic surgeon: it's compared each time).
+				auto face = Face::Read(RE::PlayerCharacter::GetSingleton()->GetNPC());
+				// With LooksMenu, its body sliders and overlays too: the face waits for the first read of them (a moment), so
+				// that friends do not make our stand-in once without them and again with them.
+				face.bodyMorphs = LooksMenu::PlayerMorphs();
+				face.overlays = LooksMenu::PlayerOverlays();
+				if (face.race != 0 && LooksMenu::Settled() && (!sentFace || *sentFace != face)) {
+					if (welcomed) {
+						SendOut(Protocol::Encode(face, Protocol::MessageType::kReportFace), true);
+					}
+					if (echo) {
+						RemotePlayers::SetFace(ECHO_ID, face);
+					}
+					sentFace = std::move(face);
+				}
+				// The mods too: a barrel swapped at a workbench is a change, and their stand-in's copy is built with them.
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				Protocol::Equipment equipment{ 0, Equipment::ReadInOrder(player), Equipment::ReadMods(player) };
+				Equipment::AddEnteredPieces(player, equipment);
+				if (!sentEquipment || *sentEquipment != equipment) {
+					if (welcomed) {
+						SendOut(Protocol::Encode(equipment, Protocol::MessageType::kEquipment), true);
+					}
+					if (echo) {
+						RemotePlayers::SetEquipment(ECHO_ID, equipment.items, equipment.mods);
+					}
+					sentEquipment = std::move(equipment);
+				}
+				// The factions our player is in, for our stand-ins: read each time, so a quest's change and a loaded save's go alike.
+				auto factions = StandInFactions::Listed(Rolls::FactionsOf(player));
+				if (StandInFactions::SayDue(saidFactions, factions.factions, now)) {
+					if (StandInFactions::Changed(saidFactions, factions.factions)) {
+						REX::INFO("Session: our player is in factions {}{}", StandInFactions::Text(factions.factions),
+							factions.cut ? std::format("; {} more are not told, past the most a message holds", factions.cut) : std::string{});
+					}
+					if (welcomed) {
+						SendOut(Protocol::Encode(Protocol::PlayerFactions{ 0, factions.factions }), true);
+					}
+					if (echo) {
+						RemotePlayers::SetFactions(ECHO_ID, factions.factions);
+					}
+					saidFactions = StandInFactions::Said{ std::move(factions.factions), now };
+				}
+			}
+		}
+
+		void DoWorldSync(Clock::time_point)
+		{
+			// Events from our world go to the server only while we're in a session, and not from the
+			// opening (see Story::InOpening). Sent before WorldSync::Frame runs: a death it finds this frame
+			// leaves next frame, after the takeover claim the same hit makes (NpcSync::OnLocalInteraction, sent
+			// below this frame). The server believes our kill of an NPC another game runs only once it has that
+			// claim (Server.cpp, handleDeath), so this order is what keeps a one-shot kill.
+			SendWorldEvents();
+			WorldSync::Frame(welcomed && hostedServer && hostedServer->Running());
+			if (WorldSync::TakeStoryBodyLeft() && wentBackNotice.OnStoryBody()) {
+				REX::INFO("Session: the session went back with a save of the host's to before the death of a story's character, who stays dead here");
+				Notify("back.friend_load");
+			}
+		}
+
+		void DoStorage(Clock::time_point)
+		{
+			if (welcomed && !Story::InOpening()) {
+				Storage::Frame();
+			} else if (!welcomed && InGame()) {
+				Storage::IdleFrame();
+			}
+		}
+
+		void DoNpcSync(Clock::time_point)
+		{
+			if (welcomed) {
+				NpcSync::Frame(hostedServer && hostedServer->Running());
+				Sneaking::Frame();  // after the NPCs that changed hands
+				RollHook::Frame();  // the session's rolls written on our NPCs that aren't loaded
+				ItemRollHook::Frame(hostedServer && hostedServer->Running());  // the respawn epoch leveled items are seeded with
+				Spawns::Frame();
+				Companions::Frame();  // what our Followers aliases hold, and a refused recruit's dismissal
+			} else {
+				Spawns::IdleFrame();  // the hits on our player by our encounter actors, taken as they come
+			}
+			CombatReactions::Frame(welcomed);  // the friends' companions a hit of ours leaves calm
+			VatsTargets::Frame(welcomed);  // the friends' companions VATS leaves out (bVatsSkipsFriendsCompanions); none out of a session
+			// In a session: the host's attacks reported, a friend's mirrored, a friend's own roll at the host's settlement stopped.
+			// Out of one too: what a session left behind (a load's leftovers, the runs being closed down as it ended).
+			SettlementAttacks::Frame(welcomed);
+			for (auto& packet : Companions::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+			for (auto& packet : SettlementAttacks::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+			for (auto& packet : RealTime::TakeOutgoing()) {  // in VATS or not, and our time multiplier (game/VatsTime.h)
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoQuestSync(Clock::time_point)
+		{
+			StoryShare::Frame(welcomed, hostedServer && hostedServer->Running());
+			for (auto& packet : StoryShare::TakeOutgoing()) {  // the plan ahead of its quests' stages
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+			QuestSync::Frame(welcomed, hostedServer && hostedServer->Running());
+			QuestTallies::Frame(welcomed, hostedServer && hostedServer->Running());
+			SettlementGoals::Frame(welcomed);
+			if (welcomed) {
+				TerminalSync::Frame();
+			}
+			for (auto& packet : TerminalSync::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoAchievements(Clock::time_point)
+		{
+			Achievements::Frame();
+			if (WorldSync::InWorld()) {
+				StageBoxes::Keep();
+			}
+		}
+
+		void DoQuestReports(Clock::time_point)
+		{
+			// Our quest reports wait while we join or rejoin a session (an address to connect to; a host's own
+			// server is one), and playing alone they are dropped: a session joined later doesn't get them.
+			for (auto& packet : QuestSync::TakeOutgoing(welcomed, welcomed || !serverAddress.empty())) {
+				SendOut(std::move(packet), true);
+			}
+		}
+
+		void DoQuestRewards(Clock::time_point)
+		{
+			QuestRewards::Frame(welcomed);
+			for (auto& packet : QuestRewards::TakeOutgoing(welcomed)) {
+				SendOut(std::move(packet), true);
+			}
+		}
+
+		void DoParkedSuits(Clock::time_point)
+		{
+			ParkedSuits::Frame(welcomed);  // out of a session too: a suit our player uses alone is theirs in the next one
+			for (auto& packet : ParkedSuits::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoNpcReports(Clock::time_point)
+		{
+			// After NpcSync::Frame and WorldSync::Frame: this frame's takeover claims leave ahead of the deaths
+			// WorldSync found this frame (see above). Our runtime NPCs' spawns (and their release after a load) go ahead of
+			// NpcSync's states and releases of them.
+			for (auto& packet : Spawns::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+			for (auto& packet : NpcSync::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet.data), packet.reliable);
+				}
+			}
+
+			for (auto& packet : Sneaking::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoPartyClock(Clock::time_point)
+		{
+			Party::Frame();
+			if (welcomed) {
+				WorldClock::Frame();
+			}
+			if (welcomed && InGame()) {
+				Together::Frame(localId);
+			}
+			for (const auto& line : Chat::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(Protocol::Encode(line, Protocol::MessageType::kReportChat), true);
+				}
+			}
+			for (const auto& word : Together::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(Protocol::Encode(word, Protocol::MessageType::kReportTogether), true);
+				}
+			}
+			for (auto& packet : Party::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+			if (welcomed) {
+				Rides::Frame();
+			}
+			for (auto& packet : Rides::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+			for (auto& packet : WorldClock::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), false);
+				}
+			}
+		}
+
+		void DoMapWorkshop(Clock::time_point)
+		{
+			if (welcomed) {
+				MapShare::Frame();
+				WorkshopSync::Frame(hostedServer && hostedServer->Running());
+			} else {
+				WorkshopSync::Sweep();  // copies left to delete when the session ended go once their cell is loaded
+			}
+			if (welcomed) {
+				if (const auto word = PlacingPreview::Say(InGame() ? WorkshopSync::HeldPiece() : std::nullopt)) {
+					SendOut(Protocol::Encode(word->said), word->reliable);
+				}
+			}
+			for (auto& packet : WorkshopSync::TakeOutgoing(welcomed)) {
+				SendOut(std::move(packet), true);
+			}
+			for (auto& packet : MapShare::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoDrops(Clock::time_point)
+		{
+			if (welcomed && InGame()) {
+				Drops::Frame();
+			}
+			for (auto& packet : Drops::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoGifts(Clock::time_point)
+		{
+			if (welcomed && InGame()) {
+				Gifts::Frame();
+			} else if (!welcomed && InGame()) {
+				Gifts::AloneFrame();
+			}
+			for (auto& packet : Gifts::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoTrades(Clock::time_point)
+		{
+			if (welcomed && InGame()) {
+				Trades::Frame();
+			} else if (InGame()) {
+				Trades::Settle();
+			}
+			for (auto& packet : Trades::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoTraps(Clock::time_point)
+		{
+			// The world's traps (out of the opening: its world isn't the session's).
+			if (welcomed && InGame() && !Story::InOpening()) {
+				Traps::Frame();
+			}
+			// What a dying NPC drops goes back into its body, as in every game (DeathDropRules.h); not in a game on its own.
+			DeathDrops::Frame(welcomed && InGame() && !Story::InOpening());
+			for (auto& packet : Traps::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoRacks(Clock::time_point)
+		{
+			// Weapons on weapon racks: ours told, friends' shown (out of the opening, as the traps).
+			if (welcomed && InGame() && !Story::InOpening()) {
+				RackDisplays::Frame();
+			}
+			for (auto& packet : RackDisplays::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoFrameLoans(Clock::time_point)
+		{
+			// Power armor lent between players: in a session or not, as a loan worn when the session ended, or the clean-up
+			// after loading a save made in a borrowed frame, goes on.
+			if (InGame()) {
+				FrameLoans::Frame();
+			}
+			for (auto& packet : FrameLoans::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoConversations(Clock::time_point)
+		{
+			Conversations::Frame(welcomed);
+			for (auto& packet : Conversations::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoRadioTogether(Clock::time_point)
+		{
+			if (welcomed && InGame() && !Story::InOpening()) {
+				RadioTogether::Frame(GamePaused());
+			}
+			for (auto& packet : RadioTogether::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoMovedObjects(Clock::time_point)
+		{
+			MovedObjects::Frame(welcomed && !Story::InOpening());
+			for (auto& packet : MovedObjects::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet.data), packet.reliable);
+				}
+			}
+		}
+
+		void DoDestructibles(Clock::time_point)
+		{
+			Destructibles::Frame(welcomed && !Story::InOpening());
+			for (auto& packet : Destructibles::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoOverboss(Clock::time_point)
+		{
+			Overboss::Frame(welcomed && !Story::InOpening());
+			if (const auto shield = Overboss::TakeShield(); shield && welcomed) {
+				SendOut(Protocol::Encode(*shield), true);
+			}
+		}
+
+		void DoVoice(Clock::time_point)
+		{
+			Voice::Frame(welcomed);
+			for (auto& packet : Voice::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), false);
+				}
+			}
+
+		}
+
+		void DoFriendReports(Clock::time_point)
+		{
+			client->WatchQueue(FriendReports::Sending() != 0);
+			FriendReports::Frame(client->QueuedReliable());
+			for (auto& packet : FriendReports::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
+		void DoLooksMenu(Clock::time_point)
+		{
+			if (InGame()) {
+				LooksMenu::Frame();
+			}
+		}
+
+		void DoRemotePlayers(Clock::time_point)
+		{
+			RemotePlayers::Update();
+		}
+
+		void DoCompass(Clock::time_point)
+		{
+			Compass::Frame();
+			MenuIcons::Frame();
+			FriendMap::Frame();
+			MenuBadges::Frame();
+			PlacingPreview::Frame();
+		}
+
+		void DoVehicles(Clock::time_point)
+		{
+			VehicleModels::Frame();
+		}
+
+		void DoAnimations(Clock::time_point)
+		{
+			if (InGame()) {
+				FadeWatch::Frame();
+				SyncAnimProbe::Frame();  // dev channel only: the probe's later reads
+				KillMoveSync::Frame();   // friends' kill moves played here, let go as they end
+				GrabSync::Frame();       // creatures' grabs of players, ours and friends', followed to their end
+				Equipment::ClimbFrame(); // a stand-in's climb into its power armor or out of it (RemotePlayers), or the dev channel's paclimb
+			}
+		}
+
+		void DoPuppets(Clock::time_point)
+		{
+			Puppets::Tick();
+		}
+
+		// A failing part of the world's kind can't be left out for long: a session whose storage, quests or NPCs stand still
+		// in one game drifts apart from the others'. The rest (a look, a sound, a mark on the map) can.
+		enum class Without : bool
+		{
+			kLogged,       // it is tried again each frame, and the session goes on
+			kEndsSession,  // failing for PartGuard::GIVE_UP_AFTER, it ends the session here, saved as on any other leave
+		};
+
+		struct FramePart
+		{
+			void (*work)(Clock::time_point);
+			Perf::Part       perf;  // its name, in the log and in the dev channel's `perf`
+			const char*      label;
+			Without          without;
+			PartGuard::Watch watch{};
+		};
+
+		FramePart Part(const char* a_name, void (*a_work)(Clock::time_point), Without a_without)
+		{
+			return { a_work, Perf::Named(a_name), a_name, a_without };
+		}
+
+		// The order matters where a part's comment says so. A new part goes here, with its place, name and kind.
+		std::vector<FramePart>& FrameParts()
+		{
+			using enum Without;
+			static std::vector<FramePart> parts{
+				Part("Story", &DoStory, kEndsSession),  // first: the rest of the session checks it
+				Part("Steam", &DoSteam, kLogged),
+				Part("Packets", &DoPackets, kEndsSession),
+				Part("Leaving", &DoLeaving, kEndsSession),
+				Part("Hosting", &DoHosting, kEndsSession),
+				Part("OurState", &DoOurState, kEndsSession),
+				Part("Weapons", &DoWeapons, kLogged),
+				Part("OurLook", &DoOurLook, kLogged),
+				Part("WorldSync", &DoWorldSync, kEndsSession),
+				Part("Storage", &DoStorage, kEndsSession),
+				Part("NpcSync", &DoNpcSync, kEndsSession),
+				Part("QuestSync", &DoQuestSync, kEndsSession),
+				Part("Achievements", &DoAchievements, kLogged),
+				Part("QuestReports", &DoQuestReports, kEndsSession),
+				Part("QuestRewards", &DoQuestRewards, kEndsSession),
+				Part("NpcReports", &DoNpcReports, kEndsSession),  // after WorldSync: a claim leaves ahead of the death it goes with
+				Part("ParkedSuits", &DoParkedSuits, kLogged),  // after NpcSync: which frames are ours to tell of
+				Part("PartyClock", &DoPartyClock, kLogged),
+				Part("MapWorkshop", &DoMapWorkshop, kEndsSession),
+				Part("Drops", &DoDrops, kEndsSession),
+				Part("Gifts", &DoGifts, kEndsSession),
+				Part("Trades", &DoTrades, kEndsSession),
+				Part("Traps", &DoTraps, kLogged),
+				Part("Racks", &DoRacks, kLogged),
+				Part("FrameLoans", &DoFrameLoans, kEndsSession),
+				Part("Conversations", &DoConversations, kLogged),
+				Part("RadioTogether", &DoRadioTogether, kLogged),
+				Part("MovedObjects", &DoMovedObjects, kLogged),
+				Part("Destructibles", &DoDestructibles, kLogged),
+				Part("Overboss", &DoOverboss, kLogged),
+				Part("Voice", &DoVoice, kLogged),
+				Part("FriendReports", &DoFriendReports, kLogged),
+				Part("LooksMenu", &DoLooksMenu, kLogged),
+				Part("RemotePlayers", &DoRemotePlayers, kEndsSession),
+				Part("Vehicles", &DoVehicles, kLogged),  // after RemotePlayers, which has where their drivers are drawn
+				Part("Compass", &DoCompass, kLogged),
+				Part("Animations", &DoAnimations, kLogged),
+				Part("Puppets", &DoPuppets, kLogged),
+			};
+			return parts;
+		}
+
+		// The part a_name has failed for so long that the session ends here: left, or stopped when we host it, the way the menu
+		// does it, so the shared containers' shares are handed out and the session is saved.
+		void EndForPart(const char* a_name, Clock::time_point a_now)
+		{
+			if (!hostedServer && !welcomed) {
+				return;
+			}
+			if (going) {
+				// Under way. Its own end (GoingFrame) may be in the very part that fails.
+				if (a_now >= going->by) {
+					hostedServer ? StopHostingNow() : LeaveNow();
+				}
+				return;
+			}
+			REX::ERROR("Session: {} fails every time; the session ends in this game", a_name);
+			Notify(hostedServer ? "session.fault_stopped" : "session.fault_left");
+			if (hostedServer) {
+				Config::Mutable().host = false;  // for this run only: bHost would start it again at once
+				// (Should handing out the shares throw, `going` is set by then: the next time this part is given up on, past
+				// going->by, stops the hosting above.)
+				StopHosting(true);
+				return;
+			}
+			try {
+				Leave();
+			} catch (const std::exception& e) {
+				REX::ERROR("Session: leaving the usual way failed too: {}", e.what());  // the shares may be in the part that fails
+				LeaveNow();
+			}
+		}
 	}
 
 	void Frame()
@@ -2497,618 +3702,25 @@ namespace Session
 		if (const auto call = CallGuard::TakeUnshown()) {
 			Notify("session.call_guard", { { "call", *call } });
 		}
-		// Each stretch below is a part of the dev channel's `perf`, the packets it sends included.
-		Perf::Stretches perf;
-		PERF_NEXT(perf, "Story");
-		WeaponFire::Install();  // no-op once hooked; the player may not exist at startup
-		// First: the rest of the session checks it. A new character with no name yet is held wherever it is, but on the dev
-		// channel: the rig's coc character never gets a name, and its files are its own.
-		Story::Frame(!Config::Get().devChannel && InGame() && binding.Unnamed(CurrentCharacter()));
-		if (Story::InVaultStart()) {
-			binding.OnVaultOpening();  // a Vault 111 start is held as it always was, and no longer (not a walk into the vault)
-		}
-		if (Story::Why() != Story::Opening::kUnnamed || Story::InVaultPlaces()) {
-			unnamedSince.reset();  // nor in the vault's places: a vanilla start is unnamed there until the Vault-Tec form
-		} else if (!unnamedSince) {
-			unnamedSince = now;
-		} else if (now - *unnamedSince >= UNNAMED_NOTICE_AFTER && (Config::Get().host || !serverAddress.empty()) && !std::exchange(unnamedTold, true)) {
-			Notify("session.unnamed_waits");  // a start that never asks for a name: the session would wait for good
-		}
-
-		PERF_NEXT(perf, "Steam");
-		if (steamMode) {
-			Steam::Frame();
-			HandleSteamJoin();
-		}
-
-		// Our hits on copies the engine has told us of are booked before any packet of this frame is heard: a runner's
-		// health report heard first would heal a shot back whose event was not booked yet (CopyHealth::Book::Heard).
-		CopyWatch::TakeHits();
-
-		PERF_NEXT(perf, "Packets");
-		// Events first: reconnecting must not happen before a disconnect has been handled.
-		for (auto& event : client->Poll()) {
-			if (leaveAfterPoll || unprovenAfterPoll) {
-				break;  // nothing more of this connection is taken
-			}
-			switch (event.type) {
-			case ClientConnection::Event::Type::kConnected:
-				{
-					lastFailure = ClientConnection::Failure::kNone;
-					joiner.Reset();
-					const auto& settings = Config::Get();
-					Protocol::Hello hello;
-					hello.contentHash = contentHash;
-					hello.name = PlayerName();
-					sentName = hello.name;
-					BugReport::Note(sentName, BugReport::Name::kOwn);  // the name the others see us by (a character's, or the ini's): out of the bug report
-					// The password never travels as typed: it answers the server's challenge (kChallenge), so a server we join
-					// never reads it. Our own server (in this game, over this machine's loopback) is shown its host token for
-					// this run instead, which makes us the host there and needs no password; read each time, so a server
-					// started again has its new one.
-					if (hostedServer) {
-						const auto token = hostedServer->HostToken();
-						hello.proof.assign(token.begin(), token.end());
-					}
-					hello.appearance = settings.myAppearance ? settings.myAppearance : DefaultAppearance();
-					hello.world = SessionSteps::OnHello(binding, WorldSync::Loot(), CurrentCharacter());
-					hello.identity = OurIdentity();
-					hello.plugins = plugins;
-					// Only a game the mod is not built for says its version (Protocol::Hello::gameVersion).
-					if (const auto game = Startup::GetGameVersion(); game != StartupCheck::GAME) {
-						hello.gameVersion = StartupCheck::Name(game);
-					}
-					sentHello = hello;
-					SendOut(Protocol::Encode(hello), true);
-					REX::INFO("[tla] g hello");  // the TLA+ check of a run (Drops.cpp, specs/tla/README.md)
-					hostMods.OnConnected();
-				}
-				break;
-			case ClientConnection::Event::Type::kDisconnected:
-				{
-					const bool wasWelcomed = welcomed;
-					OnDisconnected();
-					lastFailure = event.failure;
-					// The host's allowed addresses keep ours out: said like a refusal (the menu shows it too), and tried again in
-					// a minute rather than every few seconds.
-					if (lastFailure == ClientConnection::Failure::kNotAllowed && !hostedServer) {
-						const auto answer = refusals.OnReject(AddressAllowList::REFUSAL);
-						if (answer.notify) {
-							Say(Text::Format("session.notice", { { "text", Text::Reject(AddressAllowList::REFUSAL) } }),
-								Text::FormatEnglish("session.notice", { { "text", Text::Reject(AddressAllowList::REFUSAL, Text::OwnVersion(), true) } }));
-						}
-						nextConnectAttempt = Clock::now() + answer.retryIn;
-					}
-					// A friend who typed a wrong address is told once; the game goes on trying every few seconds.
-					const bool nothingCame = lastFailure == ClientConnection::Failure::kResolve || lastFailure == ClientConnection::Failure::kNoAnswer;
-					if (!wasWelcomed && nothingCame && !failureTold && !hostedServer && !serverAddress.empty() && !SteamTransport::ParseAddress(serverAddress)) {
-						failureTold = true;
-						std::string_view host;
-						std::uint16_t    port = Config::Get().port;
-						static_cast<void>(UiAddressEntry::Split(serverAddress, host, port, Config::Get().port));
-						Notify(lastFailure == ClientConnection::Failure::kResolve ? "session.bad_name" : "session.no_answer", { { "port", port } });
-					}
-				}
-				break;
-			case ClientConnection::Event::Type::kPacket:
-				lastHeard = std::chrono::steady_clock::now();
-				Spawns::Heard(*lastHeard);
-				Receive(event.data);
-				break;
+		// Each part under a guard of its own (PartGuard.h), timed for the dev channel's `perf`, the packets it sends included.
+		const char* gaveUp = nullptr;
+		for (auto& part : FrameParts()) {
+			const bool over = PartGuard::Run(
+				part.watch, now,
+				[&] {
+					const Perf::Scope timed{ part.perf };
+					part.work(now);
+				},
+				[&](std::string_view a_what, std::uint32_t a_failures) {
+					REX::ERROR("Session: {} failed ({} so far); the other parts go on: {}", part.label, a_failures, a_what);
+				});
+			if (over && part.without == Without::kEndsSession && !gaveUp) {
+				gaveUp = part.label;
 			}
 		}
-		if (std::exchange(leaveAfterPoll, false)) {
-			Leave();
-			Notify("session.host_other_session");
+		if (gaveUp) {
+			EndForPart(gaveUp, now);
 		}
-		if (std::exchange(removedAfterPoll, false)) {
-			REX::INFO("Session: the host removed us or refused us for a ban; not reconnecting");
-			Leave();
-		}
-		if (std::exchange(unprovenAfterPoll, false)) {
-			// Someone who doesn't have the password answers at that address (or the host changed it): not joined, not retried.
-			REX::WARN("Session: the server did not prove it has the session's password; left, not reconnecting");
-			if (!joiner.WasAsked()) {
-				joinPassword.NotAsked(serverAddress);  // the host may have taken the password off: joining again is the player's choice
-			}
-			Leave();
-			Notify("session.server_unproven");
-		}
-
-		PERF_NEXT(perf, "Hosting");
-		BackFrame(now);
-		if (hostedServer) {
-			if (const auto answer = hostedServer->TakeBackAnswer(); answer && backNotice.OnAnswer(answer->first, answer->second)) {
-				Notify("back.hosting");
-			}
-		}
-		// Once a second, hosting follows the character that is loaded (CharacterBinding::Tracker::Check). Steam's lobby
-		// and rich presence come with the server, so friends can't even try before our own game is in.
-		if (now >= nextCharacterCheck) {
-			nextCharacterCheck = now + CHARACTER_CHECK_INTERVAL;
-			// Our name, once a second while in the session: a joiner who connected before naming a new character
-			// in the opening said hello under the Steam name, and sends the character's once it is there. Only in
-			// the world: at the main menu or between saves the character's name may be missing, and the others
-			// would see us renamed to the Steam name and back.
-			if (welcomed && InGame()) {
-				if (auto name = PlayerName(); name != sentName) {
-					sentName = std::move(name);
-					BugReport::Note(sentName, BugReport::Name::kOwn);
-					REX::INFO("Session: our name changed; telling the others");
-					SendOut(Protocol::Encode(Protocol::Rename{ 0, sentName }, Protocol::MessageType::kRename), true);
-				}
-			}
-			const auto unnamed = binding.UnnamedId();
-			const auto step = binding.Check(LinkNow(), { CurrentCharacter(), InGame(), Story::InOpening() });
-			if (unnamed && !binding.UnnamedId()) {
-				REX::INFO("Session: the new character is named: {:016X} -> {:016X} (in the opening: {})", *unnamed, CurrentCharacter(), Story::Why() == Story::Opening::kVault);
-			}
-			switch (step) {
-			case CharacterBinding::Step::kStopHosting:
-				StopHosting(false);
-				Notify("session.character_changed_host");
-				break;
-			case CharacterBinding::Step::kStartHosting:
-				if (now >= nextHostAttempt) {
-					nextHostAttempt = now + RECONNECT_DELAY;
-					auto error = StartHosting();
-					if (!error.empty() && error != lastHostError) {
-						Hud::Notify(Text::Format("session.notice", { { "text", error } }));  // StartHosting logged the English
-					}
-					lastHostError = std::move(error);
-				}
-				break;
-			default:
-				break;
-			}
-		}
-
-		if (!serverAddress.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && now >= nextConnectAttempt && InGame()) {
-			nextConnectAttempt = now + RECONNECT_DELAY;
-			CallGuardSetup::LookForHooks("connecting");  // a hook put on the network functions since the last look
-			if (const auto host = SteamTransport::ParseAddress(serverAddress); host != 0 && !Steam::Reach(host, Config::Get().forceSteamRelay)) {
-				Leave();
-				Notify("session.no_relay");
-			} else {
-				client->Connect(serverAddress, Config::Get().port);
-			}
-		}
-
-		PERF_NEXT(perf, "OurState");
-		if ((welcomed || echo) && now >= nextSend) {
-			// On schedule rather than "a full interval after this frame": at 60 fps that would
-			// often wait an extra frame and send at 20 Hz.
-			nextSend += SEND_INTERVAL;
-			if (nextSend <= now) {
-				nextSend = now + SEND_INTERVAL;  // fell behind (a hitch or the first send)
-			}
-			if (auto state = SampleLocalState(now)) {
-				if (welcomed) {
-					SendOut(Protocol::Encode(*state), false);
-				}
-				if (echo) {
-					state->x += echoOffsetX;
-					state->y += echoOffsetY;
-					RemotePlayers::PushState(ECHO_ID, *state);
-				}
-			}
-		}
-
-		PERF_NEXT(perf, "Weapons");
-		// Shots: ours and those of NPCs we run. Unreliable: a late shot is worse than a lost one. Each
-		// carries the shooter's gun sound, which others' copies of the gun can't pick (no mods), and for the same reason
-		// what the gun fires (the gun's record at the send, read once for all its shots; a gunshot of ours only: a swing
-		// fires nothing); ours say where we aimed as each left too (one entry a shot: ShotAim::Sent, none for a swing).
-		const auto shots = WeaponFire::TakeShots();
-		if (!shots.aims.empty()) {
-			CopyWatch::OurShots();  // a drop on a copy it points at, with no hit event, is the shot's (CopyHealth::SHOT_REACH)
-		}
-		const auto npcShots = WeaponFire::TakeNpcShots();
-		if (rulesSayAt && Clock::now() >= *rulesSayAt) {
-			rulesSayAt.reset();
-			if (const auto notice = HostRules::ChangeNotice(rulesBefore, HostRules::Get()); HostRules::InSession() && !notice.empty()) {
-				Hud::Notify(notice);
-			}
-		}
-		const auto killMoves = KillMoveSync::TakeReports();  // taken out of a session too, so none waits for one
-		const auto grabs = GrabSync::TakeReports(localId);
-		const auto vitals = CreatureKills::TakeVitals();
-		const auto sound = shots.aims.empty() ? 0 : WeaponFire::ShotSound(RE::PlayerCharacter::GetSingleton());
-		const auto projectile = shots.fires == 0 ? 0 : WeaponFire::ShotProjectile(RE::PlayerCharacter::GetSingleton());
-		if (welcomed) {
-			for (const auto& move : killMoves) {
-				SendOut(Protocol::Encode(move, Protocol::MessageType::kReportKillMove), true);
-			}
-			for (const auto& grab : grabs) {
-				SendOut(Protocol::Encode(grab, Protocol::MessageType::kReportPlayerGrab), true);
-			}
-			if (vitals) {
-				SendOut(Protocol::Encode(*vitals, Protocol::MessageType::kReportVitals), true);
-			}
-			for (std::size_t i = 0; i < shots.aims.size(); ++i) {
-				const auto& aim = shots.aims[i];
-				SendOut(Protocol::Encode(Protocol::Shot{ 0, 0, Protocol::ShotAction::kShot, sound, aim.heading, aim.pitch, ShotAim::ProjectileOf(i, shots.fires, projectile) }, Protocol::MessageType::kReportShot), false);
-			}
-			// One our game made at runtime fires under the spawn id we share it as.
-			for (const auto id : npcShots) {
-				const auto wire = Protocol::IsSpawnRef(id) ? Spawns::OwnIdOf(id) : id;
-				if (wire && NpcSync::RunsLocally(wire)) {
-					const auto npcSound = WeaponFire::ShotSound(SaveGuard::LookUp<RE::Actor>(id));
-					SendOut(Protocol::Encode(Protocol::Shot{ 0, wire, Protocol::ShotAction::kShot, npcSound }, Protocol::MessageType::kReportShot), false);
-				}
-			}
-		}
-		if (echo) {
-			for (std::size_t i = 0; i < shots.aims.size(); ++i) {
-				RemotePlayers::PlayShot(ECHO_ID, sound, shots.aims[i], ShotAim::ProjectileOf(i, shots.fires, projectile));
-			}
-		}
-
-		// The explosions our player and our NPCs set off: the others set them off at the same spot. Reliable, unlike shots:
-		// the game that runs an NPC one reaches deals its blow there, and a lost report was a blow dealt nowhere.
-		WeaponFire::Frame();
-		CastBlasts();
-		for (const auto& explosion : WeaponFire::TakeExplosions()) {
-			if (welcomed) {
-				SendOut(Protocol::Encode(explosion, Protocol::MessageType::kReportExplosion), true);
-			}
-		}
-
-		// Reloads and aiming (ours and our NPCs'). The Pip-Boy light travels in the status message.
-		auto actions = WeaponFire::TakeActions();
-		const auto npcActions = WeaponFire::TakeNpcActions();
-		if (welcomed) {
-			for (const auto action : actions) {
-				SendOut(Protocol::Encode(Protocol::Shot{ 0, 0, action }, Protocol::MessageType::kReportShot), false);
-			}
-			for (const auto& [id, action] : npcActions) {
-				const auto wire = Protocol::IsSpawnRef(id) ? Spawns::OwnIdOf(id) : id;
-				if (wire && NpcSync::RunsLocally(wire)) {
-					SendOut(Protocol::Encode(Protocol::Shot{ 0, wire, action }, Protocol::MessageType::kReportShot), false);
-				}
-			}
-		}
-		if (echo) {
-			for (const auto action : actions) {
-				RemotePlayers::PlayAction(ECHO_ID, action);
-			}
-		}
-
-		PERF_NEXT(perf, "OurLook");
-		// Getting into a power armor frame is told at once, not at the next check: friends' stand-ins climb in with them.
-		if (const bool entering = (welcomed || echo) && InGame() && Equipment::FrameEntered(RE::PlayerCharacter::GetSingleton()); entering != enteringFrame) {
-			enteringFrame = entering;
-			if (entering) {
-				nextEquipmentCheck = now;
-			}
-		}
-		if ((welcomed || echo) && now >= nextEquipmentCheck && InGame()) {
-			nextEquipmentCheck = now + EQUIPMENT_INTERVAL;
-			// Our look, once per session (and again after a plastic surgeon: it's compared each time).
-			auto face = Face::Read(RE::PlayerCharacter::GetSingleton()->GetNPC());
-			// With LooksMenu, its body sliders and overlays too: the face waits for the first read of them (a moment), so
-			// that friends do not make our stand-in once without them and again with them.
-			face.bodyMorphs = LooksMenu::PlayerMorphs();
-			face.overlays = LooksMenu::PlayerOverlays();
-			if (face.race != 0 && LooksMenu::Settled() && (!sentFace || *sentFace != face)) {
-				if (welcomed) {
-					SendOut(Protocol::Encode(face, Protocol::MessageType::kReportFace), true);
-				}
-				if (echo) {
-					RemotePlayers::SetFace(ECHO_ID, face);
-				}
-				sentFace = std::move(face);
-			}
-			// The mods too: a barrel swapped at a workbench is a change, and their stand-in's copy is built with them.
-			const auto player = RE::PlayerCharacter::GetSingleton();
-			Protocol::Equipment equipment{ 0, Equipment::Read(player), Equipment::ReadMods(player) };
-			Equipment::AddEnteredPieces(player, equipment);
-			if (!sentEquipment || *sentEquipment != equipment) {
-				if (welcomed) {
-					SendOut(Protocol::Encode(equipment, Protocol::MessageType::kEquipment), true);
-				}
-				if (echo) {
-					RemotePlayers::SetEquipment(ECHO_ID, equipment.items, equipment.mods);
-				}
-				sentEquipment = std::move(equipment);
-			}
-			// The factions our player is in, for our stand-ins: read each time, so a quest's change and a loaded save's go alike.
-			auto factions = StandInFactions::Listed(Rolls::FactionsOf(player));
-			if (StandInFactions::SayDue(saidFactions, factions.factions, now)) {
-				if (StandInFactions::Changed(saidFactions, factions.factions)) {
-					REX::INFO("Session: our player is in factions {}{}", StandInFactions::Text(factions.factions),
-						factions.cut ? std::format("; {} more are not told, past the most a message holds", factions.cut) : std::string{});
-				}
-				if (welcomed) {
-					SendOut(Protocol::Encode(Protocol::PlayerFactions{ 0, factions.factions }), true);
-				}
-				if (echo) {
-					RemotePlayers::SetFactions(ECHO_ID, factions.factions);
-				}
-				saidFactions = StandInFactions::Said{ std::move(factions.factions), now };
-			}
-		}
-
-		PERF_NEXT(perf, "WorldSync");
-		// Events from our world go to the server only while we're in a session, and not from the
-		// opening (see Story::InOpening). Sent before WorldSync::Frame runs: a death it finds this frame
-		// leaves next frame, after the takeover claim the same hit makes (NpcSync::OnLocalInteraction, sent
-		// below this frame). The server believes our kill of an NPC another game runs only once it has that
-		// claim (Server.cpp, handleDeath), so this order is what keeps a one-shot kill.
-		SendWorldEvents();
-		WorldSync::Frame(welcomed && hostedServer && hostedServer->Running());
-		if (welcomed && !Story::InOpening()) {
-			Storage::Frame();
-		}
-
-		PERF_NEXT(perf, "NpcSync");
-		if (welcomed) {
-			NpcSync::Frame(hostedServer && hostedServer->Running());
-			Sneaking::Frame();  // after the NPCs that changed hands
-			RollHook::Frame();  // the session's rolls written on our NPCs that aren't loaded
-			ItemRollHook::Frame(hostedServer && hostedServer->Running());  // the respawn epoch leveled items are seeded with
-			Spawns::Frame();
-			Companions::Frame();  // what our Followers aliases hold, and a refused recruit's dismissal
-		} else {
-			Spawns::IdleFrame();  // the hits on our player by our encounter actors, taken as they come
-		}
-		VatsTargets::Frame(welcomed);  // the friends' companions VATS leaves out (bVatsSkipsFriendsCompanions); none out of a session
-		// In a session: the host's attacks reported, a friend's mirrored, a friend's own roll at the host's settlement stopped.
-		// Out of one too: what a session left behind (a load's leftovers, the runs being closed down as it ended).
-		SettlementAttacks::Frame(welcomed);
-		for (auto& packet : Companions::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		for (auto& packet : SettlementAttacks::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		for (auto& packet : RealTime::TakeOutgoing()) {  // in VATS or not, and our time multiplier (game/VatsTime.h)
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		PERF_NEXT(perf, "QuestSync");
-		StoryShare::Frame(welcomed, hostedServer && hostedServer->Running());
-		for (auto& packet : StoryShare::TakeOutgoing()) {  // the plan ahead of its quests' stages
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		QuestSync::Frame(welcomed, hostedServer && hostedServer->Running());
-		SettlementGoals::Frame(welcomed);
-		if (welcomed) {
-			TerminalSync::Frame();
-		}
-		for (auto& packet : TerminalSync::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		PERF_NEXT(perf, "Achievements");
-		Achievements::Frame();
-		if (WorldSync::InWorld()) {
-			StageBoxes::Keep();
-		}
-		PERF_NEXT(perf, "QuestSync");
-		// Our quest reports wait while we join or rejoin a session (an address to connect to; a host's own
-		// server is one), and playing alone they are dropped: a session joined later doesn't get them.
-		for (auto& packet : QuestSync::TakeOutgoing(welcomed, welcomed || !serverAddress.empty())) {
-			SendOut(std::move(packet), true);
-		}
-		PERF_NEXT(perf, "QuestRewards");
-		QuestRewards::Frame(welcomed);
-		for (auto& packet : QuestRewards::TakeOutgoing(welcomed)) {
-			SendOut(std::move(packet), true);
-		}
-		PERF_NEXT(perf, "NpcSync");
-		// After NpcSync::Frame and WorldSync::Frame: this frame's takeover claims leave ahead of the deaths
-		// WorldSync found this frame (see above). Our runtime NPCs' spawns (and their release after a load) go ahead of
-		// NpcSync's states and releases of them.
-		for (auto& packet : Spawns::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		for (auto& packet : NpcSync::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet.data), packet.reliable);
-			}
-		}
-
-		for (auto& packet : Sneaking::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-
-		PERF_NEXT(perf, "PartyClock");
-		Party::Frame();
-		if (welcomed) {
-			WorldClock::Frame();
-		}
-		if (welcomed && InGame()) {
-			Together::Frame(localId);
-		}
-		for (const auto& line : Chat::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(Protocol::Encode(line, Protocol::MessageType::kReportChat), true);
-			}
-		}
-		for (const auto& word : Together::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(Protocol::Encode(word, Protocol::MessageType::kReportTogether), true);
-			}
-		}
-		for (auto& packet : Party::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		if (welcomed) {
-			Rides::Frame();
-		}
-		for (auto& packet : Rides::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		for (auto& packet : WorldClock::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), false);
-			}
-		}
-		PERF_NEXT(perf, "MapWorkshop");
-		if (welcomed) {
-			MapShare::Frame();
-			WorkshopSync::Frame(hostedServer && hostedServer->Running());
-		} else {
-			WorkshopSync::Sweep();  // copies left to delete when the session ended go once their cell is loaded
-		}
-		if (welcomed) {
-			if (const auto word = PlacingPreview::Say(InGame() ? WorkshopSync::HeldPiece() : std::nullopt)) {
-				SendOut(Protocol::Encode(word->said), word->reliable);
-			}
-		}
-		for (auto& packet : WorkshopSync::TakeOutgoing(welcomed)) {
-			SendOut(std::move(packet), true);
-		}
-		for (auto& packet : MapShare::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		PERF_NEXT(perf, "Drops");
-		if (welcomed && InGame()) {
-			Drops::Frame();
-		}
-		for (auto& packet : Drops::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		if (welcomed && InGame()) {
-			Gifts::Frame();
-		}
-		for (auto& packet : Gifts::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		if (welcomed && InGame()) {
-			Trades::Frame();
-		} else if (InGame()) {
-			Trades::Settle();
-		}
-		for (auto& packet : Trades::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		// The world's traps (out of the opening: its world isn't the session's).
-		if (welcomed && InGame() && !Story::InOpening()) {
-			Traps::Frame();
-		}
-		// What a dying NPC drops goes back into its body, as in every game (DeathDropRules.h); not in a game on its own.
-		DeathDrops::Frame(welcomed && InGame() && !Story::InOpening());
-		for (auto& packet : Traps::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		// Weapons on weapon racks: ours told, friends' shown (out of the opening, as the traps).
-		if (welcomed && InGame() && !Story::InOpening()) {
-			RackDisplays::Frame();
-		}
-		for (auto& packet : RackDisplays::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		// Power armor lent between players: in a session or not, as a loan worn when the session ended, or the clean-up
-		// after loading a save made in a borrowed frame, goes on.
-		if (InGame()) {
-			FrameLoans::Frame();
-		}
-		for (auto& packet : FrameLoans::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		PERF_NEXT(perf, "Conversations");
-		Conversations::Frame(welcomed);
-		for (auto& packet : Conversations::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		PERF_NEXT(perf, "RadioTogether");
-		if (welcomed && InGame() && !Story::InOpening()) {
-			RadioTogether::Frame(GamePaused());
-		}
-		for (auto& packet : RadioTogether::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		PERF_NEXT(perf, "MovedObjects");
-		MovedObjects::Frame(welcomed && !Story::InOpening());
-		for (auto& packet : MovedObjects::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet.data), packet.reliable);
-			}
-		}
-		Destructibles::Frame(welcomed && !Story::InOpening());
-		for (auto& packet : Destructibles::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-		PERF_NEXT(perf, "Overboss");
-		Overboss::Frame(welcomed && !Story::InOpening());
-		if (const auto shield = Overboss::TakeShield(); shield && welcomed) {
-			SendOut(Protocol::Encode(*shield), true);
-		}
-		PERF_NEXT(perf, "Voice");
-		Voice::Frame(welcomed);
-		for (auto& packet : Voice::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), false);
-			}
-		}
-
-		client->WatchQueue(FriendReports::Sending() != 0);
-		FriendReports::Frame(client->QueuedReliable());
-		for (auto& packet : FriendReports::TakeOutgoing()) {
-			if (welcomed) {
-				SendOut(std::move(packet), true);
-			}
-		}
-
-		PERF_NEXT(perf, "LooksMenu");
-		if (InGame()) {
-			LooksMenu::Frame();
-		}
-		PERF_NEXT(perf, "RemotePlayers");
-		RemotePlayers::Update();
-		PERF_NEXT(perf, "Compass");
-		Compass::Frame();
-		MenuIcons::Frame();
-		FriendMap::Frame();
-		MenuBadges::Frame();
-		PlacingPreview::Frame();
-		if (InGame()) {
-			FadeWatch::Frame();
-			SyncAnimProbe::Frame();  // dev channel only: the probe's later reads
-			KillMoveSync::Frame();   // friends' kill moves played here, let go as they end
-			GrabSync::Frame();       // creatures' grabs of players, ours and friends', followed to their end
-			Equipment::ClimbFrame(); // a stand-in's climb into its power armor or out of it (RemotePlayers), or the dev channel's paclimb
-		}
-		PERF_NEXT(perf, "Puppets");
-		Puppets::Tick();
 	}
 
 	void OnLoadStarting(std::uint8_t a_kind)
@@ -3122,8 +3734,11 @@ namespace Session
 		REX::INFO("Session: our game starts {} (our last state before it is {}): the others are told ({} loads told)", LoadingNotice::KindName(a_kind), sequence, loadsTold);
 	}
 
-	void OnBeforeLoad()
+	void OnBeforeLoad(std::string_view a_save)
 	{
+		loadedSave = a_save.substr(0, a_save.find('\0'));
+		backAgain.OnLoadBegins(Clock::now());
+		startAgain = false;  // for the world that goes now; hosting follows the next one's character as after any load (DoHosting)
 		// The others first: what follows can take a while, and our states stop here (the load clears our world).
 		OnLoadStarting(Protocol::LoadingKind::kSaveLoad);
 		binding.OnLoadStarting();
@@ -3135,7 +3750,7 @@ namespace Session
 	std::vector<std::uint8_t> SaveBackRecord() { return backWorld.Save(); }
 	void                      LoadBackRecord(std::span<const std::uint8_t> a_bytes) { backWorld.Loaded(a_bytes); }
 	void                      RevertBackRecord() { backWorld.Revert(); }
-	bool                      AsksToGoBack() { return backQuestion.Open(); }
+	bool                      AsksToGoBack() { return backQuestion.Open() || questsQuestion.Open(); }
 
 	std::string DevBack(std::string_view a_answer)
 	{
@@ -3146,7 +3761,15 @@ namespace Session
 			BackCallback{ backQuestion.Serial() }(a_answer == "go" ? SessionBack::Question::GO_BACK : SessionBack::Question::CARRY_ON);
 			return "answered";
 		}
-		return std::format("back: asking={} shown={} key={:016X} pieces={}", backQuestion.Open(), backQuestion.Shown(), backWorld.ToAsk(), backOffer ? backOffer->merged.piecesGone : 0);
+		if (a_answer == "yes" || a_answer == "no") {
+			if (!questsQuestion.Shown()) {
+				return "error: no question is shown";
+			}
+			QuestsCallback{ questsQuestion.Serial() }(static_cast<std::uint8_t>(a_answer == "yes" ? MORE_QUESTS_YES : MORE_QUESTS_NO));
+			return "answered";
+		}
+		return std::format("back: asking={} shown={} hosted={} again={} key={:016X} pieces={} questsAsking={} questsShown={}", backQuestion.Open(), backQuestion.Shown(), backHosted, backAgain.Waiting(), backWorld.ToAsk(), backOffer ? backOffer->merged.piecesGone : 0,
+			questsQuestion.Open(), questsQuestion.Shown());
 	}
 
 	void OnBeforeSaveOrLoad(bool a_load, std::string_view a_save)
@@ -3187,6 +3810,9 @@ namespace Session
 			}
 		});
 		step("the rack weapons", [save] { RackDisplays::DiscardCopies(save); });  // no copy of a friend's rack weapon is saved
+		if (save) {
+			step("the armor racks", [] { WorkshopSync::BeforeSaveRacks(); });  // no copy of a friend's rack is saved with armor on it
+		}
 		step("the gifts", [] {
 			Gifts::BeforeSaveOrLoad();  // no copy of a gift is saved; a take of one our player just made is claimed
 			for (auto& packet : Gifts::TakeOutgoing()) {
@@ -3202,12 +3828,14 @@ namespace Session
 		// Into the stand-ins' graveyard, which DespawnAll empties: no living copy is saved. One that lies dead is handed to our
 		// game before a save, and saved as its own corpses are.
 		step("the spawns", [a_load] { Spawns::DiscardCopies(a_load); });
+		step("the parked suits", [] { ParkedSuits::BeforeSaveOrLoad(); });  // no save holds a friend's pieces drawn on a frame of ours
 		step("the hug", [] { Together::BeforeSaveOrLoad(); });  // no save holds our player in one
 		step("the stand-ins", [save] { RemotePlayers::DespawnAll(save); });
 		step("the mirrors", [save] { NpcSync::ReleaseMirrors(save); });
 		step("the shields", [] { WeaponFire::EndAllShields(); });  // a ghost made against a friend's explosion is never saved
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
 		step("the menu badge", [] { MenuBadges::DropAll(); });  // a node in a stand-in's 3D, never saved: off before it goes all the same
+		step("the friends' vehicles", [] { VehicleModels::DropAll(); });  // the same, and their bodies out of the physics world
 		step("the pieces being placed", [] { PlacingPreview::DropAll(); });  // our own nodes in the cells' 3D, never saved: off all the same
 		step("going down", [] { Downed::OnBeforeSave(); });
 		step("the moved objects", [] { MovedObjects::BeforeSaveOrLoad(); });
@@ -3235,6 +3863,7 @@ namespace Session
 		// Only what must happen before the game is gone: the world is being torn down, so no stand-ins or HUD.
 		MenuBadges::AtExit();  // first: what the badge holds of the engine's is let go of without being freed
 		PlacingPreview::AtExit();  // the same of the pieces friends were placing
+		VehicleModels::AtExit();   // and of their vehicles
 		client->Disconnect();
 		const bool hosting = hostedServer != nullptr;
 		if (hostedServer) {
@@ -3251,81 +3880,101 @@ namespace Session
 	void OnGameLoaded(bool a_newGame)
 	{
 		// What we knew about the world described the game before the load.
-		WorldSync::Reset();
+		Guarded(LOADED, "WorldSync", [&] { WorldSync::Reset(); });
 		worldOut.Clear();  // what our world did while the link was down (sent before the load if we were in): of the world before it
-		QuestSync::Rebaseline();
-		StoryShare::OnGameLoaded();
-		SettlementGoals::OnGameLoaded();
-		QuestRewards::OnGameLoaded(a_newGame, CurrentCharacter());
-		Storage::OnGameLoaded();
-		Achievements::OnGameLoaded();
-		StageBoxes::OnGameLoaded();
-		MapShare::Rebaseline();
-		Downed::OnGameLoaded();
-		Party::OnGameLoaded();
-		Together::OnGameLoaded();
-		RemotePlayers::OnGameLoaded();
-		Spawns::OnGameLoaded();
-		FrameLoans::OnGameLoaded();  // after Spawns: our frames' spawns are let go
-		TerminalSync::OnGameLoaded();
-		Companions::OnGameLoaded();
-		SettlementAttacks::OnGameLoaded();
-		LooksMenu::OnGameLoaded();
-		WorldClock::Rebaseline();
-		MovedObjects::Reset();
-		Destructibles::Reset();
-		WorkshopSync::OnGameLoaded(a_newGame);
+		Guarded(LOADED, "QuestSync", [&] { QuestSync::Rebaseline(); });
+		Guarded(LOADED, "StoryShare", [&] { StoryShare::OnGameLoaded(); });
+		Guarded(LOADED, "SettlementGoals", [&] { SettlementGoals::OnGameLoaded(); });
+		Guarded(LOADED, "QuestRewards", [&] { QuestRewards::OnGameLoaded(a_newGame, CurrentCharacter()); });
+		Guarded(LOADED, "Storage", [&] { Storage::OnGameLoaded(); });
+		Guarded(LOADED, "Achievements", [&] { Achievements::OnGameLoaded(); });
+		Guarded(LOADED, "StageBoxes", [&] { StageBoxes::OnGameLoaded(); });
+		Guarded(LOADED, "MapShare", [&] { MapShare::Rebaseline(); });
+		Guarded(LOADED, "Downed", [&] { Downed::OnGameLoaded(); });
+		Guarded(LOADED, "Party", [&] { Party::OnGameLoaded(); });
+		Guarded(LOADED, "Together", [&] { Together::OnGameLoaded(); });
+		Guarded(LOADED, "RemotePlayers", [&] { RemotePlayers::OnGameLoaded(); });
+		Guarded(LOADED, "Spawns", [&] { Spawns::OnGameLoaded(); });
+		Guarded(LOADED, "ParkedSuits", [&] { ParkedSuits::OnGameLoaded(); });
+		Guarded(LOADED, "FrameLoans", [&] { FrameLoans::OnGameLoaded(); });  // after Spawns: our frames' spawns are let go
+		Guarded(LOADED, "TerminalSync", [&] { TerminalSync::OnGameLoaded(); });
+		Guarded(LOADED, "Companions", [&] { Companions::OnGameLoaded(); });
+		Guarded(LOADED, "SettlementAttacks", [&] { SettlementAttacks::OnGameLoaded(); });
+		Guarded(LOADED, "LooksMenu", [&] { LooksMenu::OnGameLoaded(); });
+		Guarded(LOADED, "WorldClock", [&] { WorldClock::Rebaseline(); });
+		Guarded(LOADED, "MovedObjects", [&] { MovedObjects::Reset(); });
+		Guarded(LOADED, "Destructibles", [&] { Destructibles::Reset(); });
+		Guarded(LOADED, "WorkshopSync", [&] { WorkshopSync::OnGameLoaded(a_newGame); });
 		REX::INFO("[tla] g load");  // the TLA+ check of a run (Drops.cpp): a load is outside the model
-		Drops::OnGameLoaded();
-		Drops::OnWorldStarted(a_newGame, CurrentCharacter());  // whose world the record speaks for (sent below)
-		Gifts::OnGameLoaded();
-		Trades::OnGameLoaded();
-		Traps::OnGameLoaded();
-		RackDisplays::OnGameLoaded();
-		NpcSync::OnGameLoaded();  // what it kept of the world before
-		QuestWatch::OnGameLoaded();  // the loaded world's quest actors are logged afresh
+		Guarded(LOADED, "Drops", [&] { Drops::OnGameLoaded(); });
+		Guarded(LOADED, "Drops", [&] { Drops::OnWorldStarted(a_newGame, CurrentCharacter()); });  // whose world the record speaks for (sent below)
+		Guarded(LOADED, "Gifts", [&] { Gifts::OnGameLoaded(); });
+		Guarded(LOADED, "Trades", [&] { Trades::OnGameLoaded(); });
+		Guarded(LOADED, "DeathDrops", [&] { DeathDrops::Reset(); });  // a body watched before the load may stand here alive: nothing is taken from it for a drop of then
+		Guarded(LOADED, "Traps", [&] { Traps::OnGameLoaded(); });
+		Guarded(LOADED, "RackDisplays", [&] { RackDisplays::OnGameLoaded(); });
+		Guarded(LOADED, "NpcSync", [&] { NpcSync::OnGameLoaded(); });  // what it kept of the world before
+		Guarded(LOADED, "QuestWatch", [&] { QuestWatch::OnGameLoaded(); });  // the loaded world's quest actors are logged afresh
 		blastCasts.Clear();
-		WeaponFire::OnGameLoaded();  // a ghost of ours a save brought comes off, once in a session
-		PlacingPreview::Release();   // the pieces friends were placing hung in the cells before
-		MenuBadges::Release();       // a new game comes with no pre-load message: nothing of the badge's is from the world before
+		Guarded(LOADED, "WeaponFire", [&] { WeaponFire::OnGameLoaded(); });  // a ghost of ours a save brought comes off, once in a session
+		Guarded(LOADED, "PlacingPreview", [&] { PlacingPreview::Release(); });   // the pieces friends were placing hung in the cells before
+		Guarded(LOADED, "VehicleModels", [&] { VehicleModels::OnGameLoaded(); });  // friends' vehicles stood in the cells before; they are shown again
+		Guarded(LOADED, "MenuBadges", [&] { MenuBadges::Release(); });       // a new game comes with no pre-load message: nothing of the badge's is from the world before
 		if (a_newGame) {
 			unnamedTold = false;  // its own notice if it isn't named (Frame)
+		}
+		// The save the host goes back to is loaded again: hosting stops before the session's changes are asked for, and Frame starts it
+		// with this clean world (StartHosting knows the answer).
+		if (a_newGame) {
+			loadedSave.clear();
+		}
+		using Again = SessionBack::LoadAgain::Loaded;
+		if (const auto again = backAgain.OnLoaded(a_newGame, CharacterBinding::Character(CurrentCharacter()), backWorld.SavedKey()); again == Again::kSame && hostedServer) {
+			REX::INFO("Session: the save to go back to is loaded: hosting stops and starts again with it");
+			Guarded(LOADED, "going back", [] { StopHosting(false); });
+			startAgain = true;
+		} else if (again == Again::kOther) {
+			REX::WARN("Session: another world was loaded than the save to go back to ({:016X}): the shared session doesn't go back", backWorld.SavedKey());
+			Notify("back.hosting");
 		}
 		// Then whether the loaded world is the session's at all: another character's (or a new game's opening) isn't. The
 		// host stops hosting (Frame starts it again with that character's session, out of the opening), and a friend
 		// leaves. (After the above: leaving removes stand-ins and copies, and their handles from before the load are let
 		// go by then.) Only then is the world bound to the session it is still in, and its changes asked for.
-		SessionSteps::OnGameLoaded(
-			binding, WorldSync::Loot(), LinkNow(), a_newGame, CurrentCharacter(),
-			[a_newGame](CharacterBinding::Step a_step) {
-				WorkshopSync::OnWorldGone();
-				if (a_step == CharacterBinding::Step::kStopHosting) {
-					StopHosting(false);
-					Notify(a_newGame ? "session.hosting_resumes" : "session.character_changed_host");
-				} else {
-					Leave();
-					Notify("session.character_changed_left");
-				}
-			},
-			[](const Protocol::WorldRequest& a_request) {
-				// What we built, moved or scrapped before the load and haven't sent yet goes first: after the request the server
-				// would tag it with the loaded world's character (its next record's), and that world would report it gone. Unless the
-				// loaded world is the one the server knows already (a death reload, a quickload): then it waits its turn.
-				for (auto& packet : WorkshopSync::TakeFromWorldBefore(Drops::SameWorldAsTold())) {
-					SendOut(std::move(packet), true);
-				}
-				SendOut(Protocol::Encode(a_request), true);
-				Drops::SendRecord();  // what the loaded world holds of the items given: the server makes the session agree
-				REX::INFO("Session: save loaded; asking for the session's changes since #{}", a_request.containerFrom);
-			});
+		Guarded(LOADED, "SessionSteps", [&] {
+			SessionSteps::OnGameLoaded(
+				binding, WorldSync::Loot(), LinkNow(), a_newGame, CurrentCharacter(),
+				[a_newGame](CharacterBinding::Step a_step) {
+					WorkshopSync::OnWorldGone();
+					if (a_step == CharacterBinding::Step::kStopHosting) {
+						StopHosting(false);
+						Notify(a_newGame ? "session.hosting_resumes" : "session.character_changed_host");
+					} else {
+						LeaveNow();
+						Notify("session.character_changed_left");
+					}
+				},
+				[](const Protocol::WorldRequest& a_request) {
+					// What we built, moved or scrapped before the load and haven't sent yet goes first: after the request the server
+					// would tag it with the loaded world's character (its next record's), and that world would report it gone. Unless the
+					// loaded world is the one the server knows already (a death reload, a quickload): then it waits its turn.
+					for (auto& packet : WorkshopSync::TakeFromWorldBefore(Drops::SameWorldAsTold())) {
+						SendOut(std::move(packet), true);
+					}
+					SendOut(Protocol::Encode(a_request), true);
+					Drops::SendRecord();  // what the loaded world holds of the items given: the server makes the session agree
+					REX::INFO("Session: save loaded; asking for the session's changes since #{}", a_request.containerFrom);
+				});
+		});
+		wentBackNotice.OnLoad(welcomed);
 		DropBackQuestion();
 		backUndone.clear();  // (a start that failed after a yes: not another world's)
 		backSilent.clear();
 		backWorld.Started(hostedServer != nullptr);  // (another character's save has stopped hosting by now)
 		if (hostedServer) {
-			REX::INFO("Session: loaded in the middle of hosting: the shared session carries on, and no question comes{}", backWorld.LoadedKey() == 0 ? " (the save has no copy of the session)" : "");
-			if (const auto folder = Identity::DataFolder(); folder && backNotice.OnLoad(backWorld.LoadedKey())) {
-				// The server's thread compares and Frame tells the player: nothing is read here, at the load.
+			REX::INFO("Session: loaded in the middle of hosting: the shared session carries on, and the player is asked if quests or anything else would go back{}", backWorld.LoadedKey() == 0 ? " (the save has no copy of the session)" : "");
+			if (const auto folder = Identity::DataFolder(); folder && backAsk.OnLoad(backWorld.LoadedKey())) {
+				// The server's thread compares and Frame asks the player: nothing is read here, at the load.
 				hostedServer->CheckBack({ *folder, Config::Get().devChannel, CharacterBinding::Character(CurrentCharacter()), backWorld.LoadedKey() });
 			}
 		}
@@ -3346,7 +3995,7 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + Overboss::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + Together::Describe() + " " + Chat::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Trades::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear() + " " + Rides::Describe(), RemotePlayers::Describe()) +
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + ParkedSuits::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + Overboss::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + Together::Describe() + " " + Chat::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Trades::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear() + " " + Rides::Describe(), RemotePlayers::Describe()) +
 		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + std::format(" {} {} ridesNamed={} rideHeldMost={} rideDriftMost={:.0f}", Lifts::Describe(), RemotePlayers::DescribeRides(), platformStates, platformRide.heldMost.count(), platformRide.driftMost) + RealHits::Describe() + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 

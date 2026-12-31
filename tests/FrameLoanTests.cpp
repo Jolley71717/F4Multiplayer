@@ -1096,3 +1096,12 @@ TEST("frame loan: a frame holding the no-steal core is lent with it, one core, t
 	stacks.push_back({ .core = FrameLoan::IsCoreId(0x00075FE4), .fits = true });
 	CHECK(FrameLoan::PickKit(stacks).size() == 6);
 }
+
+TEST("frame loan: only a press on a copy of a friend's frame notes our player's cores, never one on a friend's creature")
+{
+	using FrameLoan::NotesActivate;
+	CHECK(NotesActivate(true, true, 3));
+	CHECK(!NotesActivate(false, true, 3));  // a friend's spawned creature: a copy with an owner too
+	CHECK(!NotesActivate(true, false, 3));
+	CHECK(!NotesActivate(true, true, 0));  // our own frame
+}

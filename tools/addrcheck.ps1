@@ -331,7 +331,7 @@ if ($null -ne $strengthSet -and $null -ne $strengthGet) {
 # mend runs. And WorkshopSync::InstallSettlers' one (SettlerRequests.h): the player's give-command sending the scripts'
 # command-mode event.
 foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the player''s furniture use'), @(2233039, 0x25F, 2222440, 'the player''s furniture enter shows its message'),
-		@(2224943, 0x10D, 2194973, 'the crafting menus'' gather asks Workshop::GetWorkshop'), @(2198256, 0x1A9, 2194916, 'the light maker asks Workshop::IsPowered'),
+		@(2224943, 0x10D, 2194973, 'the crafting menus'' gather asks Workshop::GetWorkshop'), @(2224943, 0x24F, 2194973, 'the gather asks it for a power armor frame''s station'), @(2198256, 0x1A9, 2194916, 'the light maker asks Workshop::IsPowered'), @(2194986, 0xBC, 2194916, 'the produce check asks Workshop::IsPowered'),
 		@(2195116, 0x178, 2195029, 'Workshop::CollectLinkedWorkshopContainers calls Workshop::AddOtherContainers'), @(2224943, 0x426, 2195029, 'the crafting menus'' gather calls Workshop::AddOtherContainers'),
 		@(2195314, 0x4FA, 2195179, 'the general pick asks Workshop::IsInteractionBlocked'), @(2195312, 0x4FA, 2195179, 'the wire pick asks Workshop::IsInteractionBlocked'),
 		@(2194963, 0x80, 2195195, 'Workshop::CanStorePlacementItem asks Workshop::CanStoreRef'), @(4477212, 0x8E, 2195195, 'Workshop::RequestStorePlacementItem asks Workshop::CanStoreRef'),
@@ -367,7 +367,9 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 		@(2201147, 0x42B, 2201555, 'TESObjectREFR::ActivateRef sends the scripts'' activate event (a friend''s E at the host''s workbench, WorkshopSync::InstallBenchUse)'),
 		@(2194879, 0x3E, 2201146, 'Workshop::FindNearbyWorkshop (the workshop key) asks TESObjectREFR::IsActivationBlocked (WorkshopSync::InstallBenchUse)'),
 		@(2194880, 0x3C, 2195134, 'Workshop::StartNearbyWorkshop (the workshop key) calls Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)'),
-		@(2194903, 0xC, 2195134, '+37E390 ends with a jump to Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)', 0xE9))) {
+		@(2194903, 0xC, 2195134, '+37E390 ends with a jump to Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)', 0xE9),
+		@(2225003, 0x988, 2194878, 'the workshop card asks for a settler''s job (WorkshopSync::InstallJobs)'),
+		@(2225003, 0x1040, 2190215, 'the workshop card asks for a piece''s owner before it warns that it has none (WorkshopSync::InstallTaken)'))) {
 	$fn = Resolve $site[0]
 	$target = Resolve $site[2]
 	if ($null -eq $fn -or $null -eq $target) {
@@ -611,6 +613,27 @@ if ($null -ne $cameraStart) {
 }
 if ($null -ne $transitionSetUp) {
 	Report ((HexMatches (BytesAt ($transitionSetUp + 0x45) 4) '48 89 43 38') -and (HexMatches (BytesAt ($transitionSetUp + 0x77) 4) '48 89 43 40')) 'the camera transition''s set-up keeps its states at +0x38 (from) and +0x40 (to)'
+}
+# The bleed-out camera state, as Downed.cpp's look while down reads it: its update in slot 0x0B, which compares the
+# rotation at +0x140 with none and steps back by the distance at +0x170, and its call to the world's stop.
+$bleedUpdate = Resolve 2248253
+$bleedTable = Resolve 1310826
+$bleedStop = Resolve 2248392
+if ($null -ne $bleedUpdate -and $null -ne $bleedTable -and $null -ne $bleedStop) {
+	$slot = [BitConverter]::ToUInt64([byte[]](BytesAt ($bleedTable + 0x58) 8), 0) - $imageBase
+	Report ($slot -eq $bleedUpdate) 'the bleed-out camera''s vtable has its update in slot 0x0B'
+	$call = BytesAt ($bleedUpdate + 0x3C2) 5
+	Report ((HexMatches (BytesAt ($bleedUpdate + 0xB1) 7) '0F 10 83 40 01 00 00') -and (HexMatches (BytesAt ($bleedUpdate + 0x340) 8) 'F3 0F 10 A3 70 01 00 00') -and $call[0] -eq 0xE8 -and
+		($bleedUpdate + 0x3C7 + [BitConverter]::ToInt32([byte[]]$call, 1)) -eq $bleedStop) 'the bleed-out camera''s update reads its rotation (+0x140) and distance (+0x170) and stops at the world'
+}
+# The player's movement handler, as Downed.cpp's crawl reads its events: what it takes (slot 1), its stick (slot 4) and
+# its buttons (slot 8), and the player's input step dropping everything while the life state is not alive.
+$moveTable = Resolve 577025
+$inputStep = Resolve 2234814
+if ($null -ne $moveTable -and $null -ne $inputStep) {
+	$slots = foreach ($slot in 1, 4, 8) { [BitConverter]::ToUInt64([byte[]](BytesAt ($moveTable + 8 * $slot) 8), 0) - $imageBase }
+	Report ($slots[0] -eq (Resolve 2234920) -and $slots[1] -eq (Resolve 2234885) -and $slots[2] -eq (Resolve 2234884)) 'the movement handler''s vtable has its ShouldHandleEvent, stick and button in slots 1, 4 and 8'
+	Report (HexMatches (BytesAt ($inputStep + 0x111) 10) 'F7 81 30 01 00 00 00 00 1E 00') 'the player''s input step tests the life state before any handler has the input'
 }
 # The player camera's push of a state onto its return stack (Downed.cpp's PushHook, DownRules::Camera::Pushed): the
 # return stack's push (+102BCC0) and the ten calls to it Downed::Install hooks, each in the camera's code pushing its

@@ -46,6 +46,9 @@ namespace Drop3D
 	// For the crash report only: read on the crashing thread, never locked.
 	const Journal& ForCrash();
 
+	// The nodes held now.
+	std::size_t Held();
+
 	// Counts, for net status.
 	std::string Describe();
 }

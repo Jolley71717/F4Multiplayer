@@ -3,6 +3,8 @@
 #include "Protocol.h"
 #include "net/ModDiff.h"
 
+#include <chrono>
+
 // Ties the network client, optional hosted server and remote players together.
 // All functions run on the game's main thread.
 namespace Session
@@ -22,14 +24,15 @@ namespace Session
 	[[nodiscard]] std::vector<std::uint8_t> SaveBackRecord();
 	void                                    LoadBackRecord(std::span<const std::uint8_t> a_bytes);
 	void                                    RevertBackRecord();
-	// Hosting waits for the player's answer whether the session goes back with the loaded save (StartHosting returned "").
+	// Hosting waits for the player's answer whether the session goes back with the loaded save, or whether to share more
+	// quests (StartHosting returned "").
 	[[nodiscard]] bool AsksToGoBack();
-	// Dev (`net back [carry | go]`): the question's state, or its answer as a press of the box.
+	// Dev (`net back [carry | go | yes | no]`): the questions' state, or an answer as a press of the box (yes and no: more quests).
 	[[nodiscard]] std::string DevBack(std::string_view a_answer);
 
 	// A load begins (before OnBeforeSaveOrLoad): from here on the character's ID is the save's (CharacterBinding). The
 	// others are told first (OnLoadStarting, a save's load).
-	void OnBeforeLoad();
+	void OnBeforeLoad(std::string_view a_save);
 
 	// Our game starts a load (a_kind: Protocol::LoadingKind) and its main thread is about to stop in it: everyone in the
 	// session is told (kReportLoading, with the number of our last state; our next state says we are back), so their
@@ -58,6 +61,8 @@ namespace Session
 	// Stops the hosted server; everyone in it is disconnected. a_byPlayer: the player's Stop hosting (a menu Host whose
 	// start hasn't worked yet is then never remembered); false: the game's own stop (another character), whose next start
 	// still remembers it.
+	// By the player, friends are first handed their share of the shared containers: the session stops a moment later, or at once
+	// when asked again.
 	void StopHosting(bool a_byPlayer = true);
 
 	// Turns "join by address" on or off for a host who uses Steam: while hosting, the UDP port is opened (or closed) on this
@@ -70,7 +75,8 @@ namespace Session
 	// The dev channel's `rules set`: a_rule (perPlayerLoot or sharedStorage) set to a_on for the session we host, as it runs
 	// (Server::DevRule; the ini is left as it is). Returns "" or why not (we don't host).
 	[[nodiscard]] std::string DevSetRule(std::string a_rule, bool a_on);
-	// Leaves the session we joined (and its Steam lobby) and stops reconnecting.
+	// Leaves the session we joined (and its Steam lobby) and stops reconnecting: once our share of the host's shared containers is
+	// back in our own (a moment), or at once when asked again.
 	void Leave();
 	// Dev only (`net drop`): as the link to the server dropping: the session ends here and the connection is tried again
 	// (the server sees us go). Whether we were connected.
@@ -124,8 +130,13 @@ namespace Session
 		};
 		Failure failure = Failure::kNone;
 		bool          hostWaiting = false;  // bHost, but not hosting yet: it starts once we're in the world, out of Vault 111
+		std::uint32_t localId = 0;          // our player number, once welcomed
+		std::uint32_t hostId = 0;           // the host's game's player number; 0: none (a dedicated server), or not welcomed
+		std::chrono::steady_clock::time_point heardAt{};  // when the last packet came from the server (never: the epoch)
 	};
 	[[nodiscard]] Status GetStatus();
+	// Whether a form can be named in the session: the plugin it comes from is in the session's table. Main thread.
+	[[nodiscard]] bool NamesForm(std::uint32_t a_id);
 	[[nodiscard]] std::uint32_t LocalId();  // our player number in the session; 0: not in one
 
 	// Our mods compared with the host's, once the host's list came: with a refusal for the load order, with the welcome

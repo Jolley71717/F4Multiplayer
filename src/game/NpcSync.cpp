@@ -8,6 +8,7 @@
 #include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 #include "game/AimPoint.h"
+#include "game/ArmorFrames.h"
 #include "game/CombatReactions.h"
 #include "game/CommandMeter.h"
 #include "game/CopyDown.h"
@@ -33,6 +34,7 @@
 #include "game/LoadingNotice.h"
 #include "game/MirrorClock.h"
 #include "game/MirrorFrames.h"
+#include "game/ParkedSuits.h"
 #include "game/MirrorGait.h"
 #include "game/MirrorGear.h"
 #include "game/MotionDrive.h"
@@ -43,6 +45,8 @@
 #include "game/NpcNameRules.h"
 #include "game/NpcNaming.h"
 #include "game/NpcPlace.h"
+#include "game/NpcSeatCopy.h"
+#include "game/NpcSeatRules.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
 #include "game/PauseHandOff.h"
@@ -62,12 +66,14 @@
 #include "game/RollHook.h"
 #include "game/Rolls.h"
 #include "game/SaveGuard.h"
+#include "game/Seats.h"
 #include "game/SessionDeaths.h"
 #include "game/SettlerCommand.h"
 #include "game/Spawns.h"
 #include "game/StageLog.h"
 #include "game/StageRules.h"
 #include "game/StandInRange.h"
+#include "game/StoreLinks.h"
 #include "game/TakeoverFight.h"
 #include "game/TalkOwner.h"
 #include "game/TalkReplay.h"
@@ -132,6 +138,19 @@ namespace NpcSync
 			Protocol::ActorState state;
 		};
 
+		// How far a copy is on its way into the furniture its owner's game told of (StepSeat).
+		struct SeatWork
+		{
+			std::optional<Protocol::Seat>        told;    // the seat the rest is for
+			Seats::Search                        search;  // ours of it
+			std::optional<ArmorFrames::PlayTime> readySince;
+			bool                                 held = false;  // held for it (Puppets::Hold): no one else's hold
+			int                                  tries = 0;     // ways in asked for, for the log (NpcSeatRules::Copies counts its own)
+			int                                  triesLogged = 0;
+			ArmorFrames::PlayTime                triedAt{};
+			bool                                 logged = false;  // whether it got in, or did not, was logged for this seat
+		};
+
 		// An NPC run by another player that we copy.
 		struct Mirror
 		{
@@ -157,6 +176,7 @@ namespace NpcSync
 			// mirrored. One never mirrored (the owner's copy far or elsewhere from its first state on) was let go silently,
 			// so a copy left standing where it was showed in no log line and no counter.
 			bool lostNoted = false;
+			SeatWork seat;  // the furniture it sits in there (StepSeat)
 		};
 
 		// An NPC we run.
@@ -324,7 +344,7 @@ namespace NpcSync
 		// A loan once given back: kept only to remember what was taken from the copy (CompanionGear::Loan::taken), for the session.
 		void KeepTakenOnly(std::unordered_map<std::uint32_t, CompanionGear::Loan>::iterator a_loan)
 		{
-			if (a_loan->second.taken.empty()) {
+			if (!CompanionGear::KeepsTaken(a_loan->second)) {
 				loans.erase(a_loan);
 			}
 		}
@@ -350,6 +370,8 @@ namespace NpcSync
 		// Owned NPCs: the build (their own mods) we said first in this run of each (ActorMods::Say): a later one that differs
 		// is our player's change, which replaces the session's.
 		std::unordered_map<std::uint32_t, std::optional<std::vector<Protocol::ItemMod>>> runBuilds;
+		ActorMods::BenchHold benchHold;        // builds held back while our player looks through parts at the robot workbench
+		Clock::time_point    worldLoadedAt{};  // the last load: a menu of the world before it holds nothing
 		auto&                             modNoScript = mirrorGear.noScript;  // NPCs seen with no Actor script object, whose mods are left as they are (ActorMods::Work::noScript)
 		std::unordered_set<std::uint32_t> modNoScriptRaces;   // their races, the first MOD_NO_SCRIPT_SAID of a session said
 		std::unordered_set<std::uint32_t> modScriptLateSaid;  // NPCs whose script object a later look found, said once a session each
@@ -385,6 +407,7 @@ namespace NpcSync
 		constexpr float                                      TALK_RANGE = 400.0f;  // game units
 
 		RE::Actor* LoadedActor(std::uint32_t a_id);
+		void       SayHeldBuild(std::uint32_t a_id);
 		// Power armor frames (defined with the rest of their kind, after OursOf).
 		RE::TESObjectREFR*                   FrameRef(std::uint32_t a_id);
 		void                                 ScanFrames(Clock::time_point a_now, std::unordered_set<std::uint32_t>& a_loaded, std::vector<Protocol::ActorClaim>& a_claims);
@@ -473,6 +496,33 @@ namespace NpcSync
 		std::unordered_map<std::uint32_t, Owned>             owned;
 
 		std::vector<Outgoing> outgoing;
+
+		// ---- NPCs in furniture (NpcSeatRules.h): what ours sit in is told, and our copies of friends' are put in the same ----
+
+		NpcSeatRules::Teller seatTeller;  // of the NPCs we run
+		NpcSeatRules::Copies seatCopies;  // of those other games run, by session id; kept while one is unloaded here (nothing is told again)
+		ArmorFrames::Played  seatPlayed;  // the time the game ran: a menu or a load is not an entry that failed
+		// Copies whose owner changed, and when: the new one's word of a seat is waited for (NpcSeatCopy::WaitsForWord).
+		std::unordered_map<std::uint32_t, Clock::time_point> seatOwnerSince;
+		std::uint32_t seatsTold = 0;     // seats of ours told, getting up included
+		std::uint32_t seatsHeard = 0;    // ... and heard of friends'
+		std::uint32_t seatsEntered = 0;  // copies the engine put in their owner's furniture
+		std::uint32_t seatsMissed = 0;   // ... and left beside it: the ways in did not take, or no such furniture here
+		std::uint32_t seatsLeft = 0;     // stood up out of it
+
+		void ForgetSeats(std::uint32_t a_id)
+		{
+			seatTeller.Forget(a_id);
+			seatCopies.Forget(a_id);
+			seatOwnerSince.erase(a_id);
+		}
+
+		void ClearSeats()
+		{
+			seatTeller.Clear();
+			seatCopies.Clear();
+			seatOwnerSince.clear();
+		}
 		Clock::time_point     nextScan{};
 		Clock::time_point     nextStates{};
 
@@ -649,6 +699,11 @@ namespace NpcSync
 			WeaponFire::EndShield(a_id);  // a ghost made against a friend's explosion, if it is one now
 			a_mirror.heldAt.reset();      // a hold ends with the mirror (UpdateMirrors counts the ones it ends itself)
 			a_mirror.stoppedSeenAt.reset();
+			// Its hold ends with the puppet. Seated, it stays so: the engine's own packages find it sitting (+C63050, ID 2229728) and get
+			// it up their way before it walks (InitiateGetUpPackage, +C81A00, ID 2230001), or keep it there if the seat is the one
+			// they want. A save made meanwhile holds it as any NPC sitting (AIProcess's save +D02F40, ID 2231909); the seat's taken
+			// place is not saved with the seat, but taken again for the NPC at the load (+D08710, ID 2231911).
+			a_mirror.seat = {};
 			if (!a_mirror.registered) {
 				return;
 			}
@@ -698,9 +753,7 @@ namespace NpcSync
 						REX::WARN("NpcSync: our copy {:08X} of {:08X}, a friend's companion, was gone before its loan was given back ({} lent, {} put away): {}",
 							a_mirror.registeredId, a_id, loan->second.lent.size(), loan->second.putAway.size(), a_why);
 					}
-					loan->second.lent.clear();  // gone with the actor
-					loan->second.putAway.clear();
-					KeepTakenOnly(loan);
+					KeepTakenOnly(loan);  // what was lent is gone with the actor
 				}
 			}
 			a_mirror.registered = nullptr;
@@ -1280,9 +1333,11 @@ namespace NpcSync
 			// Ours that a friend's game takes on while ours is stopped go the same way (PauseHandOff).
 			std::vector<std::uint32_t> released;
 			const auto                 handOver = [&](std::uint32_t a_id, HandOffClaim::Kind a_kind, std::uint32_t a_for) {
+				SayHeldBuild(a_id);
 				owners.erase(a_id);
 				owned.erase(a_id);
 				sentGear.erase(a_id);
+				seatTeller.Forget(a_id);
 				runBuilds.erase(a_id);
 				nameLooks.erase(a_id);
 				sentRolls.Forget(a_id);
@@ -1332,11 +1387,13 @@ namespace NpcSync
 						continue;
 					}
 					saidPlaced(it->first);
+					SayHeldBuild(it->first);
 					hold.Forget(it->first);
 					released.push_back(it->first);
 					letGoAt[it->first] = a_now;
 					owners.erase(it->first);
 					sentGear.erase(it->first);
+					seatTeller.Forget(it->first);
 					runBuilds.erase(it->first);
 					nameLooks.erase(it->first);
 					sentRolls.Forget(it->first);
@@ -1384,10 +1441,12 @@ namespace NpcSync
 		{
 			std::vector<std::uint32_t> released;
 			for (const auto& [id, track] : owned) {
+				SayHeldBuild(id);
 				owners.erase(id);
 				released.push_back(id);
 			}
 			owned.clear();
+			seatTeller.Clear();
 			claimBook.Clear();
 			hold.Clear();
 			switchOns.Clear();
@@ -1575,7 +1634,182 @@ namespace NpcSync
 			SendList(states, [](const std::vector<Protocol::ActorState>& a) { return Protocol::Encode(a, Protocol::MessageType::kActorStates); }, false);
 		}
 
-		// The seats of the NPCs we run, looked at for ambush furniture (AmbushShare::Watch). A creature of ours that comes out
+		// The furniture an NPC of ours is in, told on a change (WatchSeats). a_here: loaded, and run by its own AI here.
+		void TellSeat(std::uint32_t a_id, RE::Actor* a_actor, bool a_here, bool a_ambush)
+		{
+			const bool isDead = a_here && a_actor->IsDead(false);
+			const bool down = isDead && CopyDown::SaysDown(isDead, static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_actor).lifeState));
+			switch (NpcSeatCopy::LookAt(a_here, isDead, down)) {
+			case NpcSeatCopy::Look::kLeave:
+				return;
+			case NpcSeatCopy::Look::kForget:
+				seatTeller.Forget(a_id);
+				return;
+			case NpcSeatCopy::Look::kTell:
+				break;
+			}
+			const auto used = Seats::Read(a_actor, Equipment::InPowerArmor(a_actor));
+			const auto seat = NpcSeatRules::Tell({ .own = used.own, .rests = used.rests, .ambush = a_ambush, .dead = isDead });
+			if (const auto say = seatTeller.Look(a_id, seat)) {
+				outgoing.push_back({ Protocol::Encode(*say, Protocol::MessageType::kReportNpcSeat), true });
+				if (MoveSync::Loggable(++seatsTold)) {
+					REX::INFO("NpcSync: {:08X} (ours) {} ({} told so far)", a_actor->GetFormID(),
+						seat ? std::format("sits in furniture {:08X} (base {:08X}, sit state {})", used.own.ref, seat->base, used.own.sitState) : std::string{ "got up" }, seatsTold);
+				}
+			}
+		}
+
+		// The ways into its seat start over for a copy that is mirrored anew: a new body, or one its own AI had meanwhile.
+		void RenewSeat(std::uint32_t a_id, std::uint32_t a_owner)
+		{
+			if (const auto seat = seatCopies.SeatOf(a_id)) {
+				seatCopies.Forget(a_id);
+				seatCopies.On({ a_owner, a_id, seat });
+			}
+		}
+
+		// A copy we seated is taken out of its furniture: its cell may go under it, or it is to lie down.
+		void LeaveSeat(std::uint32_t a_id, std::uint32_t a_owner, RE::Actor* a_actor, Mirror& a_mirror)
+		{
+			Puppets::StandUp(a_actor);
+			a_mirror.seat = {};
+			RenewSeat(a_id, a_owner);
+		}
+
+		// A copy of an NPC another game runs, in furniture here though its owner told of no seat, and nothing else of this game's
+		// has it: it lay down by its own AI (after a load, before its owner's states came).
+		bool LiesAgainstWord(RE::Actor* a_user)
+		{
+			const auto it = std::ranges::find_if(mirrors, [&](const auto& a_entry) { return a_entry.second.registered == a_user; });
+			return it != mirrors.end() && Puppets::IsRegistered(a_user) && !seatCopies.SeatOf(it->first) && !seatOwnerSince.contains(it->first) &&
+			       it->first != talkingTo && !a_user->GetCurrentScene() && !Puppets::IsHeld(a_user) && !a_user->IsDead(false) && !Puppets::IsNpcDown(a_user);
+		}
+
+		// Puts our copy in the furniture its owner's game told of, holds it there, and stands it up as theirs gets up
+		// (NpcSeatRules::Copies). a_latest: their last state of it.
+		void StepSeat(std::uint32_t a_id, std::uint32_t a_owner, RE::Actor* a_actor, Mirror& a_mirror, const Protocol::ActorState& a_latest, Clock::time_point a_now, ArmorFrames::PlayTime a_played)
+		{
+			auto& work = a_mirror.seat;
+			if (seatCopies.Size() == 0 && !work.held) {
+				return;
+			}
+			const auto told = seatCopies.SeatOf(a_id);
+			if (work.told != told) {
+				work.told = told;
+				work.search = {};
+				work.tries = work.triesLogged = 0;
+				work.logged = false;
+			}
+			const auto in = Puppets::FurnitureOf(a_actor);
+			const auto sit = static_cast<std::int32_t>(a_actor->DoGetSitSleepState());
+			const auto target = told && !StandInSeat::NeverSeats(told->base) ? Seats::Find(work.search, *told, a_actor, a_now) : RE::NiPointer<RE::TESObjectREFR>{};
+			const auto spot = target ? target->data.location : told ? RE::NiPoint3{ told->x, told->y, told->z } : in ? in->data.location : a_actor->data.location;
+			const auto where = NpcSeatCopy::InFurniture(static_cast<bool>(in), in && target && in.get() == target.get(), in && in->As<RE::Actor>(), sit);
+
+			struct Point
+			{
+				Clock::time_point at;
+				float             x, y;
+			};
+			std::vector<Point> points;
+			points.reserve(a_mirror.snapshots.size());
+			for (const auto& snapshot : a_mirror.snapshots) {
+				points.push_back({ snapshot.received, snapshot.state.x, snapshot.state.y });
+			}
+			const bool walks = NpcSeatCopy::Walks(points, spot.x, spot.y, where.target || where.other);
+			if (const auto since = seatOwnerSince.find(a_id); since != seatOwnerSince.end()) {
+				if (NpcSeatCopy::WaitsForWord(told.has_value(), a_now - since->second, walks)) {
+					return;
+				}
+				seatOwnerSince.erase(since);
+			}
+
+			const NpcSeatRules::Copy copy{
+				.found = static_cast<bool>(target),
+				.near = told && RE::NiPoint3{ a_latest.x, a_latest.y, a_latest.z }.GetDistance(spot) <= StandInSeat::NEAR,
+				.ready = Seats::Ready(work.readySince, a_actor, a_played),
+				.inArmor = Equipment::InPowerArmor(a_actor),
+				.inTarget = where.target,
+				.inOther = where.other,
+				.inAmbush = in && WorldSync::IsAmbushFurniture(in.get()),
+				.moves = walks,
+				// Held by a kill move, a grab or its frame copy: theirs till they let go.
+				.busy = a_actor->GetCurrentScene() || a_id == talkingTo || (!work.held && Puppets::IsHeld(a_actor)),
+				.down = a_actor->IsDead(false) || Puppets::IsNpcDown(a_actor) || a_latest.life == Protocol::ActorLife::kDown,
+			};
+			// Each try that did not get it in, ENTRY_WAIT on: where the engine's entry stopped, as for a stand-in.
+			const StandInSeat::Facts progress{ .found = copy.found, .inTarget = copy.inTarget, .tries = work.tries, .sinceTried = a_played - work.triedAt };
+			if (StandInSeat::ProgressDue(progress, work.triesLogged)) {
+				work.triesLogged = work.tries;
+				REX::INFO("NpcSync: our copy {:08X} is not in furniture {:08X} ({}) after try {} of {}: sit state {}, {}; {}", a_actor->GetFormID(), target->GetFormID(),
+					Seats::Classes(target->GetObjectReference()), work.tries, StandInSeat::MAX_TRIES, sit, StandInSeat::EntryStopped(sit), Seats::UsersOf(target.get()));
+			}
+
+			const auto act = seatCopies.Step(a_id, copy, Clock::time_point{ a_played.time_since_epoch() });
+			switch (NpcSeatCopy::GripFor(act, work.held)) {
+			case NpcSeatCopy::Grip::kTake:
+				Puppets::Hold(a_actor, true);
+				work.held = true;
+				break;
+			case NpcSeatCopy::Grip::kLetGo:
+				Puppets::Hold(a_actor, false);
+				work.held = false;
+				break;
+			case NpcSeatCopy::Grip::kKeep:
+				break;
+			}
+			switch (act) {
+			case NpcSeatRules::Act::kFollow:
+				break;
+			case NpcSeatRules::Act::kStand:
+				Puppets::StandUp(a_actor);
+				work.held = false;
+				work.logged = false;
+				if (MoveSync::Loggable(++seatsLeft)) {
+					REX::INFO("NpcSync: our copy {:08X} stood up out of furniture {:08X}: in player {}'s game it {} ({} so far)", a_actor->GetFormID(), in ? in->GetFormID() : 0, a_owner,
+						told ? (walks ? "walks off" : "uses other furniture") : "is up", seatsLeft);
+				}
+				break;
+			case NpcSeatRules::Act::kEnter:
+				{
+					if (const auto room = Seats::MakeRoom(target.get(), LiesAgainstWord); !room.empty()) {
+						REX::INFO("NpcSync: furniture {:08X} had no room for our copy {:08X}: {}", target->GetFormID(), a_actor->GetFormID(), room);
+					}
+					const auto way = seatCopies.Snap(a_id) ? Puppets::Entry::kSnap : Puppets::Entry::kActivate;
+					++work.tries;
+					work.triedAt = a_played;
+					const bool asked = Puppets::Enter(a_actor, target.get(), way);
+					Puppets::Hold(a_actor, true);
+					work.held = true;
+					if (MoveSync::Loggable(seatsEntered + seatsMissed + 1) || work.tries > 1) {
+						REX::INFO("NpcSync: {:08X} sits in player {}'s game; our copy {:08X} sent into furniture {:08X} (theirs {:08X}) by {} (try {} of {}{})", a_id, a_owner, a_actor->GetFormID(),
+							target->GetFormID(), told->ref, way == Puppets::Entry::kSnap ? "SnapIntoInteraction" : "activation", work.tries, StandInSeat::MAX_TRIES,
+							asked ? "" : ", refused at once");
+					}
+					break;
+				}
+			case NpcSeatRules::Act::kHold:
+				if (work.logged) {
+					break;
+				}
+				if (copy.inTarget) {
+					work.logged = true;
+					if (MoveSync::Loggable(++seatsEntered)) {
+						REX::INFO("NpcSync: our copy {:08X} is in furniture {:08X} (sit state {}) after {} way(s) in ({} so far)", a_actor->GetFormID(), in->GetFormID(), sit, work.tries, seatsEntered);
+					}
+				} else if ((copy.found && StandInSeat::Spent(progress)) || (!copy.found && work.search.looks >= Seats::LOOKS_SAID)) {
+					work.logged = true;
+					if (MoveSync::Loggable(++seatsMissed)) {
+						REX::WARN("NpcSync: {:08X} sits in furniture {:08X} (base {:08X}) in player {}'s game; {}: our copy {:08X} is left standing where it was ({} so far)", a_id, told->ref,
+							told->base, a_owner, copy.found ? "it never got in" : "no such furniture here", a_actor->GetFormID(), seatsMissed);
+					}
+				}
+				break;
+			}
+		}
+
+		// What the NPCs we run sit in: told of (TellSeat), and looked at for ambush furniture (AmbushShare::Watch). A creature of
+		// ours that comes out
 		// of the hole it lay in opens it in every game, as its own exit opened ours. One that lies in a hole the session has
 		// open again closes it. A copy of a friend's has no AI and plays no exit, so only the game that runs it says it.
 		void WatchSeats(Clock::time_point a_now)
@@ -1586,6 +1820,7 @@ namespace NpcSync
 			for (auto& [id, track] : owned) {
 				const auto actor = LoadedActor(id);
 				if (!actor || Puppets::IsRegistered(actor)) {
+					TellSeat(id, actor, false, false);
 					track.seat = {};  // not here to look at, so what it sat in before is not known to be left
 					continue;
 				}
@@ -1595,6 +1830,7 @@ namespace NpcSync
 				look.ambush = furniture && WorldSync::IsAmbushFurniture(furniture.get());
 				look.alive = !actor->IsDead(false);
 				look.sessionOpen = look.ambush ? WorldSync::AmbushSaid(look.furniture) : std::nullopt;
+				TellSeat(id, actor, true, look.ambush);
 				const auto said = AmbushShare::Watch(track.seat, look, a_now);
 				if (said.say != AmbushShare::Say::kNothing) {
 					REX::INFO("NpcSync: {:08X} (ours) {} ambush furniture {:08X}", LocalId(id), said.say == AmbushShare::Say::kOpened ? "came out of" : "lies again in", said.furniture);
@@ -1603,30 +1839,66 @@ namespace NpcSync
 			}
 		}
 
+		// What an NPC of ours wears, and what its game rolled besides (0.25.0, RolledGear.h): the armor and weapons it carries and
+		// the mods on what it wears, so a friend's copy is made to match. Not for a dead one (its corpse is the shared loot's) or
+		// one with nothing at all yet (an inventory the engine hasn't filled would strip every copy of its roll).
+		Protocol::NpcEquipment ReadOwnGear(std::uint32_t a_id, RE::Actor* a_actor)
+		{
+			Protocol::NpcEquipment report{ 0, a_id, Equipment::Read(a_actor) };
+			if (!a_actor->IsDead(false)) {
+				if (auto carried = Equipment::ReadCarried(a_actor); carried && report.items.size() < Protocol::MAX_EQUIPMENT && (!report.items.empty() || !carried->empty())) {
+					report.rolledRead = true;
+					report.carried = std::move(*carried);
+					report.mods = Equipment::ReadMods(a_actor);
+					report.counts = Equipment::ReadCounts(a_actor);  // a friend's copy holds no more of a throwable than ours
+				}
+			}
+			return report;
+		}
+
+		// We let a robot go whose build was held back for the robot workbench: its parts as they are now go ahead of the release,
+		// while the server still has us running it. Read off its reference, which keeps them when it is unloaded, with the
+		// gear it has now: a new arm goes with its weapon. The last report's where its gear can't be read.
+		void SayHeldBuild(std::uint32_t a_id)
+		{
+			const auto last = sentGear.find(a_id);
+			if (!benchHold.Holds(a_id) || last == sentGear.end()) {
+				return;
+			}
+			const auto local = LocalId(a_id);
+			const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
+			auto       mods = Equipment::ReadActorMods(actor).value_or(std::vector<Protocol::ItemMod>{});
+			if (!benchHold.LastWord(a_id, mods)) {
+				return;
+			}
+			REX::INFO("NpcSync: {:08X}, which we let go, has another build of {} mods than we said: said to the others first", a_id, mods.size());
+			auto report = last->second;
+			if (auto now = ReadOwnGear(a_id, actor); now.rolledRead) {
+				now.frame = report.frame;
+				report = std::move(now);
+			}
+			report.modsRead = report.modsChanged = true;
+			report.actorMods = std::move(mods);
+			outgoing.push_back({ Protocol::Encode(report, Protocol::MessageType::kReportNpcEquipment), true });
+			++gearSent;
+		}
+
 		// Reports the gear of the NPCs we run whenever it changes (and once when we start running one).
 		void SendOwnedGear()
 		{
 			if (GamePaused()) {
 				return;
 			}
+			const auto bench = OpenMenus::TimesOf(OpenMenus::Menu::kRobotMod);
+			const bool browsing = ActorMods::Browsing(bench.open, bench.openedAt, bench.closedAt, worldLoadedAt, Clock::now());
 			for (const auto& [id, track] : owned) {
 				const auto actor = LoadedActor(id);
 				// A dead one is reported once (it may have died before its first report), then left alone.
 				if (!actor || (actor->IsDead(false) && sentGear.contains(id))) {
 					continue;
 				}
-				Protocol::NpcEquipment report{ 0, id, Equipment::Read(actor) };
-				// What its game rolled besides (0.25.0, RolledGear.h): the armor and weapons it carries and the mods on what it
-				// wears, so a friend's copy is made to match. Not for a dead one (its corpse is the shared loot's) or one with
-				// nothing at all yet (an inventory the engine hasn't filled would strip every copy of its roll).
-				if (!actor->IsDead(false)) {
-					if (auto carried = Equipment::ReadCarried(actor); carried && report.items.size() < Protocol::MAX_EQUIPMENT && (!report.items.empty() || !carried->empty())) {
-						report.rolledRead = true;
-						report.carried = std::move(*carried);
-						report.mods = Equipment::ReadMods(actor);
-						report.counts = Equipment::ReadCounts(actor);  // a friend's copy holds no more of a throwable than ours
-					}
-				}
+				auto             report = ReadOwnGear(id, actor);
+				ActorMods::Said said;
 				// The mods on the NPC itself (a robot's parts from the robot workbench), and the frame it is in: a change to
 				// either is reported as a change of its gear is. Not while our own work to give our copy the session's build
 				// is open (taken over before it was given): those parts are nobody's build, and the session's stands
@@ -1637,7 +1909,7 @@ namespace NpcSync
 				if (auto mods = Equipment::ReadActorMods(actor)) {
 					const auto work = modWork.find(id);
 					const bool open = !IsOurCompanion(actor) && work != modWork.end() && !work->second.Check(*mods);
-					const auto said = ActorMods::Say(open, runBuilds[id], *mods);
+					said = benchHold.Say(browsing, id, open, runBuilds[id], *mods);
 					if (said.changed) {
 						REX::INFO("NpcSync: {:08X}, which we run, has another build of {} mods now: said to the others", id, mods->size());
 						if (work != modWork.end()) {
@@ -1649,6 +1921,9 @@ namespace NpcSync
 					if (said.read) {
 						report.actorMods = std::move(*mods);
 					}
+				}
+				if (benchHold.Quiet(id, sentGear.contains(id), said)) {
+					continue;  // our player is looking through its parts: its build and the weapons of it go together, afterwards
 				}
 				if (Equipment::InPowerArmor(actor)) {
 					const auto frame = Equipment::PowerArmorFrameOf(actor);
@@ -1850,6 +2125,9 @@ namespace NpcSync
 			if (loan != loans.end() && !loan->second.Empty()) {
 				GiveLoanBack(a_actor, a_id, loan);
 				return 0;
+			}
+			if (loan != loans.end()) {
+				KeepTakenOnly(loan);
 			}
 			return Equipment::Wear(a_actor, a_items);
 		}
@@ -2204,12 +2482,13 @@ namespace NpcSync
 					return;  // a spawn's copy takes its factions whole (kFactions)
 				}
 				auto own = Rolls::OwnVendorFactions(actor);
-				if (!sentVendors.Changed(a_id, own)) {
+				const auto chests = own.empty() ? 0 : StoreLinks::OwnCount(actor);  // how many level chests its store sells from
+				if (!sentVendors.Changed(a_id, own, chests)) {
 					return;
 				}
 				Protocol::NpcIdentity identity;
 				identity.refId = a_id;
-				NpcRoll::SetVendorFactions(identity, std::move(own));
+				NpcRoll::SetVendorFactions(identity, std::move(own), chests);
 				outgoing.push_back({ Protocol::Encode(identity, Protocol::MessageType::kReportNpcIdentity), true });
 				++vendorsSent;
 			};
@@ -2664,6 +2943,19 @@ namespace NpcSync
 				const auto made = MadeFrameRef(local);
 				if (made && !FrameShare::Copy(CopyFactsOf(made)) && usedMade.size() < MAX_MADE_SEEN && usedMade.insert(local).second) {
 					REX::INFO("NpcSync: our player put a piece on frame {:08X}, made in our game; it is shared as a spawn while it stands", local);
+				}
+				// One a plugin placed: the last to use it has it, and fitting it out is a use.
+				if (FrameRef(local)) {
+					usedFrames.insert(local);
+					OnLocalInteraction(local);
+				}
+			}
+			// The suits our player used before this session, or parked at home before those were written down.
+			for (const auto local : standingMade) {
+				const auto made = usedMade.contains(local) || usedMade.size() >= MAX_MADE_SEEN ? nullptr : MadeFrameRef(local);
+				if (made && !FrameShare::Copy(CopyFactsOf(made)) && ParkedSuits::Mine(made)) {
+					usedMade.insert(local);
+					REX::INFO("NpcSync: frame {:08X}, made in our game, is a suit of our player's; it is shared as a spawn while it stands", local);
 				}
 			}
 			ShareMade(a_loaded);
@@ -3197,11 +3489,18 @@ namespace NpcSync
 		void UpdateMirrors(Clock::time_point a_now)
 		{
 			std::optional<std::vector<OwnerMenu>> ownerMenus;  // read once, for the first copy gone silent
+			const bool loading = Hud::LoadingScreenUp();
+			const auto played = seatPlayed.Advance(a_now, loading || GamePaused());
 			for (auto it = mirrors.begin(); it != mirrors.end();) {
 				const auto id = it->first;
 				auto&      mirror = it->second;
 				const auto owner = OwnerOf(id);
 				const auto actor = LoadedActor(id);
+				// A loading screen (a door, a fast travel): one we seated gets up while its cell is still there, as a stand-in does
+				// (RemotePlayers). Its owner's still sitting, it sits down again once it is loaded.
+				if (loading && actor && mirror.seat.held && mirror.registered == actor) {
+					LeaveSeat(id, owner, actor, mirror);
+				}
 				// Let go by the server (owner 0) while in its frame copy: held there as a silent one is (below), since the server
 				// lets go of one that died in its runner's game just before its death comes (ApplyOwners). Its death then leaves the
 				// body in the suit; else the hold runs out (its owner left, or it unloaded there) and it is taken out.
@@ -3225,6 +3524,9 @@ namespace NpcSync
 						: owner == localId                                       ? "ours to run now"
 																				 : "dead here",
 						runnerChanged);
+					if (actor && actor->IsDead(false) && !Puppets::IsNpcDown(actor) && !seatCopies.SeatOf(id)) {
+						seatCopies.Forget(id);  // it was to get up yet
+					}
 					it = mirrors.erase(it);
 					continue;
 				}
@@ -3347,6 +3649,7 @@ namespace NpcSync
 					mirror.registeredId = actor->GetFormID();
 					mirror.registeredAt = puppetSince.value_or(a_now);
 					mirror.lostNoted = false;
+					RenewSeat(id, owner);
 					if (const auto work = modWork.find(id); work != modWork.end()) {
 						work->second.Again();  // its mods are looked at afresh (ApplyActorMods): loaded anew, it may be as a save had it
 					}
@@ -3361,7 +3664,13 @@ namespace NpcSync
 				}
 				AdjustDelay(mirror);
 				// Down in its runner's game: ours lies down with it, and gets up with it.
+				if (mirror.seat.held && latest->state.life == Protocol::ActorLife::kDown) {
+					LeaveSeat(id, owner, actor, mirror);  // out of its chair first
+				}
 				MirrorDown(id, actor, owner, latest);
+				if (!loading) {
+					StepSeat(id, owner, actor, mirror, latest->state, a_now, played);
+				}
 				// The pace its owner's game runs it at (their Jet, their console's multiplier): its legs are stepped by it.
 				if (auto motion = Sample(mirror, a_now)) {
 					motion->rate = RealTime::WorldRate(owner);
@@ -3561,6 +3870,12 @@ namespace NpcSync
 		localId = a_id;
 	}
 
+	void OnWelcome(std::uint64_t a_sessionId)
+	{
+		ClearSeats();  // ours are told anew, and the welcome tells the others'
+		benchHold.Welcome(a_sessionId);
+	}
+
 	std::uint32_t LocalPlayer()
 	{
 		return localId;
@@ -3571,6 +3886,21 @@ namespace NpcSync
 		const auto now = Clock::now();
 		for (const auto& entry : a_owners) {
 			claimBook.Answered(entry.refId, entry.playerId, localId, now);
+			switch (NpcSeatCopy::OwnerWord(OwnerOf(entry.refId), entry.playerId, localId)) {
+			case NpcSeatCopy::Change::kOurs:
+				seatCopies.OursNow(entry.refId);  // seated, it stays so: its own AI gets it up as it wants
+				seatOwnerSince.erase(entry.refId);
+				break;
+			case NpcSeatCopy::Change::kAnothers:
+				seatTeller.Forget(entry.refId);  // the server dropped what we told with the change, without a word
+				if (seatCopies.SeatOf(entry.refId)) {
+					seatOwnerSince[entry.refId] = now;
+				}
+				seatCopies.AnothersNow(entry.refId);
+				break;
+			case NpcSeatCopy::Change::kNone:
+				break;
+			}
 			if (entry.playerId != localId) {
 				hold.Forget(entry.refId);  // no longer ours to keep while it dies
 			}
@@ -4031,6 +4361,9 @@ namespace NpcSync
 			CheckRolls(now);
 			SendVendors(now);
 			CheckVendors(now);
+			if (Rolls::VendorSync()) {
+				StoreLinks::Update();
+			}
 			std::vector<std::uint32_t> ids;
 			for (const auto& [id, track] : owned) {
 				if (const auto local = LocalId(id)) {
@@ -4154,6 +4487,7 @@ namespace NpcSync
 
 	void ForgetSpawn(std::uint32_t a_spawnId)
 	{
+		ForgetSeats(a_spawnId);
 		mirrorGear.Forget(a_spawnId);
 		rolledWatch.erase(a_spawnId);
 	}
@@ -4161,6 +4495,7 @@ namespace NpcSync
 	void OnRemoteDeath(std::uint32_t a_refId)
 	{
 		givenBook.Died(a_refId);
+		ForgetSeats(a_refId);
 	}
 
 	void ApplyEquipment(const Protocol::NpcEquipment& a_equipment)
@@ -4230,6 +4565,16 @@ namespace NpcSync
 		knownNames[a_name.refId] = NpcNames::Clean(a_name.name);
 	}
 
+	void ApplySeat(const Protocol::NpcSeat& a_seat)
+	{
+		if (a_seat.playerId == localId || OwnerOf(a_seat.refId) == localId) {
+			return;  // ours: its own AI seats it
+		}
+		++seatsHeard;
+		seatOwnerSince.erase(a_seat.refId);  // the word a change of owner waits for
+		seatCopies.On(a_seat);
+	}
+
 	void ApplyIdentity(const Protocol::NpcIdentity& a_identity)
 	{
 		// A body a quest's globals roll (Curie's): a report of it, from an older server's store or an older build's game,
@@ -4246,7 +4591,13 @@ namespace NpcSync
 					a_identity.refId);
 			}
 			vendors.Learn(vendor, localId);
+			if (vendor.playerId != localId) {
+				StoreLinks::Learn(vendor);
+			}
 			return;
+		}
+		if (a_identity.playerId != localId) {
+			StoreLinks::Learn(a_identity);  // a recruited settler's store
 		}
 		// The session's roll: any game that builds the NPC from here on builds it so (RollHook), whoever runs it.
 		RollHook::Learn(a_identity, true);
@@ -4270,17 +4621,21 @@ namespace NpcSync
 		rolls.Forget(a_refId);
 		sentRolls.Forget(a_refId);
 		vendors.Forget(a_refId);
+		StoreLinks::Forget(a_refId);
 		sentVendors.Forget(a_refId);
 	}
 
 	void OnGameLoaded()
 	{
+		benchHold.Loaded();
+		worldLoadedAt = Clock::now();
 		keptApart.clear();
 		questHold.Clear();
 		questPutBack.Loaded();
 		MirrorFrames::Forget();  // every mirror left its copy before the load (Session's LeaveAll step); what is noted names the old game
 		vendors.Clear();  // the world is another: the welcome tells what the others' scripts have in it
 		sentVendors.Clear();
+		StoreLinks::OnGameLoaded();
 		Rolls::RemoveSavedVendorFactions();  // a save made in a session may keep a friend's store on a settler
 		nameLooks.clear();  // another world's names: none of them is a change our player made
 	}
@@ -4300,6 +4655,7 @@ namespace NpcSync
 		pendingTalk.reset();
 		heardDead.clear();
 		effectHold.Clear();
+		ClearSeats();
 		localId = 0;
 		sentGear.clear();
 		runBuilds.clear();
@@ -4322,6 +4678,7 @@ namespace NpcSync
 		modNoScriptRaces.clear();
 		modScriptLateSaid.clear();
 		frameSaid.clear();
+		StoreLinks::Reset();
 		Rolls::UndoVendorFactions();  // the stores a friend's game put NPCs in leave with the session
 		sentRolls.Clear();
 		vendors.Clear();
@@ -4419,13 +4776,21 @@ namespace NpcSync
 
 	void OnPlayerPutInMade(std::uint32_t a_container)
 	{
-		if (!Protocol::IsSpawnRef(a_container)) {
-			return;
-		}
 		std::scoped_lock l{ putInMadeLock };
 		if (putInMade.size() < MAX_MADE_SEEN && std::ranges::find(putInMade, a_container) == putInMade.end()) {
 			putInMade.push_back(a_container);
 		}
+	}
+
+	std::vector<std::uint32_t> OwnParkedFrames()
+	{
+		std::vector<std::uint32_t> out;
+		for (const auto& [id, track] : owned) {
+			if (const auto frame = FrameRef(id); frame && (usedFrames.contains(id) || ParkedSuits::Mine(frame))) {
+				out.push_back(id);
+			}
+		}
+		return out;
 	}
 
 	bool InFrame(const RE::TESObjectREFR* a_frame)
@@ -4532,6 +4897,16 @@ namespace NpcSync
 			}
 			out += std::format(" factions={} due={}", theirs->factions.size(), rolls.IsDue(a_refId));
 		}
+		// The seat its owner's game told of, and our copy's way into it (StepSeat).
+		if (const auto seat = seatCopies.SeatOf(a_refId)) {
+			const auto ours = it != mirrors.end() ? it->second.seat.search.ref.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			out += std::format(" seat={:08X}/{:08X} ourSeat={:08X} seatHeld={} seatTries={}", seat->ref, seat->base, ours ? ours->GetFormID() : 0, it != mirrors.end() && it->second.seat.held,
+				it != mirrors.end() ? it->second.seat.tries : 0);
+		}
+		if (actor) {
+			const auto in = Puppets::FurnitureOf(actor);
+			out += std::format(" sitsIn={:08X}", in ? in->GetFormID() : 0);
+		}
 		if (it == mirrors.end()) {
 			if (actor) {
 				out += " " + DescribeAi(actor) + " " + DescribeFight(actor);
@@ -4635,6 +5010,8 @@ namespace NpcSync
 				   loansRedressed, takeoverFights, regenHeld, regenJoined, regenRanOut) +
 		       // names: names our game reported/put on our references (SyncNames).
 		       std::format(" npcNames={}/{}", namesSaid, namesPut) +
+		       // npcSeats: seats of ours told/of friends' heard/copies that got in/left beside theirs/stood up; kept: seats known of friends' now.
+		       std::format(" npcSeats={}/{}/{}/{}/{} npcSeatsKept={}", seatsTold, seatsHeard, seatsEntered, seatsMissed, seatsLeft, seatCopies.Size()) +
 		       // talkReplays: our Es on copies played again once ours/granted ones not played (TalkReplay.h).
 		       // companionWaits: our companion's claims held back while a friend talks to it, each stretch once.
 		       std::format(" companionWaits={} talkReplays={}/{}", companionWaits, talkReplays, talkReplaysDropped);

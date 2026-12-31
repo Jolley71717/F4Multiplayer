@@ -234,7 +234,8 @@ TEST("workshop power: the builder sends all its pieces first, then only what cha
 	game.powered = { { LIGHT, true }, { 0xFF000B05, false } };
 	CHECK(reporter.Track(LIGHT));
 	CHECK(reporter.Track(0xFF000B05));
-	CHECK(!reporter.Track(0x0001F00D));  // a piece of the world: nobody has a copy of it
+	CHECK(!reporter.Track(0));
+	CHECK(!reporter.Track(0x14));  // the player
 	const auto t0 = Clock::now();
 	CHECK(reporter.Poll(game, t0).size() == 2);
 	CHECK(reporter.Poll(game, t0 + 100ms).empty());  // not due
@@ -864,7 +865,7 @@ TEST("workshop power: no more than MAX_MIRRORED pieces are kept")
 	CHECK(mirror.Dropped() == 1);
 }
 
-TEST("workshop power: a power message names only pieces a game made, and each state is on or off")
+TEST("workshop power: a power message names only pieces a game made or the plugins placed, and each state is on or off")
 {
 	using namespace Protocol;
 	const PowerStates power{ 4, { { 0xFF000042, true }, { 0xFF001234, false } } };
@@ -872,7 +873,8 @@ TEST("workshop power: a power message names only pieces a game made, and each st
 	REQUIRE(back.has_value());
 	CHECK(*back == power);
 	CHECK(!DecodePowerStates(Encode(PowerStates{ 4, {} }, MessageType::kWorkshopPower)));                        // names nothing
-	CHECK(!DecodePowerStates(Encode(PowerStates{ 4, { { 0x0001F00D, true } } }, MessageType::kWorkshopPower)));  // a piece of the world
+	CHECK(DecodePowerStates(Encode(PowerStates{ 4, { { 0x0009FF48, true } } }, MessageType::kWorkshopPower)));  // a piece the plugins placed (the Castle's transmitter)
+	CHECK(!DecodePowerStates(Encode(PowerStates{ 4, { { 0, true } } }, MessageType::kWorkshopPower)));
 	CHECK(!DecodePowerStates(Encode(PowerStates{ 4, { { 0xFF000000, true } } }, MessageType::kWorkshopPower)));
 	auto bytes = Encode(power, MessageType::kWorkshopPower);
 	bytes[1 + 4 + 1 + 4] = 2;  // the first entry's state
@@ -1396,4 +1398,104 @@ TEST("workshop power: a stray a report adopts (or whose cell unloads) is forgott
 	t += STRAY_SWEEP;
 	CHECK(strays.Sweep(world, t) == 2);
 	CHECK(strays.Hushed() == 5);
+}
+
+namespace
+{
+	// A friend's game with the pieces the plugins placed at the host's settlement.
+	struct PlacedWorld
+	{
+		std::map<std::uint32_t, std::uintptr_t>      drawn;
+		std::set<std::uint32_t>                      ownPower;
+		std::vector<std::pair<std::uint32_t, bool>> told;
+		std::vector<std::uint32_t>                   shown;
+
+		std::uintptr_t Drawn(std::uint32_t a_id) const
+		{
+			const auto it = drawn.find(a_id);
+			return it != drawn.end() ? it->second : 0;
+		}
+		bool OwnPowered(std::uint32_t a_id) const { return ownPower.contains(a_id); }
+		void Tell(std::uint32_t a_id, bool a_on) { told.emplace_back(a_id, a_on); }
+		void Show(std::uint32_t a_id) { shown.push_back(a_id); }
+	};
+
+	constexpr std::uint32_t TRANSMITTER = 0x0009FF48;
+}
+
+TEST("workshop power: a piece the plugins placed hears once that the host powers it, when it is here, and once that it no longer does")
+{
+	Placed      placed;
+	PlacedWorld world;
+	auto        now = Clock::now();
+	const auto  look = [&] {
+		now += POLL;
+		return placed.Refresh(world, now);
+	};
+	CHECK(!placed.Set({ GENERATOR, true }));  // a runtime piece is a copy: the Mirror's
+	CHECK(placed.Set({ TRANSMITTER, true }));
+	CHECK(look() == 0);  // not here yet: waited for
+	world.drawn[TRANSMITTER] = 1;
+	CHECK(look() == 0);  // just drawn
+	CHECK(look() == 1);
+	CHECK(placed.Refresh(world, now) == 0);  // not due
+	CHECK(placed.Set({ TRANSMITTER, true }));  // the host's game says it again every SNAPSHOT
+	CHECK(look() == 0);
+	CHECK((world.told == std::vector<std::pair<std::uint32_t, bool>>{ { TRANSMITTER, true } }));
+
+	// Drawn anew (its cell left and came back): shown powered, its scripts not told a second time.
+	world.drawn[TRANSMITTER] = 2;
+	CHECK(look() == 0);
+	CHECK(look() == 0);
+	CHECK(look() == 0);
+	CHECK(world.shown == std::vector<std::uint32_t>{ TRANSMITTER });
+	CHECK(world.told.size() == 1);
+
+	CHECK(placed.Set({ TRANSMITTER, false }));
+	CHECK(look() == 1);
+	CHECK((world.told.back() == std::pair{ TRANSMITTER, false }));
+	CHECK(look() == 0);
+}
+
+TEST("workshop power: a loaded world hears the host's word again, off as well as on, and a placed piece our own grid powers is never told off")
+{
+	Placed      placed;
+	PlacedWorld world;
+	auto        now = Clock::now();
+	const auto  look = [&] {
+		now += POLL;
+		return placed.Refresh(world, now);
+	};
+	world.drawn[TRANSMITTER] = 1;
+	CHECK(placed.Set({ TRANSMITTER, false }));
+	look();
+	CHECK(look() == 1);  // our save may have heard "on" before the host cut it
+	CHECK(look() == 0);
+	CHECK((world.told == std::vector<std::pair<std::uint32_t, bool>>{ { TRANSMITTER, false } }));
+	world.told.clear();
+
+	CHECK(placed.Set({ TRANSMITTER, true }));
+	CHECK(look() == 1);
+	placed.Invalidate();  // a load: the new world's scripts have heard nothing
+	CHECK(look() == 0);
+	CHECK(look() == 1);
+	CHECK(world.told.size() == 2);
+
+	// The host cut the power while we were away: the save we load had heard "on".
+	placed.Invalidate();
+	CHECK(placed.Set({ TRANSMITTER, false }));
+	CHECK(look() == 0);
+	CHECK(look() == 1);
+	CHECK((world.told.back() == std::pair{ TRANSMITTER, false }));
+	world.told.clear();
+	CHECK(placed.Set({ TRANSMITTER, true }));
+	CHECK(look() == 1);
+
+	world.ownPower.insert(TRANSMITTER);
+	CHECK(placed.Set({ TRANSMITTER, false }));
+	CHECK(look() == 0);
+	CHECK(world.told.size() == 1);
+
+	placed.Clear();
+	CHECK(placed.Size() == 0);
 }

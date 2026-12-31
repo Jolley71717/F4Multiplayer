@@ -113,25 +113,7 @@ xmake build -P . -y  # every default target, the unit tests included
 Assert-Native 'xmake build'
 
 $build = Join-Path $root "build\windows\x64\$Mode"
-# With a time limit: a server test that deadlocks would otherwise hang packaging for good. The whole run takes about
-# 7 minutes on a developer's PC and has taken over 10 on a hosted runner, so the limit leaves room for a slow one.
-$testLimitMinutes = 25
-$testLog = [IO.Path]::GetTempFileName()
-$tests = Start-Process -FilePath (Join-Path $build 'F4MPTests.exe') -WorkingDirectory $root -NoNewWindow -PassThru -RedirectStandardOutput $testLog
-$null = $tests.Handle  # Windows PowerShell 5.1 loses the exit code of a process whose handle was never read
-if (-not $tests.WaitForExit($testLimitMinutes * 60 * 1000)) {
-	$tests.Kill()
-	$tests.WaitForExit()
-	# The last lines say how far it got: the test after the last one listed is the one that was running.
-	$done = @(Get-Content -LiteralPath $testLog)
-	"F4MPTests: $($done.Count) lines of output before the limit; the last of them:"
-	$done | Select-Object -Last 15
-	throw "F4MPTests did not finish within $testLimitMinutes minutes (a test is stuck or the machine is slow; its output so far is in $testLog)"
-}
-$testsFailed = $tests.ExitCode
-Get-Content -LiteralPath $testLog | Where-Object { -not $_.StartsWith('ok ') }
-Remove-Item -LiteralPath $testLog
-if ($testsFailed) { throw "F4MPTests: $testsFailed test(s) failed" }
+Invoke-UnitTests (Join-Path $build 'F4MPTests.exe') $root 25
 
 $suffix = ''
 if ($Label) { $suffix += "-$Label" }
@@ -151,6 +133,7 @@ if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $build '
 if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $build 'F4Multiplayer.dll'))).Contains('runmap 1 blocks')) {
 	throw 'F4Multiplayer.dll was built with the run map (xmake f --runmap=y): a test build is never packaged'
 }
+Assert-VersionBlock (Join-Path $build 'F4Multiplayer.dll') $version | Write-Host
 # The C++ runtime is linked in (xmake.lua): a binary that imports the Visual C++ runtime DLLs doesn't load on a PC
 # without a recent Visual C++ Redistributable (F4SE's "couldn't load plugin").
 foreach ($binary in 'F4Multiplayer.dll', 'F4MPServer.exe') {
