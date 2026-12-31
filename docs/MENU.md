@@ -60,6 +60,9 @@ depend on the state:
 **Host controls** (hosting only). The first lines say whether the session is open or locked, the
 password (as your ini has it) or that there is none, and how many players are banned. Buttons:
 
+- *Waiting to join: N*, first: who joins by address and waits for the host's word (a minute at most), each with *Let in* and
+  *Turn away*. In the panel the row is always there, and these pages are redrawn as somebody comes or goes
+  (`UiHostPages::Next`); on the main page the count shows beside *Host controls*. So no row moves from under a press.
 - *Kick or ban (N)* lists everyone else in the session; pressing a name gives *Kick* and *Ban*.
   A kicked player is dropped with "Multiplayer: the host removed you from the session" and their
   game stops reconnecting; they can join again. A banned one hears "the host banned you", and every

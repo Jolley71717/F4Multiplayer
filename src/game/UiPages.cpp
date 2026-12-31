@@ -15,6 +15,7 @@
 #include "game/UiKeyNames.h"
 #include "AddressAllowList.h"
 #include "game/UiAddressEntry.h"
+#include "game/UiHostPages.h"
 #include "game/UiPasswordEntry.h"
 #include "game/UiSettingsRows.h"
 #include "game/UiPanel.h"
@@ -174,6 +175,9 @@ namespace UiPages
 		bool mainShowing = false;  // the main page is the one showing
 		bool buildersShowing = false;  // the page of who may build is the one showing, in the panel (Host controls)
 		std::uint32_t buildersDrawn = 0;  // Session::BuildersSerial as it was drawn
+		UiHostPages::Page hostShowing = UiHostPages::Page::kNone;  // which of the host controls' pages about who waits is the one showing, in the panel
+		std::uint32_t     hostDrawn = 0;    // Session::HostControlsSerial as it was drawn
+		std::uint32_t     hostAskAbout = 0;  // whom its question is about (HostInfo::Waiting::id)
 		int listeningFor = -1;     // the Keybinds row waiting for its key
 		bool voiceShowing = false;  // the Voice page of Settings is the one showing, in the panel (its mic test lasts as long)
 		Clock::time_point nextVoiceDraw{};
@@ -192,6 +196,7 @@ namespace UiPages
 			auto page = std::exchange(nextPage, {});
 			mainShowing = false;  // ShowMainPage says so after this
 			buildersShowing = false;  // ShowBuilders says so after this
+			hostShowing = UiHostPages::Page::kNone;  // HostPageShown says so after this
 			listeningFor = -1;    // ShowKeybinds says so after this
 			voiceShowing = false; // ShowGroup says so after this
 			modsShowing = false;  // ShowMods says so after this
@@ -443,6 +448,13 @@ namespace UiPages
 			return Text::Format("menu.take_back", { { "player", name }, { "n", a_n } });
 		}
 
+		// How many by address wait for us, the host, to let them in.
+		std::size_t JoinersWaiting()
+		{
+			const auto info = Session::GetStatus().hosting ? Session::HostControls() : std::nullopt;
+			return info ? info->waiting.size() : 0;
+		}
+
 		// What the main page says, to redraw it when that changes.
 		std::string MainPageNow()
 		{
@@ -455,7 +467,7 @@ namespace UiPages
 			}
 			// A friend's question for our log, and ours on its way, each have a row.
 			const auto question = FriendReports::Waiting();
-			return now + std::format("\n{} {}", question ? question->serial : 0, FriendReports::Sending());
+			return now + std::format("\n{} {} {}", question ? question->serial : 0, FriendReports::Sending(), JoinersWaiting());
 		}
 
 		void Host()
@@ -870,23 +882,35 @@ namespace UiPages
 			ShowPaged(body, std::move(entries), a_page, ShowBans, { Text::Get("menu.back"), [] { ShowHostControls(0); } });
 		}
 
+		// After Show, which clears it: this page is redrawn as who waits changes (Frame).
+		void HostPageShown(UiHostPages::Page a_page, std::uint32_t a_drawn, std::uint32_t a_about = 0)
+		{
+			hostShowing = inPanel ? a_page : UiHostPages::Page::kNone;
+			hostDrawn = a_drawn;
+			hostAskAbout = a_about;
+		}
+
 		// One joiner by address who waits for the host: let in, or turned away (the server tells them).
 		void ShowJoinAsk(std::uint32_t a_id, const std::string& a_name)
 		{
+			const auto serialNow = Session::HostControlsSerial();
 			const auto answer = [a_id](Protocol::HostAction a_action) {
 				return [a_id, a_action] { HostDo({ a_action, a_id }, [] { ShowJoinWaiting(0); }); };
 			};
 			Show(Text::Format("menu.join_ask", { { "name", a_name } }),
 				{ { Text::Get("menu.back"), [] { ShowJoinWaiting(0); } }, { Text::Format("menu.join_let_in", { { "name", a_name } }), answer(Protocol::HostAction::kAdmit) },
 					{ Text::Format("menu.join_refuse", { { "name", a_name } }), answer(Protocol::HostAction::kRefuse) } });
+			HostPageShown(UiHostPages::Page::kAsk, serialNow, a_id);
 		}
 
 		// The joiners by address who wait for the host's word, a button each.
 		void ShowJoinWaiting(std::size_t a_page)
 		{
+			const auto serialNow = Session::HostControlsSerial();  // before what it counts
 			const auto info = Session::HostControls();
 			if (!info || info->waiting.empty()) {
 				Show(Text::Get("menu.join_nobody"), { { Text::Get("menu.back"), [] { ShowHostControls(0); } } });
+				HostPageShown(UiHostPages::Page::kWaiting, serialNow);
 				return;
 			}
 			std::vector<Button> entries;
@@ -898,6 +922,7 @@ namespace UiPages
 				entries.push_back({ waiting.name, [id = waiting.id, name = waiting.name] { ShowJoinAsk(id, name); } });
 			}
 			ShowPaged(body, std::move(entries), a_page, ShowJoinWaiting, { Text::Get("menu.back"), [] { ShowHostControls(0); } });
+			HostPageShown(UiHostPages::Page::kWaiting, serialNow);
 		}
 
 		// --- The allowed addresses (sAllowedAddresses, common/AddressAllowList.h): who may join by address. Kept in the ini,
@@ -1022,11 +1047,13 @@ namespace UiPages
 				ShowMain();
 				return;
 			}
+			const auto serialNow = Session::HostControlsSerial();  // before what it counts
 			const auto info = Session::HostControls();
 			if (!info) {
 				// Not heard from our server yet (our own game still joining it): asked again, and said so.
 				Session::AskHostControls();
 				Show(Text::Get("menu.hc_waiting"), { { Text::Get("menu.back"), ShowMain }, { Text::Get("menu.look_again"), [] { ShowHostControls(0); } } });
+				HostPageShown(UiHostPages::Page::kControls, serialNow);
 				return;
 			}
 			std::size_t others = 0;
@@ -1043,9 +1070,10 @@ namespace UiPages
 			const auto body = inPanel ? std::string{} :
 			                            lockLine + "\n" + PasswordLine(*info) + "\n" + bansLine + "\n" + allowLine + (directLine.empty() ? "" : "\n" + directLine);
 			std::vector<Button> entries;
-			if (!info->waiting.empty()) {
-				// First, so the host sees it: someone by address waits to be let in.
-				entries.push_back({ Text::Format("menu.join_asks", { { "n", info->waiting.size() } }), [] { ShowJoinWaiting(0); }, Text::Get("menu.join_pick") });
+			if (inPanel || !info->waiting.empty()) {
+				// First, so the host sees it: someone by address waits to be let in. Always there in the panel, which is redrawn
+				// as they come and go: the rows under it never move from under a press.
+				entries.push_back({ Text::Format("menu.join_asks", { { "n", info->waiting.size() } }), [] { ShowJoinWaiting(0); }, Text::Get(info->waiting.empty() ? "menu.join_nobody" : "menu.join_pick") });
 			}
 			entries.push_back({ Text::Format("menu.hc_players", { { "n", others } }), [] { ShowHostPlayers(0); }, Text::Get("menu.hc_pick_player") });
 			entries.push_back({ Text::Format("menu.hc_builders", { { "state", UiSettingsRows::Shown(WhoBuildsRow(), Config::Get()) } }), [] { ShowBuilders(0); }, Text::Get("menu.who_builds_what") });
@@ -1072,6 +1100,7 @@ namespace UiPages
 					on ? directLine : Text::Format("menu.direct_confirm", { { "port", Config::Get().port } }) });
 			}
 			ShowPaged(body, std::move(entries), a_page, ShowHostControls, { Text::Get("menu.back"), ShowMain });
+			HostPageShown(UiHostPages::Page::kControls, serialNow);
 		}
 
 		void ShowMainPage(std::size_t a_page);
@@ -1269,10 +1298,14 @@ namespace UiPages
 				if (status.steam && Steam::LobbyOpen()) {
 					entries.push_back({ Text::Get("menu.invite"), [] { Steam::OpenInviteDialog(); } });
 				}
+				// Who waits to be let in shows beside it, not in a row of its own: that would move the others, and with them what a
+				// press on Host controls does.
+				const auto waiting = JoinersWaiting();
 				entries.push_back({ Text::Get("menu.host_controls"), [] {
 									   justRemoved.clear();
 									   ShowHostControls(0);
-								   } });
+								   },
+					waiting != 0 ? Text::Get("menu.join_pick") : std::string{}, waiting != 0 ? Text::Format("menu.join_asks", { { "n", waiting } }) : std::string{} });
 				entries.push_back({ Text::Get("menu.stop_hosting"), StopHosting });
 			} else if (status.hostWaiting) {
 				entries.push_back({ Text::Get("menu.stop_hosting"), StopHosting });  // bHost off: it won't start
@@ -2218,6 +2251,23 @@ namespace UiPages
 			if (inPanel && buildersShowing && !pendingHost && Session::BuildersSerial() != buildersDrawn) {
 				nextPage.keepRow = true;
 				ShowBuilders(0);  // someone joined or left, or our server's word came late
+			}
+			if (inPanel && hostShowing != UiHostPages::Page::kNone && !pendingHost && Session::HostControlsSerial() != hostDrawn) {
+				const auto info = Session::HostControls();
+				const auto now = Session::HostControlsSerial();
+				switch (UiHostPages::Next(hostShowing, hostDrawn, now, info ? std::span<const Protocol::HostInfo::Waiting>{ info->waiting } : std::span<const Protocol::HostInfo::Waiting>{}, hostAskAbout)) {
+				case UiHostPages::Page::kControls:
+					nextPage.keepRow = true;
+					ShowHostControls(0);
+					break;
+				case UiHostPages::Page::kWaiting:
+					nextPage.keepRow = hostShowing == UiHostPages::Page::kWaiting;
+					ShowJoinWaiting(0);
+					break;
+				default:
+					hostDrawn = now;  // the one it asks about still waits
+					break;
+				}
 			}
 			if (inPanel && mainShowing && !pendingJoin && !pendingHost && Clock::now() >= nextMainCheck) {
 				nextMainCheck = Clock::now() + 1s;
