@@ -2,7 +2,9 @@
 
 #include "Protocol.h"
 
+#include "game/GearWire.h"
 #include "game/SavedIds.h"
+#include "game/StorageAccessPage.h"
 #include "game/StorageView.h"
 
 #include <cstdint>
@@ -41,13 +43,14 @@ namespace Storage
 {
 	// ---- the session (Session.cpp) ------------------------------------------------------------------------
 
-	// a_kept: the session keeps storage (Protocol::SessionRules::KeepsStorage), a_shared: friends are shown it too.
-	void OnWelcome(bool a_kept, bool a_shared, bool a_hosting, std::uint64_t a_session);
+	// The rules say whether the session keeps storage (Protocol::SessionRules::KeepsStorage), whether friends are shown it too, and
+	// whether weapons and armor are in it (StorageGate::GearHalf).
+	void OnWelcome(const Protocol::SessionRules& a_rules, bool a_hosting, std::uint64_t a_session);
 	// The host turned shared storage on or off as the session runs (kSessionRules). The containers open or close to friends. When the
 	// session keeps storage only from here on, our side first goes as at a rejoin (OnDisconnected's storage part, then OnWelcome
 	// in the same session), and the server sends the owner table and the catch-up after it. Whether they opened or closed here:
 	// not when it is as it was, nor out of a session.
-	bool OnRuleChanged(bool a_kept, bool a_shared);
+	bool OnRuleChanged(const Protocol::SessionRules& a_rules);
 	void OnDisconnected();
 	void OnOwners(const Protocol::StorageOwners& a_owners);
 	// The workbenches a keeper's supply lines link to one they keep (SupplyLines.h): viewed with it at our builds there.
@@ -66,6 +69,11 @@ namespace Storage
 	void Corrected(const LootSync::Corrected& a_told);     // what became of a correction OnTotals asked for: the log's
 	void OnStashRefused(const Protocol::StashRefusal& a_refusal);
 	void OnAccess(const Protocol::StorageAccessRight& a_right);  // whether our player may use a container (StorageGuard.h)
+
+	// The menu's page of who may use the container our player opened last, if it is theirs to say; and their word on it. The server
+	// decides, and the page shows what it says (OnAccess). Main thread.
+	[[nodiscard]] std::optional<StorageAccessPage::Page> AccessPage();
+	bool                                                 SetAccess(const Protocol::SetStorageAccess& a_set);  // false: not in a session
 	void OnGoodbye(const Protocol::Goodbye& a_goodbye);
 	void OnWorldOrigin(const Protocol::WorldOrigin& a_origin);  // what the host's world was made from
 	// Our player wants to leave: their share of the host's containers is handed back first. True when they may go at once; else
@@ -84,6 +92,32 @@ namespace Storage
 	// friend's storage among them is undone, as it never went.
 	void Unsent(std::span<const std::uint8_t> a_packet);
 
+	// Weapons and armor in the one pile (StorageGate::GearHalf): whether this game's half is on, and whether those put into a container
+	// of it go in (otherwise they are gifts).
+	[[nodiscard]] bool GearOn();
+	[[nodiscard]] bool GearOpen();
+	// The host's container has a weapon or armor there is no number for, so it isn't listed: said once for each.
+	void GearUncounted(std::uint32_t a_container);
+
+	// The numbers weapons and armor have in our game, for its messages (Session) and for what counts them. The main thread.
+	[[nodiscard]] GearWire::Wire& Gear();
+	// Main thread: our player or our game moved a weapon or armor there and nobody can say which one. The host's game lists the container
+	// again, a friend's asks for its contents if it shows them.
+	void                       GearUnknown(std::uint32_t a_container);
+	// Main thread: another player's change of weapons or armor in our copy of a friend's storage, which our menu shows, and how many of
+	// a kind there are the session's (StorageView::Client).
+	void                       ShowGear(const Protocol::ContainerChange& a_change);
+	[[nodiscard]] std::int64_t GearShown(std::uint32_t a_container, std::uint32_t a_item);
+	// ... and what the session does with them at the host's own (LootSync::World).
+	[[nodiscard]] bool                        KeepsPile();
+	void                                      TooManyKinds(std::uint32_t a_container);
+	[[nodiscard]] std::optional<std::int64_t> GearHere(std::uint32_t a_container, std::uint32_t a_item);
+	[[nodiscard]] bool                        CanMake(std::uint32_t a_item);
+	std::int64_t                              PutGear(const Protocol::ContainerChange& a_change);
+	std::int64_t                              TakeGear(const Protocol::ContainerChange& a_change, bool a_toPlayer);
+	// One of our messages has a weapon or armor there is no number for, and doesn't go: said once for each container.
+	void GearUnsent(std::span<const std::uint8_t> a_packet);
+
 	// Before a save or a load, between WorldSync::FlushLoot (the player's last moves) and sending what WorldSync queued:
 	// no save keeps the session's things in a friend's copy. Then a load's world is a save's (OnGameLoaded).
 	void BeforeSaveOrLoad();
@@ -97,6 +131,11 @@ namespace Storage
 		std::uint32_t             version = 0;
 		std::vector<std::uint8_t> bytes;
 	};
+	// The weapons and armor of all shared storage's records, in one of their own (GearRecord.h). JoinGear: every record of the save is
+	// read, and before anything asks what it had.
+	[[nodiscard]] std::vector<std::uint8_t> SaveGear();
+	void                                    LoadGear(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
+	void                                    JoinGear();
 	[[nodiscard]] SavedRecord SaveRecord();
 	void                      LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
 	void                      RevertRecord();
@@ -182,6 +221,7 @@ namespace Storage
 	[[nodiscard]] std::uint32_t                 KeptSince(std::uint32_t a_container);
 	[[nodiscard]] bool                          Aliased(std::uint32_t a_container, std::uint32_t a_item);
 	[[nodiscard]] bool                          Reporting(const Protocol::ContainerChange& a_change);
+	[[nodiscard]] std::int32_t                  OwnTaken(const Protocol::ContainerChange& a_change);
 	void                                        OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking);
 	// Another player's take found our copy, while it shows a friend's container, holding fewer (Client::CopyShort).
 	void CopyShort(std::uint32_t a_container);
@@ -195,6 +235,8 @@ namespace Storage
 	// LootSync::World's part of the one pile.
 	[[nodiscard]] bool PileChange(const Protocol::IndexedContainerChange& a_change);
 	[[nodiscard]] bool PileBack(std::uint32_t a_index);
+	[[nodiscard]] bool OwnShare(std::uint32_t a_index);
+	[[nodiscard]] bool PlayerHere();
 	void               Rewound(std::uint32_t a_next);
 	void               CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours);
 	[[nodiscard]] std::int64_t PutThere(std::uint32_t a_container, std::uint32_t a_item);

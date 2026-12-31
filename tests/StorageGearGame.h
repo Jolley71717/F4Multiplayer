@@ -1,6 +1,6 @@
 #pragma once
 
-// Players' games around weapons and armor in the host's shared containers (Server::Options::storageGear), against a real server.
+// Players' games around weapons and armor in the host's shared containers (SessionRules::storageGear), against a real server.
 // Each Game does what a player's game does with its own numbers and the session's, and with its stash in the one pile, so a gun can
 // be counted in every world at the end: the host's container, what each player carries, and each friend's own copy.
 
@@ -49,7 +49,7 @@ namespace GearTest
 		options.hostIdentity = HOST_ID;
 		options.rules.sharedStorage = true;
 		options.storagePile = true;
-		options.storageGear = a_gear;
+		options.rules.storageGear = a_gear;
 		options.worldStateRefill = std::chrono::milliseconds{ 0 };
 		return options;
 	}

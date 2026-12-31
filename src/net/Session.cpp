@@ -784,26 +784,43 @@ namespace Session
 			}
 		}
 
-		// Every packet we send: in the session's numbering, or not at all when what it is about has none there.
+		// What our game made, which won't go: a move of ours at a friend's storage is undone, and one at a container a player built,
+		// and a request of the host is answered here (a_lacked: the form the session has no ID for).
+		void NotSent(const std::vector<std::uint8_t>& a_packet, std::uint32_t a_lacked)
+		{
+			Storage::Unsent(a_packet);
+			WorldSync::Unsent(a_packet);
+			WorkshopSync::Unsent(a_packet, a_lacked);
+		}
+
+		// Every packet we send: weapons and armor by our names for them, which go first (GearWire.h), then in the session's numbering,
+		// or not at all when what it is about has none there. The rest of our game knows it as it was made.
 		void SendOut(std::vector<std::uint8_t> a_packet, bool a_reliable)
 		{
+			auto gear = Storage::Gear().ToServer(a_packet);
+			for (auto& names : gear.names) {
+				auto result = FormTranslate::Translate(names, forms, FormTranslate::Way::kToSession);  // (one of a mod the session lacks goes blank)
+				client->Send(result.kind == FormTranslate::Result::Kind::kChanged ? std::move(result.packet) : std::move(names), true);
+			}
+			if (gear.dropped) {
+				Storage::GearUnsent(a_packet);
+				NotSent(a_packet, 0);
+				return;
+			}
+			auto said = gear.packet ? std::move(*gear.packet) : a_packet;
 			if (!forms.Identity()) {
-				auto result = FormTranslate::Translate(a_packet, forms, FormTranslate::Way::kToSession);
-				NoteSkips(result, FormTranslate::Way::kToSession, a_packet);
+				auto result = FormTranslate::Translate(said, forms, FormTranslate::Way::kToSession);
+				NoteSkips(result, FormTranslate::Way::kToSession, said);
 				if (result.kind == FormTranslate::Result::Kind::kDropped) {
-					Storage::Unsent(a_packet);  // a move of ours at a friend's storage that can't go is undone
-					WorldSync::Unsent(a_packet);  // ...and one at a container a player built
-					WorkshopSync::Unsent(a_packet, result.unmapped.empty() ? 0 : result.unmapped.front());  // ...and a request of the host is answered here
+					NotSent(a_packet, result.unmapped.empty() ? 0 : result.unmapped.front());
 					return;
 				}
-				WorldSync::Sent(a_packet);
 				if (result.kind == FormTranslate::Result::Kind::kChanged) {
-					a_packet = std::move(result.packet);
+					said = std::move(result.packet);
 				}
-			} else {
-				WorldSync::Sent(a_packet);
 			}
-			client->Send(std::move(a_packet), a_reliable);
+			WorldSync::Sent(a_packet);
+			client->Send(std::move(said), a_reliable);
 		}
 
 		// The session's plugin table came (before the welcome, or grown by a joiner's plugins).
@@ -839,6 +856,15 @@ namespace Session
 
 		void HandlePacket(std::span<const std::uint8_t> a_data);
 
+		// Weapons and armor by the numbers our game has for them (GearWire.h).
+		void ReadGear(std::span<const std::uint8_t> a_data)
+		{
+			const auto gear = Storage::Gear().FromServer(a_data);
+			if (!gear.dropped) {
+				HandlePacket(gear.packet ? std::span<const std::uint8_t>{ *gear.packet } : a_data);
+			}
+		}
+
 		// Every packet we get: in our numbering, or not at all when what it is about has none here.
 		void Receive(std::span<const std::uint8_t> a_data)
 		{
@@ -867,11 +893,11 @@ namespace Session
 					}
 				}
 				if (result.kind == FormTranslate::Result::Kind::kChanged) {
-					HandlePacket(result.packet);
+					ReadGear(result.packet);
 					return;
 				}
 			}
-			HandlePacket(a_data);
+			ReadGear(a_data);
 		}
 
 		void HandlePacket(std::span<const std::uint8_t> a_data)
@@ -924,7 +950,7 @@ namespace Session
 					StoryShare::OnWelcome(localId, msg->hostId);
 					StoryAliases::OnWelcome();
 					EncounterRuns::SetLocalPlayer(localId);
-					Spawns::OnWelcome();  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
+					Spawns::OnWelcome(msg->sessionId, msg->wentBack, hostedServer != nullptr);  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
 					Gifts::OnWelcome(msg->playerId, msg->sessionId, msg->rules.containerGifts);
@@ -936,7 +962,7 @@ namespace Session
 					WorkshopSync::OnWelcome(msg->hostId, msg->playerId, !empty.world);  // whose game the shared workshop asks (none on a dedicated server)
 					RollHook::OnWelcome(msg->sessionId, msg->rules.npcLevel);  // its level follows (kSessionWorld)
 					StorageGuard::Clear();  // whose containers are shut comes again, after the welcome
-					Storage::OnWelcome(msg->rules.KeepsStorage(), msg->rules.sharedStorage, hostedServer != nullptr, msg->sessionId);
+					Storage::OnWelcome(msg->rules, hostedServer != nullptr, msg->sessionId);
 					SettlementAttacks::OnWelcome(hostedServer != nullptr);
 					refusals.Clear();
 					const bool tellMods = hostMods.OnWelcome();
@@ -978,7 +1004,7 @@ namespace Session
 					WorldSync::OnRules(msg->rules.perPlayerLoot);
 					HostRules::Set(msg->rules, welcomedTo);
 					RollHook::OnRule(msg->rules.npcLevel);
-					if (Storage::OnRuleChanged(msg->rules.KeepsStorage(), msg->rules.sharedStorage)) {
+					if (Storage::OnRuleChanged(msg->rules)) {
 						Notify(msg->rules.sharedStorage ? "session.storage_on" : "session.storage_off");  // everyone, the host included
 					}
 					if (WorldSync::OnFriendlyFire(msg->friendlyFire)) {

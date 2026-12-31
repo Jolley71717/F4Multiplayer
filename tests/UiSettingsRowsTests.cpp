@@ -93,7 +93,9 @@ TEST("settings rows: the host's rules are on Session options and a player's own 
 		// And when a change takes effect: a row the running game reads at once says nothing of later, and one that waits says so.
 		for (const auto applies : { UiSettingsRows::Applies::kNextHosted, UiSettingsRows::Applies::kNextSession, UiSettingsRows::Applies::kNextStart, UiSettingsRows::Applies::kNextLoad }) {
 			const bool says = what.find(PhraseOf(applies)) != std::string_view::npos;
-			if (says != (row.applies == applies)) {
+			// Weapons and armor in shared storage go on at once, and off only as a session is hosted again: that row says both.
+			const bool both = row.key == std::string_view{ "bSharedStorageGear" } && applies == UiSettingsRows::Applies::kNextHosted;
+			if (says != (row.applies == applies || both)) {
 				Test::Fail(__FILE__, __LINE__, std::format("the setting '{}' {} '{}'", row.key, says ? "says, but doesn't wait for," : "waits for, but doesn't say,", PhraseOf(applies)));
 			}
 		}
@@ -186,7 +188,7 @@ TEST("settings rows: every setting in the settings file is in the menu or on the
 	}
 	// The ones the issue asked for are in it: every session rule the host's ini sends is a row of Session options.
 	for (const auto key : { "bRevive", "iBleedOutSeconds", "fReviveSeconds", "iReviveHealth", "iMaxRevives", "iReviveWindowMinutes", "iReviveCooldownSeconds",
-			 "bReviveOutOfCombat", "bDownedCrawl", "bGroupRestart", "bRealTimeVats", "bShareGuestBuilds", "bSharedStorage", "bSharedWorkshop", "bSharedWorkshopEdit",
+			 "bReviveOutOfCombat", "bDownedCrawl", "bGroupRestart", "bRealTimeVats", "bShareGuestBuilds", "bSharedStorage", "bSharedStorageGear", "bSharedWorkshop", "bSharedWorkshopEdit",
 			 "bContainerGifts", "bSaveOnDown", "sNpcLevel", "sLegendaryDifficulty", "sQuests", "iCatchUpXp", "iGroupDifficulty", "bPerPlayerLoot", "sWhoBuilds" }) {
 		const auto row = RowOf(key);
 		CHECK(row && UiSettingsRows::IsHost(row->page));
@@ -386,7 +388,7 @@ TEST("settings rows: the two [beta] switches are rows of the player's own, off b
 {
 	// The counts the tables hold: the two beta rows came off the ini-only list (bQuestClassifierShadow) or are new
 	// (bEngineMovement), and nothing else moved. The ini-only keys added since: the engine trace's sEngineTrace (#948) and bChainHooks (#1002).
-	CHECK(UiSettingsRows::ROWS.size() == 67u);  // and bTextChat (Voice), bForceSteamRelay (Game), the radio's, bCreatureKillMoves, sWhoBuilds and bGroupRestart, new ones
+	CHECK(UiSettingsRows::ROWS.size() == 68u);  // and bSharedStorageGear, bTextChat (Voice), bForceSteamRelay (Game), the radio's, bCreatureKillMoves, sWhoBuilds and bGroupRestart, new ones
 	CHECK(UiSettingsRows::INI_ONLY.size() == 23u);  // and bSharedStorageChosen with shared storage's default, and sEngineTrace came on it with the engine trace, bChainHooks with hook chaining, bPingHintShown with the ping hint, bMoreQuestsAsked with its question
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kSeeing) == 8u);
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kGame) == 6u);

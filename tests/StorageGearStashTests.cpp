@@ -1,4 +1,4 @@
-// Weapons and armor in a friend's stash and share (the one pile: common/StoragePile.h, Server::Options::storageGear), against a real
+// Weapons and armor in a friend's stash and share (the one pile: common/StoragePile.h, SessionRules::storageGear), against a real
 // server: every gun is counted in every world at the end. Ammo's are in StoragePileGameTests.cpp, single moves in
 // StorageGearMoveTests.cpp.
 

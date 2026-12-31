@@ -236,6 +236,8 @@ namespace Config
 		bool sharedStorageChosen = false;
 		// Not in the file: SettleStorage turned it on in this run, and the host is told as hosting starts.
 		bool sharedStorageTurnedOn = false;
+		// Weapons and armor in it too (Protocol::SessionRules::storageGear). Turned off, it counts from the next time we host.
+		bool sharedStorageGear = true;
 		// At a settlement the host owns, what a friend builds or wires is made by the host's game as the host's own piece, on the
 		// host's power grid; the friend sees a copy, as of any of the host's pieces (SharedWorkshop.h). Off: a friend's piece
 		// there stays their own, which can't be wired to the host's.

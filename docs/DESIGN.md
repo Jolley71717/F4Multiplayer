@@ -2105,7 +2105,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   one waits unshared, and is killed once they are set (`Book::KilledFor`). After a welcome or a load a single alias's creature waits, not shared, until the list has come
   (`aliasWaited=`). This also carries the death of one that was not paired (unloaded or far off in our game while the
   owner killed theirs). Ours, loaded later, is killed rather than shared back. `net status` spawns gains `aliasDeaths:
-  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited= aliasTold=`.
+  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited= aliasTold=
+  aliasToldLate=`.
 
   A creature can die without being a spawn: killed in one blow while calm, past its player's share of spawns, or before the
   server answered its report. No spawn's death lists its alias then, so its game says it (`kReportQuestAliasDeath` 231, the
@@ -2114,8 +2115,18 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   The server takes it as it takes a death report. The quest is one of a plugin the session has, the place is near a joiner,
   and a joiner has the budget of deaths and a quarter of the list (`MAX_ALIAS_DEATHS_PER_PLAYER`). `friendNear` decides
   whether it is the host's own, as for a spawn. A live spawn of that alias stands over the report, unless it is the very one
-  the sender asked for and had no answer to, which ends as a spawn that died does. A death while a player is out of the
-  session is not told.
+  the sender asked for and had no answer to, which ends as a spawn that died does.
+
+  A death while a player's link is down in a session reaches nobody, and one told just before their game noticed the
+  failure may have gone into a link the server had dropped (60 s, as `LinkOutbox`). Both are kept
+  (`QuestAliasDeaths::Kept`, at most 32) and told once the list has come after a welcome back into the same session, as
+  the quests' stages are. The message is the same `kReportQuestAliasDeath`, with no place, as the player may have moved on.
+  A kept death goes, and the creature stays alive for the session, whenever it may not be the session's: another
+  session or a leave, a load, a link down for five minutes or more, a session that went back with a save of the host's
+  meanwhile, or a living creature in that alias here. Only a creature our game noted while the session ran is kept,
+  and the host's own game keeps none. With no place the server could take a death no friend saw for a shared one, and a save
+  of the host's from before the fight would find the creature dead.
+  `aliasToldLate=` counts them.
 
   Only a quest the engine runs once is judged (`QuestAliasDeaths::Judged`: the run-once flag, `TESQuest::data.flags`
   0x100). Its start (+66E340, ID 2207784) sets `TESQuest::alreadyRun` (+0x2B6), EnsureQuestStarted (+66B440, ID 2207742)
@@ -2137,7 +2148,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   the list was.
 
   Not covered are a collection's members and a script's placings (neither names one creature by its alias), a death
-  while its player is out of the session, a joiner's own fight seen by nobody before it loads an older save (only
+  while its player plays alone or whose game is restarted before it is back, a joiner's own fight seen by nobody before it loads an older save (only
   the host's world is the truth about its own fights, as for NPCs), and Quest.Reset on a run-once quest that starts
   enabled, which starts it again (+1185E50 calls BeginStartUpQuest +7FF280, ID 2214209, with no run-once check). The
   game's scripts that reset their own quest reset ones that run again (MS04MemoryDenSceneHandler, the Institute's InstR
@@ -2604,11 +2615,74 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   placed at the picked place, the same in every game; the troublemaker is made at a marker there (`Entry::spawned`: the
   owner's stands in every game, the friend's own removed). Either player may kill or collar the target (each game
   allows its collar on its own copy); the 100 sets the giver's affinity stages and the 150 pays the reward
-  (`RewardPlayer`) once in each game, the chooser's outcome for both. Not yet: the cache jobs (`StealCache`,
-  `DefendCache`: their enemies made at runtime by script, the enemy faction rolled in each game and turned on the
-  player by their 11, a random encounter's trigger turned off and on) and the four raids (their gang set up only from
-  the story event's value, their 20 taking the raided settlement from the player) stay each player's own
+  (`RewardPlayer`) once in each game, the chooser's outcome for both. Not yet: the four raids (their gang set up only
+  from the story event's value, their 20 taking the raided settlement from the player) stay each player's own
   (QuestFilter::PER_GAME).
+- Nuka-World's gang jobs on a cache (`DLC04_RQ_StealCache`, `DLC04_RQ_DefendCache`) are shared by their run too, a
+  raider's only (`RAIDER_JOBS`) and given the same way. Their 0 picks a random encounter's trigger by conditions (TRIGGER,
+  alias 1, the cache's container and markers linked near it) and places the attackers and defenders at the markers by
+  script (`DLC04_RQ_QuestScript.SpawnAliasesIfNeeded`: PlaceActorAtMe, forced into aliases that make nothing). So
+  `Entry::placed`: an actor made at runtime that one of the quest's aliases holds counts as the quest's own
+  (Spawns' `ForCreators` and `GatherRunActors`, through `RadiantSync::PlacesByScript`), shared calm as a spawned
+  radiant's, removed in a friend's game that follows the owner's run (the owner's copies forced in), and removed with a
+  run this mod stops. Their 10 turns the trigger off (`RETriggerScript.QuestStarted`) and their 255 deletes what the 0
+  placed, resets the container and arms the trigger again, so they are a second trigger family
+  (`RadiantRules::TRIGGER_FAMILIES`: one run per trigger, `JudgeClash` by the family's engaged stages 11, 40, 50, 100
+  and 150; a run stopped by this mod gets its 255 first once its 10 turned the trigger off, `TriggerFamily::off`; they
+  hold no `DLC01PlayerOnRadiant`). A friend's own job untaken at the giver is replaced through that stop, so what its 0
+  placed goes too. Their 255 is the owner's (`OWNER_STAGES`): REScript's clean-up sets it once the actors its aliases
+  registered are dead or unloaded, which in a friend's game (copies, unloaded as the friend goes elsewhere) would end the
+  owner's job mid-fight. The enemy side's faction association is rolled in each game, and the 11 turns the crime faction
+  of one of the enemies (`EnemyCrimeFaction`) on the player (`MakeEnemyCrimeFactionAngry`: SetPlayerEnemy), for good in the
+  save. That is for the player whose job it is alone: a friend's save never gets an enemy from it. So nothing of the faction
+  is sent, and a friend's game keeps the variable at None in its own script of the run it follows (`RadiantSync::FactionFrame`;
+  kept by quest and run, `RadiantRules::FactionBook`), never in its own job, a run turned down, or another friend's of the same
+  quest. The variable holds the crime faction of the placed enemy (GetCrimeFaction): none for the raiders, Gunners and super
+  mutants, CrimeRailroadHQ for the Railroad's agents, CrimeInstituteExterior for the Institute's synths, and the main faction
+  itself for the Brotherhood and the Minutemen (seen on the rig, where a friend's own roll, the Brotherhood, stood in a run whose
+  owner had raiders). A friend's 11, and any later stage of the run that comes meanwhile (under a new number too), wait until
+  None has stood for `FACTION_SETTLE` with its 0 done, or `FACTION_LIMIT` at most (then written once more and set, with a
+  warning). None is written back every frame while the run is followed (`FactionWriteOf`): a roll of the friend's own 0 is
+  written over at once. A run of ours that gave way to a friend's reports none of the owner's stages
+  (`ReportsAsOwner`), its 255 among them. The 150 pays `RewardPlayer` in each game, the chooser's outcome for both.
+  The 255 is the jobs' shutdown stage: the game runs it as the quest stops, and no script of theirs sets it (only 9, a
+  refusal, and 250, a failure, call Stop; their REScript stops nothing). Set as a stage it leaves the quest running, its
+  giver counted busy (`DLC04_RQ_CountActiveQuests`, so the RQ manager rolls no more jobs there) and the next run of the
+  quest turned down in a friend's game. So the owner's 255 (their quest stopped) stops a friend's copy too
+  (`StopsAtShutdown`, `RadiantSync::ShutdownFrame`; kept by quest and run, `ShutStops`, so a next run started between two
+  looks has its own). A new start of the quest from the same owner says their older run is over even where its 255
+  hasn't come yet (their game stopped it and rolled the next at once): our copy of the older run is stopped (its 255
+  first, where due) and theirs started after, never turned down for running here already (`SupersedesOld`). It is asked
+  before the targets are compared (`SupersededBy`): a next run with the same fills, at the same trigger, is never joined
+  onto the old copy, where its stages shared with the old run would count as done and the old run's 255 would stop it.
+  The same run sent again under a new number after the owner's load is restarted too, or, paid here and there already
+  (its 150: `PaidAlready`), stopped and turned down, never paid twice. So is one from an owner whose load lost the record of our copy's run,
+  while our copy was paid (`ReloadMarks`): their load from before the run, its trigger rolling it again under a new
+  number without the 150 when they next come to a giver, however much later, whose later 150 would pay this player again.
+  An event, not a time. The owner's load marks the copy (`OnPlayerReloaded`); their sending the same run again under its
+  own number clears the mark as it arrives (not when its turn in the queue comes), since their save kept the record and no re-roll of it can come (the usual death and
+  reload), as does a send of it in the grace just before the word of the load; the copy's end drops it. All of that is
+  decided in `ReloadMarks`, which the tests drive. Without such a load (the rig's race, or a reload that kept the run) it
+  restarts. The price, accepted: an owner who loads a save without the run (one from after its 255) and rolls a really
+  new run of the quest has that one run turned down here, final for that run alone, rather than a reward paid twice.
+  A paid copy their load let go and never sent again stands for a run their game no longer has: its 255 never comes,
+  and with its objectives done it isn't hollow, so it would hold its giver busy. Once the re-send window
+  (`RELOAD_GRACE`) has passed it is stopped (`OrphanDue`), and its mark is kept as a tomb, so their next new run of the
+  quest is turned down as the copy's would have been (`TurnsDown`), once. Our own run is left to the game: by the jobs' scripts, one finished at its
+  150 keeps running (nothing in them stops it after that; not checked in a game without the mod), and a 255 set by the
+  console stops nothing (rig, at the second test).
+  Known limits:
+  - A friend's 255 (its own clean-up) deletes its copies of the owner's actors there.
+  - The friendly side's copies keep their own factions.
+  - The cache's item is put in each game's container by its own 10.
+  - The start-up gap: the friend's own script sets its 11 itself as its player comes to the cache, without waiting for
+    the hold. If that happens while its own 0 is still placing its enemies (before the next frame writes the value
+    back), the 11 reads the friend's own roll. The friend's game warns when its 11 ran with a faction there
+    (`FactionMisread`).
+  - The same class of problem waits for the Nuka-World raids: WipeOut and Subdue call
+    `SetPlayerEnemy(MinutemenFaction)` at their stage 50, for good in the save, so sharing them must decide whose
+    game that runs in.
+  Not tested in a game.
 - Not yet (radiants with actors made at runtime): the other families of group A of the quest audit (the add-ons');
   Automatron's Brotherhood vertibird job (`Assault05_BOS`); High Ground's vertibird; To the Mattresses shows each game its own objective text (its
   `RRR08DisplayNumber`, which boss this is, is each game's, though the stages and the boss are the owner's); a calm
@@ -4029,7 +4103,12 @@ counts every item across the host's chest and the players' inventories in each s
     session file, and come the next time.
   - *The co-save's `STSH` record* holds what waits, the containers only the session changed, and the characters, whatever session the save
     was made in.
-  - *Weapons and armor* (off: `Server::Options::storageGear`, which nothing turns on, and no game sends or reads any of it yet). The pile
+  - *Weapons and armor* (`SessionRules::storageGear`, the host's `bSharedStorageGear`, on by default, 0.48.0). On from the menu it counts at
+    once: the server closes the friends' views, tells the rule, and each game turns its own half on (`StorageGate::GearHalf`) once no
+    container or workbench menu is open there. Off counts from the next hosting. A session that has numbers by then says so
+    (`SessionRules::gearKept`): the host's game goes on counting its containers' guns, as a listing without them would read as taken off
+    the friends' shares, the server hands each friend here theirs (`ServerRun::pileWork`) and leaves guns out of what it shows, and a gun
+    put into a container is a gift again. The shares of a friend who is away wait for them. The pile
     counts items by one number, and two guns of one base can differ in their mods, name and condition. So each kind that differs in one of
     these gets a number of its own from the server (`common/GearTable.h`), at most 8192 in a session and never given back, and the pile, the
     listings and the moves have that number where another item has its base. The first item of a kind is kept whole, and every later one
@@ -4038,20 +4117,52 @@ counts every item across the host's chest and the players' inventories in each s
     291). A gun or armor whose mods the host's game lacks stays out. A gift that lies in a container of the pile goes in as one of its
     things. In a container a player built, a move of a weapon or armor is refused: the session has no count of them there.
     A game tells which one moved from its stacks of the base before and after, summed by kind, since the engine's event has only a base
-    and a count; when the two don't fit together it says so and doesn't guess. It takes one out by its kind alone, condition and name
+    and a count; when the two don't fit together it says so and doesn't guess: the move isn't told, and the container is listed again, or a
+    friend's game asks for its contents again (`src/game/GearMoves.h`). At worst there are two of that gun. It takes one out by its kind alone, condition and name
     too, or none (`src/game/GearStacks.h`, game-free). Its moves are asked about first (`src/game/StorageGate.h`).
+    Inside a game each kind has one number for as long as it runs, whatever the connection or session, and everything counts by that:
+    the loot, the views, what waits to be sent. Only as a message leaves or arrives does it become the game's own for this connection, or
+    come from the session's (`src/game/GearWire.h`, in `Session`'s `SendOut` and `Receive`), and a kind is named right before the first message
+    that has it. So a move kept while the link was down is named afresh as it goes. Names start over with each hello, as on the server, and not
+    with a load. A listing with a gun there is no number for doesn't go at all: left out, it would read as taken.
+    The host's listing leaves out the copies that stand for gifts, and waits while it can't tell which those are. A container with
+    more kinds than a listing holds, weapons or armor among them, isn't listed either, and the host is told once (`LootSync::Loot::Listing`).
+    What the server says went into or out of the host's container is done for that very kind (`LootSync::Loot::TryGear`). How many there are is
+    counted for that kind alone, and "can't be told now" waits: read as none, the friend would give back a gun that lies in the chest. One
+    the host's game can't make waits too, listed with the rest, and holds nothing else up; a take of that kind has it. The host's own share
+    goes from the container to their hands as the piece it is, and what doesn't get there stays in the container and waits.
+    A move the server refuses is undone on the player's side by kind too: a gun put in is made again for them with its mods, name and
+    condition, one taken out goes again, what is worn last and never another of its base. Where they no longer have it both have one. While
+    their inventory can't be changed it waits (`StorageView::Client::HandsFrame`), in and out of a session.
+    What anybody else takes out of the host's containers the engine tells by its base alone. The host's game knows what each held when it
+    last looked (at a listing, a change made there, a load), and what is missing since, less our player's own moves, says which it was
+    (`src/game/PileStacks.h`). An NPC's is told by its kind before the container is listed again (`kReportOthersTook`, 297), so a friend's
+    share is put back; a companion's is a take of its player's. Where more than one could be meant, or what is missing isn't what the
+    events add up to, nothing is paid: it is logged and counted (`net status`, `npcGuns=` known+unknown), and the container is listed again.
+    A friend's view counts the weapons and armor it put into their copy, and takes out no others as it ends or its contents come again:
+    one nobody could tell stays where it is. Their own are set aside meanwhile, unless their game couldn't make them again. One their game
+    can't make, or makes as another kind, isn't shown (`StorageView::Client::ChangeView`, `Storage`'s `MoveGear`).
+    A kind's number means nothing in the next run of the game, so a save has the kinds themselves, in a co-save record of its own
+    (`src/game/GearRecord.h`, 'STGR'): our unanswered moves with weapons and armor, our stash on its way into the pile and what the pile's
+    changes did here, changes and stash that wait for their container, what the session put into our copies, and what refused moves still
+    owe the player. It is written only when there is some. The other records of shared storage have none of it, so a build without this one
+    still reads what they have of ammo and the rest.
   - *A container for some players only.* Its owner says who may use it (`kSetStorageAccess`, 292: everyone, those chosen, or its owner
     alone); the owner is the host for a container without a rule. The server keeps the rule by identity (`common/StorageAccess.h`, in
     layout 62), tells each player whether they may as they join and at each change (`kStorageAccess`, 293; the rule and who is chosen to
     the owner alone), and decides at each view, move, stash and gift (`common/server/ServerAccess.cpp`), never as the container was
     opened. Whoever may not is refused (`kNoAccess`), and their share is handed out as if they left: a friend's once they are here and
-    settled, the host's player's in one change that is out of the container and into their hands. They get the numbers of the others' changes there
+    settled, the host's player's in one change that is out of the container and into their hands. That change carries the host's own
+    player ID, as an echo of their move does: its mark (`kPileMarks`) tells the host's game it is none (`LootSync::Loot::NotAnEcho`),
+    also while it waits for the container, in the co-save's `SHAR` record (`src/game/ShareRecord.h`). They get the numbers of the others' changes there
     blank, but their own whole. Gifts that lie in it are hidden from them, but for those they gave. With shared storage off the rules are
     kept and do nothing. Their own game refuses a take or a put before it is made (`src/game/StorageGuard.h`: the container menu, the quick
     list, and a companion told to loot, who finds the container empty), so there is rarely one to undo; the server decides all the same.
     A fighting NPC passes over the weapons in the pile's containers there too, once weapons are in it; ammo that lies there it may
     still take, an ordinary take the host's game tells of as any NPC's (`kReportOthersTook`, 297), which pays friends' shares back.
-    No game sends a rule yet, so every container is everyone's (tests/StorageAccessTests.cpp).
+    (tests/StorageAccessTests.cpp.) The owner says it in the F1 menu: "Who can use <container>" on the main page, for the container they
+    opened last (`Storage::AccessPage`, `src/game/StorageAccessPage.h`; none for a workbench, where who may build decides, nor with
+    shared storage off), with everyone, friends they choose, or only them. It shows the server's word, not what was pressed.
 - *The host's workbench (protocol 60).* One pile of building materials at the host's settlements: a workbench of a
   settlement the host owns is listed like any storage (LootScope's `sharedBench`: a workbench is per player unless
   shared storage keeps it), so whatever either player scraps or stores there is there for both, and a build or a
@@ -4600,7 +4711,7 @@ So players give each other items by dropping them, and the server decides who ha
   while the plugin is there, so one save made with ours switched off, or a lost `.f4se` file, says nothing of the items shared. Read
   as a world that never shared any, what the player gave left the session (lost), what they took lay there again (doubled), and with
   no session point (`CONT`) every change to a container was made in it a second time, in the host's game too. So each game keeps
-  the records of its last 256 saves (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`; 4 MB at most), in a
+  the records of its last 256 saves (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`, `SHAR`; 4 MB at most), in a
   file per character beside the sessions (`F4Multiplayer.<ID>.saves`), with the save's time, the player's name, the game's days
   passed, the game's own counts of what the player did (`Counts`: the Pip-Boy's statistics, which only go up) and the load order. A save loaded with the mod goes in at the time it was written. A loaded save with none of the
   records gets those of its past: of the saves before it whose player has the same name and that can have become this one (no more
@@ -8004,7 +8115,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   it from there, and a joiner's welcome carries it. Shared storage turned on is a welcome's storage part for everyone (the
   owner table and bench links, then the catch-up their game settles against; `Storage::OnRuleChanged` takes our side out of
   the old rule and into the new as a rejoin does); turned off, it closes friends' views (the book is kept, as a run with the
-  rule off keeps it). The ini is left as it is (tests/DevRulesTests.cpp). Who may build at the host's settlements
+  rule off keeps it). `rules set storageGear on` puts weapons and
+  armor in shared storage as the host's menu does, never off again as it runs (tests/StorageDevTests.cpp). The ini is left as it is (tests/DevRulesTests.cpp). Who may build at the host's settlements
   (`SessionRules::whoBuilds`, 0.37.0: a byte after `creatureKillMoves`, everyone unless the host says otherwise, an unknown
   value read as everyone) changes as the session runs too, by the host's own game alone (kSetBuilders 243: the rule, and the
   friends chosen or no longer chosen, by player id; one it doesn't name stays as they were). The server keeps the chosen
@@ -11355,9 +11467,9 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kReportStash` | a friend's game, of its own copy of a container the host keeps | the one pile on, the event budget, the sender's moves settled, the sender not leaving, the container listed and open; 1 to 1024 stacks, one per item; only while the pile's third of the log has room for each and its way back (else refused) | (the change it makes is one by nobody) | yes (`kStashRefused`, or the change) |
 | `kReportPileDone` | the hosting game | the server's local player only; no further than the log goes; at most 1024 takes that wait, ascending | - | no |
 | `kLeaving` | a friend's game | once; its share goes out within the time limit | - | yes (`kGoodbye`) |
-| `kNameGear` (290) | any game, of its own numbers for weapons and armor | the switch for gear on (`Server::gearOn`; no game sends it yet); outside the event budget, as one left out would shift every later number of the sender's; it must go on from the sender's last number; 1 to 64 entries, 8192 a game, each of forms every game could have (a blank one keeps its number); a friend adds at most 2048 new kinds in a run of the server, the host's game any | - | the kinds, as `kGearTable` |
-| `kGearTable` (291) | the server alone | sent to a player before the first message that has the number, each number once a connection | not read yet | yes (layout 62) |
-| `kSetStorageAccess` (292) | the container's owner: the host, for one without a rule (no game sends it yet) | the event budget; a reference every game shares, a known rule, at most 64 changes, each a player the session keeps an identity of (others are skipped); from anyone else it does nothing and is logged once; one that doesn't fit (too many containers with a rule, or too many chosen) changes nothing, and the owner is told how it stands | - | the rule, by identity (layout 62) |
+| `kNameGear` (290) | any game, of its own numbers for weapons and armor | the switch for gear on (`ServerRun::gearOn`: `bSharedStorageGear`, or a session that has some); outside the event budget, as one left out would shift every later number of the sender's; it must go on from the sender's last number; 1 to 64 entries, 8192 a game, each of forms every game could have (a blank one keeps its number); a friend adds at most 2048 new kinds in a run of the server, the host's game any | - | the kinds, as `kGearTable` |
+| `kGearTable` (291) | the server alone | sent to a player before the first message that has the number, each number once a connection | what later messages call a weapon or armor (`src/game/GearWire.h`) | yes (layout 62) |
+| `kSetStorageAccess` (292) | the container's owner: the host, for one without a rule (`UiPages`' page, the dev channel's `storage rule`) | the event budget; a reference every game shares, a known rule, at most 64 changes, each a player the session keeps an identity of (others are skipped); from anyone else it does nothing and is logged once; one that doesn't fit (too many containers with a rule, or too many chosen) changes nothing, and the owner is told how it stands | - | the rule, by identity (layout 62) |
 | `kStorageAccess` (293) | the server alone | as a player joins, for each container with a rule, and at each change of it for those it is about; the rule and who is chosen to its owner alone | the game refuses moves there (`src/game/StorageGuard.h`) | no (made from the rule) |
 | `kReportDrop` | any game, of an item its player dropped | the giver's welcome first; a known base and count 1..32767, mods and name within the wire's caps, the place in the world; within 16384 units of where the giver is, in the same space, or was before they last changed place (a door, a load, a fast travel) in the 30 s before (`nearLately`; a giver who never said where they are is near nothing; refused to the giver only, logged once a connection); 1024 lying in the session, 256 a player (past them refused to the giver only), one report per nonce | a copy only of an item whose base and every mod this game has, and only what a drop gives (`DropBook::Receivable`: an inventory item, not a key, a note, a book or a bobblehead, never an NPC, a projectile or an explosion; `ItemCopies::InventoryObject`), within 5000 units of our player, 2 a frame; it can't be picked up without the server's grant | yes |
 | `kClaimDrop` | anyone, of an item lying about | kTake: the first claim wins, the rest are told who has it; kGiveBack: only the taker | our player takes only a copy of ours, only after the grant, as their own Take; a copy scrapped in workshop mode is claimed the same way | yes |
