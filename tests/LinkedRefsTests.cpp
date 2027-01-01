@@ -13,6 +13,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -148,10 +149,11 @@ TEST("linked refs: a part's ID held in a settlement piece's links is looked up, 
 }
 
 // The crash above was in the one reader that still took the field as it is. So the plugin reads it in LinkedTargets.cpp alone, and
-// asks the engine's GetLinkedRef there alone too, as it may hand back the field as it is. WorkshopSync.cpp's three plain calls
+// asks the engine's GetLinkedRef there alone too, as it may hand back the field as it is. The workshop parts' three plain calls
 // only ask whether there is a link. The guard is on the source, as the game can't run in a test.
 TEST("linked refs: the plugin reads where a link points only through LinkedTargets")
 {
+	const std::set<std::string> WORKSHOP_PARTS{ "src/game/WorkshopKeys.cpp", "src/game/WorkshopSync.cpp", "src/game/WorkshopWorldPieces.cpp" };
 	const auto root = SourceTree::Root();
 	REQUIRE(root);  // run the tests from the repository or its build folder
 	const auto count = [](const std::string& a_code, std::string_view a_what) {
@@ -169,7 +171,7 @@ TEST("linked refs: the plugin reads where a link points only through LinkedTarge
 			Test::Fail(__FILE__, __LINE__, std::format("{} reads a link's field itself: it may hold a form ID (LinkedTargets::Target)", file));
 		}
 		const int calls = count(code, "GetLinkedRef(");
-		const int expected = file == "src/game/WorkshopSync.cpp" ? 3 : 0;
+		const int expected = WORKSHOP_PARTS.contains(file) ? 1 : 0;
 		if (calls != expected) {
 			Test::Fail(__FILE__, __LINE__, std::format("{} calls GetLinkedRef {} time(s), not {}: its answer may be a form ID (LinkedTargets::Linked)", file, calls, expected));
 		}
