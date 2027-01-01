@@ -142,9 +142,14 @@ namespace WentBack
 	{
 	public:
 		static constexpr auto LIST_WITHIN = std::chrono::seconds(30);  // the session's list follows the welcome at once
+		static constexpr auto SETTLE = std::chrono::seconds(3);        // ... and its packets each other
 
 		// Seen done in this world, and not so at the first look: one the world was loaded with is never the session's to undo.
-		void Done(std::uint32_t a_quest, std::uint16_t a_stage, Time a_at) { done.try_emplace({ a_quest, a_stage }, a_at); }
+		void Done(std::uint32_t a_quest, std::uint16_t a_stage, Time a_at)
+		{
+			done.try_emplace({ a_quest, a_stage }, a_at);
+			ours.erase({ a_quest, a_stage });  // done anew, in a world loaded since
+		}
 
 		// The session has it: a friend's report, its list, or ours.
 		void Had(std::uint32_t a_quest, std::uint16_t a_stage)
@@ -161,25 +166,28 @@ namespace WentBack
 		{
 			if (std::exchange(session, a_session) != a_session) {
 				had.clear();
+				ours.clear();
 				since.reset();
 			}
 			if (a_wentBack || since) {
 				since = a_now;
-				whole = false;
+				lastPacket.reset();
 				listed.clear();
 			}
 		}
 
-		// A packet of the session's list. A full one may have another after it.
-		void Listed(std::span<const Protocol::QuestStage> a_stages)
+		// A packet of the session's list. A full one may have another after it, and one without a stage says nothing: the server sends
+		// an empty one ahead of the list to a game that counted container changes past the session's file (ServerRun::sendWorldState).
+		// A quest mod's plan brings some stages in a packet too, maybe ahead of a list that is owed: hence SETTLE.
+		void Listed(std::span<const Protocol::QuestStage> a_stages, Clock::time_point a_now)
 		{
-			if (!since || whole) {
+			if (!since || a_stages.empty()) {
 				return;
 			}
 			for (const auto& stage : a_stages) {
 				listed.insert({ stage.quest, stage.stage });
 			}
-			whole = a_stages.size() < Protocol::WORLD_STATE_CHUNK;
+			lastPacket = a_stages.size() < Protocol::WORLD_STATE_CHUNK ? std::optional{ a_now } : std::nullopt;
 		}
 
 		// Once after each going back, while welcomed: the failures it undid, the earliest first (none: an empty list). Each is given
@@ -188,7 +196,7 @@ namespace WentBack
 		template <class Failing>
 		[[nodiscard]] std::optional<std::vector<Failed>> Take(Clock::time_point a_now, Failing&& a_failing)
 		{
-			if (!since || (!whole && a_now - *since < LIST_WITHIN)) {
+			if (!since || (a_now - *since < LIST_WITHIN && (!lastPacket || a_now - *lastPacket < SETTLE))) {
 				return std::nullopt;
 			}
 			since.reset();
@@ -227,13 +235,13 @@ namespace WentBack
 			return undone;
 		}
 
-		// This failure is our game's alone since the session went back: never told to it again.
+		// This failure is our game's alone since the session went back: never told to it again. Kept over a load, as the save may
+		// have been made after it.
 		[[nodiscard]] bool Ours(std::uint32_t a_quest, std::uint16_t a_stage) const { return ours.contains({ a_quest, a_stage }); }
 
 		void OnLoad()
 		{
 			done.clear();
-			ours.clear();
 			since.reset();
 		}
 
@@ -243,8 +251,8 @@ namespace WentBack
 		std::map<Key, Time>              done;
 		std::set<Key>                    had, listed, ours;
 		std::uint64_t                    session = 0;
-		std::optional<Clock::time_point> since;  // waiting for the list since
-		bool                             whole = false;
+		std::optional<Clock::time_point> since;       // waiting for the list since
+		std::optional<Clock::time_point> lastPacket;  // its last packet came, as far as we can tell
 	};
 
 	struct Save
@@ -282,19 +290,18 @@ namespace WentBack
 		static constexpr std::uint32_t KEEP_PLAYING = 0;  // the box's first button, which Tab presses
 		static constexpr std::uint32_t LOAD = 1;
 
-		// Another going back before the box was up adds to it.
+		// Another going back before the box was up adds to it. One while it is up waits: its answer is for what it names, and a
+		// player who keeps playing is then asked about all of them.
 		void Ask(std::vector<Failed> a_failed)
 		{
-			if (shown) {
-				Drop();
-			}
-			failed.insert(failed.end(), a_failed.begin(), a_failed.end());
-			std::ranges::stable_sort(failed, {}, &Failed::at);
-			calm.reset();
+			auto& to = shown ? later : failed;
+			to.insert(to.end(), a_failed.begin(), a_failed.end());
+			std::ranges::stable_sort(to, {}, &Failed::at);
 		}
 		void Drop()
 		{
 			failed.clear();
+			later.clear();
 			shown = false;
 			calm.reset();
 			++serial;
@@ -323,8 +330,15 @@ namespace WentBack
 			if (!shown || a_serial != serial) {
 				return false;
 			}
+			if (a_button == LOAD || later.empty()) {
+				Drop();
+				return a_button == LOAD;
+			}
+			auto all = std::move(failed);
+			all.insert(all.end(), later.begin(), later.end());
 			Drop();
-			return a_button == LOAD;
+			Ask(std::move(all));
+			return false;
 		}
 
 		[[nodiscard]] bool                       Open() const { return !failed.empty(); }
@@ -333,7 +347,7 @@ namespace WentBack
 		[[nodiscard]] const std::vector<Failed>& All() const { return failed; }  // the earliest first
 
 	private:
-		std::vector<Failed>              failed;
+		std::vector<Failed>              failed, later;
 		std::optional<Clock::time_point> calm;
 		std::uint32_t                    serial = 0;
 		bool                             shown = false;

@@ -5206,8 +5206,8 @@ needs that to tell the host's game about friends' moves since the save when a co
 256 MB the oldest go. A saves folder that holds none of the known saves is taken for the wrong one, and then only the two limits count.
 
 **A friend who is further along.** Their save keeps its finished quests. Joining sends no baseline of them, so the session isn't
-pushed forward by that. A friend's game that stayed up repeats the stages of its last minute as it is let back in, and those the
-session has just undone are not taken for 30 s (`Options::undoneStages`). Once that friend plays on in such a quest, their next new
+pushed forward by that. A friend's game that stayed up doesn't repeat the stages it sent before the link went, as it does after a link
+failure alone (`LinkOutbox::DropResent`), and those the session has just undone are not taken for 30 s (`Options::undoneStages`). Once that friend plays on in such a quest, their next new
 stage moves the session forward as any other.
 
 **A friend's game that stays up.** Their link goes as the host stops hosting, but their world stands as it was. `src/game/WentBack.h`
@@ -5231,13 +5231,14 @@ stage moves the session forward as any other.
   never starts again, and its stages set anew would pay twice. So the friend is offered their own save. `WentBack::Failures` keeps
   when each stage was first seen done here, without those the world was loaded with. After a going back it looks at the quests that
   read failed here: by their flag, with the stages whose entry fails a quest, or stopped with failed objectives, with the last stage
-  the session had (some fail by their script alone). It compares those stages with the session's list, which is whole with the first
-  packet that holds fewer than `WORLD_STATE_CHUNK` stages. If a quest's are gone from it, one box (`back.friend_ask`) names the first and counts the rest, once the player
+  the session had (some fail by their script alone). It compares those stages with the session's list, which is whole 3 s after a
+  packet that holds some stages and fewer than `WORLD_STATE_CHUNK`, or 30 s after the welcome. An empty one comes ahead of it for
+  some games, and doesn't count. If a quest's are gone from it, one box (`back.friend_ask`) names the first and counts the rest, once the player
   is out of fights, talks and menus. It offers the newest save from before the earliest of them, of this world only: the save it was
   loaded from, or one made since. Its first button keeps playing. Without such a save the line above is said instead. A friend who
   keeps playing doesn't bring the failure back: reports sent before the link went are not sent again after a going back
-  (`LinkOutbox::DropResent`), and neither a stage whose entry fails a quest nor one that failed it here is among the earlier
-  stages a first report brings along (`StageLog::FirstReports`). Quest mods' quests get the line, as their stages come later than the list.
+  (`LinkOutbox::DropResent`), and the stage that failed a quest here is never among the earlier stages a first report brings
+  along (`StageLog::FirstReports`): one undone by a going back, or one whose entry fails a quest that reads failed. Quest mods' quests get the line, as their stages come later than the list.
 
 Nothing in the friend's pockets, quests or settlements is undone. The marks and the two counts take session layout 60, written only
 once there are any. An older session file or copy reads as one with none, so locks opened before the update stay open.

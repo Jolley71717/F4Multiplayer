@@ -942,6 +942,8 @@ namespace Session
 					}
 					if (empty.quests) {
 						QuestSync::OnSessionChanged();
+						friendBack.Drop();  // its question was about the last session
+						friendBackSave.reset();
 					}
 					if (std::exchange(joiningTyped, false)) {
 						Config::RememberAddress(serverAddress);  // only an address that was joined is kept
@@ -2158,6 +2160,8 @@ namespace Session
 			Guarded(LEAVE, "Spawns", [&] { Spawns::OnServerChanged(); });     // ... nor is the next session a rejoin of our encounter runs
 			worldOut.NewSession();         // ... nor what our world did while the link was down
 			keptFor.Left();
+			friendBack.Drop();  // its question was about the last session
+			friendBackSave.reset();
 			Guarded(LEAVE, "QuestRewards", [&] { QuestRewards::OnServerChanged(); });
 			serverAddress = std::move(a_address);
 			client = &ConnectionFor(serverAddress);
@@ -2463,7 +2467,8 @@ namespace Session
 				Notify("back.friend_load");
 				return;
 			}
-			const auto  written = std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::system_clock::duration>(std::chrono::clock_cast<std::chrono::system_clock>(friendBackSave->at)));
+			// (No clock_cast: it needs Windows' time zone data.)
+			const auto  written = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now() - std::chrono::duration_cast<std::chrono::seconds>(WentBack::Time::clock::now() - friendBackSave->at));
 			std::tm     local{};
 			std::string when;
 			if (localtime_s(&local, &written) == 0) {

@@ -5254,7 +5254,9 @@ namespace QuestSync
 			// that moves the player, nor any reward for those stages, long since taken.
 			if (!a_hosting && a_inSession && !Unordered(quest) && !IsCompanion(quest)) {
 				const auto chain = ChainOf(quest);  // nor what this game's own copy of Kellogg's memory set (OthersMemory)
-				early = firstReports.Below(id, fresh, known->second.stages, [&](std::uint16_t a_stage) { return FailsQuest(quest, a_stage) || failures.Ours(id, a_stage); });
+				early = firstReports.Below(id, fresh, known->second.stages, [&](std::uint16_t a_stage) {
+					return failures.Ours(id, a_stage) || ((quest->data.flags & QUEST_FAILED) != 0 && FailsQuest(quest, a_stage));
+				});
 				std::erase_if(early, [&](std::uint16_t a_stage) {
 					const auto rule = RuleFor(id, a_stage);
 					return (rule && (rule->flags & StageRules::kMoves)) || StageRules::OthersMemory(chain.row, a_stage, chain.wayInDone);
@@ -5317,9 +5319,6 @@ namespace QuestSync
 					}
 				}
 				outgoing.Add(Protocol::Encode(msg, Protocol::MessageType::kReportQuestStage), story, safe, true);
-				if (a_inSession) {
-					failures.Had(id, stage);
-				}
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards). A stage that is that player's own (kOwn, the same bit) is no payment.
 				if (const auto rule = RuleFor(id, stage); rule && StageRules::IsPayment(*rule) && a_inSession && !std::ranges::binary_search(early, stage)) {
@@ -5343,7 +5342,15 @@ namespace QuestSync
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing(bool a_sending, bool a_inSession)
 	{
 		// Welcomed, Story::Shared is the welcome's.
-		return outgoing.Take(Clock::now(), { a_sending, a_inSession, Story::Shared(), SafeShared() });
+		auto packets = outgoing.Take(Clock::now(), { a_sending, a_inSession, Story::Shared(), SafeShared() });
+		for (const auto& packet : packets) {
+			if (Protocol::PeekType(packet) == Protocol::MessageType::kReportQuestStage) {
+				if (const auto stage = Protocol::DecodeQuestStage(packet)) {
+					failures.Had(stage->quest, stage->stage);  // as it goes: one made while the link was down went only now
+				}
+			}
+		}
+		return packets;
 	}
 
 	void OnServerChanged()
@@ -5377,7 +5384,7 @@ namespace QuestSync
 		failures.OnWelcome(a_session, a_undid, Clock::now());
 	}
 
-	void OnSessionList(std::span<const Protocol::QuestStage> a_stages) { failures.Listed(a_stages); }
+	void OnSessionList(std::span<const Protocol::QuestStage> a_stages) { failures.Listed(a_stages, Clock::now()); }
 
 	std::optional<std::vector<WentBack::Failed>> TakeUndoneFailures()
 	{
