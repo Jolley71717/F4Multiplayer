@@ -1,0 +1,14 @@
+# settlement-speed.plan: what our settlement code costs in both games, for a before and after (the parts taken out of WorkshopSync.cpp).
+# No fault and nothing to fix: it passes when the scene stood. The figures are "look:" lines, laid side by side for two builds.
+# About five minutes of play. SAVES none.
+pr     1527
+title  Settlement code: its cost per frame, with wired pieces and their copies
+cell   SanctuaryExt
+restore latest
+newsession
+
+step speed
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true'
+run repro/settlement-speed.sh
+expect exit 0 -- measured with every wired pair built and shown in the friend's game
