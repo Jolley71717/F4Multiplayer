@@ -196,6 +196,7 @@ INFO line when the slot already held another plugin's hook.
 | UiMainMenuEntry.cpp:328, 332 | MainMenu and PauseMenu AdvanceMovie and destructor | chained |
 | WeaponFire.cpp:486, 870 | the player's and NPCs' animation event sink ProcessEvent | chained |
 | Downed.cpp (InstallLook) | the bleed-out camera state's Update +101FB70 (ID 2248253), slot 0x0B | chained |
+| PassengerSeat.cpp | the use button, ActivateHandler's OnButtonEvent +DDF390 (ID 2234876), slot 8 | chained, to whatever the slot holds |
 | Downed.cpp (InstallInput) | the player's input +DDBE50 (ID 2234814), PlayerControls slot 0 | chained, to ActivateWatch's hook too (dev channel) |
 | Downed.cpp (InstallNotices) | whether the HUD's notices are shown +9BC7D0 (ID 2220249), HUDMessages slot 7 | chained |
 | Downed.cpp | the IsEssential condition +5A3090 (ID 2203930), its entry in the script function table | chained |

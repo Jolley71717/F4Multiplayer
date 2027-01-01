@@ -52,6 +52,7 @@
 #include "game/MenuBadges.h"
 #include "game/PlacingPreview.h"
 #include "game/PlayerOutOfWorld.h"
+#include "game/PassengerSeat.h"
 #include "game/VehicleModels.h"
 #include "game/FriendMap.h"
 #include "game/MenuIcons.h"
@@ -6929,6 +6930,7 @@ namespace DevCommands
 			Entry{ "placing", PlacingCommand },
 			Entry{ "vehicles", [](std::string_view) { return VehicleModels::Describe(); } },
 			Entry{ "vehiclebody", [](std::string_view) { return VehicleModels::DescribeOurs(); } },
+			Entry{ "vehicleseat", [](std::string_view a_args) { return PassengerSeat::Command(a_args); } },
 			Entry{ "friendmap", FriendMapCommand },
 			Entry{ "input", Input },
 			Entry{ "controls", Controls },

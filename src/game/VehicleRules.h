@@ -65,6 +65,7 @@ namespace VehicleRules
 	inline constexpr auto  HIPS_REST_FOR = 1s;     // ... for this long: seated, no longer getting in
 	inline constexpr float SHIFT_MOST = 64.0f;     // units a stand-in is put from its driver's place: further is no seat's pose
 	inline constexpr float SHIFT_UP_MOST = 20.0f;  // ... and up or down: one who stands at the wheel is no reason to sit in the air
+	inline constexpr float RIDER_UP_MOST = 50.0f;  // ... for a passenger, told of by hips that sit: a motorcycle's seats are 31 over the place its mod names
 	inline constexpr float SHIFT_SPEED = 60.0f;    // ... units a second on the way there
 
 	struct Place
@@ -115,19 +116,32 @@ namespace VehicleRules
 		std::optional<std::array<float, 3>> rest;
 	};
 
+	// Where somebody is in a vehicle's own axes. a_vehicle: it, from where they are.
+	[[nodiscard]] inline std::array<float, 3> FeetIn(const Pose& a_vehicle)
+	{
+		const auto           turn = ObjectShare::FromAngles({ a_vehicle.rotation[0], a_vehicle.rotation[1], a_vehicle.rotation[2] });  // [axis]: where that axis of its own points
+		std::array<float, 3> out{};
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			for (std::size_t i = 0; i < 3; ++i) {
+				out[axis] -= turn[axis][i] * a_vehicle.position[i];
+			}
+		}
+		return out;
+	}
+
 	// How far a driver's stand-in is put from their place, as it faces, so that its hips are where theirs are.
 	class Shift
 	{
 	public:
-		// a_told: theirs; a_own: our stand-in's, in the pose it plays. Without both, or with the two too far apart, it goes back to none.
-		const std::array<float, 3>& Frame(const std::optional<std::array<float, 3>>& a_told, const std::optional<std::array<float, 3>>& a_own, Clock::time_point a_now)
+		// a_told: theirs; a_own: our stand-in's, in the pose it plays; a_upMost: how far up or down it may go. Without both, or with the two too far apart, it goes back to none.
+		const std::array<float, 3>& Frame(const std::optional<std::array<float, 3>>& a_told, const std::optional<std::array<float, 3>>& a_own, Clock::time_point a_now, float a_upMost = SHIFT_UP_MOST)
 		{
 			std::array<float, 3> want{};
 			if (a_told && a_own && Apart(*a_told, *a_own) <= SHIFT_MOST) {
 				for (std::size_t i = 0; i < 3; ++i) {
 					want[i] = (*a_told)[i] - (*a_own)[i];
 				}
-				if (std::abs(want[2]) > SHIFT_UP_MOST) {
+				if (std::abs(want[2]) > a_upMost) {
 					want[2] = 0.0f;
 				}
 			}
@@ -187,7 +201,7 @@ namespace VehicleRules
 				}
 				ref = a_seated->ref;
 				base = a_seated->base;
-				out.word = Say(Protocol::Vehicle{ .base = a_seated->base, .driving = true, .hips = hips.Rest() }, a_now);
+				out.word = Say(Protocol::Vehicle{ .base = a_seated->base, .driving = true, .hips = HipsTold() }, a_now);
 				return out;
 			}
 			if (base == 0) {
@@ -210,6 +224,12 @@ namespace VehicleRules
 		// Ours of the one they drive or left standing; 0: none.
 		[[nodiscard]] std::uint32_t Ref() const { return ref; }
 
+		// The kind of it they drive or left standing; 0: none.
+		[[nodiscard]] std::uint32_t Base() const { return base; }
+
+		// Where their hips are from where they are, as the friends are told, once known.
+		[[nodiscard]] const std::optional<std::array<float, 3>>& HipsTold() const { return unseen.Rest() ? unseen.Rest() : hips.Rest(); }
+
 		// Another session, or the same one joined again: nobody there was told of anything, so the next Frame says the one they
 		// left standing afresh. The numbers go on, and the kinds that travelled stay known.
 		void Forget() { told.reset(); }
@@ -223,6 +243,12 @@ namespace VehicleRules
 		}
 
 	private:
+		struct Body
+		{
+			std::array<float, 3> feet{};  // in the vehicle's own axes
+			std::array<float, 3> hips{};  // from there
+		};
+
 		void Judge(const std::optional<Seated>& a_seated, Clock::time_point a_now)
 		{
 			std::optional<Protocol::Seat> seat;
@@ -233,9 +259,36 @@ namespace VehicleRules
 			travel.Hear(seat, a_now);
 			if (!a_seated || a_seated->ref != hipsIn) {
 				hips.Forget();
+				unseen.Forget();
 				hipsIn = a_seated ? a_seated->ref : 0;
 			}
 			hips.Look(a_seated ? a_seated->hips : std::nullopt, a_now);
+			if (!a_seated) {
+				return;
+			}
+			// In first person the mod puts them elsewhere in the vehicle (20 back and 11 down on a motorcycle), where nobody sees their
+			// body. To the others they sit where they sat, in this one or the last of its kind, so their hips are told from there.
+			Pose vehicle{ .rotation = a_seated->place.pose.rotation };
+			for (std::size_t i = 0; i < 3; ++i) {
+				vehicle.position[i] = a_seated->place.pose.position[i] - a_seated->player[i];
+			}
+			const auto feet = FeetIn(vehicle);
+			if (a_seated->hips && hips.Rest()) {
+				if (bodies.size() < KINDS_KEPT || bodies.contains(a_seated->base)) {
+					bodies[a_seated->base] = { feet, *hips.Rest() };
+				}
+				unseen.Forget();
+				return;
+			}
+			const auto body = bodies.find(a_seated->base);
+			if (body == bodies.end()) {
+				return;
+			}
+			auto at = body->second.hips;
+			for (std::size_t i = 0; i < 3; ++i) {
+				at[i] += body->second.feet[i] - feet[i];
+			}
+			unseen.Look(at, a_now);
 		}
 
 		[[nodiscard]] std::optional<Protocol::Vehicle> Say(Protocol::Vehicle a_next, Clock::time_point a_now)
@@ -255,6 +308,8 @@ namespace VehicleRules
 
 		StandInSeat::Travel              travel;
 		Hips                             hips;        // our player's, in the furniture hipsIn
+		Hips                             unseen;      // ... in first person, from where they are then
+		std::map<std::uint32_t, Body>    bodies;      // by base: where they were in it as their hips were seen last
 		std::uint32_t                    hipsIn = 0;
 		std::set<std::uint32_t>          kinds;    // bases that travelled in this run of the game: a vehicle from the moment one is got into
 		std::uint32_t                    base = 0;  // the one they drive or left standing

@@ -13,6 +13,9 @@ namespace AutoSave
 	// game's code is not where 1.11.240 has it: saves are then left as they are.
 	bool Install();
 
+	// Whether the gate is in: what must not be saved in the middle of is only begun then.
+	[[nodiscard]] bool Gated();
+
 	// The player landed after the teleport key's coc or cow (Party): travel, as a load door or fast travel would be.
 	void AfterTeleport();
 

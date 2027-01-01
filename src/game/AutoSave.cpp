@@ -6,6 +6,7 @@
 #include "game/Hud.h"
 #include "game/HookChain.h"
 #include "game/OpenMenus.h"
+#include "game/PassengerSeat.h"
 #include "Text.h"
 
 #include <ShlObj.h>
@@ -461,7 +462,8 @@ namespace AutoSave
 				ForgetReplaced(a_manager);
 				return false;
 			}
-			const bool down = Downed::HoldsSaves();
+			const bool seated = PassengerSeat::HoldsSaves();
+			const bool down = Downed::HoldsSaves() || seated;
 			std::unique_lock l{ lock };
 			const auto answer = hold.Check(kind, down, Clock::now());
 			const auto refused = hold.refused;
@@ -473,18 +475,23 @@ namespace AutoSave
 				REX::INFO("Save: {} while down goes ahead: the one the host's bSaveOnDown asked for as the player went down", AutoSaveRules::KindName(kind));
 				return true;
 			case AutoSaveRules::Gate::kRefuse:
-				REX::INFO("Save: {} refused: the player is down ({} refused in all){}", AutoSaveRules::KindName(kind), refused,
+				REX::INFO("Save: {} refused: the player is {} ({} refused in all){}", AutoSaveRules::KindName(kind), seated ? "in a friend's vehicle" : "down", refused,
 					answer.tell ? "; told on the HUD" : "");
 				if (answer.forgetReplaced) {
 					ForgetReplaced(a_manager);
 				}
 				if (answer.tell) {
-					Hud::Notify(Text::Get("down.no_save"));
+					Hud::Notify(Text::Get(seated ? "vehicle.no_save" : "down.no_save"));
 				}
 				return false;
 			}
 			return true;
 		}
+	}
+
+	bool Gated()
+	{
+		return gateOn;
 	}
 
 	bool Install()

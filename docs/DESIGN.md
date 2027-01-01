@@ -7903,6 +7903,25 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   vehicle's way. Our player's view doesn't turn with the vehicle.
   In the driver's game the stand-in never touches the vehicle, as no stand-in does (next). Riding only puts it in its place, on the
   vehicle whose group the stand-ins have. Not carried: whoever walks about in a car that stands on somebody's ferry.
+  In the other riders' games the copy is solid under its feet, and the engine would carry it on a second time, so it has no
+  collision while it rides.
+- A passenger's seat in a friend's vehicle (`VehicleSeats.h`, tested; `PassengerSeat.cpp`). Where the seats are is read from the mod's own
+  files in the player's install; nothing of them is in ours. The use button, by a vehicle that stands or goes slowly and with nothing under the
+  crosshair, takes the nearest seat nobody is in. What is shown is no furniture, so our player sits in an invisible chair of the
+  game's, made for the ride. Each frame the chair goes where the seat is and our player is put on it: the engine puts who sits at
+  the furniture only as a cell loads. The chair is handed to each exterior cell our player comes into, or it would unload with the one
+  it was made in and drop them (seen after 17 s at 900 units/s; with it, 90 s and 24 cells with no gap). Move input gets a
+  sitting player up, so it is off until they get out, by the same button: beside the vehicle where the way is free, else onto its roof.
+  They get out too when the vehicle is gone for 1.5 s, when they go down or die, and when a friend with a lower number took the
+  same seat at the same moment. No save is made meanwhile (`AutoSave`'s gate; without it no seat is offered), and a load or the
+  session's end takes the chair away. Their state carries the seat's place, number and facing, so a friend without the mod draws it
+  too. A stand-in never counts as having a seat by where it is (a driver sits 32 units from a motorcycle's second one), and one that sits in
+  a vehicle doesn't take the button from a seat. The place the mod names is where the driver stands in a car, but 16 ahead of and 31
+  under it on a motorcycle (measured). So a passenger's hips, ours and a stand-in's, go over their seat where the driver's are over
+  theirs, as the driver's game told them, or as a chair has them while it hasn't (they have only driven in first
+  person). In first person the mod puts the driver 20 further back and 11 down on a motorcycle (measured), so their game tells the hips
+  from there, also in another of a kind they once drove in third person. Hips never told are taken from another driver of that kind, or
+  as a chair has them. Known gap: the driver's mod doesn't know of our passengers, so a companion who gets in later may take the same seat.
 - Our own vehicle doesn't run over its rider (`RiderStrike.h`, tested). The mod knocks down and hits whoever is in the vehicle's way,
   and at speed it took the stand-in on its roof for one ("struck ... at 7.2 m/s"). Knocked down, a stand-in is where its ragdoll is,
   for 5 to 6 seconds, up to 2,000 units off. The mod asks by `AIProcess::KnockExplosion` (+D35990, ID 2232384), which queues a task,

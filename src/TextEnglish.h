@@ -276,6 +276,8 @@ namespace Text
 		{ "down.bleed_out_loads_save", "If nobody helps you up in {n} seconds, you die and the game loads your last save" },
 		{ "down.death_loads_save", "If you die, the game loads your last save" },
 		{ "down.no_save", "You can't save while you're down" },
+		{ "vehicle.seat_hint", "You can sit in this vehicle. Press your use button by a seat." },
+		{ "vehicle.no_save", "You can't save while you sit in a friend's vehicle. Get out first." },
 		{ "down.everybody", "Everybody is down." },
 		{ "down.group", "Everybody was down. You start again together at the last safe spot." },
 		{ "down.group_here", "Everybody was down. You get up again where you fell." },

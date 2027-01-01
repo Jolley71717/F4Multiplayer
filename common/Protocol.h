@@ -265,6 +265,9 @@ namespace Protocol
 	// and a player who stands on one (PlayerState::ride: that byte is 2, then the driver's number and three F32).
 	// No welcome bytes, no session layout change.
 	//
+	// After 0.48.0 (the release that takes it is a new minor version): a player who sits in a passenger's seat of one: that byte is 3,
+	// and after the same the seat's number (U8) and which way it faces (F32). No welcome bytes, no session layout change.
+	//
 	// After 0.45.1 (the release that takes it is a new minor version): the host's settlers and the job each does
 	// (kReportSettlerJobs 294, kSettlerJobs 295, SettlerJobs). New message ids only, no welcome bytes, no session layout change.
 	//
@@ -801,12 +804,14 @@ namespace Protocol
 	{
 		std::uint32_t        driver = 0;
 		std::array<float, 3> at{};
+		std::uint8_t         seat = 0;       // they sit in its seat of this number, from 1 in the mod's own list; 0: they stand
+		float                facing = 0.0f;  // seated: radians, from the way the vehicle faces
 
 		bool operator==(const VehicleRide&) const = default;
 
 		[[nodiscard]] bool Valid() const
 		{
-			return driver != 0 && std::ranges::all_of(at, [](float a_v) { return a_v >= -VehiclePose::MAX_OFFSET && a_v <= VehiclePose::MAX_OFFSET; });
+			return driver != 0 && std::isfinite(facing) && std::abs(facing) <= 8.0f && std::ranges::all_of(at, [](float a_v) { return a_v >= -VehiclePose::MAX_OFFSET && a_v <= VehiclePose::MAX_OFFSET; });
 		}
 	};
 
@@ -4807,7 +4812,7 @@ namespace Protocol
 			a_writer.F32(a_state.py);
 			a_writer.F32(a_state.pz);
 		}
-		a_writer.U8(a_state.vehicle ? 1 : a_state.ride ? 2 : 0);
+		a_writer.U8(a_state.vehicle ? 1 : a_state.ride ? (a_state.ride->seat != 0 ? 3 : 2) : 0);
 		if (a_state.vehicle) {
 			for (const auto* values : { &a_state.vehicle->offset, &a_state.vehicle->rotation }) {
 				for (const auto v : *values) {
@@ -4818,6 +4823,10 @@ namespace Protocol
 			a_writer.U32(a_state.ride->driver);
 			for (const auto v : a_state.ride->at) {
 				a_writer.F32(v);
+			}
+			if (a_state.ride->seat != 0) {
+				a_writer.U8(a_state.ride->seat);
+				a_writer.F32(a_state.ride->facing);
 			}
 		}
 	}
@@ -4845,11 +4854,15 @@ namespace Protocol
 			state.py = a_reader.F32();
 			state.pz = a_reader.F32();
 		}
-		if (const auto what = a_reader.U8(); what == 2) {
+		if (const auto what = a_reader.U8(); what == 2 || what == 3) {
 			auto& ride = state.ride.emplace();
 			ride.driver = a_reader.U32();
 			for (auto& v : ride.at) {
 				v = a_reader.F32();
+			}
+			if (what == 3) {
+				ride.seat = a_reader.U8();
+				ride.facing = a_reader.F32();
 			}
 		} else if (what != 0) {
 			auto& vehicle = state.vehicle.emplace();
