@@ -1,5 +1,6 @@
 #include "game/VaultShare.h"
 
+#include "game/GameStop.h"
 #include "game/Hud.h"
 #include "game/Papyrus.h"
 #include "game/QuestStageLayout.h"
@@ -35,7 +36,6 @@ namespace VaultShare
 		{
 			VaultRules::Place place;
 			Object            script;
-			bool              bench = false;
 		};
 
 		VaultRules::Calls       calls;
@@ -92,7 +92,7 @@ namespace VaultShare
 			if (!owned) {
 				return std::nullopt;
 			}
-			Spot spot{ .place = { .ref = ref->GetFormID(), .theirs = *owned, .ready = true }, .script = std::move(a_script), .bench = true };
+			Spot spot{ .place = { .ref = ref->GetFormID(), .bench = true, .theirs = *owned, .ready = true }, .script = std::move(a_script) };
 			spot.place.done = !*owned && StageDone(spot.script, "DLC06MQ02", "MQ02WorkshopStage");
 			spot.place.lost = spot.place.done && Lost(*ref, spot.script);
 			return spot;
@@ -169,7 +169,7 @@ namespace VaultShare
 		// What the press itself calls, before it sets the stage. Never StartWorkshop, which opens build mode.
 		bool Give(const Spot& a_spot)
 		{
-			if (!a_spot.bench) {
+			if (!a_spot.place.bench) {
 				return Papyrus::CallOn(a_spot.script, "AddBuildArea", [](auto&) {});
 			}
 			return Papyrus::CallOn(a_spot.script, "SetOwnedByPlayer", [](auto& a_args) { a_args = RE::BSScript::detail::PackVariables(true); });
@@ -179,7 +179,9 @@ namespace VaultShare
 	void Frame(bool a_inSession)
 	{
 		const auto now = Clock::now();
-		if (!a_inSession || now < nextLook || !WorldSync::InWorld() || Hud::LoadingScreenUp()) {
+		const bool stopped = GameStop::Now() || !WorldSync::InWorld() || Hud::LoadingScreenUp();
+		calls.Tick(now, stopped);  // out of a session too: the scripts run on there
+		if (!a_inSession || stopped || now < nextLook) {
 			return;
 		}
 		nextLook = now + LOOK_EVERY;
@@ -188,12 +190,12 @@ namespace VaultShare
 		for (const auto& spot : spots) {
 			places.push_back(spot.place);
 		}
-		const auto next = calls.Next(places, now);
+		const auto next = calls.Next(places);
 		for (const auto& spot : spots) {
 			if (next && spot.place.ref == *next) {
 				const bool asked = Give(spot);
-				REX::INFO("VaultShare: the quest's stage is done and {} {:08X} isn't our player's: {} ({} of {})", spot.bench ? "the vault's workbench" : "the vault's build area", *next,
-					asked ? "given, as the press of a control board gives it" : "the call could not be made", calls.Made(*next), VaultRules::MAX_CALLS);
+				REX::INFO("VaultShare: the quest's stage is done and {} {:08X} isn't our player's: {} ({} of {})", spot.place.bench ? "the vault's workbench" : "the vault's build area", *next,
+					asked ? "given, as the press of a control board gives it" : "the call could not be made", calls.Made(*next), VaultRules::CallsFor(spot.place));
 			}
 		}
 	}

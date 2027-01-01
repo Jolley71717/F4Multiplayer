@@ -6,7 +6,8 @@
 #   bench   The friend puts a control board into the vault's workbench (a real E). The vault is the host's too, no friend runs it, and
 #           the host's own E there opens build mode.
 #   area    The host puts a control board into a build area's panel (a real press). The area is open in the friend's game, and the friend's
-#           own E at that panel opens build mode, with no board on them.
+#           own E at that panel opens build mode, with no board on them. The workbench's build budget (WorkshopMaxTriangles) rises once in
+#           both games, by what the panel adds.
 #   alone   The friend's quick save (a real F5), out of the session, loaded alone (a real F9): the vault and the area are still theirs,
 #           and their E opens build mode.
 #   looks   No check: the big door's state in both games before and after the host uses its console, and a piece of rubble that the friend
@@ -52,6 +53,12 @@ owned() { [ "$(field "$(dc "$1" "scriptvars $(bench "$1") $VAULT OwnedByPlayer")
 open_area() { [ "$(field "$(dc "$1" "scriptvars $2 $PANEL bActive")" bActive)" = true ]; }   # open_area <who> <panel>
 # panel <who>: the first build area's panel, by the alias MQ04 holds it in
 panel() { dc "$1" "aliases $(mq04 "$1")" | tr '|' '\n' | grep -E ' BuildArea02Activator ' | grep -oE 'here=[0-9A-F]{8}' | cut -d= -f2; }
+# budget <who>: the workbench's WorkshopMaxTriangles now, by the id the game's own workshop script names
+budget() {
+	local w; w=$(field "$(dc "$1" "scriptvars $(bench "$1") $VAULT WorkshopParent")" WorkshopParent)
+	w=$(field "$(dc "$1" "scriptvars $w WorkshopParentScript WorkshopMaxTriangles")" WorkshopMaxTriangles)
+	dc "$1" "av $(bench "$1") $w" | grep -oE '^[0-9]+'
+}
 runners() { field "$(dc host wsputaway)" runners; }
 
 in_vault() { dc "$1" status | grep -q "Vault 88\|DLC06VaultWorkshop"; }
@@ -108,21 +115,33 @@ bench_part() {
 }
 
 area_in() {
-	local p; bench_in; [ "$(kept area)" = yes ] && return
+	local p w n; bench_in; [ "$(kept area)" = yes ] && return
 	wait_for 30 owned host || verdict VOID "the vault is not the host's"
 	p=$(panel host); [[ $p =~ ^[0-9A-F]{8}$ ]] && [ "$p" != 00000000 ] || verdict VOID "the build area's panel was not found ($(dc host "aliases $(mq04 host)" | cut -c1-200))"
 	open_area host "$p" && verdict VOID "the area is open in the host's game already"
 	to_ref vm "$(panel vm)"; to_ref host "$p"; board host
+	for w in host vm; do
+		n=$(budget "$w"); [ -n "$n" ] || verdict VOID "the build budget can't be read in the $w's game"
+		keep "budget-$w" "$n"
+	done
+	say "the build budget before: host $(kept budget-host), friend $(kept budget-vm)"
 	opens host "$p" || verdict VOID "the host's press at the panel $p opened no build mode ($ENTER_SAID; rollover '$ROLLOVER')"
 	open_area host "$p" || verdict VOID "the host's board did not open the area"
 	say "the host put the board in: the area of panel $p is open"; keep area yes
 }
 area_part() {
-	area_in; local p; p=$(panel vm)
-	wait_for 40 open_area vm "$p" || bad "the area is not open in the friend's game"
+	area_in; local p w n adds; p=$(panel vm)
+	wait_for 60 open_area vm "$p" || bad "the area is not open in the friend's game"
 	to_ref vm "$p"
 	opens vm "$p" || bad "the friend's E at the panel opens no build mode ($ENTER_SAID)"
-	end "the host's board opened the area for both"
+	sleep 35   # past the 30 s after which a call counts as never run
+	adds=$(field "$(dc host "scriptvars $(panel host) $PANEL MaxTriangles")" MaxTriangles)
+	is_int "$adds" || verdict VOID "what the panel adds to the build budget can't be read ('$adds')"
+	for w in host vm; do
+		n=$(budget "$w"); say "the build budget of the $w's game: $(kept "budget-$w") before, $n after; the panel adds $adds"
+		[ -n "$n" ] && [ $((n - $(kept "budget-$w"))) -eq "$adds" ] || bad "the $w's build budget went from $(kept "budget-$w") to $n, the panel adds $adds"
+	done
+	end "the host's board opened the area for both, and the build budget rose once in each game"
 }
 
 alone_part() {

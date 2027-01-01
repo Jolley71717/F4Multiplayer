@@ -202,6 +202,8 @@ from before this, are mended by the same look.
   unhappy settlement, a raid) isn't given back.
 - No control board is taken. One left over opens another area early, for everyone, or is scrap.
 - An area opens once the player is in the vault; the workbench is theirs wherever they are.
+- An area's call is made once until the next load, and not in the first 20 s played after one. It adds to the build budget and
+  marks the area open only as it ends, and a call under way goes on from a save, so a second one would add the budget twice.
 - Both own the vault then, so the host's game runs it, whoever put the board in.
 
 A scene or a line can move the player too, with no stage. The doer's game sees its own script call and names the scene or

@@ -30,9 +30,9 @@ expect both none 'VaultShare: .*can.t be read'
 step area
 need vm 'net status' 'status=joined' rejoin
 run repro/vault88-owner.sh area
-expect exit 0 -- the host opens a build area, and the friend builds from its panel with no board
+expect exit 0 -- the host opens a build area, the friend builds from its panel with no board, and the build budget rose once in both games
 expect vm has 'VaultShare: .*the vault.s build area .* given, as the press'
-expect both none 'VaultShare: .*\([23] of 3\)'
+expect vm none 'VaultShare: .*can.t be read|VaultShare: .*the call could not be made'
 
 step alone
 need vm 'net status' 'status=joined' rejoin
