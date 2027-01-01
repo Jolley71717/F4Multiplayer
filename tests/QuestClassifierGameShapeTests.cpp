@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -401,15 +402,30 @@ i 25 Game FadeOutGame ::nonevar True True 1 1
 		std::error_code ec;
 		const auto      made = std::filesystem::last_write_time(dir / "scripts.bin", ec);
 		if (ec || made < std::filesystem::last_write_time(scan) || made < std::filesystem::last_write_time(facts) || GameFiles::Env("F4MP_QUESTFACTS_RERECORD") || !a_mod.empty()) {
-			std::filesystem::create_directories(dir, ec);
+			// The tests can run as several processes at once (--part), and two of them wrote the same files here. One records, and one
+			// that waited for it takes what it made. Recorded beside and moved, scripts.bin last: a process that looks meanwhile
+			// finds it fresh only when everything is there. Each has its own folder and log, as cmd lets no second one write to a log
+			// it has open.
+			const auto own = dir / std::format("recording-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+			std::filesystem::create_directories(own, ec);
 			Test::Print("  reading the game's load order into %s\n", dir.string().c_str());
-			if (!GameFiles::PowerShell(std::format("$ErrorActionPreference = 'Stop'; Add-Type -Path {},{} -ReferencedAssemblies System.Core; [GameFacts]::Run({}, {}, [string[]]@({}))",
-										   GameFiles::Quoted(scan), GameFiles::Quoted(facts), GameFiles::Quoted(*data), GameFiles::Quoted(dir), a_mod.empty() ? std::string{} : GameFiles::Quoted(a_mod)),
-					dir / "record.log")) {
-				Test::Fail(__FILE__, __LINE__, std::format("questfacts.cs failed: see {}", (dir / "record.log").string()));
+			const auto scripts = GameFiles::Quoted(dir / "scripts.bin");
+			const auto theirs = a_mod.empty() ? std::format("if ((Test-Path {}) -and (Get-Item {}).LastWriteTime -gt $asked) {{ exit 0 }}; ", scripts, scripts) : std::string{};
+			std::string moves;
+			for (const auto name : { "world.txt", "game.txt", "scripts.bin" }) {
+				moves += std::format("; Move-Item -Force {} {}", GameFiles::Quoted(own / name), GameFiles::Quoted(dir / name));
+			}
+			const auto script = std::format(
+				"$ErrorActionPreference = 'Stop'; $asked = Get-Date; $one = New-Object Threading.Mutex($false, 'F4MPTests-questfacts'); "
+				"try {{ [void]$one.WaitOne() }} catch [Threading.AbandonedMutexException] {{ }}; {}"
+				"Add-Type -Path {},{} -ReferencedAssemblies System.Core; [GameFacts]::Run({}, {}, [string[]]@({})){}",
+				theirs, GameFiles::Quoted(scan), GameFiles::Quoted(facts), GameFiles::Quoted(*data), GameFiles::Quoted(own), a_mod.empty() ? std::string{} : GameFiles::Quoted(a_mod), moves);
+			if (!GameFiles::PowerShell(script, own / "record.log")) {
+				Test::Fail(__FILE__, __LINE__, std::format("questfacts.cs failed: see {}", (own / "record.log").string()));
 				a_why = "the recording failed";
 				return std::nullopt;
 			}
+			std::filesystem::remove_all(own, ec);
 		}
 		return dir;
 	}
