@@ -73,7 +73,8 @@ namespace PassengerSeat
 		Ride                                                      ride;
 		Seated                                                    now;
 		RE::ObjectRefHandle                                       chair;
-		bool                                                      pressed = false;    // for the next Frame
+		std::atomic<bool>                                         pressed{ false };   // for the next Frame
+		std::atomic<bool>                                         offered{ false };   // the button would take a seat, as the last Frame found
 		bool                                                      swallows = false;   // the press under way is ours to its release
 		bool                                                      hinted = false;     // told of the seats in this session
 		bool                                                      toldNoSave = false;  // ... and that no save is made in one
@@ -139,7 +140,7 @@ namespace PassengerSeat
 			}
 			for (const auto& handle : lists->highActorHandles) {
 				const auto actor = handle.get();
-				if (actor && actor.get() != Us() && !(actor->GetNPC() && RemotePlayers::IsStandInBase(actor->GetNPC()->GetFormID())) && !actor->IsDead(false) && !actor->IsDeleted() && !actor->IsDisabled()) {
+				if (actor && actor.get() != Us() && RemotePlayers::PlayerIdFor(actor->GetFormID()) == 0 && !actor->IsDead(false) && !actor->IsDeleted() && !actor->IsDisabled()) {
 					out.push_back(PlaceOf(*actor));
 				}
 			}
@@ -325,25 +326,39 @@ namespace PassengerSeat
 			ride.Forget();
 			now = {};
 			pressed = false;
+			offered = false;
 			holds.store(false, std::memory_order_release);
 		}
 
-		// The press is ours. True: the game doesn't hear of it.
+		// The press is ours. True: the game doesn't hear of it. The button comes on another thread than Frame (seen in the logs), so it
+		// only leaves word for the next one.
 		bool Press()
 		{
-			const auto us = Us();
-			if (!us || GameStop::MenuMode().value_or(1) != 0) {
+			if (GameStop::MenuMode().value_or(1) != 0 || (!holds.load(std::memory_order_acquire) && !offered)) {
 				return false;
 			}
-			if (ride.Busy()) {
-				pressed = true;
-				return true;
+			pressed = true;
+			return true;
+		}
+
+		// On their feet: whether the button would take a seat now, and taking it. What they look at comes first.
+		void Offer(RE::PlayerCharacter& a_us, Clock::time_point a_now)
+		{
+			static Clock::time_point next{};
+			static bool              seat = false;
+			const bool may = !seen.empty() && AutoSave::Gated() && Session::LocalId() != 0 && Free(a_us) && !LooksAtSomething();
+			if (pressed.exchange(false)) {
+				const auto choice = may ? Choose(a_us) : std::nullopt;
+				if (choice && Begin(*choice)) {
+					offered = false;
+					return;
+				}
 			}
-			if (!AutoSave::Gated() || Session::LocalId() == 0 || !Free(*us) || LooksAtSomething()) {
-				return false;  // what they look at comes first
+			if (may && a_now >= next) {
+				next = a_now + std::chrono::milliseconds(100);
+				seat = Choose(a_us).has_value();
 			}
-			const auto choice = Choose(*us);
-			return choice && Begin(*choice);
+			offered = may && seat;
 		}
 
 		void OnButton(RE::BSInputEventUser* a_this, const RE::ButtonEvent* a_event)
@@ -421,6 +436,7 @@ namespace PassengerSeat
 		}
 		Watch(at);
 		if (!ride.Busy()) {
+			Offer(*us, at);
 			Hint(at);
 			return;
 		}
@@ -443,7 +459,7 @@ namespace PassengerSeat
 			.able = ref && !clash && !us->IsDead(false) && !Downed::IsDown() && us->GetParentCell() && !Hud::LoadingScreenUp(),
 			.inChair = inChair,
 			.inAny = in != nullptr,
-			.pressed = std::exchange(pressed, false),
+			.pressed = pressed.exchange(false),
 			.may = true };
 		const auto was = ride.Now();
 		const auto what = ride.Frame(facts, at);
@@ -520,6 +536,7 @@ namespace PassengerSeat
 			Over("a save or a load comes");
 		}
 		seen.clear();
+		pressed = offered = false;
 	}
 
 	void Release()
@@ -532,6 +549,7 @@ namespace PassengerSeat
 			Over("the session ended");
 		}
 		seen.clear();
+		pressed = offered = false;
 		hinted = toldNoSave = false;
 	}
 
@@ -543,8 +561,9 @@ namespace PassengerSeat
 			return choice && Begin(*choice) ? std::format("vehicleseat: taken {}", now.seat.index) : "vehicleseat: none to take";
 		}
 		if (a_args == "leave") {
-			pressed = ride.Busy();
-			return pressed ? "vehicleseat: getting out" : "vehicleseat: in none";
+			const bool busy = ride.Busy();
+			pressed = busy;
+			return busy ? "vehicleseat: getting out" : "vehicleseat: in none";
 		}
 		const auto  ref = chair.get();
 		const auto  choice = us && !ride.Busy() && Free(*us) ? Choose(*us) : std::nullopt;
