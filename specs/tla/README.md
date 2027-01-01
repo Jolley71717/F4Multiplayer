@@ -20,6 +20,7 @@ for the rig.
 | `NpcDown.tla` | Who runs an NPC while it is down (a protected or essential NPC knocked down, a companion downed): the runner's states saying down, the server's owner table and its takeovers, offers and releases, the copies lying down with the runner's and getting up with it, the engine's own get-up, a copy down of its own (`common/Server.cpp`, `src/game/NpcSync.cpp`, `src/game/CopyDown.h`, `src/game/WorldSync.cpp`, `src/game/Puppets.cpp`). |
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 | `PlacedSuit.tla` | A power armor frame a plugin placed, one reference in every game, held by several players as their own suit: who used it last (the server's book), the word that it is a suit and the states that may come before it, the copy each other game shows, whose own reference is moved or not drawn (`common/FrameUseBook.h`, `common/server/ServerNpcs.cpp`, `src/game/ParkedSuits.cpp`, `src/game/FrameShare.h`, `src/game/Spawns.cpp`). |
+| `TerminalSwitch.tla` | What a terminal's own script switches on in one game alone (a load elevator): the use, the word kept by the server and given to joiners, each game's buttons as they load, the global that ends the terminal's offer, players leaving and coming back, switching off again (`src/game/LoadElevators.h`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
 | `PileFold.tla` | When the one pile's changes may leave the session's log: a friend's stash in and out of the host's chest, saves of both games made at any time and loaded at any time, folding by threes or with each world's own balance (`common/StoragePile.h`) |
@@ -4917,3 +4918,28 @@ while; `PlacedSuit_Two.cfg`, `PlacedSuit_Both.cfg` and `PlacedSuit_Three.cfg` ha
 
 Not modelled: a loan of the frame (`FrameLoan.tla`), the short wait before a frame changes hands again, players who join or
 leave, saves loaded.
+
+## TerminalSwitch: what is modelled
+
+Something a terminal's own script switches on, where no quest stage says so to anybody: the four load elevators of
+`src/game/LoadElevators.h`. Each game has the buttons (on or off in their script, and how they look), whether they are
+loaded, and the global that stops its terminal from offering the switch. A use in one game is told once, kept by the
+server and given to whoever joins; the other games switch their own buttons on as they load. Players leave and come back,
+and one may switch the elevator off again, which stays theirs. `TerminalSwitch_Two.cfg`, `TerminalSwitch_Old.cfg` and
+`TerminalSwitch_Three.cfg` are the rule as it is.
+
+Four models are the rule with one part of it taken out, each of which must break:
+
+- `TerminalSwitch_Unshared.cfg`: nothing shares the switch. A friend at the elevator has a dead button. This is how all four
+  were, and how any other terminal is whose script acts without a stage and has no rule here.
+- `TerminalSwitch_OldUntold.cfg`: only a use in the session is told. Players whose games parted before the rule existed stay
+  apart.
+- `TerminalSwitch_Early.cfg`: a button is called while its script's first load still runs. It works and looks dead.
+- `TerminalSwitch_GlobalFirst.cfg`: the global is set with the friend's word. A player who leaves before every button is on
+  has a dead one, and a terminal that no longer offers to switch it on.
+
+The model says whether a rule is sound. It cannot say that a terminal has no rule: that is read from the game's scripts
+(`docs/script-doors-survey.md`).
+
+Not modelled: how near a player has to be, the surveillance center's enabler, saves loaded during a session, a call that
+does nothing and is made again.
