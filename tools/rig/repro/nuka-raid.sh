@@ -15,10 +15,16 @@ cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 . "$RIG/rigops.sh" 2>/dev/null
 REPRO_YES_EXIT=1
-BENCH=0009B1AC; QUEST=0400DB37; KEYWORD=0400DBCD; GANG=${GANG:-1}
+BENCH=0009B1AC; GANG=${GANG:-1}
 SAVE=${SAVED_AS:-nukaraid1}
 KEEP=${PLAN_OUT:-$REPRO_OUT}
 run_cap 1500
+
+# The raid (DLC04RaidWipeOut) and its keyword, by where this PC's load order has Nuka-World
+for NUKA in 06 04 05 03 07 02 01 08; do dc host "stages ${NUKA}00DB37" | grep -q 'stages=23' && break; NUKA=; done
+[ -n "$NUKA" ] || verdict VOID "the raid's quest is not in the host's game: is Nuka-World loaded?"
+QUEST=${NUKA}00DB37; KEYWORD=${NUKA}00DBCD
+RAID=DLC04:DLC04RaidWipeOutScript
 
 done_in() { dc "$1" "stages $QUEST" | grep -oE 'done\([0-9]+\)=[0-9,]+' | cut -d= -f2 | tr ',' '\n' | grep -qx "$2"; }
 running() { local f; f=$(field "$(dc "$1" "stages $QUEST")" flags); [ -n "$f" ] && (( 16#$f & 1 )); }
@@ -34,20 +40,27 @@ fell() { local s; for s in $(settlers); do dead host "$s" && { FELL=$s; return 0
 
 case "$1" in
 own)
-	for w in host vm; do dc $w 'god on' >/dev/null; dc $w "console player.moveto $BENCH" >/dev/null; done
-	sleep 15; wait_ingame host 60 && wait_ingame vm 60 || verdict VOID "a game didn't come back from the move"
+	# Owned before anybody comes there: as an unowned place loads, a Minutemen quest may take it, and a raid leaves a taken one alone
 	for w in host vm; do
+		dc $w 'god on' >/dev/null
 		owned $w || dc $w "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null
 		wait_for 15 owned $w || verdict VOID "$w: the settlement is not its own"
 	done
+	sleep 5; for w in host vm; do dc $w "console player.moveto $BENCH" >/dev/null; done
+	sleep 15; wait_ingame host 60 && wait_ingame vm 60 || verdict VOID "a game didn't come back from the move"
 	sleep 20   # each game takes up the settlers near it
 	dc host 'actors 6000' | tr ';' '\n' > "$REPRO_OUT/actors-host.txt"; dc vm 'actors 6000' | tr ';' '\n' > "$REPRO_OUT/actors-vm.txt"
 	verdict NO "both own the settlement" ;;
 raid)
 	rmark vm raid; rmark host raid
 	say "the raid's start: $(dc host "storyevent $KEYWORD $BENCH $GANG")"
-	wait_for 30 running host || verdict VOID "the raid's quest doesn't run in the host's game"
-	sleep 8
+	wait_for 15 running host; sleep 8
+	if done_in host 750; then
+		say "why: $(dc host "scriptvars $QUEST $RAID bEssentialNPCPresent bCompanionPresent bNoGangChosen bLocationRequiresUnlock bTeleporterPresent bWorkshopReserved")"
+		say "quests that run: $(dc host 'quests Min' | tr ';|' '\n\n' | grep -E 'flags=[0-9A-F]*[13579BDF] ' | tr '\n' ';' | cut -c1-600)"
+		verdict VOID "the game's own check refused the raid (stage 750)"
+	fi
+	running host || verdict VOID "the raid's quest doesn't run in the host's game"
 	done_in host 20 || { say "approved by command (SetUpRaid): $(dc host "console cqf DLC04RaidWipeOut SetUpRaid")"; }
 	wait_for 60 done_in host 20 || verdict VOID "the raid never came to its stage 20: $(dc host "stages $QUEST" | cut -c1-200)"
 	wait_for 30 eval "rsince vm raid | grep -qE 'RaidWard: player [0-9]+ raids the settlement of workbench $BENCH, its settlers [0-9A-F]{8}'" || verdict YES "the friend's game isn't told of the raid and its settlers"
