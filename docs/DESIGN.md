@@ -1729,6 +1729,9 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   copy). Our hits on it ask no takeover (the server would hand us an NPC our game cannot run); they reach it as damage.
   The copy goes when nobody runs it or another game takes it (that game's states book it afresh), and when our game
   comes to have the reference (its cell loaded here: ours is mirrored as any). `net status`: `absent=` booked/no base.
+  Every state of an NPC asks first whether it is a friend's own suit (`ParkedSuits::TakesState`), which drops what the book holds
+  of a suit under that id. From 0.47.0 it dropped these copies too, at each state, so none ever loaded: a friend saw none of the
+  Castle's attackers. Only a suit's goes now (`Theirs::HoldsSuit`).
 - It is over when it dies, when its owner's game lets it go (unloaded) and when its owner leaves: the server
   forgets it and names nobody as its owner, which ends it in every game. Its death is believed from its owner
   and from a player fighting their copy of it (health reported, or a takeover claim, within 10 s), never kept
