@@ -12,6 +12,7 @@ Everyone in a session needs 0.49.x, so update together. A 0.48 game and a 0.49 g
 
 - **ArcJet's power comes on for everybody.** When one of you started the generators in Call to Arms, a friend could be left without the elevators, the control room's door and the lights. A game already stuck like that is mended once you play together with somebody who has the power on.
 - **Saying yes to Preston makes your friends Minutemen too.** If you said yes before you had talked to Sturges, you became General and nobody else in the session was told. All of you also get the same first settlement to help now.
+- **A settlement you win together is the host's.** When a quest gives a settlement to all of you, like the Castle, a friend's game could end up running it, and the host and that friend then saw different buildings there. Thanks to the contributor who made it.
 - **A third player on a vehicle is shown in the right place.** With three of you on one vehicle, somebody standing on it could be drawn ahead of it.
 - **Back on the Password page returns you to the menu you came from** while you're hosting. Thanks to the contributor who made it.
 

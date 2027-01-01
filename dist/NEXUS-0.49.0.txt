@@ -2,5 +2,6 @@ Everyone in a session needs 0.49.x, so update together. A 0.48 game and a 0.49 g
 If you all use the Fusion Vehicles mod, you can sit in the free seats of a vehicle a friend drives or has parked.
 When one of you starts ArcJet's generators in Call to Arms, the elevators, the control room's door and the lights come on for everybody. A game already stuck there is mended once you play with somebody who has the power on.
 Saying yes to Preston before you've talked to Sturges makes your friends Minutemen too, and you all get the same first settlement to help.
+A settlement you win together, like the Castle, is the host's, so you all see the same buildings there.
 With three players on one vehicle, somebody standing on it is shown in the right place.
 Back on the Password page returns you to the menu you came from while you're hosting.
