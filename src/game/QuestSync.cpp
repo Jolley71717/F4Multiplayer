@@ -34,6 +34,7 @@
 #include "game/PlacedScenes.h"
 #include "game/SaveGuard.h"
 #include "game/StageNeedsRef.h"
+#include "game/TheirRun.h"
 #include "game/Downed.h"
 #include "game/Papyrus.h"
 #include "game/Party.h"
@@ -254,6 +255,8 @@ namespace QuestSync
 		LongScripts::Waits                               longWaits;          // friends' stages that would end a quest under its own long script (LongScripts)
 		std::unordered_set<std::uint64_t>                longWaitLogged;     // stages logged as waiting for such a script, or for the player to be clear of it
 		StageNeedsRef::Settling                          refSettling;        // ... and since when each reference has been loaded
+		TheirRun::Waits                                  runWaits;           // friends' stages that wait for the run of the job their script starts (TheirRun)
+		std::unordered_set<std::uint64_t>                runWaitLogged;
 		DoorFollows::Watch                               followedDoors;      // doors whose stage is done and that stand shut all the same
 		std::unordered_set<std::uint64_t>                eachWaitLogged;  // companion quests' kEach stages logged as waiting for their quest to start here
 		std::unordered_set<std::uint64_t>                eachSettleLogged;  // ... and as waiting for the game to settle (Companions::AliasesReadable)
@@ -1560,6 +1563,39 @@ namespace QuestSync
 					id, a_name ? a_name : "", a_stage, row->ref, row->what, std::chrono::duration_cast<std::chrono::seconds>(StageNeedsRef::SETTLE).count());
 			}
 			return true;
+		}
+
+		// Whether a friend's stage waits for their run of the shared job its script starts (TheirRun).
+		bool RunWaits(std::uint32_t a_quest, std::uint16_t a_stage, std::optional<StageRules::File> a_file, std::uint32_t a_local, const char* a_name, Clock::time_point a_now)
+		{
+			const auto handler = a_file ? RE::TESDataHandler::GetSingleton() : nullptr;
+			if (!handler || !RadiantSync::Enabled()) {
+				return false;
+			}
+			std::vector<TheirRun::Job> jobs;
+			for (const auto& row : StageTargets::Of(static_cast<std::uint8_t>(*a_file), a_local, a_stage)) {
+				if (RadiantRules::ShareOf(row.toFile, row.toQuest) != RadiantRules::Share::kShared) {
+					continue;
+				}
+				if (const auto job = handler->LookupForm<RE::TESQuest>(row.toQuest, StageRules::FileName(static_cast<StageRules::File>(row.toFile)))) {
+					jobs.push_back({ job->GetFormID(), (job->data.flags & QUEST_RUNNING) != 0, RadiantSync::Coming(job->GetFormID()) });
+				}
+			}
+			if (jobs.empty()) {
+				return false;
+			}
+			const auto key = Key(a_quest, a_stage);
+			if (runWaits.Look(jobs, a_now)) {
+				if (runWaitLogged.insert(key).second) {
+					REX::INFO("QuestSync: {:08X} '{}' stage {} waits for the other player's run of {:08X}, which its script starts", a_quest, a_name ? a_name : "", a_stage, jobs.front().quest);
+				}
+				return true;
+			}
+			if (runWaitLogged.erase(key) != 0) {
+				REX::INFO("QuestSync: {:08X} '{}' stage {}: {:08X} {}; setting it now", a_quest, a_name ? a_name : "", a_stage, jobs.front().quest,
+					jobs.front().running ? "runs here" : "didn't come from the other player");
+			}
+			return false;
 		}
 
 		// How the Constitution's launch stands here (LongScripts::LANDING).
@@ -3223,6 +3259,11 @@ namespace QuestSync
 			// A stage whose script acts on a reference that must be loaded (StageNeedsRef: Vault 81's gear door): its quest waits
 			// until it is, so a catch-up away from the place doesn't use the stage up on a door that takes no animation.
 			if (RefWaits(quest, a_stage, file, local, name, a_now)) {
+				return StageLog::Set::kQuestWaits;
+			}
+			// One whose script starts a job shared by its run (TheirRun: Sanctuary's 220, The First Step): their run first, or this
+			// game's own would start with other places.
+			if (RunWaits(a_quest, a_stage, file, local, name, a_now)) {
 				return StageLog::Set::kQuestWaits;
 			}
 			// One that ends its quest while the quest's own long script still needs it, or starts one that kills where this player
@@ -5314,6 +5355,8 @@ namespace QuestSync
 		landing.Clear();
 		longWaitLogged.clear();
 		refSettling.Clear();
+		runWaits.Clear();
+		runWaitLogged.clear();
 		eachWaitLogged.clear();
 		eachSettleLogged.clear();
 		eventStartWaits.clear();
@@ -5410,6 +5453,8 @@ namespace QuestSync
 		landing.Clear();
 		longWaitLogged.clear();
 		refSettling.Clear();
+		runWaits.Clear();
+		runWaitLogged.clear();
 		eachWaitLogged.clear();
 		eachSettleLogged.clear();
 		eventStartWaits.clear();

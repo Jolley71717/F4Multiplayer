@@ -6026,6 +6026,15 @@ Sanctuary still kept one thing back. Sturges's talk (250) brings its 1000, and a
 No objective was shown by then, so no friend became a Minuteman with them. It counts as started from its 20 now, the end of the talk in
 Concord (`StageRules::STAGE_STARTS`, as Shadow of Steel does from its 5), and each stage is told as it is done.
 
+### A friend's stage that starts a shared job waits for their run of it (TheirRun)
+
+The end of Sturges's talk (Sanctuary's 220) starts The First Step in its script and hands it out at once. A job like that is shared
+by its run, since each game picks its own places for it. In a friend's game the stage came half a second before the run did, so its
+script started a First Step of that game's own, at another settlement, and the two players did two different jobs (seen in two real
+games). Such a stage now waits, with the rest of its quest, until the other player's run stands here. The script's start then does
+nothing. What a stage starts is read from `StageTargets`, so this holds for every job shared by its run. If no run comes within
+10 s, or one that came doesn't start within 60 s, the stage is set as before, and nothing waits for that job again until it has run.
+
 ### A step done moments after a friend's (StageLog::QuickSteps)
 
 A stage seen done here within 3 s of a friend's stage of the same quest being set here is most often that stage's script
