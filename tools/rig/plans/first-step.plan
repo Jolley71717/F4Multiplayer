@@ -95,8 +95,8 @@ walkto vm 00057280 0.8 100 30
 aim vm 00057280 9
 press vm 00057280 pad button a 250
 wait 12
-until host 'stages 0011B36E' 'stage=200 ' 20 -- up to the leader, fighting through the plant
-travelto host 0007BD14 150 90 soft
+until host 'stages 0011B36E' 'stage=200 ' 12 -- up to the leader, fighting through the plant
+travelto host 0007BD14 150 240 soft -- long enough to pass over what stands out of reach: a trip spends up to 60 s on each enemy, and the next trip starts those anew
 fight host 1200 60 soft -- he may stay on his balcony: the walk ends right below him, and he is shot when he looks over
 enduntil
 need host 'stages 0011B36E' 'stage=200 ' -- the raiders' leader is dead
@@ -145,9 +145,8 @@ expect exit 0 -- the host is back in Sanctuary
 wait 6
 run meet.sh host 0001A4D7
 expect exit 0 -- the host is with Preston, who walks about; whoever speaks up on the way is listened to
-walkto host 0001A4D7 0.8 110 30
-aim host 0001A4D7 9
-press host 0001A4D7 pad button a 250
+run greet.sh host 0001A4D7 0
+expect exit 0 -- and speaks to him, walking or not
 talk host pick '^if you.re ready$' 120 -- the thanks are said; then Preston asks for more
 talk host pick '^you were there$' 90
 talk host pick '^don.t give up$' 90
