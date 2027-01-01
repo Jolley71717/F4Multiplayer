@@ -1,7 +1,7 @@
 # arcjet-stuck.plan: a game left without ArcJet's power by an earlier version gets it from a friend who has it, as they join.
 #
 # SCENE    The friend has the power in their own world, the host's Call to Arms is past the generators without it. Made by console.
-pr     PRNUM
+pr     1551
 title  A game stuck without the main power of ArcJet is mended as a friend joins
 cell   SanctuaryExt
 restore latest

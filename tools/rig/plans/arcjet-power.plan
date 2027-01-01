@@ -3,7 +3,7 @@
 # FAULT    The elevators, the control room's door and the lights came on only for the player at the terminal.
 # SCENE    Call to Arms in a fresh world, the host inside, the friend outside. Made by console: repro/arcjet-power.sh says what.
 # ORDER    Each step needs the ones before.
-pr     PRNUM
+pr     1551
 title  The main power of ArcJet comes on for a friend who was outside
 cell   SanctuaryExt
 restore latest
