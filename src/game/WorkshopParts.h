@@ -25,6 +25,17 @@
 #include "game/WorkshopResend.h"
 #include "game/WorkshopResources.h"
 
+// A grid's links are kept in sets (BSTSet<PowerUtils::GridConnection>), which CommonLibF4 gives no equality: the same
+// connection to the same piece, through the same connector.
+template <>
+struct std::equal_to<RE::PowerUtils::GridConnection>
+{
+	bool operator()(const RE::PowerUtils::GridConnection& a_lhs, const RE::PowerUtils::GridConnection& a_rhs) const noexcept
+	{
+		return a_lhs.connection == a_rhs.connection && a_lhs.connector == a_rhs.connector;
+	}
+};
+
 namespace WorkshopSync
 {
 	namespace Parts
