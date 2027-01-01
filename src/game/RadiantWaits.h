@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -375,19 +376,36 @@ namespace RadiantWaits
 		return out.empty() ? std::string{ "none that can be told" } : "one of " + out;
 	}
 
-	// A quest's name as a player reads it: without the tags the game fills in from the quest's aliases ("<Alias=Dungeon>").
-	inline std::string PlainName(std::string_view a_name)
+	// A quest's name as a player reads it. The game fills in its tags from the quest's aliases ("<Alias=Dungeon>"): here
+	// a_named says what the alias of that name holds (empty: not known). One not known is left out at the start and after a
+	// colon or a dash, and is "..." elsewhere: "Clearing the Way for" alone reads as cut off.
+	inline std::string PlainName(std::string_view a_name, const std::function<std::string(std::string_view)>& a_named = {})
 	{
-		std::string out;
-		int         depth = 0;
-		for (const char c : a_name) {
-			if (c == '<') {
-				++depth;
-			} else if (c == '>' && depth > 0) {
-				--depth;
-			} else if (depth == 0 && !(c == ' ' && (out.empty() || out.back() == ' '))) {
-				out += c;
+		constexpr std::string_view ALIAS = "alias=";
+		std::string                out;
+		const auto                 add = [&](std::string_view a_text) {
+			for (const char c : a_text) {
+				if (c != ' ' || (!out.empty() && out.back() != ' ')) {
+					out += c;
+				}
 			}
+		};
+		while (!a_name.empty()) {
+			const auto open = a_name.find('<');
+			add(a_name.substr(0, open));
+			if (open == std::string_view::npos) {
+				break;
+			}
+			const auto close = a_name.find('>', open);
+			const auto tag = a_name.substr(open + 1, close == std::string_view::npos ? close : close - open - 1);
+			const bool alias = tag.size() > ALIAS.size() && std::ranges::equal(tag.substr(0, ALIAS.size()), ALIAS, {}, [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
+			const auto text = alias && a_named ? a_named(tag.substr(ALIAS.size())) : std::string{};
+			if (!text.empty()) {
+				add(text);
+			} else if (const auto last = out.find_last_not_of(' '); last != std::string::npos && out[last] != ':' && out[last] != '-') {
+				add("...");
+			}
+			a_name = close == std::string_view::npos ? std::string_view{} : a_name.substr(close + 1);
 		}
 		while (!out.empty() && (out.back() == ' ' || out.back() == ':' || out.back() == '-')) {
 			out.pop_back();
