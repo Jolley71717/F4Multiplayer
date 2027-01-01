@@ -1051,6 +1051,30 @@ namespace Storage
 			}
 		}
 
+		// Why a container that friends are shut out of isn't listed: said once for each in a run of the game, after UNLISTED_SAID_AT
+		// looks in a row (the first ones fail while the session's answer or its inventory is on the way).
+		constexpr int UNLISTED_SAID_AT = 10;
+
+		std::map<std::uint32_t, int> unlisted;  // looks in a row that gave no listing
+
+		void NotListed(std::uint32_t a_id)
+		{
+			if (unlisted.size() >= 256 && !unlisted.contains(a_id)) {
+				return;
+			}
+			if (++unlisted[a_id] != UNLISTED_SAID_AT) {
+				return;
+			}
+			const auto all = Gifts::AllStacks(a_id, 0);  // 0: of every base
+			const auto own = Gifts::OwnStacks(a_id);
+			REX::WARN("Storage: {:08X} could not be listed {} times in a row, so friends can't use it: session asked={} inventory={} weapons and armor={}", a_id, UNLISTED_SAID_AT,
+				WorldSync::Loot().Numbers().Numbers().Asking() ? "no answer yet" : "answered", all ? "read" : "not read",
+				!GearOn()                       ? "not shared" :
+				!own                            ? "can't be told from copies of gifts" :
+				!Gear().Count(*own).has_value() ? "one has no number" :
+				                                  "counted");
+		}
+
 		void Scan()
 		{
 			const auto now = Clock::now();
@@ -1089,10 +1113,12 @@ namespace Storage
 				const auto listing = Listing(id);
 				if (!listing) {
 					++counts.listFailed;  // the ledger is still asking, or the container's inventory isn't made yet: next time
+					NotListed(id);
 					continue;
 				}
 				WorldSync::QueueEvent(Protocol::Encode(*listing, Protocol::MessageType::kReportStorage));
 				MarkListed(id);
+				unlisted.erase(id);
 				++listed;
 			}
 			// What was listed before and the server holds stale now (our world loaded, or we rejoined) is listed again wherever it
@@ -1113,10 +1139,14 @@ namespace Storage
 				const auto listing = Listable(id, facts) ? Listing(id) : std::nullopt;
 				if (!listing) {
 					relistTried[id] = now;
+					if (Ref(id)) {  // else it is only far away
+						NotListed(id);
+					}
 					continue;
 				}
 				WorldSync::QueueEvent(Protocol::Encode(*listing, Protocol::MessageType::kReportStorage));
 				MarkListed(id);
+				unlisted.erase(id);
 				++listed;
 			}
 		}

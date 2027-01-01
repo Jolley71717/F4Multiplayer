@@ -893,7 +893,7 @@ TEST("storage pile: a container the host gives back hands every share out first,
 		CHECK(s.host.In(CHEST, WATER) == 0);
 		CHECK(s.host.In(CHEST, STIMPAK) == 5);
 		CHECK(s.Total(WATER) == 5);
-		CHECK(s.f.Logged("given back by the host's game"));
+		CHECK(s.f.LoggedSoon("given back by the host's game"));  // on a tick of the server's own, maybe after the last round
 	}
 }
 

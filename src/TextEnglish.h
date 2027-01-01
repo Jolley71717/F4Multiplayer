@@ -154,6 +154,7 @@ namespace Text
 		{ "chat.send", "Send" },
 		{ "chat.you", "You" },
 		{ "chat.line", "{player}: {text}" },
+		{ "chat.left", "{player} left ({time})" },
 		{ "chat.alone", "Nobody else is in the session to read it" },
 		{ "chat.too_fast", "Too many lines at once. Send it again in a moment." },
 		// Hugs, high fives and holding hands (Together.cpp).
@@ -439,6 +440,7 @@ namespace Text
 		{ "workshop.shared.send_theirs", "That NPC is another player's: only their game can send it to a settlement" },
 		{ "drops.container_hint", "Weapons and armor you put in a container stay in your game only. To give one to a friend, drop it near them" },
 		{ "drops.not_given", "Friends can't pick this item up: it stays on the ground in your game only" },
+		{ "drops.lacked", "A friend dropped something here that you can't see: it comes from {plugin}, which your game doesn't have" },
 		{ "drops.taken_first", "A friend picked it up first" },
 		{ "storage.closed", "The host's copy of this container isn't open now (they are away from it, or their game loaded): it closed, try again once they are near it" },
 		{ "storage.too_many_kinds", "There are too many different weapons and armor in this game for the shared containers. Nothing was moved" },

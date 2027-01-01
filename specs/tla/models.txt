@@ -414,3 +414,12 @@ PlacedSuit_Both.cfg               PlacedSuit     15  pass
 PlacedSuit_Three.cfg              PlacedSuit     60  pass
 PlacedSuit_Npc.cfg                PlacedSuit     15  pass
 PlacedSuit_Follows.cfg            PlacedSuit     2   violates NeverMoved
+
+# TerminalSwitch (README.md, "TerminalSwitch"): what a terminal's own script switches on, with no quest stage to share
+TerminalSwitch_Two.cfg            TerminalSwitch 20  pass
+TerminalSwitch_Old.cfg            TerminalSwitch 20  pass
+TerminalSwitch_Three.cfg          TerminalSwitch 20  pass
+TerminalSwitch_Unshared.cfg       TerminalSwitch 2   violates WorksAtRest
+TerminalSwitch_OldUntold.cfg      TerminalSwitch 2   violates WorksAtRest
+TerminalSwitch_Early.cfg          TerminalSwitch 2   violates LooksRight
+TerminalSwitch_GlobalFirst.cfg    TerminalSwitch 2   violates NeverStranded

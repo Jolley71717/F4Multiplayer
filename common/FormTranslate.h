@@ -252,6 +252,16 @@ namespace FormTranslate
 			return std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
 		}
 
+		// The first of the item's forms, its base or a mod, that has no ID here; 0: it has them all.
+		inline std::uint32_t LackedOf(const Protocol::DroppedItem& a_item, const FormIds::Mapper& a_mapper)
+		{
+			if (!a_mapper.ToLocal(a_item.base)) {
+				return a_item.base;
+			}
+			const auto mod = std::ranges::find_if(a_item.mods, [&](const Protocol::ItemMod& a_mod) { return !a_mapper.ToLocal(a_mod.mod); });
+			return mod != a_item.mods.end() ? mod->mod : 0;
+		}
+
 		// Gear in shared storage: its base and every mod, or not at all, as a drop. A number (GearNames::first,
 		// GearNumbers::Numbered::number) is no form, though the session's look like runtime ones: never translated.
 		inline bool MapGear(Context& a_ctx, Protocol::GearEntry& a_entry)
@@ -1330,4 +1340,33 @@ namespace FormTranslate
 #else
 #	pragma GCC diagnostic pop
 #endif
+
+	// A friend's drop that Translate left out because our game lacks the plugin of its item or of a mod on it: where it lies,
+	// in our numbering, and that form, in the session's. Nothing for any other packet, a gift in a container, a drop the
+	// server numbered none, or one lying somewhere our game lacks too (our player can't be there).
+	struct LackedDrop
+	{
+		Protocol::DroppedItem item;
+		std::uint32_t         form = 0;
+	};
+
+	[[nodiscard]] inline std::optional<LackedDrop> LackedDropOf(std::span<const std::uint8_t> a_packet, const FormIds::Mapper& a_mapper)
+	{
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kDropPlaced) {
+			return std::nullopt;
+		}
+		auto item = Protocol::DecodeDroppedItem(a_packet);
+		if (!item || item->holder != 0 || item->dropId == 0) {
+			return std::nullopt;
+		}
+		const auto form = detail::LackedOf(*item, a_mapper);
+		const auto cell = a_mapper.ToLocal(item->cell);
+		const auto worldspace = a_mapper.ToLocal(item->worldspace);
+		if (form == 0 || !cell || !worldspace) {
+			return std::nullopt;
+		}
+		item->cell = *cell;
+		item->worldspace = *worldspace;
+		return LackedDrop{ std::move(*item), form };
+	}
 }

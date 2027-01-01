@@ -5,7 +5,9 @@
 #include "game/AutoSave.h"
 #include "game/AutoSaveRules.h"
 #include "game/ConsoleQueue.h"
+#include "game/CrawlPose.h"
 #include "game/DownRules.h"
+#include "game/Equipment.h"
 #include "game/GameStop.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
@@ -1214,6 +1216,8 @@ namespace Downed
 		{
 			const bool may = self.MayCrawl() && !a_dead;
 			readsCrawl.store(may, std::memory_order_relaxed);
+			// Seen crawling as their place changes, and let go of the moment they are helped up. Not in a frame, whose bones are others.
+			CrawlPose::Allow(a_player, may && !Equipment::InPowerArmor(a_player));
 			// Taken, not only read: without a new input step (a menu, the game in the background) the next frame has none.
 			const auto input = crawlInput.exchange({});
 			if (!self.WaitsForHelp()) {
@@ -1932,6 +1936,7 @@ namespace Downed
 
 	void OnGameLoaded()
 	{
+		CrawlPose::OnGameLoaded();
 		SafeSpots::Clear();
 		SafeSpots::StopMove();
 		starts.Clear();
@@ -1956,6 +1961,7 @@ namespace Downed
 
 	void Reset()
 	{
+		CrawlPose::LetGo();
 		HoldStill(false);
 		helper.Clear();
 		farDownTold.clear();
@@ -1973,6 +1979,11 @@ namespace Downed
 			REX::INFO("Downed: a get-up's camera transition is {} (dev rules cut)", a_on ? "ended at once from now on" : "left to run again");
 		}
 		helpUpCut = a_on;
+	}
+
+	bool CrawlRule()
+	{
+		return self.GetRules().crawl;
 	}
 
 	std::string Describe()

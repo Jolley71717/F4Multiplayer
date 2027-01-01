@@ -322,16 +322,24 @@ fragment 05000900 10 Fragments:Quests:QF_ModOther_05000900 - Fragment_Stage_0010
 		if (!fresh) {
 			std::filesystem::create_directories(dir, ec);
 			const auto quote = GameFiles::Quoted;
+			// The tests can run as several processes at once (--part), and two of them wrote the same files here. One records, and
+			// one that waited for it takes what it made.
 			const auto script = std::format(
-				"$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition (Get-Content -Raw {}) -ReferencedAssemblies System.Core -Language CSharp; "
+				"$ErrorActionPreference = 'Stop'; $asked = Get-Date; $one = New-Object Threading.Mutex($false, 'F4MPTests-questfacts'); "
+				"try {{ [void]$one.WaitOne() }} catch [Threading.AbandonedMutexException] {{ }}; "
+				"if ((Test-Path {}) -and (Get-Item {}).LastWriteTime -gt $asked) {{ exit 0 }}; "
+				"Add-Type -TypeDefinition (Get-Content -Raw {}) -ReferencedAssemblies System.Core -Language CSharp; "
 				"$t = [FactScan]::Run({}, [string[]]@('all'), {}, $true); [IO.File]::WriteAllText({}, $t); Move-Item -Force {} {}",
-				quote(cs), quote(*data), quote(out.pex), quote(dir / "QuestFacts.tmp"), quote(dir / "QuestFacts.tmp"), quote(out.facts));
+				quote(out.facts), quote(out.facts), quote(cs), quote(*data), quote(out.pex), quote(dir / "QuestFacts.tmp"), quote(dir / "QuestFacts.tmp"), quote(out.facts));
 			Test::Print("  recording the game's quest facts into %s (questscan -Facts -Quests all)\n", dir.string().c_str());
-			if (!GameFiles::PowerShell(script, dir / "record.log") || !std::filesystem::exists(out.facts, ec)) {
-				Test::Fail(__FILE__, __LINE__, std::format("questscan -Facts failed: see {}", (dir / "record.log").string()));
+			// Each its own log: cmd lets no second process write to a file it has open.
+			const auto log = dir / std::format("record-{}.log", std::chrono::steady_clock::now().time_since_epoch().count());
+			if (!GameFiles::PowerShell(script, log) || !std::filesystem::exists(out.facts, ec)) {
+				Test::Fail(__FILE__, __LINE__, std::format("questscan -Facts failed: see {}", log.string()));
 				a_why = why = "the recording failed";
 				return std::nullopt;
 			}
+			std::filesystem::remove(log, ec);
 		}
 		recorded = out;
 		return recorded;

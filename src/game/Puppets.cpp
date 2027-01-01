@@ -9,6 +9,7 @@
 #include "game/ArmPose.h"
 #include "game/ClickWatch.h"
 #include "game/ConsoleQueue.h"
+#include "game/CrawlPose.h"
 #include "game/CreatureGait.h"
 #include "game/DrawMatch.h"
 #include "game/EngineDrive.h"
@@ -2353,10 +2354,12 @@ namespace Puppets
 			originalUpdateAnimation(a_this, step);
 		}
 
-		// The animation's step, then an arm held at a place on top of what it wrote (ArmPose.h; nothing while none is).
+		// The animation's step, then what is laid on top of what it wrote: a downed friend's crawl (CrawlPose.h) and an arm held at
+		// a place (ArmPose.h). Nothing while there is neither.
 		void AnimationHook(RE::Actor* a_this, float a_delta)
 		{
 			UpdateAnimationHook(a_this, a_delta);
+			CrawlPose::AfterAnimation(a_this, a_delta);
 			ArmPose::AfterAnimation(a_this);
 		}
 
@@ -3016,6 +3019,7 @@ namespace Puppets
 
 	void Unregister(const RE::Actor* a_actor, std::uint32_t a_formId)
 	{
+		CrawlPose::Forget(a_formId);
 		// The actor may be freed already (its owner noticed it gone), so it is never read here; the
 		// entry goes only if it is still that actor's, not a newer actor's at the same address.
 		std::scoped_lock l{ lock };

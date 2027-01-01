@@ -99,7 +99,7 @@ namespace GiftBook
 		std::vector<Protocol::ItemMod> mods;
 		float                          health = -1.0f;  // 0..1, or -1: none
 		std::string                    name;            // the player's name for it; empty: the game's own
-		bool                           quest = false;   // it fills a quest alias
+		bool                           quest = false;   // a quest holds on to it (DropBook::QuestHolds)
 		bool                           equipped = false;
 		bool                           lent = false;    // a copy of a piece a friend lent our player with a frame (FrameLoans): theirs, never given
 

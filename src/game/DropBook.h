@@ -31,12 +31,30 @@ namespace DropBook
 	struct ItemFacts
 	{
 		LootScope::Item kind = LootScope::Item::kOther;
-		bool            featured = false;     // a bobblehead or a magazine
-		bool            questItem = false;    // the engine marks it a quest item (it can't be dropped anyway)
+		bool            featured = false;     // the FeaturedItem keyword (Collected)
+		bool            questItem = false;    // a quest holds on to it (QuestHolds)
 		bool            runtimeBase = false;  // its base form was made at runtime (FF......): no other game has it
 		bool            runtimeMod = false;   // one of its mods was (a mod made at runtime, which ModsOn leaves out)
 		std::int32_t    count = 0;
 	};
+
+	// One quest alias an item fills, as the game has it now (QuestHeld reads it).
+	struct QuestLink
+	{
+		bool known = false;        // its quest and alias could be read
+		bool questObject = false;  // the alias makes it a quest item: the game doesn't let the player drop it either
+		bool running = false;      // the quest runs
+		bool wanted = false;       // an objective that is shown and not done points at the alias
+	};
+
+	// Whether the quest holds on to the item, so it isn't given: a quest item, or one its player is being sent after (the
+	// session's copy of a given item fills no alias, so the objective would be left with nothing). An alias alone is no
+	// reason: many a quest only keeps an eye on the gun it handed out, and the game lets the player drop or sell that one.
+	// A link that can't be read holds.
+	constexpr bool QuestHolds(const QuestLink& a_link)
+	{
+		return !a_link.known || a_link.questObject || (a_link.running && a_link.wanted);
+	}
 
 	enum class Givable : std::uint8_t
 	{
@@ -48,13 +66,20 @@ namespace DropBook
 		kTooMany,      // more than one dropped reference holds
 	};
 
+	// Whether each player collects their own: a bobblehead or a magazine. Their keyword only makes the game show the item up
+	// close, so a gun or a piece of armor can have it too (the Tesla cannon of its Creation), and that is given as any other.
+	constexpr bool Collected(LootScope::Item a_kind, bool a_featured)
+	{
+		return a_featured && a_kind != LootScope::Item::kWeapon && a_kind != LootScope::Item::kArmor;
+	}
+
 	constexpr Givable Judge(const ItemFacts& a_item)
 	{
 		using LootScope::Item;
 		if (!LootScope::IsInventory(a_item.kind)) {
 			return Givable::kNotItem;
 		}
-		if (a_item.kind == Item::kKey || a_item.kind == Item::kNote || a_item.kind == Item::kBook || a_item.featured) {
+		if (a_item.kind == Item::kKey || a_item.kind == Item::kNote || a_item.kind == Item::kBook || Collected(a_item.kind, a_item.featured)) {
 			return Givable::kPersonal;
 		}
 		if (a_item.questItem) {

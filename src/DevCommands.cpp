@@ -23,6 +23,7 @@
 #include "game/EngineTrace.h"
 #include "game/EventTap.h"
 #include "game/CopyWatch.h"
+#include "game/CrawlPose.h"
 #include "game/Conversations.h"
 #include "game/Dialogue.h"
 #include "game/Drops.h"
@@ -2541,6 +2542,20 @@ namespace DevCommands
 				return "error: usage: aliases <questHex>";
 			}
 			return RadiantSync::DumpAliases(quest);
+		}
+
+		// aliasforce <questHex> <alias> <refHex>: puts that reference in a running quest's alias, as its own script would.
+		std::string AliasForceCommand(std::string_view a_args)
+		{
+			const auto    args = SplitArgs(a_args);
+			const auto    id = args.size() == 3 ? ParseHex(args[0]) : std::nullopt;
+			const auto    ref = args.size() == 3 ? ParseHex(args[2]) : std::nullopt;
+			const auto    quest = id ? RE::TESForm::GetFormByID<RE::TESQuest>(*id) : nullptr;
+			std::uint32_t alias = 0;
+			if (!quest || !ref || std::from_chars(args[1].data(), args[1].data() + args[1].size(), alias).ec != std::errc{}) {
+				return "error: usage: aliasforce <questHex> <alias> <refHex>";
+			}
+			return RadiantSync::ForceAliasRefNow(quest, alias, *ref) ? "ok" : "error: not made (the quest doesn't run, or has no such alias)";
 		}
 
 		// radiantstart <questHex> <refHex|-> [locationHex|-] [alias=formHex ...]: starts a radiant quest as the story manager's event
@@ -6804,6 +6819,7 @@ namespace DevCommands
 			Entry{ "stages", Stages },
 			Entry{ "questlog", QuestLog },
 			Entry{ "aliases", Aliases },
+			Entry{ "aliasforce", AliasForceCommand },
 			Entry{ "radiantstart", RadiantStart },
 			Entry{ "queststart", QuestStartCommand },
 			Entry{ "storyevent", StoryEvent },
@@ -6972,6 +6988,7 @@ namespace DevCommands
 			Entry{ "syncanims", SyncAnims },
 			Entry{ "armpose", ArmPoseCommand },
 			Entry{ "idlefile", IdleFileCommand },
+			Entry{ "crawlpose", [](std::string_view) { return CrawlPose::Describe(); } },
 			Entry{ "nopush", NoPushCommand },
 			Entry{ "gamekeys", [](std::string_view) { return GameKeys::Describe(); } },
 			Entry{ "pairidle", PairIdle },

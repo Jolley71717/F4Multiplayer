@@ -3595,7 +3595,8 @@ tests play two and three games through it against a real server (tests/LootGame.
   stack held in a quest alias), all weapons and armor, vendors and caps, what companions and settlers
   carry (any living NPC's inventory: trading with a companion, pickpocketing), settlement workbench
   storage (with the host's `bSharedStorage` on, a workbench of a settlement the host owns has one true copy instead:
-  below), power armor frames.
+  below), power armor frames. A few weapons and armor have the keyword too (the Broadsider, the Deliverer): each player
+  finds their own, and in shared storage, where a weapon has its number, one is shared like any other.
 - Shared: ammo, chems, food, junk and other loot in containers and on corpses.
 
 What our player's companion takes from such a container or corpse (told to loot it: +C750B0, ID 2229922) is reported as our
@@ -4436,7 +4437,7 @@ events rather than an "Open" (a protectron's pod, which has the ambush keywords 
 and an enable or disable a script does outside a shared stage (a stage that is shared is played in each game with its
 enables, and EnableChain switches on what a runner's NPC needs). A destructible object's stages are shared
 (Destructibles), and so are the doors, gates and walls above.
-Not shared: load elevators, a load door's open state (its lock is), automatic doors, doors whose script answers OnOpen (an ambush,
+Not shared: who rides a load elevator (that a terminal gave it power is, below), a load door's open state (its lock is), automatic doors, doors whose script answers OnOpen (an ambush,
 a stage), blocks activation or opens the door itself, the track system's doors in the Mechanist's lair, Pulowski shelters, and the story's (Vault 111, Mass Fusion).
 
 Lifts go to the same floor in every game, see "Lifts" below.
@@ -4653,9 +4654,17 @@ So players give each other items by dropping them, and the server decides who ha
   code), so the drops act only in a frame where one of them is (`DropBook::MoveStarting`). Each drop that makes way so
   logs which trigger it was: a move, a loading screen, or its cell going.
 - Not given, staying on the giver's ground in their game only (said once a session): keys, notes,
-  holotapes, books, bobbleheads, magazines (everyone collects their own), quest items, an item whose base
+  holotapes, books, bobbleheads, magazines (everyone collects their own; a gun or armor that only has their `FeaturedItem`
+  keyword, as the Broadsider and the Tesla cannon do, is given: `DropBook::Collected`), quest items (below), an item whose base
   or a mod was made at runtime (no other game has it: `DropBook::Judge`), more than one reference holds.
   Caps can't be dropped in Fallout 4: they still go through a container (shared as before).
+  A quest item is what the game won't let its player drop: an item in a quest alias with the quest-object flag
+  (+34A020, +28F390, +2ABF00). One in an alias without it is only kept an eye on (the Tesla cannon of its Creation is
+  one) and is given, unless a running quest's objective that is shown and not done points at that alias
+  (`DropBook::QuestHolds`, read by `QuestHeld`): the session's copy fills no alias, and the objective would be left with
+  nothing. Gifts and trades ask the same.
+  A friend whose game lacks the plugin of the item or of a mod on it gets no copy. They are told once a plugin, when it
+  lies near them (`drops.lacked`, `FormTranslate::LackedDropOf`).
   Worn, such an item is not shown whole either: the gear a game reports for its player leaves out an item whose
   base was made at runtime and the mods made at runtime of the others, so a friend's game shows the stand-in
   without the item, or builds it without those mods. Both the drop and the worn item say so in the giver's log
@@ -6012,6 +6021,15 @@ room's door is loaded and this game's own Call to Arms is past the generators (`
 must stay usable). The stage before it, 80, isn't shared: it starts the synths' attack, so only the lights it switches on are. A
 friend outside is let in by the elevator on the surface, switched on by itself (`ScriptDoors::Lift`). The row is told by whoever has
 the power once the server has let them in, the host or a joiner (`Door::owned`), so a game left without it before this is mended too.
+
+Four load elevators get their power from a terminal's own script, with no stage to share: Greenetech Genetics, the Federal Surveillance
+Center, Med-Tek's laboratory and Listening Post Bravo (`LoadElevators::ELEVATORS`, read off the scripts). Once one works in a player's
+game (its button's `bStartDeactivated` is False), that is said as the open state of the row's first button (`RefState`, which the server
+keeps for whoever joins later), again after every welcome. The other games switch theirs on by the calls the terminal makes:
+`MakeElevatorFunctional` on each button once it has been loaded for 3 s (its first load would play the dead look over it), the enable
+of what brings the way in, and last the terminal's own global, so the terminal offers the switch until every button works. Switching
+one off again stays with the player who did it. Each player still rides alone. A game of a version before this reads no open state
+of a button and is left as it was. `specs/tla/TerminalSwitch.tla` checks the rule.
 
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 
@@ -8117,7 +8135,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`DownRules::CrawlStops`, railings and grates included): the rays start inside our own body, and
   characters, loose clutter and triggers are passed through. A step is `SetPosition` and `SetHeading`, as teleport does. The position
   goes to friends in `PlayerState` as always, and their stand-in, lying, is placed at it every update,
-  so it drags itself along in the downed pose. Nothing new is saved, and a load while down stands the
+  so it crawls there as they do (below). Nothing new is saved, and a load while down stands the
   player up as before. A game from before the rule ignores the welcome's bit and does not crawl.
   The input can't come from `PlayerControls::data.moveInputVec`: the game clears it at the start of each input
   step (+DDBE50, ID 2234814, from +DDBE59) and then drops the step's events for a player whose life state is not
@@ -8130,6 +8148,49 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   our input blocked. Each step starts from none and each frame takes what the step left, so a key let go, a menu or
   the game in the background ends the crawl by the next frame. The first input of a down is logged ("crawl input
   while down").
+- How the crawl looks (GitHub #1442; `CrawlPose`, its pose and timing tested in `CrawlPoseTests.cpp`; laying a crawl over the
+  downed pose was seen in a game on a friend and on oneself with an earlier, flat clip, the hands-and-knees one below not yet). The game has
+  no crawl for a human, and no way to be given one while they are down. In all three human graphs (MTBehavior.hkx,
+  WeaponBehavior.hkx, MeleeBehavior.hkx) the downed pose is state 55 (`EssentialDownState`) of the outermost state machine, and the
+  events that play an animation by its file (`dyn_ActivationLoop` and the others `IdleFile` uses) are transitions of a machine
+  inside another of its states, marked as that machine's own. While 55 is on, that machine isn't, so the graph refuses them.
+  Leaving 55 for it would lose the get-up, which only 55 has (`EssentialDownExit`), and going back plays the fall again.
+  So the crawl is laid over the downed pose bone by bone, right after the graph's step and before the engine works out the bones'
+  places in the world, where `ArmPose` lays an arm. The graph is told nothing, and its downed pose and get-up play on underneath.
+  - The clip is our own: a crawl on hands and knees, a hand and the other side's knee together, which `tools/crawl-clip.py`
+    works out from a gait's numbers (where the hands and knees are set down and how long they lie, how the hips and the chest
+    sway; the arms by where the wrists must be, the hips by how high the lying knee holds them). It reads, fits and copies no
+    animation file, of the game's or of anybody's. It writes `CrawlClip.h`: 32 keys of 20 bones' turns, the hips' place and
+    the wrists' places, and how far the body goes in a round. No file goes into Data, and the fingers and toes keep the
+    game's pose.
+  - The palms and knees carry: the arms about upright under the shoulders, the thighs under the hips, the shins back along
+    the ground with the tops of the feet down, the back about level, the face ahead and down. The skeleton keeps its own
+    bone lengths, which the clip can't know, so `CrawlPose::Lay` puts the knee that lies as high as the clip has it, nods the
+    back until the arms are as much bent as the clip has them, and bends each arm (`ArmReach::Pose`) until its wrist is where
+    the clip has it. So a hand on the ground neither floats, sinks nor slides whatever the arms' length, and the whole body
+    is never lifted to clear one joint, which would make it bob. A knee slides a little on a thigh longer or shorter than the
+    clip's (1.6 units over its lying for 8%).
+  - What is around a joint is not in the ground: the joints are as high as the skin around them is thick (knee 4, wrist 3.1,
+    ankle 3.2 units), a lying hand's knuckles are higher than its wrist so that bent fingers come down to the ground
+    instead of going into it, and the foot's ball is higher than the ankle for the toes. The tests keep it with a skin around
+    each joint and fingers and toes past the last one. Fingers bent hard still end up to a unit in the ground.
+  - `CrawlPose::Motion` goes by the actor's own place and heading at each step of their animation, for our own player and a
+    friend's stand-in alike, so nothing is sent. It goes on by the way made (42 units a round, `CrawlClip::STRIDE`), so a hand
+    or knee on the ground stays there at any speed, and backward it runs in reverse. They go over into it in 0.6 s, the legs
+    round by the sides so that they never stand up between the two, the hips rising ahead of the legs so that the knees
+    come under them, and no end of a limb's bone (nor where the fingers and toes end) under the ground on the way, whatever
+    pose they come from. They stay in it for 2 s after the last move, and turn back in
+    0.8 s. Helped up, it lets go within 0.25 s; dead, knocked over or loaded, at once.
+    A move faster than 120 units a second is no crawl, told over the last 0.12 s by the clock: a place moves on by the clock and an
+    animation's step is as long as the frame before, so on uneven frames one step alone says several times the speed.
+  - No crawl shows in the first 3.5 s down (`Fall`): the game's fall into its downed pose carries the body some 30 units over
+    about three seconds (told from a game's log: the crawl began without a step crawled), which by the place alone is a crawl.
+    Who crawls sooner slides until then.
+  - The engine leaves a bone as it was where nothing plays on it, so as the crawl ends each turn that is still ours is put back to
+    the game's own. A stand-in's is forgotten as it stops being one (`Puppets::Unregister`).
+  - Not in power armor, whose skeleton is another: there they slide as before. The body is level, so on a steep slope or stairs
+    the hands or the shins are in the ground or over it (the chest and head, a thigh's length up, less than when it lay flat).
+    A weapon in the hand goes where the hand does. `crawlpose` on the dev channel says what it does.
 - A death loads the newest save (`src/game/AutoSaveRules.h`, tested; `AutoSave.cpp`). The teleport key's
   `coc`/`cow` is not travel to the engine, so it made none of the autosaves a load door or fast travel makes,
   and a bleed-out could take a player back ten minutes or more while the world, caught up from the session,
@@ -10021,7 +10082,7 @@ standing on it, and on those (`StackDescendants`, linked children under the stac
 (`SharedMove::CARRIED_STEPS`: no stack link cleared, because it keeps standing on the piece that carries it), to the place it
 keeps relative to the moved piece (`SharedMove::Carried`: the child's offset turned by the heading's change). Refused, as a
 whole and before anything moves, when more than `MAX_CARRIED` (64) stand on it, when the move would tilt the piece (only the
-heading turns the stack), or when one of them is a piece the host would not move itself (`CanCarry`: the same target tests as
+heading turns the stack), or when one of them is a piece the host would not move itself (`WhyNotCarried`: the same target tests as
 the piece, its 3D in, not held, not in use, not a copy or a wire, nothing snapped to it for power, and its new spot in a loaded cell):
 `kPieceStacked`. A friend's copy carries no stack link (the protocol has none), so the friend's grab never needed a refusal for
 it; the copies of the carried pieces follow through the host's moved reports as any moved piece's copy does.
@@ -11507,11 +11568,17 @@ for 0.25 s before the last one ends, so that nobody stands up in between. The le
 
 `iKeyChat` (Y) opens a box in the multiplayer menu's movie, over a page of its own (the movie sizes a dialog by the page under
 it). It types as the password and address boxes do, by the player's own keyboard layout. Enter sends and closes. Esc closes and
-keeps the line for the next time.
+keeps the line for the next time. With nobody else in the session the key still opens the box if the list has lines, so what a
+friend wrote before they left can be read (`UiChatEntry::Opens`). Enter then says that nobody is there to read it, and the line
+stays in the box. With no lines the key only says so.
 
-A friend's line shows top left as a notice, or in the list if the box is open. The list holds the session's last 50 lines and is
-gone with it. With `bTextChat` off a game shows no line and its key does nothing. A game keeps the server's budget too, so a line
+A friend's line shows top left as a notice, or in the list if the box is open. The list holds the session's last 50 lines. It
+outlives a lost link, as when the host leaves, and is gone when our player leaves, joins elsewhere or is welcomed into another
+session. With `bTextChat` off a game shows no line and its key does nothing. A game keeps the server's budget too, so a line
 the server would drop stays in the box.
+
+When a friend leaves, the list says so with the time on this PC's clock, "Sam left (14:30)" (`Chat::OnPlayerLeft`, by the
+server's kPlayerLeft). It counts as a line to read, so the key opens the box for it. A link that is lost adds no line.
 
 A game says kReportChat (260) with the line, and the server sends kChat (261), with the
 writer's player id put in by the server, to everyone else in the session: wherever they are, down or in a menu. The writer
