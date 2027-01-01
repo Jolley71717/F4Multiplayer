@@ -11675,7 +11675,18 @@ their own, or got both sides' outcome. What such a stage sets off can't be taken
   open again.
 - No answer within 5 s, or no link: the player goes ahead. A lost link must not stop a quest. Both sides can still come about
   that way; the server takes the stage as it always did, and its log says whom it went against.
-- A stage a friend's game set, a catch-up's and one already done are never asked about.
+- A stage a friend's game set, a catch-up's and one already done are never asked about. Nor is anything once a side is done in
+  the player's own game: MS09 1260 after 1210 is also the way to Lorenzo's body.
+- What waits (src/game/ChoiceAsk.h, the game's part in ChoiceAsk.cpp): a script's call of Quest.SetCurrentStageID, whose stack
+  sleeps until the call is made for it or answered false (StoryNatives.cpp, whose watch of that call is now in place whenever a
+  choice is open and a friend is there); and the boarding box's first button, whose callback in the queued box is ours until the
+  answer is there, and then the game's own with 0 or 1. Neither is a new hook. If the watch or the box can't be had, the choice
+  is made unasked and the log says so.
+- A lost link, the last friend leaving and the session's end let everything that waits go ahead. A load drops it, and calls nothing
+  of the old world. Before a save a waiting script is told its stage was set and the ask goes on without it; a waiting box is
+  told no. So no save holds a script that waits. A save made in that moment and loaded later lacks the stage all the same.
+- The last of Lorenzo's buttons never tries again (DefaultCollectionAlias counts each once), so a refused 1210 is kept: asked for
+  again when the choice is open, and done after 10 s with nobody left to ask.
 
 ### Who may move a quest on
 
