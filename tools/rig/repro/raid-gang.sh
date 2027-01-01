@@ -37,8 +37,8 @@ against() { [ "$(field "$(dc "$1" "ghosts $2")" hostile)" = true ]; }
 copies() { cat "$KEEP/copies.txt" 2>/dev/null; }   # "<the host's> <spawn id> <the friend's copy> <the alias> <spokesperson|one>"
 # Who of them fights, in either game, or is hostile to the friend ("" when nobody)
 trouble() { local l s c b k; while read -r l s c b k <&3; do fighting host "$l" && echo "$l fights in the host's game"; fighting vm "$c" && echo "$c fights in the friend's game"; against vm "$c" && echo "$c ($k, alias $b) is hostile to the friend"; done 3< <(copies); }
-beside() { # <who> <the host's id>: that player placed 200 units from where the host's game has it
-	local r; r=$(dc host "refinfo $2"); place "$1" "$(awk -v x="$(field "$r" x)" 'BEGIN { printf "%d", x + 200 }')" "$(field "$r" y | cut -d. -f1)" "$(field "$r" z | cut -d. -f1)" 270
+beside() { # <who> <the host's id> [<units east, 200>]: that player placed so far from where the host's game has it
+	local r; r=$(dc host "refinfo $2"); place "$1" "$(awk -v x="$(field "$r" x)" -v d="${3:-200}" 'BEGIN { printf "%d", x + d }')" "$(field "$r" y | cut -d. -f1)" "$(field "$r" z | cut -d. -f1)" $((${3:-200} < 0 ? 90 : 270))
 }
 
 case "$1" in
@@ -70,10 +70,15 @@ near)
 	# One of the gang and one of the defenders: the aliases that made them, the one with fewer first (two raiders, five defenders)
 	for b in $(copies | awk '$5 == "one" { print $4 }' | sort | uniq -c | sort -n | awk '{ print $2 }' | sed -n '1p;$p' | uniq); do
 		read -r l s c _ < <(copies | awk -v b="$b" '$5 == "one" && $4 == b')
-		beside vm "$l"; sleep 3; rwalk vm "$c" 110
-		rpress_e vm "$c"; sleep 4
+		# from the east, else from the west: one may stand against a wall or walk off
+		for d in 200 -200 200; do
+			beside vm "$l" $d; sleep 3; rwalk vm "$c" 110
+			rpress_e vm "$c"; sleep 4
+			[ -n "$ROLLOVER" ] && break
+		done
 		say "E at $c (alias $b): the eye $PRESS_DIST off, the HUD named '$ROLLOVER'; menus '$(menus vm)'; $(press_facts vm)"
-		is_int "${PRESS_DIST%.*}" && [ "${PRESS_DIST%.*}" -le "$ACTIVATE_REACH" ] || verdict VOID "the friend never got within reach of $c"
+		# named by the HUD: within E's reach, also where the slope puts the middle of the body further off than ACTIVATE_REACH
+		[ -n "$ROLLOVER" ] || { is_int "${PRESS_DIST%.*}" && [ "${PRESS_DIST%.*}" -le "$ACTIVATE_REACH" ]; } || verdict VOID "the friend never got within reach of $c"
 		menu_open vm DialogueMenu && verdict YES "the friend's E opened a talk with $c"
 		t=$(trouble); [ -z "$t" ] || verdict YES "after the friend's E at $c: $(tr '\n' ';' <<<"$t")"
 	done

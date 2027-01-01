@@ -18,11 +18,11 @@ step raid
 need vm 'net status' 'status=joined' rejoin
 run repro/nuka-raid.sh raid
 expect exit 0 -- the raid is agreed in the host's game, and not begun
+expect host has 'the spokesperson of our raid'
 
 step calm
 run repro/raid-gang.sh calm
 expect exit 0 -- the gang, its spokesperson and the hired defenders stand in both games, each once
-expect host has 'the spokesperson of our raid'
 
 step near
 run repro/raid-gang.sh near
