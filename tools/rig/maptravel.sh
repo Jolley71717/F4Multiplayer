@@ -10,6 +10,8 @@
 # north-west corner (friendmap says the offset and the scale). The cursor has a movie of its own, whose
 # corners line up with the page's window (measured on the rig 2026-12-31). A marker outside the window is reached by holding the
 # stick at the window's edge, which pans the map.
+# How fast the two go differs from PC to PC (on one the 0.35 px a ms of the first overshot from edge to edge, 2027-01-01), so the
+# cursor's pace is measured at each push, and a pan that went too far is followed by one half as long.
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 set +eu
 who=$1; mark=$2; want=$3
@@ -46,27 +48,41 @@ on_map || { say "no world map in the Pip-Boy"; leave; exit 1; }
 fit=$(dc "$who" friendmap | grep -oE ' w(scale|offset)=[-0-9.]+' | cut -d= -f2 | paste -sd' ')
 
 found=0; was=""; pushed=no
+pace=0.35       # px a ms with the stick full over
+pan=700; lastedge="0 0"
 for ((i = 0; i < 40; i++)); do
 	c=$(cursor); p=$(page); [ -n "$c" ] && [ -n "$p" ] || { sleep 1; continue; }
-	read -r mx my mt tx ty near <<<"$(awk -v t="$target" -v f="$fit" -v c="$c" -v p="$p" 'BEGIN {
+	read -r mx my mt tx ty near <<<"$(awk -v r="$pace" -v t="$target" -v f="$fit" -v c="$c" -v p="$p" 'BEGIN {
 		split(t, w, " "); split(f, k, " "); split(c, u, " "); split(p, h, " "); s = h[3] / 2048
 		px = h[1] + s * (k[2] + k[1] * (w[1] + 135168) / 249856); py = h[2] + s * (30 + k[2] + k[1] * (102400 - w[2]) / 249856)
 		x = 50 + (px - 46) * 0.6103; y = 63.4 + (py - 74.5) * 0.6155
-		dx = x - u[1]; dy = y - u[2]; far = sqrt(dx * dx + dy * dy); v = far > 60 ? 1 : 0.4; ms = far / (0.35 * v); if (ms > 900) ms = 900; if (ms < 40) ms = 40
+		dx = x - u[1]; dy = y - u[2]; far = sqrt(dx * dx + dy * dy); v = far > 60 ? 1 : 0.4; if (far < 40 * r * v) v = far < 6 * r ? 0.15 : far / (40 * r); ms = far / (r * v); if (ms > 900) ms = 900; if (ms < 40) ms = 40
 		if (far < 0.01) far = 0.01
 		printf "%.2f %.2f %d %.0f %.0f %.1f", v * dx / far, -v * dy / far, ms, x, y, far }')"
 	# a press at the window's edge isn't taken: the map is panned until the marker is well inside, as far as it goes
 	edge=$(awk -v x="$tx" -v y="$ty" 'BEGIN { print (x > 485 ? 1 : x < 100 ? -1 : 0), (y > 365 ? -1 : y < 100 ? 1 : 0) }')
 	if [ "$edge" != "0 0" ] && [ "$p$edge" != "$was" ]; then
-		was=$p$edge; pad stick l $edge 700; sleep 1.05; [ "$(page)" = "$p" ] && [ "$pushed" != yes ] && { pushed=yes; was=""; }; continue   # the first push may only bring the cursor to the edge
+		was=$p$edge
+		# the other way than last time, in x or in y: the last pan went past it
+		awk -v a="$lastedge" -v b="$edge" 'BEGIN { split(a, p, " "); split(b, q, " "); exit !(p[1] * q[1] < 0 || p[2] * q[2] < 0) }' && pan=$((pan > 120 ? pan / 2 : 60))
+		lastedge=$edge
+		pad stick l $edge $pan; sleep "$(awk -v m="$pan" 'BEGIN { print m / 1000 + 0.35 }')"; [ "$(page)" = "$p" ] && [ "$pushed" != yes ] && { pushed=yes; was=""; }; continue   # the first push may only bring the cursor to the edge
 	fi
 	if awk -v n="$near" 'BEGIN { exit !(n < 7) }'; then
 		name=$(named); [[ $name =~ $want ]] && { found=1; break; }
 		say "on the spot ($tx,$ty) the page shows '$name'"; pad stick r 0 1 200; sleep 0.8; continue   # closer: other marks lie over it
 	fi
 	pad stick l "$mx" "$my" "$mt"; sleep "$(awk -v m="$mt" 'BEGIN { print m / 1000 + 0.35 }')"
+	pace=$(awk -v r="$pace" -v a="$c" -v b="$(cursor)" -v x="$mx" -v y="$my" -v m="$mt" 'BEGIN {
+		n = split(b, q, " "); split(a, p, " "); full = m * sqrt(x * x + y * y)
+		if (n < 2) { print r; exit }
+		got = sqrt((q[1] - p[1]) ^ 2 + (q[2] - p[2]) ^ 2) / full
+		# it ended at the edge, where no aim of ours lies: it is faster than thought, how much can only be tried
+		if (q[1] <= 52 || q[1] >= 531 || q[2] <= 65 || q[2] >= 400) got = got > r * 1.6 ? got : r * 1.6
+		else if (full < 30) got = r   # too short to measure
+		 print (got < 0.1 ? 0.1 : got > 4 ? 4 : got) }')
 done
-[ $found = 1 ] || { say "the cursor never found $mark ($want): cursor $c, map $p, last name '$name'"; leave; exit 1; }
+[ $found = 1 ] || { say "the cursor never found $mark ($want): cursor $c, map $p, pace $pace, pan $pan ms, last name '$name'"; leave; exit 1; }
 say "on the map: '$name'"
 pad button a 120
 Q=root.Menu_mc.CurrentPage.MessageHolder_mc   # the question comes up in the page itself: Yes (chosen), No, Place Marker
