@@ -14,7 +14,7 @@ cd "$(dirname "$0")" || exit 2
 . "$RIG/rigops.sh" 2>/dev/null
 REPRO_YES_EXIT=1
 run_cap 900
-CALL=0006F5C1 ARCJET=00080834 TERMINAL=000F9CCE TRIGGER=0011E271 PANEL=0011D81A OUTDOOR=0011D817 DOOR=001463ED LIFT=000DB4F1 LIGHTS=0011EA6E DARK=0011EA6F
+CALL=0006F5C1 ARCJET=00080834 TERMINAL=000F9CCE TRIGGER=0011E271 PANEL=0011D81A DOOR=001463ED LIFT=000DB4F1 LIGHTS=0011EA6E DARK=0011EA6F
 
 done_in() { dc "$1" "stages $2" | grep -oE 'done\([0-9]+\)=[0-9,]+' | cut -d= -f2 | tr ',' '\n' | grep -qx "$3"; }
 joined() { dc vm 'net status' | grep -q 'status=joined'; }
@@ -56,7 +56,10 @@ live)
 	done_in vm $ARCJET 85 && verdict YES "the friend's stage was set from outside, where its timer waits for what isn't loaded"
 	verdict NO "the power is on for the host, and the friend can come in" ;;
 ride)
-	dc vm "console $PANEL.activate player" >/dev/null; sleep 6; dc vm "console $OUTDOOR.activate player" >/dev/null
+	# The button opens both doors, and a load elevator takes who walks in: to the front of the doors, the button, and through.
+	say "$(bash "$RIG/walkto.sh" vm -67870 23330 0.6 30 20 2>&1 | tail -1)"
+	dc vm "console $PANEL.activate player" >/dev/null; sleep 4
+	say "$(bash "$RIG/walkto.sh" vm -67851 23600 0.6 20 15 2>&1 | tail -1)"
 	wait_for 60 eval "dc vm status | grep -q cell=00080465" || verdict YES "the elevator doesn't take the friend in: $(dc vm status | cut -c1-200)"
 	wait_ingame vm 60; verdict NO "the friend rode in" ;;
 power)
