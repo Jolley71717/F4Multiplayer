@@ -2,8 +2,8 @@
 
 // What the parts of WorkshopSync share. The namespace is written in several files, one for each job: WorkshopSync.cpp (all
 // that isn't split off yet), WorkshopBuiltUse.cpp (using what someone built), WorkshopRacks.cpp (armor racks),
-// WorkshopDamage.cpp (how wrecked pieces are) and WorkshopWorth.cpp (what they count for in a settlement). For those files
-// alone: the rest of the mod uses WorkshopSync.h.
+// WorkshopPowered.cpp (which pieces are powered), WorkshopDamage.cpp (how wrecked they are) and WorkshopWorth.cpp (what they
+// count for in a settlement). For those files alone: the rest of the mod uses WorkshopSync.h.
 
 #include "Protocol.h"
 #include "game/BuiltUse.h"
@@ -50,6 +50,18 @@ namespace WorkshopSync
 		// Workshop::IsPowered(TESObjectREFR&): whether a workshop item of a workbench is powered (a generator: whether
 		// it makes power).
 		inline constexpr REL::ID IS_POWERED{ 0, 0, 2194916 };
+
+		// PowerUtils::ItemGeneratesPower(TESObjectREFR&): its power generated (an actor value) is above 0.
+		inline constexpr REL::ID ITEM_GENERATES_POWER{ 0, 0, 2195079 };
+		// TESObjectLIGH::SwitchLight(TESObjectREFR&, bool off): the lights of a reference's 3D on or off (a LIGH's own, or one in a
+		// model), as the game's own powering does for every piece (the power handler, 2195089, passes the "off" it fires PowerOffEvent for).
+		// What it does is decided by whether the reference has its light (ExtraLight) when it is called, and done later, by a
+		// task (0x7A) the game runs in a frame after ours: with "off" and a light, the light is removed (+5003E0); otherwise, with
+		// 3D and no light, one is made (+500260, through the light maker), "off" or not. In the game's own powering that make
+		// is harmless, as the light maker asks Workshop::IsPowered first; for our copies it asks litCopies (LightPoweredHook).
+		inline constexpr REL::ID SWITCH_LIGHT{ 0, 0, 2198253 };
+
+		inline constexpr std::size_t CALL_STUB = 14;  // what a write_call<5> takes of the trampoline
 
 		// ---- The copies ----
 
@@ -112,6 +124,14 @@ namespace WorkshopSync
 		bool                            OwnPiece(RE::TESObjectREFR& a_ref, bool a_turrets = false, bool a_racks = false);
 		bool                            ActivationBlocked(RE::TESObjectREFR* a_ref);
 		std::uintptr_t                  LoadedGraph(const RE::TESObjectREFR& a_ref);
+		bool                            Available();
+		bool                            Blocked(const RE::TESObjectREFR& a_ref);  // a copy workshop mode can't pick
+		bool                            InGraveyard(const RE::TESObjectREFR* a_ref);
+		bool                            AuditSettled();
+		void                            AuditPower(std::string_view a_when);
+		bool                            Serves();                                 // the host's game serves friends' requests
+		bool                            HostsBench(RE::TESObjectREFR* a_bench);
+		bool                            HostsReport(std::uint32_t a_player);
 
 		// ---- Reports on their way to the server ----
 
@@ -181,6 +201,39 @@ namespace WorkshopSync
 		void        UndressRacks();
 		void        RackFrame(Clock::time_point a_now);
 		std::string DescribeRacks();
+
+		// ---- Which pieces are powered (WorkshopPowered.cpp) ----
+
+		extern std::mutex                        litLock;
+		extern std::unordered_set<std::uint32_t> litCopies;     // our copies of friends' lights shown powered. Under litLock
+		extern std::unordered_set<std::uint32_t> placedOn;      // the plugins' pieces the host's game powers. Under litLock
+		extern WorkshopPower::Reporter           reporter;      // our pieces with power
+		extern WorkshopPower::Placed             placedPieces;  // what the host's game says of the plugins' pieces at its settlements
+		extern WorkshopPower::Strays             strays;        // friends' copies our save holds that no session keeps
+		extern WorkshopPower::GraphsTold         graphsTold;    // what we last told each copy's graph
+		extern std::uint32_t                     powerSent;
+		extern std::uint32_t                     powerReceived;
+		extern std::uint32_t                     powerShown;
+		extern std::int64_t                      pollUsMax;
+		extern std::uint32_t                     graphRefused;
+		extern std::uint32_t                     graphAlready;
+		extern std::uint32_t                     graphWaits;
+		extern std::uint32_t                     showsLogged;
+		extern std::uint32_t                     beltsSwitched;
+		extern std::int64_t                      hushUsLast;
+		extern std::int64_t                      hushUsMax;
+		extern bool                              hushLogEach;
+		extern std::atomic<std::uint32_t>        copyLightsMade;
+
+		bool                IsPowerPiece(const RE::TESObjectREFR& a_ref);
+		bool                IsLightBase(const RE::TESObjectREFR& a_ref);
+		std::optional<bool> BeltRuns(RE::TESObjectREFR& a_ref);
+		void                ForgetGraphTold(std::uint32_t a_copy);
+		void                HushStrays(Clock::time_point a_now);
+		void                PowerFrame(Clock::time_point a_now);
+		void                HushPower();
+		std::string         ShownPowerText(const RE::TESObjectREFR& a_copy);
+		std::optional<bool> PoweredHere(std::uint32_t a_id);
 
 		// ---- Damage (WorkshopDamage.cpp) ----
 

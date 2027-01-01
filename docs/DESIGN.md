@@ -8670,7 +8670,7 @@ as НЕЙТ ВОЛКОВ), and a CJK name as one box per character (内特·山�
 Chinese or Japanese game's own font should draw it. Emoji are in no game font. A player who wants CJK in an English
 game can map a font with its glyphs in `fontconfig.txt` (a font mod).
 
-## Settlement power (src/game/WorkshopPower.h, WorkshopSync.cpp)
+## Settlement power (src/game/WorkshopPower.h, WorkshopPowered.cpp, WorkshopSync.cpp)
 
 A friend's piece in our game is a copy (`WorkshopSync`): a plain reference of the same object, deleted when
 the session ends or its builder scraps it. Two things follow for power.

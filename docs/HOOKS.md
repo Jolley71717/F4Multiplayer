@@ -165,8 +165,8 @@ All of these already checked the call and stepped aside. Now each chains to what
 | WorkshopSync.cpp:10049 | Local Leader rank +C923C0, caravan filter +B3ABF0, transfer event | caravan menu +B39C70 | 3 | all or none |
 | WorkshopSync.cpp:10267 | send give command +52C310 (ID 2201591) | command mode +D733A0 (ID 2233152) | 1 | |
 | WorkshopSync.cpp (InstallCountAway) | count a workbench's linked references +3A71D0 (ID 2195260) | the workshop's recount +386240 (ID 2194984) | 1 | without it none of a friend's own runtime settlers is put away: they stand beside the host's |
-| WorkshopSync.cpp (InstallProduce) | IsPowered +382530 (ID 2194916) | can produce +3868C0 (ID 2194986) | 1 | |
-| WorkshopSync.cpp:10803 | IsPowered +382530 (ID 2194916) | light generation +454880 (ID 2198256) | 1 | |
+| WorkshopPowered.cpp (InstallProduce) | IsPowered +382530 (ID 2194916) | can produce +3868C0 (ID 2194986) | 1 | |
+| WorkshopPowered.cpp (InstallLights) | IsPowered +382530 (ID 2194916) | light generation +454880 (ID 2198256) | 1 | |
 | WorkshopSync.cpp:10941 | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
 | WorkshopSync.cpp:10956 | IsActivationBlocked +514430 (ID 2201146) | find nearby workshop +37D5C0 (ID 2194879) | 1 | |
 | WorkshopSync.cpp (InstallBenchDoor) | Workshop::StartWorkshop +3960A0 (ID 2195134) | start nearby workshop +37D640 (ID 2194880), +37E390 (ID 2194903; a tail jump, hooked as one) | 2 | Pick and Joins |
