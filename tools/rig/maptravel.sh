@@ -76,7 +76,8 @@ yes=$(grep -v 'Body_tf' <<<"$box" | sed -nE "s/.*text='([^']+)' color.*/\1/p" | 
 [[ $body = "Fast travel"* && ${yes^^} = YES ]] || { say "not the question for a fast travel: '$body', first answer '$yes'"; leave; exit 1; }
 say "'$body' $yes"
 pad button a 120
-await 15 menu_up LoadingMenu
+left() { ! menu_up PipboyMenu; }
+await 15 left || { say "the game did not travel (it refuses with enemies near): $(dc "$who" "enemies 4000" | cut -c1-200)"; leave; exit 1; }
 gone() { ! menu_up LoadingMenu && ! menu_up PipboyMenu; }
 await 90 gone || { say "still loading"; exit 1; }
 sleep 3

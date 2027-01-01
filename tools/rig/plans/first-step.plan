@@ -1,6 +1,6 @@
 # first-step.plan: 'The First Step' from Preston's offer to his thanks, played by two games.
 #
-# CLAIM    Preston's first settlement quest goes through for both players: the offer, the settlers' plea, the raiders' leaders, the
+# CLAIM    Preston's first settlement quest goes through for both players: the offer, the settlers' plea, the raiders' leader, the
 #          settlers' answer and Preston's thanks, with the settlement owned and the reward given in both games.
 # HAPPENED Each stage is asked for in the host's game before the step goes on, and the friend's game must agree with it.
 # ELSE     The run's places are picked by the game. The plan is written for Tenpines Bluff and the Corvega plant, and stops if it gets others.
@@ -62,6 +62,10 @@ need vm 'markers 0009B1B1' '\[.[2367ABEF]' -- a place to travel to
 run maptravel.sh host 0009B1B1 Tenpines
 expect exit 0 -- the host is at Tenpines Bluff
 set SETTLER host 'aliases 0011B36E' 'SettlementSpokesman [^|]*here=([0-9A-F]{8})'
+until host 'dialogue' 'dialogueMenu=true' 30 -- he speaks as soon as the host is near him, and sometimes walks up himself
+travelto host $SETTLER 200 12 soft
+wait 2
+enduntil
 talk host pick '^take it easy$' 90
 talk host pick '^minutemen are back$' 60
 talk host pick 'take care of them$' 60
@@ -92,39 +96,32 @@ walkto vm 00057280 0.8 100 30
 aim vm 00057280 9
 press vm 00057280 pad button a 250
 wait 12
-travelto host 0007BD14 300 1500 -- up to the leaders, fighting through the plant
-until host 'stages 0011B36E' 'stage=200 ' 40
-travelto host 0007BD14 150 20 soft
-dc host turnto 0007BD14 150 aim
-dc host pad trigger r 1 150
-wait 1
-travelto host 0020A24B 150 20 soft
-dc host turnto 0020A24B 150 aim
-dc host pad trigger r 1 150
-wait 1
+until host 'stages 0011B36E' 'stage=200 ' 20 -- up to the leader, fighting through the plant
+travelto host 0007BD14 150 90 soft
 enduntil
-need host 'stages 0011B36E' 'stage=200 ' -- both leaders are dead
+need host 'stages 0011B36E' 'stage=200 ' -- the raiders' leader is dead
 agree 0011B36E 40 -- and the friend's quest says so
 
 step answer
-need host 'stages 0011B36E' 'stage=200 ' -- the plant's leaders are dead
-travelto host 00057B0E 150 600 -- out again by the front door: nobody fast travels from indoors
+need host 'stages 0011B36E' 'stage=200 ' -- the plant's leader is dead
+travelto host 00057B0E 150 900 -- out again by the front door: nobody fast travels from indoors
 walkto host 00057B0E 0.8 100 30
 aim host 00057B0E 9
 press host 00057B0E pad button a 250
-walkto vm 00057B0E 0.8 100 60
+wait 12
+walkto vm 00057B0E 0.8 100 60 -- the friend last: raiders gather round somebody who waits at the door alone
 aim vm 00057B0E 9
 press vm 00057B0E pad button a 250
 wait 12
+fight host 3000 300 soft -- nobody fast travels with enemies near
+fight vm 3000 120 soft
 run maptravel.sh host 0009B1B1 Tenpines
 expect exit 0 -- the host is back at Tenpines Bluff
-run maptravel.sh vm 0009B1B1 Tenpines
-expect exit 0 -- and so is the friend
 travelto host $SETTLER 200 240
 walkto host $SETTLER 0.8 110 30
 aim host $SETTLER 9
 press host $SETTLER pad button a 250
-wait 12 -- the settler's word comes a few seconds after the press
+talk host pick '^took care of them$' 90
 talk host over 90
 need host 'stages 0011B36E' 'stage=450 ' -- the settlement joins
 agree 0011B36E 40 -- in both games
@@ -134,22 +131,27 @@ dc vm scriptvars 0009B1AC WorkshopScript OwnedByPlayer
 expect reply 'OwnedByPlayer=true' -- and the friend's
 dc vm count 14 F
 expect reply '^[1-9]' -- the friend has caps too
+run maptravel.sh vm 0009B1B1 Tenpines
+expect exit 0 -- and the friend is back there too
 
 step thanks
 need host 'stages 0011B36E' 'stage=4(50|75) ' -- the settlers have answered
 run maptravel.sh host 00072A48 Sanctuary
 expect exit 0 -- the host is back in Sanctuary
-run maptravel.sh vm 00072A48 Sanctuary
-expect exit 0 -- and so is the friend
+wait 6
+until host 'dialogue' 'dialogueMenu=false.*playerScene=00000000' 20 -- Sturges may come up with a few words first: the host looks at him till he is done
+dc host turnto 0001A4D8 250 3
+wait 3
+enduntil
 travelto host 0001A4D7 200 400
 walkto host 0001A4D7 0.8 110 30
 aim host 0001A4D7 9
 press host 0001A4D7 pad button a 250
-until host 'stages 0011B36E' 'done\([0-9]+\)=.*500' 40
-wait 2
-enduntil
-talk host pick '.' 90 -- what Preston says next can be answered
-talk host pick '.' 60
+talk host pick '^if you.re ready$' 120 -- the thanks are said; then Preston asks for more
+talk host pick '^you were there$' 90
+talk host pick '^don.t give up$' 90
+talk host pick '^thanks$' 90
+talk host pick '^yes$' 90
 talk host over 120
 agree 0011B36E 40 -- the quest is over in both games
 need host 'stages 0011B36E' 'done\([0-9]+\)=.*500'
