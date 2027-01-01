@@ -478,5 +478,247 @@ namespace WorkshopSync
 		const char* PendingNoticeOf(std::uint32_t a_id);  // the notice for a key on a copy something is asked of already (a scrap or a store)
 		UnlinkedPiece::Take LooseTarget(RE::TESObjectREFR& a_target, RE::TESObjectREFR* a_bench);
 		void DropPending(const SharedWorkshop::Pending& a_pending, const char* a_when);  // a piece of ours waiting for an answer goes
+
+		// ---- The host's side (WorkshopHosting.cpp, WorkshopRepairs.cpp) ----
+
+		inline constexpr float                                    ADOPT_RADIUS = 4.0f;  // a copy left by an earlier session, at the same spot
+		// How far from its workbench a piece may stand. The largest build area in the game (Spectacle
+		// Island) reaches about 9,000 units from its bench; a piece claimed farther away is someone placing
+		// things in the open world under a settlement's name.
+		inline constexpr float                                     BUILD_REACH = 12000.0f;
+		// Moving a piece moves the wires strung to it, but the game tells of no move of theirs: they are
+		// reported again once the game has redrawn them (a moment after the move). Taken by the event sinks
+		// (which may run off the game thread) under the lock, and reported by Frame.
+		inline constexpr auto WIRE_SETTLE = std::chrono::milliseconds(500);
+		// The first reference made at runtime of the item's base at its spot, still standing (not one deleted already,
+		// waiting for the save to drop it), none of our copies, that a_pick takes.
+		template <class Pick>
+		RE::TESObjectREFR* AtSpot(const Protocol::WorkshopItem& a_item, Pick a_pick, bool a_copies = false)
+		{
+			const auto tes = RE::TES::GetSingleton();
+			if (!tes) {
+				return nullptr;
+			}
+			RE::TESObjectREFR* found = nullptr;
+			const RE::NiPoint3 at{ a_item.position[0], a_item.position[1], a_item.position[2] };
+			tes->ForEachReferenceInRange(at, ADOPT_RADIUS, [&](RE::TESObjectREFR* a_ref) {
+				if (a_ref && BaseIdOf(*a_ref) == a_item.base && (a_ref->GetFormID() >> 24) == 0xFF && !a_ref->IsDisabled() && !a_ref->IsDeleted() && IsCopy(a_ref) == a_copies &&
+					!InGraveyard(a_ref) && !Drops::IsCopyRef(a_ref->GetFormID()) && a_pick(a_ref)) {
+					found = a_ref;
+					return RE::BSContainer::ForEachResult::kStop;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return found;
+		}
+		inline constexpr REL::ID     SCRAP_REFERENCE{ 2195125 };
+		inline constexpr REL::ID     DESTROY_ITEM{ 2195122 };
+		// Workshop::FindAndRemoveHolotapeFromTerminal(TESObjectREFR&) (+39E560), void: nothing unless the reference's base is a
+		// terminal; then the holotape it holds (the first item of its inventory list, else a holotape in its base's container)
+		// goes to the player (TESObjectREFR::AddInventoryItem on g_PlayerCharacter, one of it). The store callback's Run calls
+		// it on the piece (rcx the raw reference) just before its DestroyItem call, and Workshop::ScrapReference calls it
+		// itself: so the host's store for a friend calls it first too (StorePiece), or the tape would go with the terminal.
+		inline constexpr REL::ID FIND_AND_REMOVE_HOLOTAPE{ 2195190 };
+		inline constexpr REL::ID     WIRE_FIRST_END{ 4797240 };  // an ObjectRefHandle: the end the wire was started at
+		inline constexpr REL::ID     WIRE_TARGET{ 4797239 };     // an ObjectRefHandle: the second end the wire pick found (none: 0)
+		inline constexpr REL::ID     POWER_KEYWORD{ 4797192 };   // a BGSKeyword*: the wire filter's other way to pass
+		inline constexpr REL::ID BUDGET_ADD_OBJECT{ 2195107 };        // Workshop::Budget::AddObject(TESObjectREFR&)
+		inline constexpr REL::ID BUDGET_SPENT{ 2194881 };  // float() (+37D6C0): the fuller of the two totals, 1 at most; workshop mode's menu builds nothing at 1
+		inline constexpr REL::ID MAKE_REFERENCE_STATIC{ 2195055 };    // Workshop::MakeReferenceStatic(TESObjectREFR&)
+		inline constexpr REL::ID SET_FURNITURE_USED{ 2195158 };       // Workshop::SetFurnitureUsed(TESObjectREFR&, bool)
+		inline constexpr REL::ID CHECK_SNAPPED_POWER{ 2195213 };      // Workshop::CheckSnappedPowerConnections(ContextData&, TESObjectREFR&, PlacementItemData&)
+		inline constexpr REL::ID PLACEMENT_DATA_CLEAR{ 2195555 };     // Workshop::PlacementItemData::Clear()
+		inline constexpr REL::ID EXTRA_ADD_ITEM{ 2194996 };           // Workshop::ExtraData::AddItem(TESObjectREFR&)
+		inline constexpr REL::ID ESTABLISH_TERMINAL_LINKS{ 2195102 }; // TerminalUtils::EstablishTerminalLinks(TESObjectREFR&)
+		inline constexpr REL::ID UPDATE_DYNAMIC_NAVMESH{ 2201206 };   // TESObjectREFR::UpdateDynamicNavmesh(bool)
+		// Workshop::Repair(TESObjectREFR&): what workshop mode's Repair runs once the cost is paid (1.11.240, read statically):
+		// BGSDestructibleObjectForm::ClearDestruction and the destroyed flag cleared, the piece's ItemRepairedEvent, its "Reset"
+		// animation event, PowerUtils::SetInitialState, and the recount of the workbench the piece is linked to, queued. It
+		// reads the workbench off the piece, not off workshop mode: it has a caller outside the menu too.
+		inline constexpr REL::ID WORKSHOP_REPAIR{ 2194899 };
+		// Workshop::GetRecipe(TESObjectREFR*): the constructible object that builds a reference's base, from the engine's map
+		// of them by created form; null if nothing builds it. What the Repair key's cost is read from. The map is filled by
+		// Workshop::InitItemRecipeMaps from every recipe the data holds, at the game data load (MainStatus stage 2, sent by the
+		// data load thread) and at each game reset, not by workshop mode (1.11.240, read statically).
+		inline constexpr REL::ID WORKSHOP_GET_RECIPE{ 2194980 };
+		inline constexpr REL::ID PLACED_EVENT_SOURCE{ 2195289 };      // Workshop::QSource<Workshop::ItemPlacedEvent>()
+		inline constexpr REL::ID ADD_CONNECTION{ 2194998 };           // Workshop::ExtraData::AddConnection(TESObjectREFR&, TESObjectREFR&, TESObjectREFR* wire)
+		// The workshop's wire shaping (+38DB50, ID 2195071; 1.11.240, read statically): (context, wire, end A, its connect node,
+		// end B, its connect node). Each end's point is read from its WorkshopConnectPoints node (+38D4F0; the reference's own
+		// place while it has no 3D), the wire is put at their midpoint (SetLocationOnReference), its spline set from the half
+		// vector with a thickness from its length (SetBendableSplineInfo +2915A0), its 3D rebuild queued; then, with a context,
+		// a check against workshop mode's placement (+38C8A0), skipped with none, and the length check (+38CED0, which also
+		// writes workshop mode's wire status byte, written again by its own update each frame). Workshop::PlaceCurrentReference
+		// calls it for a placed wire (+399465), and through +38DD30 for the wires of a moved piece (+39BD07).
+		inline constexpr REL::ID SHAPE_WIRE{ 2195071 };
+		// PowerUtils::UpdateMovingWirelessItem(TESObjectREFR&, Workshop::ExtraData&) (1.11.240, read statically): on a radiator
+		// (the PowerRadiation value), GatherPotentialConnectionsAroundRadiator, and ConnectToRadiator for each receiver in its
+		// range it doesn't reach yet; then, only on a receiver (ItemIsPowerReceiver), its wireless link read again (RemoveConnection,
+		// UpdateWirelessConnection, PowerOff/PowerOn, SwitchLight). Run only on radiator ends that aren't receivers
+		// (SharedWorkshop::GathersReceivers): the receiver half unpowers a wired light outside workshop mode.
+		inline constexpr REL::ID UPDATE_MOVING_WIRELESS{ 2195088 };
+		inline constexpr REL::ID CAN_PLACE{ 4797146 };
+		// Workshop::SetSelectedEditItem(const ObjectRefHandle&) (+392D60): the highlight, as the general pick sets it each frame. It
+		// does nothing for the piece highlighted already. For another it takes the old outline off (+378DE0, 2194804), and keeps
+		// the new piece's place and angles (+30F76C0, +30F76D0) and its 3D, which the outline holds a reference to. The grab never
+		// reads the place again. A cancelled grab (+397420, 2195151) puts the piece back at the place it had when it
+		// was highlighted, and a drop (+397780, 2195152) tells by it whether the piece moved. A null handle is the pick's own call
+		// for nothing under the crosshair.
+		inline constexpr REL::ID SET_SELECTED_EDIT_ITEM{ 2195119 };
+		// Workshop::QSource<Workshop::ItemMovedEvent>(): what the engine's drop of a moved piece notifies (Workshop::
+		// UpdateActiveEdit, 2195152 +0x1198; RegisterForItemMoved, 2194932 +0x9, registers with it), which Papyrus answers with
+		// OnWorkshopObjectMoved and our own MovedSink with the piece's report. A move made for a friend notifies it.
+		inline constexpr REL::ID MOVED_EVENT_SOURCE{ 2195288 };
+		struct Making
+		{
+			Protocol::WorkshopRequest request;
+			RE::ObjectRefHandle       ref;  // a build: the piece made, waiting for its 3D (and for workshop mode to close)
+			Clock::time_point         since;
+		};
+		// The host's wires made for friends, counted in the budget once drawn (MakeWire, CountWiresLater).
+		struct WireToCount
+		{
+			RE::ObjectRefHandle wire;
+			std::uint32_t       bench;
+			Clock::time_point   since;
+		};
+		inline constexpr auto           WIRE_COUNT_GIVE_UP = std::chrono::seconds(10);
+		// Workshop mode's placement item and its state (PLACEMENT_ITEM): what the crosshair highlights, a new piece's ghost, or
+		// the piece held.
+		struct Placement
+		{
+			std::uint32_t handle = 0;
+			bool          newItem = false;  // a new piece's ghost (Workshop::QNewItemMode)
+			bool          editing = false;  // a piece held (Workshop::HasActiveEditItem)
+			bool          canPlace = false;  // Workshop::CanPlaceItem: the ghost or the held piece may be put down where it is
+			std::uint8_t  status = 0;        // the byte CanPlaceItem reads (a held wire: SharedWorkshop::WireStatusName)
+
+			[[nodiscard]] bool Holds() const { return handle != 0 && (newItem || editing); }
+		};
+		Placement PlacementNow();
+		// Workshop mode's highlight taken off the pieces a request changes, before and after it, when it is on one of them (or on a
+		// wire, which may be strung to one). Else the host's next grab, cancelled, would put a piece a friend just moved back to its
+		// old place, and in the cell of the new one (SET_SELECTED_EDIT_ITEM). The next frame's pick highlights what the crosshair
+		// is on then, with the piece's place and 3D as they are. The main thread, as the rig's own select runs.
+		class HighlightOff
+		{
+		public:
+			explicit HighlightOff(RE::TESObjectREFR& a_piece, const std::vector<RE::NiPointer<RE::TESObjectREFR>>& a_others = {})
+			{
+				handles.push_back(a_piece.GetHandle().get_handle());
+				for (const auto& other : a_others) {
+					handles.push_back(other->GetHandle().get_handle());
+				}
+				Clear();
+			}
+
+			~HighlightOff() { Clear(); }  // a pick between the two may have highlighted the piece halfway
+
+			HighlightOff(const HighlightOff&) = delete;
+			HighlightOff& operator=(const HighlightOff&) = delete;
+
+		private:
+			void Clear() const
+			{
+				const auto p = PlacementNow();
+				const auto picked = p.handle != 0 ? PlacementRef() : nullptr;
+				const bool wire = picked && IsWire(picked->GetObjectReference());
+				if (!SharedMove::TakesHighlightOff(p.handle != 0, p.Holds(), std::ranges::find(handles, p.handle) != handles.end(), wire)) {
+					return;
+				}
+				using select_t = void (*)(const RE::ObjectRefHandle*);
+				static REL::Relocation<select_t> setSelected{ SET_SELECTED_EDIT_ITEM };
+				const RE::ObjectRefHandle        nothing;
+				setSelected(&nothing);
+			}
+
+			std::vector<std::uint32_t> handles;  // (a piece may be gone by the second time)
+		};
+		// While a friend's request is judged and carried out: our Accept key picks nothing up meanwhile.
+		struct ServingScope
+		{
+			ServingScope() { hostHands.Begin(); }
+			~ServingScope() { hostHands.End(); }
+			ServingScope(const ServingScope&) = delete;
+			ServingScope& operator=(const ServingScope&) = delete;
+		};
+		// Friends' pieces whose scripts weren't bound when they were placed (PlacedByPlayer): looked at again each frame.
+		struct Unbound
+		{
+			RE::ObjectRefHandle ref;
+			Clock::time_point   since;
+		};
+		// What a piece's repair costs (each line of its recipe times fWorkshopRepairComponentMult, one at least) and how this
+		// workbench would pay it (none: it can't).
+		struct RepairBill
+		{
+			std::vector<WorkshopDamage::Cost>      cost;
+			std::map<std::uint32_t, std::uint32_t> looseOf;  // each component's loose item
+			std::optional<WorkshopDamage::Payment> payment;
+		};
+
+		extern std::uint32_t destroyedHere;
+		extern bool answersLost;  // wsmode lose (dev): builds, wires and edits done, their answers not sent (a lost answer)
+		extern SharedWorkshop::Served served;  // the builds and wires made for friends: a request asked again is answered again
+		extern WaitingServed::Refusals waitedRefusals;  // what waited while we were away (WaitingServed.h), asked again and again
+		extern WaitingServed::Built waitedBuilt;
+		extern std::vector<Making> making;
+		extern std::uint32_t requestsServed;
+		extern std::uint32_t requestsRefused;
+		extern std::uint32_t scrapsServed;  // our pieces scrapped for friends with the engine's own scrap
+		extern std::uint32_t storesServed;  // our pieces stored for friends with the engine's own store (into our stored list)
+		extern std::uint32_t movesServed;  // our pieces moved for friends (SharedMove::Move)
+		extern std::uint32_t finishedHere;
+		extern std::uint32_t wiresMadeHere;
+		extern std::uint32_t finishSteps;
+		extern bool answersHeld;  // wsmode hold (dev): requests taken, not made or answered until wsmode serve
+		extern std::vector<WireToCount> wiresToCount;
+		extern std::uint32_t wiresCounted;
+		extern std::uint32_t wiresUncounted;  // drawn, but the budget's AddObject added nothing for them by WIRE_COUNT_GIVE_UP
+		extern std::set<std::uint32_t> unopenedTold;  // workbenches the host was told to open once (a notice each)
+		extern std::set<std::uint32_t> awayTold;  // players whose request came from away from its settlement (said once each, AskerAway)
+		extern const RE::TESObjectREFR* removingOurs;
+		extern std::vector<Unbound> placedUnbound;
+		extern std::uint32_t wiresReportedAgain;  // our wires reported again for a friend's second wire
+
+		bool CanScrap(RE::TESObjectREFR& a_ref);
+		std::optional<Protocol::WireShape> WireShapeOf(const RE::TESObjectREFR& a_wire);
+		void CheckWiresLater(const RE::TESObjectREFR* a_piece, const RE::TESObjectREFR* a_workshop);
+		std::uint32_t CellIdOf(const RE::TESObjectREFR& a_ref);
+		bool Buildable(const RE::TESBoundObject* a_base);
+		bool InReach(const Protocol::WorkshopItem& a_item);
+		UnlinkedPiece::Judgement JudgePiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench, std::uint32_t a_base);
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> StackDescendants(const RE::TESObjectREFR& a_ref);
+		bool InHostsHands(RE::TESObjectREFR& a_ref);
+		bool HasSnappedPower(const RE::TESObjectREFR& a_ref);
+		bool EngineCanStore(RE::TESObjectREFR& a_ref);
+		bool EngineCanSelect(RE::TESObjectREFR& a_ref);
+		void SendAnswer(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why, std::uint32_t a_made);
+		void Answer(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why, std::uint32_t a_made);
+		std::uint32_t OurPieceAtSpot(const Protocol::WorkshopRequest& a_request);
+		void PlacedByPlayerFrame(Clock::time_point a_now);
+		std::string FinishPiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench, bool a_forFriend);
+		std::string GatherAtRadiator(RE::TESObjectREFR& a_end, RE::Workshop::ExtraData& a_data);
+		bool ShapeBetweenEnds(RE::TESObjectREFR& a_wire, RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to);
+		void SayWireRefused(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why);
+		bool AskerAway(const Protocol::WorkshopRequest& a_request, const RE::TESObjectREFR* a_bench);
+		bool AtBench(const RE::TESObjectREFR& a_ref, const RE::TESObjectREFR& a_bench);
+		SharedWorkshop::Facts FactsOf(const Protocol::WorkshopRequest& a_request);
+		std::string ScrapPiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench);
+		void LinkLoose(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench);
+		std::uint32_t StoredCount(const RE::TESObjectREFR& a_bench, std::uint32_t a_base);
+		std::string StorePiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench);
+		std::string TargetText(const SharedMove::Target& a_target);
+		SharedMove::MoveFacts MoveFactsOf(const Protocol::WorkshopRequest& a_request, bool a_atBench);
+		std::string MovePiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench, const SharedMove::Transform& a_to);
+		void LogMoveRefused(const Protocol::WorkshopRequest& a_request, const SharedMove::MoveFacts& a_move);
+		void AnswerRepair(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why);
+		RE::BGSConstructibleObject* RecipeOf(RE::TESObjectREFR& a_piece);
+		void TakeRepair(const Protocol::WorkshopRequest& a_request);
+		float RepairMult();
+		RepairBill BillOf(const RE::BGSConstructibleObject& a_recipe, RE::TESObjectREFR& a_bench);
+		void ServeRepair(const Protocol::WorkshopRequest& a_request);
+		void MakeRequests(Clock::time_point a_now);
+		void CountWiresLater(Clock::time_point a_now);
 	}
 }
