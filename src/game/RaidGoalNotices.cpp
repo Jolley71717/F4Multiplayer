@@ -61,7 +61,7 @@ namespace RaidGoalNotices
 					continue;
 				}
 				RE::BSString text;
-				if (const char* raw = objective->displayText.c_str(); raw && *raw) {
+				if (const char* raw = objective->displayText.QString(); raw && *raw) {
 					text.Set(raw, 0);  // (0: all of it)
 					RE::BGSQuestInstanceText::ParseString(&text, quest, shown.instanceID);
 				}
@@ -76,7 +76,7 @@ namespace RaidGoalNotices
 			if (const auto quest = a_quest != 0 ? RE::TESForm::GetFormByID<RE::TESQuest>(a_quest) : nullptr) {
 				for (const auto objective : quest->objectives) {
 					if (objective && objective->index == a_index) {
-						const char* text = objective->displayText.c_str();
+						const char* text = objective->displayText.QString();
 						return text ? text : "";
 					}
 				}
