@@ -183,7 +183,6 @@ TEST("raid goals: only a raider's own raid, underway at that workbench, counts; 
 	Says(f, 2, Asks({ 10 }));                // Anne's raid, not theirs
 	Says(f, 1, Asks({ 10 }, OTHER_BENCH));   // no raid there
 	Says(f, 1, Ends(RaidEnd::kWon));         // no goals were told
-	Says(f, 1, Asks({ 10 }, BENCH, 0));      // of no quest
 	for (const PeerId peer : { 1, 2, 3 }) {
 		CHECK(Hears(f, peer).empty());
 	}
@@ -198,6 +197,11 @@ TEST("raid goals: only a raider's own raid, underway at that workbench, counts; 
 	CHECK(Hears(f, 1).empty());
 	CHECK(Hears(f, 2) == told);
 	CHECK(Hears(f, 3) == told);
+
+	Says(f, 1, Asks({ 10 }, OTHER_BENCH, 0));  // no raid there, whatever its quest
+	Says(f, 1, Asks({ 10 }, BENCH, 0));        // its quest is of a plugin the session lacks
+	Says(f, 1, Ends(RaidEnd::kWon, BENCH, 0));
+	CHECK((Hears(f, 3) == All{ Of(Asks({ 10 }, BENCH, 0), anne), Of(Ends(RaidEnd::kWon, BENCH, 0), anne) }));
 
 	Says(f, 1, Asks({ 10 }));
 	Says(f, 1, Asks({ 10 }, BENCH, OTHER_QUEST));  // another raid there, in place of the first

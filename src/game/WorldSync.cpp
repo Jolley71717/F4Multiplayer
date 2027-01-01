@@ -6005,6 +6005,16 @@ namespace WorldSync
 		friendsBlows.KillMove(a_local, a_playerId, Clock::now(), a_theirKill);
 	}
 
+	bool RaidTold(std::uint32_t a_bench)
+	{
+		return raidsTold && std::ranges::any_of(*raidsTold, [&](const Protocol::SettlementRaid& a_raid) { return a_raid.bench == a_bench && !a_raid.over; });
+	}
+
+	void Say(std::vector<std::uint8_t> a_packet)
+	{
+		Queue(std::move(a_packet));
+	}
+
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()
 	{
 		std::scoped_lock l{ outgoingLock };

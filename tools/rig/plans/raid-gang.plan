@@ -1,23 +1,36 @@
 # raid-gang.plan: the gang of the host's Nuka-World raid stands about before the attack, and the friend sees it.
 #
-# FAULT    Raiders and hired defenders stood in the raider's game alone until the first shot: a friend beside them saw nobody.
+# FAULT    A friend was never told what the raid is about or how it ended.
+#          Raiders and hired defenders stood in the raider's game alone until the first shot: a friend beside them saw nobody.
 # SCENE    Tenpines Bluff in a fresh world, the raid of nuka-raid.plan (its own and raid steps). repro/raid-gang.sh says what is by command.
 # SAVES    Neither game saves.
 # ORDER    Each step needs the ones before.
-title  A friend sees the gang of a Nuka-World raid before the fight
+title  A friend sees the gang, the goals and the end of a Nuka-World raid
 cell   SanctuaryExt
 restore latest
 newsession
-timeline both 'of our raid |RaidSettlements: |as our copy of '
+timeline both 'of our raid |RaidSettlements: |RaidGoalNotices: |as our copy of '
 
 step own
 run repro/nuka-raid.sh own
 expect exit 0 -- both games own the settlement
 
+step before
+run repro/raid-gang.sh before
+expect exit 0 -- the friend's factions are noted
+
 step raid
 need vm 'net status' 'status=joined' rejoin
 run repro/nuka-raid.sh raid
 expect exit 0 -- the raid is agreed in the host's game, and not begun
+
+step goal
+run repro/raid-gang.sh goal
+expect exit 0 -- the friend is told the raid's goal once, without its quest or a faction
+
+step rejoin
+run repro/raid-gang.sh rejoin
+expect exit 0 -- who comes back is told the goal that is still open
 
 step calm
 run repro/raid-gang.sh calm
@@ -30,8 +43,8 @@ expect exit 0 -- nobody turns on the friend in a minute nor at an E, and the rai
 
 step fight
 run repro/raid-gang.sh fight
-expect exit 0 -- the same spawns go on into the fight, and one who falls for the host falls for the friend
+expect exit 0 -- the same spawns go on into the fight, and one who falls for the host falls for the friend, who is told the attack's goal
 
 step over
 run repro/raid-gang.sh over
-expect exit 0 -- once the raid is over nobody stands for the friend alone
+expect exit 0 -- the friend is told that the raid succeeded, and nobody stands for the friend alone

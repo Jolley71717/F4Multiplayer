@@ -9878,7 +9878,7 @@ namespace Protocol
 	{
 		std::uint32_t         raider = 0;  // server -> client; 0 in a game's own report
 		std::uint32_t         bench = 0;   // the raided workbench
-		std::uint32_t         quest = 0;   // the raid's own quest; server -> client 0 if it is of a plugin the receiver lacks (FormTranslate)
+		std::uint32_t         quest = 0;   // the raid's own quest; 0 if it is of a plugin the session or the receiver lacks (FormTranslate)
 		RaidEnd               end = RaidEnd::kUnderway;
 		std::vector<RaidGoal> goals;  // shown and not done, ascending by index, each once; none once it ended
 

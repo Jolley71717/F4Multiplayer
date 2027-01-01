@@ -879,8 +879,8 @@ namespace ServerParts
 			return;
 		}
 		auto goals = Protocol::DecodeRaidGoals(a_data);
-		if (!goals || goals->quest == 0) {
-			return;
+		if (!goals) {
+			return;  // (no quest: of a plugin the session lacks, such as Nuka-World where only the raider has it)
 		}
 		goals->raider = a_player.id;
 		switch (raidGoals.Take(*goals, raidBook.Raids())) {

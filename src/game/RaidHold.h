@@ -82,6 +82,13 @@ namespace RaidHold
 			at = a_now;
 		}
 
+		// All of them. None: nothing is read yet.
+		[[nodiscard]] std::optional<std::vector<Raid>> All() const
+		{
+			const std::scoped_lock l{ lock };
+			return raids;
+		}
+
 		// The world is another: nothing read before holds.
 		void Clear()
 		{

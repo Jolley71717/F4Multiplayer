@@ -1,10 +1,13 @@
 #!/bin/bash
-# raid-gang.sh <calm|near|fight|over>: the gang of the host's raid as the friend sees it, before the fight and in it. For
+# raid-gang.sh <before|goal|rejoin|calm|near|fight|over>: the gang of the host's raid as the friend sees it, before the fight and in it. For
 # plans/raid-gang.plan, after nuka-raid.sh's own and raid steps: both players at Tenpines Bluff, the raid agreed, no attack yet.
+#   before  (after own, before raid) what goal and the steps after it are compared with
+#   goal    the friend is told the raid's first goal, once, and has neither its quest nor another faction
+#   rejoin  the friend leaves and comes back: the goal that is still open is told again, once
 #   calm    each raider, the spokesperson and each hired defender is shared, and the friend's game has one living copy of each
 #   near    the friend stands among them for a minute and presses E at one raider and at one defender: nobody fights, and the raid is as it was
-#   fight   the attack: each goes on as the spawn it was, and one who falls for the host falls for the friend
-#   over    the raid is won and over: no copy stands whose raider the host's game has no more
+#   fight   the attack: each goes on as the spawn it was, and one who falls for the host falls for the friend; the friend is told the attack's goal
+#   over    the raid is won and over: the friend is told so, and no copy stands whose raider the host's game has no more
 # By console: the friend's moves beside one of them, the attack (stage 50) and the flag (105). Real: the walk to them, the E, the gang's fight.
 # Exit 0: as said above. 1 (YES): the mod's fault. 2 (VOID): the scene could not be made.
 cd "$(dirname "$0")" || exit 2
@@ -41,7 +44,39 @@ beside() { # <who> <the host's id>: that player placed 200 units from where the 
 	local r; r=$(dc host "refinfo $2"); place "$1" "$(awk -v x="$(field "$r" x)" 'BEGIN { printf "%d", x + 200 }')" "$(field "$r" y | cut -d. -f1)" "$(field "$r" z | cut -d. -f1)" 270
 }
 
+# What the friend's game showed of this raid since the mark: "goal 20", "won"
+news() { rsince vm "$1" | grep -oE "RaidGoalNotices: player [0-9]+'s raid $QUEST at workbench [0-9A-F]{8}: .*" | sed -E 's/.*workbench [0-9A-F]{8}: //'; }
+heard() { news "$1" | grep -qx "$2"; }
+# The raid is the host's alone: its quest doesn't run for the friend, who is in the factions they were in
+quest_runs() { local f; f=$(field "$(dc "$1" "stages $QUEST")" flags); [ -n "$f" ] && (( 16#$f & 1 )); }
+host_alone() {
+	quest_runs vm && verdict YES "the raid's quest runs in the friend's game"
+	dc vm 'factions 14' > "$REPRO_OUT/factions.txt"; [ -s "$REPRO_OUT/factions.txt" ] || verdict VOID "the friend's factions can't be read"
+	[ -f "$KEEP/factions.txt" ] || verdict VOID "no factions from before the raid"
+	cmp -s "$KEEP/factions.txt" "$REPRO_OUT/factions.txt" || verdict YES "the friend's factions changed: $(diff "$KEEP/factions.txt" "$REPRO_OUT/factions.txt" | tr '\n' ' ' | cut -c1-300)"
+}
+
 case "$1" in
+before)
+	dc vm 'factions 14' > "$KEEP/factions.txt"; grep -qi '^error' "$KEEP/factions.txt" && verdict VOID "$(cat "$KEEP/factions.txt")"
+	done_in 20 && verdict VOID "the raid is agreed already"
+	rmark vm news; cp "$REPRO_OUT/mark-vm-news" "$KEEP/"; verdict NO "the friend's factions are noted" ;;
+goal)
+	cp "$KEEP/mark-vm-news" "$REPRO_OUT/" || verdict VOID "no mark from before the raid"
+	wait_for 30 heard news 'goal 20' || verdict YES "the friend isn't told the raid's goal: '$(news news | tr '\n' ';')'"
+	sleep 10; [ "$(news news | grep -cx 'goal 20')" = 1 ] || verdict YES "the goal is told more than once: $(news news | tr '\n' ';')"
+	host_alone
+	verdict NO "told once, and the raid is the host's alone" ;;
+rejoin)
+	joined() { dc vm 'net status' | grep -q 'status=joined'; }
+	gone() { ! joined; }
+	dc vm 'net leave' >/dev/null; wait_for 20 gone || verdict VOID "the friend did not leave"
+	rmark vm back; ops_vm_join >/dev/null || verdict VOID "the friend did not join"
+	wait_ingame vm 30
+	wait_for 60 heard back 'goal 20' || verdict YES "back in the session the friend isn't told the open goal: '$(news back | tr '\n' ';')'"
+	sleep 10; [ "$(news back | grep -c .)" = 1 ] || verdict YES "told more than the one goal: $(news back | tr '\n' ';')"
+	host_alone
+	verdict NO "the open goal is told again, once" ;;
 calm)
 	done_in 20 || verdict VOID "the raid isn't agreed: stages $(stages)"
 	done_in 50 && verdict VOID "the attack has begun already"
@@ -81,10 +116,12 @@ near)
 	verdict NO "nobody turned on the friend, and the raid is where it was" ;;
 fight)
 	[ -n "$(copies)" ] || verdict VOID "no copies from the steps before"
-	say "the attack by command (stage 50)"; dc host "console setstage $QUEST 50" >/dev/null
+	rmark vm attack; say "the attack by command (stage 50)"; dc host "console setstage $QUEST 50" >/dev/null
 	begun() { local l r; while read -r l r <&3; do fighting host "$l" && return 0; done 3< <(copies); return 1; }
 	wait_for 60 begun || verdict VOID "nobody fights a minute after the attack"
 	sleep 10; told > "$REPRO_OUT/told.txt"
+	wait_for 20 heard attack 'goal 50' || verdict YES "the friend isn't told the attack's goal: '$(news attack | tr '\n' ';')'"
+	host_alone
 	[ -z "$(twice)" ] || verdict YES "shared a second time as the fight began: $(twice)"
 	# One who falls: the gang is essential until the raid is won, so it is a defender. By the gang's own fight, else by command
 	fell() { local l r; while read -r l r <&3; do stands host "$l" || { FELL=$l; return 0; }; done 3< <(copies); return 1; }
@@ -105,9 +142,11 @@ over)
 		for l in $(copies | awk -v b="$b" '$5 == "one" && $4 == b { print $1 }') $(cat "$KEEP/settlers.txt" 2>/dev/null); do dc host "console $l.kill player" >/dev/null; done
 		wait_for 60 done_in 100 || verdict VOID "the host's raid isn't won: stages $(stages)"
 	fi
-	say "the flag by command (105), which ends the raid"; dc host "console setstage $QUEST 105" >/dev/null
+	rmark vm end; say "the flag by command (105), which ends the raid"; dc host "console setstage $QUEST 105" >/dev/null
 	ended() { local f; f=$(field "$(dc host "stages $QUEST")" flags); [ -n "$f" ] && ! (( 16#$f & 1 )); }
 	wait_for 60 ended || verdict VOID "the raid's quest goes on in the host's game"
+	wait_for 20 heard end won || verdict YES "the friend isn't told that the raid succeeded: '$(news end | tr '\n' ';')'"
+	host_alone
 	sleep 20
 	while read -r l s c b k <&3; do
 		stands vm "$c" || continue
