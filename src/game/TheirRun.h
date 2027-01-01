@@ -30,9 +30,18 @@ namespace TheirRun
 	struct Job
 	{
 		std::uint32_t quest = 0;
-		bool          running = false;  // it runs here, whoever's run it is
+		bool          running = false;  // it runs here for good (Stands)
 		bool          coming = false;   // a friend's run of it has come and is starting here
 	};
+
+	// Whether a job that runs here stands, so a stage that starts it has nothing to wait for: it is the run the players share, or our
+	// player was given one of their own, which no friend's replaces. One this game only started isn't: Preston's first scene with the
+	// player (SF_Min01PrestonIntroTransiti 0006BA3F) starts The First Step long before Sturges hands it out, in each game with its
+	// own places, and the friend's run is still to take its place (RadiantRules::Replaces).
+	[[nodiscard]] constexpr bool Stands(bool a_runs, bool a_shared, bool a_given, bool a_coming)
+	{
+		return a_runs && (a_shared || (a_given && !a_coming));
+	}
 
 	class Waits
 	{

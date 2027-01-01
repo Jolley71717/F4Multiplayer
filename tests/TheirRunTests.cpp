@@ -52,6 +52,21 @@ TEST("their run: one heard of that never starts here doesn't hold the stage for 
 	CHECK(!Waits{}.Look({}, T0));
 }
 
+TEST("their run: a run this game only started, as Preston's first scene does, isn't what the stage waits for, and gives way to theirs")
+{
+	using TheirRun::Stands;
+	CHECK(!Stands(false, false, false, false));
+	CHECK(!Stands(true, false, false, false));  // started by the scene, no objective shown
+	CHECK(!Stands(true, false, false, true));   // theirs has come, ours is being stopped for it
+	CHECK(Stands(true, true, false, false));    // theirs, shared, before its 50
+	CHECK(Stands(true, true, true, true));      // shared and sent again
+	CHECK(Stands(true, false, true, false));    // our player's own job
+	CHECK(!Stands(true, false, true, true));    // its stop marks an objective too, while theirs is on its way in
+	CHECK(RadiantRules::Replaces(FIRST_STEP, false, false, false));
+	CHECK(!RadiantRules::Replaces(FIRST_STEP, false, true, false));
+	CHECK(!RadiantRules::Replaces(FIRST_STEP, true, false, false));
+}
+
 TEST("their run: Sanctuary's 220 is known to start The First Step, which is shared by its run")
 {
 	const auto rows = StageTargets::Of(0, 0x05DEE4, 220);

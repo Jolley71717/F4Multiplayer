@@ -1578,7 +1578,9 @@ namespace QuestSync
 					continue;
 				}
 				if (const auto job = handler->LookupForm<RE::TESQuest>(row.toQuest, StageRules::FileName(static_cast<StageRules::File>(row.toFile)))) {
-					jobs.push_back({ job->GetFormID(), (job->data.flags & QUEST_RUNNING) != 0, RadiantSync::Coming(job->GetFormID()) });
+					const auto id = job->GetFormID();
+					const bool coming = RadiantSync::Coming(id);
+					jobs.push_back({ id, TheirRun::Stands((job->data.flags & QUEST_RUNNING) != 0, RadiantSync::Shares(id), PlayerStarted(job), coming), coming });
 				}
 			}
 			if (jobs.empty()) {

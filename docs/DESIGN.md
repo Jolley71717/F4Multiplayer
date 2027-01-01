@@ -6032,7 +6032,9 @@ The end of Sturges's talk (Sanctuary's 220) starts The First Step in its script 
 by its run, since each game picks its own places for it. In a friend's game the stage came half a second before the run did, so its
 script started a First Step of that game's own, at another settlement, and the two players did two different jobs (seen in two real
 games). Such a stage now waits, with the rest of its quest, until the other player's run stands here. The script's start then does
-nothing. What a stage starts is read from `StageTargets`, so this holds for every job shared by its run. If no run comes within
+nothing. A First Step that this game merely started (Preston's first scene with the player does, in every game) is not that run: it
+was never given to the player, so it is stopped for the other player's (`RadiantRules::Replaces`) and the stage waits all the same
+(`TheirRun::Stands`). What a stage starts is read from `StageTargets`, so this holds for every job shared by its run. If no run comes within
 10 s, or one that came doesn't start within 60 s, the stage is set as before, and nothing waits for that job again until it has run.
 
 ### A step done moments after a friend's (StageLog::QuickSteps)

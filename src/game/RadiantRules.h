@@ -100,7 +100,10 @@ namespace RadiantRules
 		// The Minutemen's "a settlement needs our help": the settlement (its workshop), the place nearest it and
 		// who lives there. Its 400 gives the reward (MinRecruitQuestScript.FinishQuest: MinRadiantReward to the
 		// player, the settlement the player's), set once in each game.
-		Entry{ 0, 0x11B36E, "MinRecruit00", Share::kShared },  // raiders (Oberland Station, Tenpines Bluff or another)
+		// Raiders (Oberland Station, Tenpines Bluff or another). Preston's first scene with the player starts it in every game and stops
+		// it again at its end while its 20 isn't done (SF_Min01PrestonIntroTransiti 0006BA3F), so one not given yet can go: its stop
+		// (500) takes it off the Minutemen's list and nothing else.
+		Entry{ 0, 0x11B36E, "MinRecruit00", Share::kShared, true },
 		Entry{ 0, 0x098136, "MinRecruit01", Share::kShared },  // raider troubles
 		Entry{ 0, 0x099848, "MinRecruit02", Share::kShared },  // kidnapping (its 90, paying the ransom, is never set from a friend: StageRules)
 		Entry{ 0, 0x157CA5, "MinRecruit04", Share::kShared },  // clear a place
@@ -699,6 +702,7 @@ namespace RadiantRules
 		0x000EDE28u,  // InstR04
 		0x000F0D8Cu,  // InstR05
 		0x000F7933u,  // InstR01
+		0x0011B36Eu,  // MinRecruit00
 		0x0013A33Du,  // RRR08
 		0x00145F1Au,  // RRR09
 		0x0014A34Au,  // RRR10
