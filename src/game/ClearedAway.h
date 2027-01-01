@@ -30,7 +30,8 @@ namespace ClearedAway
 		bool standing = false;   // neither switched off nor deleted in our world
 		bool actor = false;
 		bool combined = false;   // the cell's precombined mesh holds it: that is what is seen of it, and culling its own 3D hides nothing
-		bool scrappable = false;  // our game lets a player scrap it (workshop mode's own test), and workshop mode builds or scraps its object
+		bool kind = false;       // workshop mode builds or scraps its object, and it is no loose junk
+		bool scrappable = false;  // our game lets a player scrap it (workshop mode's own test)
 		bool quest = false;      // a quest holds it (an alias)
 		bool switched = false;   // an enable parent switches it: the game shows and hides it by itself
 		bool scripted = false;   // a script is on it: it may be used (a door, a machine), or count for something
@@ -93,13 +94,19 @@ namespace ClearedAway
 		if (!a_facts.inArea) {
 			return Verdict::kElsewhere;
 		}
-		if (!a_facts.scrappable || a_facts.quest || a_facts.switched || a_facts.scripted) {
+		if (!a_facts.kind || !a_facts.scrappable || a_facts.quest || a_facts.switched || a_facts.scripted) {
 			return Verdict::kNotJunk;
 		}
 		if (a_facts.holdsItems) {
 			return Verdict::kHoldsItems;
 		}
 		return a_facts.movable ? Verdict::kMovable : Verdict::kHide;
+	}
+
+	// Which of the five made it kNotJunk, the first that does: "scripted" is what could go but for its script.
+	[[nodiscard]] constexpr const char* WhyNotJunk(const Facts& a_facts)
+	{
+		return !a_facts.kind ? "otherKind" : !a_facts.scrappable ? "notScrappable" : a_facts.quest ? "quest" : a_facts.switched ? "switched" : a_facts.scripted ? "scripted" : NameOf(Verdict::kNotJunk);
 	}
 
 	// Whether our game hides what is cleared at a workbench. a_switch: bPutAwayOwnSettlements, as for our own pieces; a_runner: whose

@@ -104,7 +104,7 @@ namespace VehicleRide
 				Drop();
 				return std::nullopt;
 			}
-			const Protocol::VehicleRide next{ driver, On(*vehicle, a_at) };
+			const Protocol::VehicleRide next{ .driver = driver, .at = On(*vehicle, a_at) };
 			if (a_driver != 0) {
 				stood = next.at;
 				stoodAt = a_now;

@@ -18,8 +18,8 @@ end
 
 -- set project constants
 set_project("F4Multiplayer")
-set_version("0.47.0")
-add_defines('F4MP_VERSION="0.47.0"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
+set_version("0.48.0")
+add_defines('F4MP_VERSION="0.48.0"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -283,6 +283,7 @@ target("F4MPBot")
     analyze()
     werror()
     add_files("bot/**.cpp")
+    add_includedirs("src")  -- for headers with no game dependency, e.g. game/VehicleRide.h
 
 -- unit tests for the protocol, the server and the game-free client logic (no game needed). Built by a
 -- plain `xmake build`, so whatever runs the tests after a build never runs an old binary.

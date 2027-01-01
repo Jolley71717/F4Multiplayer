@@ -73,6 +73,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <map>
 #include <random>
 #include <set>

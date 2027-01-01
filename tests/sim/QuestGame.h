@@ -34,7 +34,9 @@
 #include "game/LongScripts.h"
 #include "game/SceneHold.h"
 #include "game/StageLog.h"
+#include "game/RadiantRules.h"
 #include "game/StageNeedsRef.h"
+#include "game/TheirRun.h"
 #include "game/StageRules.h"
 #include "game/StageTargets.h"
 #include "game/StoryRules.h"
@@ -143,6 +145,9 @@ namespace Sim
 		[[nodiscard]] bool Modelled(std::uint32_t a_id) const { return quests.contains(a_id); }
 		[[nodiscard]] const Quest& Of(std::uint32_t a_id) const { return quests.at(a_id); }
 		[[nodiscard]] bool Has(std::uint32_t a_id, std::uint16_t a_stage) const { return Modelled(a_id) && quests.at(a_id).done.contains(a_stage); }
+
+		// The run of a shared job that came from another game starts here (RadiantSync, which this model doesn't have).
+		void StartRun(std::uint32_t a_id) { Start(a_id); }
 
 		// The game sets a stage (the player got there, a script set it, or the console did): TESQuest::SetStage.
 		void Do(std::uint32_t a_id, std::uint16_t a_stage)
@@ -284,6 +289,7 @@ namespace Sim
 		bool fighting = false;  // in combat
 		bool refsLoaded = true;  // the player is where the references of StageNeedsRef's rows are
 		StageNeedsRef::Settling refSettling;
+		TheirRun::Waits         runWaits;
 		bool factionNear = false;  // one of the faction a hostile stage turns on the player is near (HostileHold)
 		bool opening = false;   // a new character still in Vault 111 (Story::InOpening)
 		bool story = false;     // the host shares the story (Story::Shared: the welcome's, false out of a session)
@@ -546,6 +552,7 @@ namespace Sim
 			} else {
 				waiting.Clear();
 				longWaits.Clear();
+				runWaits.Clear();
 			}
 			waited.clear();
 			liveAt.clear();
@@ -593,6 +600,7 @@ namespace Sim
 			reportFrom.reset();
 			waiting.Clear();
 			longWaits.Clear();
+			runWaits.Clear();
 			waited.clear();
 			liveAt.clear();
 			offers.clear();
@@ -959,6 +967,16 @@ namespace Sim
 				}
 				refSettling.Done(Key(a_id, a_stage));
 			}
+			// QuestSync's RunWaits: a stage whose script starts a job shared by its run waits for the other player's.
+			std::vector<TheirRun::Job> jobs;
+			for (const auto& row : StageTargets::Of(static_cast<std::uint8_t>(a_id >> 24), local, a_stage)) {
+				if (const auto job = quests.find(row.toQuest); job != quests.end() && RadiantRules::ShareOf(row.toFile, row.toQuest) == RadiantRules::Share::kShared) {
+					jobs.push_back({ row.toQuest, job->second.running, false });
+				}
+			}
+			if (runWaits.Look(jobs, now)) {
+				return StageLog::Set::kQuestWaits;
+			}
 			const bool  starting = !quest.running || (!Started(a_id, quest) && !startedHere.contains(a_id));
 			// The model's start-up stage is its 0 (Do), where the quest has one: QuestStageLayout::StartUps.
 			const auto  startUps = !quest.running && quest.stages.contains(0) ? std::vector<std::uint16_t>{ 0 } : std::vector<std::uint16_t>{};
@@ -1095,6 +1113,7 @@ namespace Sim
 			if (!a_inSession) {
 				waiting.Clear();
 				longWaits.Clear();
+				runWaits.Clear();
 			}
 		}
 

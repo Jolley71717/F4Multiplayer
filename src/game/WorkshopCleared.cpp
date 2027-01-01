@@ -84,7 +84,7 @@ namespace WorkshopCleared
 		}
 
 		// None: not to be said yet.
-		std::optional<Verdict> JudgeNow(const Workshop& a_workshop, const RE::TESObjectREFR& a_bench, RE::TESObjectREFR& a_ref, RE::NiAVObject* a_root)
+		std::optional<Verdict> JudgeNow(const Workshop& a_workshop, const RE::TESObjectREFR& a_bench, RE::TESObjectREFR& a_ref, RE::NiAVObject* a_root, ClearedAway::Facts* a_facts = nullptr)
 		{
 			ClearedAway::Facts facts;
 			facts.ownPiece = Protocol::IsShareableRef(a_ref.GetFormID());
@@ -96,7 +96,8 @@ namespace WorkshopCleared
 			}
 			facts.combined = Combined(a_ref);
 			facts.inArea = a_workshop.inArea(a_bench, a_ref);
-			facts.scrappable = a_workshop.scrappable(a_ref);
+			facts.kind = a_workshop.kind(a_ref);
+			facts.scrappable = facts.kind && a_workshop.scrappable(a_ref);
 			facts.quest = HeldByQuest(a_ref);
 			const auto extra = a_ref.extraList.get();
 			facts.switched = extra && extra->HasType(RE::EXTRA_DATA_TYPE::kEnableStateParent);
@@ -104,6 +105,9 @@ namespace WorkshopCleared
 			facts.holdsItems = a_workshop.holdsItems(a_ref);
 			const auto moves = Movable(a_root);
 			facts.movable = moves.value_or(false);
+			if (a_facts) {
+				*a_facts = facts;
+			}
 			const auto verdict = ClearedAway::Judge(facts);
 			if (verdict == Verdict::kHide && !moves) {
 				return std::nullopt;
@@ -309,7 +313,9 @@ namespace WorkshopCleared
 		if (Hides(a_ref.GetFormID())) {
 			return ClearedAway::NameOf(Verdict::kHide);
 		}
-		return ClearedAway::NameOf(JudgeNow(a_workshop, a_bench, a_ref, root.get()).value_or(Verdict::kWaits));
+		ClearedAway::Facts facts;
+		const auto         verdict = JudgeNow(a_workshop, a_bench, a_ref, root.get(), &facts).value_or(Verdict::kWaits);
+		return verdict == Verdict::kNotJunk ? ClearedAway::WhyNotJunk(facts) : ClearedAway::NameOf(verdict);
 	}
 
 	std::string Describe()

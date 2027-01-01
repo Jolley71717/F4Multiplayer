@@ -2,10 +2,13 @@
 
 #include "ServerFixture.h"
 
+#include "BenchNumbersBook.h"
 #include "FormTranslate.h"
 #include "SessionBack.h"
 #include "SessionFile.h"
 #include "SettlementRunners.h"
+#include "SettlerJobs.h"
+#include "TakenPieces.h"
 #include "WorkshopStore.h"
 
 #include "game/BuiltWalk.h"
@@ -741,4 +744,230 @@ TEST("session back: what the host had at a settlement a friend runs since stays 
 		kept.emplace(item.playerId, item.refId);
 	}
 	CHECK((kept == Kept{ { 1, PIECE + 1 }, { 1, PIECE + 2 }, { 2, PIECE } }));
+}
+
+// What the game that runs a settlement tells of it: its figures, its settlers and their jobs, which pieces have one.
+namespace
+{
+	using Figures = Protocol::BenchFigures;
+
+	constexpr std::uint32_t CASTLE = 0x00001F02;
+	constexpr std::uint32_t RECRUIT = 0xFF001001;
+
+	Figures Fed(std::uint32_t a_bench, std::uint16_t a_food)
+	{
+		Figures out;
+		out.bench = a_bench;
+		out.flags = Figures::kHosts;
+		out.food = a_food;
+		return out;
+	}
+
+	void Tells(Fixture& a_f, PeerId a_peer, std::uint32_t a_bench, std::uint16_t a_food)
+	{
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::BenchNumbers{ { Fed(a_bench, a_food) } }));
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::SettlerJobs{ a_bench, { { RECRUIT, 1 } } }, MT::kReportSettlerJobs));
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::TakenPieces{ a_bench, { PIECE } }, MT::kReportTakenPieces));
+		Sync(a_f, a_peer);
+	}
+
+	// What a game holds of the settlements after those messages, as it takes them.
+	struct Hears
+	{
+		BenchNumbersBook::Book numbers;
+		SettlerJobs::Book      jobs;
+		TakenPieces::Book      taken;
+
+		void Take(const std::vector<std::vector<std::uint8_t>>& a_packets)
+		{
+			for (const auto& packet : a_packets) {
+				const auto type = Protocol::PeekType(packet);
+				if (!type) {
+					continue;
+				}
+				switch (*type) {
+				case MT::kBenchNumbers:
+					numbers.Take(Protocol::DecodeBenchNumbers(packet).value());
+					break;
+				case MT::kSettlerJobs:
+					jobs.Take(Protocol::DecodeSettlerJobs(packet).value());
+					break;
+				case MT::kTakenPieces:
+					taken.Take(Protocol::DecodeTakenPieces(packet).value());
+					break;
+				default:
+					break;
+				}
+			}
+		}
+
+		// The food it was told there, all three told; -1: nothing at all; -2: some of it only.
+		int At(std::uint32_t a_bench) const
+		{
+			const auto        figures = numbers.Of(a_bench);
+			const std::size_t held = (figures ? 1 : 0) + (jobs.Of(a_bench).empty() ? 0 : 1) + (taken.Of(a_bench).empty() ? 0 : 1);
+			return held == 0 ? -1 : held == 3 ? figures->food : -2;
+		}
+	};
+}
+
+TEST("server runners: what a settlement's figures, settlers and taken pieces are is its runner's word, the host's elsewhere, and nobody else's")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	JoinAs(f, 1, "Host", HOST);
+	JoinAs(f, 2, "Bob", 0x22);
+	JoinAs(f, 3, "Carol", 0x33);
+	Owns(f, 1, { RED_ROCKETS });
+	Owns(f, 2, { SANCTUARYS });
+	Clear(f, { 1, 2, 3 });
+	Tells(f, 1, RED_ROCKET, 10);
+	Tells(f, 2, SANCTUARY, 20);
+	Tells(f, 1, SANCTUARY, 11);   // not the host's
+	Tells(f, 2, RED_ROCKET, 21);  // not Bob's
+	Tells(f, 3, SANCTUARY, 31);
+	Tells(f, 3, CASTLE, 32);
+	Tells(f, 2, CASTLE, 22);
+	Hears host, bob, carol;
+	host.Take(Received(f, 1));
+	bob.Take(Received(f, 2));
+	carol.Take(Received(f, 3));
+	CHECK(host.At(SANCTUARY) == 20);
+	CHECK(host.At(RED_ROCKET) == -1);  // its own, never told back
+	CHECK(bob.At(RED_ROCKET) == 10);
+	CHECK(bob.At(SANCTUARY) == -1);
+	CHECK(carol.At(SANCTUARY) == 20);
+	CHECK(carol.At(RED_ROCKET) == 10);
+	for (const auto* one : { &host, &bob, &carol }) {
+		CHECK(one->At(CASTLE) == -1);
+	}
+
+	JoinAs(f, 4, "Dave", 0x44);
+	Hears      dave;
+	const auto joined = Received(f, 4);
+	dave.Take(joined);
+	CHECK(dave.At(SANCTUARY) == 20);
+	CHECK(dave.At(RED_ROCKET) == 10);
+	const auto at = [&](MT a_type) { return std::ranges::find_if(joined, [&](const auto& a_packet) { return Protocol::PeekType(a_packet) == a_type; }); };
+	CHECK(at(MT::kSettlementRunners) < at(MT::kBenchNumbers));  // whose they are is known first
+	CHECK(at(MT::kSettlementRunners) < at(MT::kTakenPieces));
+}
+
+TEST("server runners: a game that loads or leaves takes back only what it told of the settlements it runs")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	JoinAs(f, 1, "Host", HOST);
+	JoinAs(f, 2, "Bob", 0x22);
+	JoinAs(f, 3, "Carol", 0x33);
+	JoinAs(f, 4, "Dave", 0x44);
+	Owns(f, 1, { RED_ROCKETS });
+	Owns(f, 2, { SANCTUARYS });
+	Owns(f, 3, { { CASTLE, 0, 0x3C, 9000.0f, 9000.0f, 0.0f } });
+	Clear(f, { 1, 2, 3, 4 });
+	Tells(f, 1, RED_ROCKET, 10);
+	Tells(f, 2, SANCTUARY, 20);
+	Tells(f, 3, CASTLE, 30);
+	Hears dave;
+	dave.Take(Received(f, 4));
+	CHECK(dave.At(SANCTUARY) == 20);
+	CHECK(dave.At(CASTLE) == 30);
+
+	const auto forgets = [&](PeerId a_peer) {
+		f.fake->Deliver(a_peer, Protocol::Encode(Protocol::BenchNumbers{}));
+		f.fake->Deliver(a_peer, Protocol::Encode(Protocol::SettlerJobs{}, MT::kReportSettlerJobs));
+		f.fake->Deliver(a_peer, Protocol::Encode(Protocol::TakenPieces{}, MT::kReportTakenPieces));
+		Sync(f, a_peer);
+	};
+	forgets(2);
+	dave.Take(Received(f, 4));
+	CHECK(dave.At(SANCTUARY) == -1);
+	CHECK(dave.At(RED_ROCKET) == 10);
+	CHECK(dave.At(CASTLE) == 30);
+	forgets(4);  // who runs none takes nothing back
+	Tells(f, 2, SANCTUARY, 23);
+	dave.Take(Received(f, 4));
+	CHECK(dave.At(SANCTUARY) == 23);
+	CHECK(dave.At(RED_ROCKET) == 10);
+
+	std::vector<std::vector<std::uint8_t>> got;
+	f.fake->Drop(3);
+	REQUIRE(Await(f, 4, MT::kTakenPieces, got));
+	dave.Take(got);
+	CHECK(dave.At(CASTLE) == -1);
+	CHECK(dave.At(SANCTUARY) == 23);
+	CHECK(dave.At(RED_ROCKET) == 10);
+
+	got.clear();
+	f.fake->Drop(1);
+	REQUIRE(Await(f, 4, MT::kTakenPieces, got));
+	dave.Take(got);
+	CHECK(dave.At(RED_ROCKET) == -1);
+	CHECK(dave.At(SANCTUARY) == 23);  // Bob's stands without the host
+}
+
+TEST("server runners: as the runner changes, what the former one told goes first, and a report of theirs still on its way is dropped")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	JoinAs(f, 1, "Host", HOST);
+	JoinAs(f, 2, "Bob", 0x22);
+	JoinAs(f, 3, "Carol", 0x33);
+	At(f, 1, 500000.0f);
+	At(f, 2, 500000.0f);
+	At(f, 3, 500000.0f);
+	Owns(f, 1, {});
+	Owns(f, 2, { SANCTUARYS });
+	Clear(f, { 1, 2, 3 });
+	Tells(f, 2, SANCTUARY, 20);
+	Hears carol;
+	Hears host;
+	carol.Take(Received(f, 3));
+	host.Take(Received(f, 1));
+	CHECK(carol.At(SANCTUARY) == 20);
+	CHECK(host.At(SANCTUARY) == 20);
+
+	Owns(f, 1, { SANCTUARYS });
+	Tells(f, 2, SANCTUARY, 25);  // sent before Bob's game heard of it
+	const auto told = Received(f, 3);
+	carol.Take(told);
+	host.Take(Received(f, 1));
+	CHECK(carol.At(SANCTUARY) == -1);
+	CHECK(host.At(SANCTUARY) == -1);
+	const auto at = [&](MT a_type) { return std::ranges::find_if(told, [&](const auto& a_packet) { return Protocol::PeekType(a_packet) == a_type; }); };
+	REQUIRE(at(MT::kSettlementRunners) != told.end());
+	CHECK(at(MT::kBenchNumbers) < at(MT::kSettlementRunners));
+	CHECK(at(MT::kSettlerJobs) < at(MT::kSettlementRunners));
+	CHECK(at(MT::kTakenPieces) < at(MT::kSettlementRunners));
+
+	Tells(f, 1, SANCTUARY, 12);
+	carol.Take(Received(f, 3));
+	CHECK(carol.At(SANCTUARY) == 12);
+	JoinAs(f, 4, "Dave", 0x44);
+	Hears dave;
+	dave.Take(Received(f, 4));
+	CHECK(dave.At(SANCTUARY) == 12);
+}
+
+TEST("settlement figures: some settlements dropped are said by workbench, all of them in one word, and none in none")
+{
+	BenchNumbersBook::Book book;
+	Protocol::BenchNumbers many;
+	for (std::uint32_t i = 1; i <= Protocol::MAX_BENCH_NUMBERS; ++i) {
+		many.benches.push_back(Fed(i, 1));
+	}
+	book.Take(many);
+	for (auto& one : many.benches) {
+		one.bench += 0x1000;
+	}
+	book.Take(many);
+	book.Take({ { Fed(0x5000, 1), Fed(0x5001, 1) } });
+	const auto some = book.Drop([](std::uint32_t a_bench) { return a_bench != 0x5001; });
+	REQUIRE(some.size() == 3);
+	CHECK(some[0].benches.size() == Protocol::MAX_BENCH_NUMBERS);
+	CHECK((some[2] == Protocol::BenchNumbers{ { Figures{ .bench = 0x5000 } } }));
+	CHECK(book.Benches() == 1);
+	CHECK(book.Drop([](std::uint32_t a_bench) { return a_bench == 7; }).empty());
+	CHECK((book.Drop([](std::uint32_t) { return true; }) == std::vector<Protocol::BenchNumbers>{ {} }));
+	CHECK(book.Drop([](std::uint32_t) { return true; }).empty());
 }

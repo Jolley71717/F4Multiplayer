@@ -3,6 +3,7 @@
 #include "game/ArmorFrames.h"
 
 #include "game/ConsoleQueue.h"
+#include "game/PassengerSeat.h"
 #include "game/SaveGuard.h"
 #include "game/WeaponFire.h"
 
@@ -732,7 +733,8 @@ namespace Party
 			// Whether we lend our own frames to friends who ask (bLendPowerArmor).
 			status.lends = Config::Get().lendPowerArmor;
 			// The chair, bed, workbench or terminal we use: friends put our stand-in in the same one (not a frame: above).
-			status.seat = StandInSeat::Tell(Seats::Read(player, status.powerArmor).own);
+			// (Nor our invisible chair in a friend's vehicle: our state tells of that seat.)
+			status.seat = PassengerSeat::Chair() != 0 ? std::nullopt : StandInSeat::Tell(Seats::Read(player, status.powerArmor).own);
 			if (wear.unknown) {
 				REX::WARN("Party: in power armor for a second and what we sit in ({:08X}) is no frame; friends are told we are in power armor with no frame, and see our pieces with no frame copy", wear.seat);
 			}

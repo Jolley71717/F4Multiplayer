@@ -7,6 +7,8 @@
 #           and the frame time again. The friend leaves: the copies stand, and the frame time once more (the pieces without the player).
 #   recruits  RECRUITS settlers made there by the friend alone. The friend joins: the host's game has a copy of every one, taken as a
 #           settler. The friend leaves: the copies go. The friend comes back: they are there again.
+#   figures   The friend joins, with a settler of theirs there: the host's game holds the settlement's figures as the friend's game counts them,
+#           and its settlers and their jobs. The friend leaves: both are gone. They come back: both are there again.
 #   cleared   JUNK of the settlement's own things (trees, wrecks) gone in the friend's world before the session, standing in the host's. The
 #           friend joins: the host's game hides each, and none is switched off or deleted there. The friend leaves: they stay hidden. The
 #           host's switch for it is not touched. How many things stand in the cell's one mesh, and can't be hidden, is a look.
@@ -190,6 +192,33 @@ recruits() {
 }
 
 # clearable <game>: the things its game would hide around its player, one a line
+FIGURES="power powerUsed food water defense beds population happiness"
+figures_in() { local l f o=""; l=$(dc "$1" "wsnumbers $BENCH"); [ "$(field "$l" hosts)" = 1 ] || return 0; for f in $FIGURES; do o="$o $f=$(field "$l" "$f")"; done; echo "${o# }"; }
+figures_same() { local a b; a=$(figures_in vm); b=$(figures_in host); [ -n "$a" ] && [ "$a" = "$b" ]; }
+figures_gone() { [ -z "$(figures_in host)" ]; }
+jobs_at_least() { [ "$(field "$(dc host wsmode)" jobBenches)" -ge "$1" ] 2>/dev/null; }
+jobs_gone() { [ "$(field "$(dc host wsmode)" jobBenches)" = 0 ]; }
+figures() {
+	set_up; leave
+	rwalk vm ${FRIEND_SPOT:--79900 89350} 100; rwalk host ${HOST_SPOT:--79750 89150} 100
+	if [ "$(grep -c . "$MADE")" = 0 ]; then
+		say "set-up, the friend alone: a settler made (console WorkshopParentScript.CreateActor)"
+		dc vm "console cqf WorkshopParent \"WorkshopParentScript.CreateActor\" $BENCH" >/dev/null; sleep 2; echo 1 >> "$MADE"
+	fi
+	figures_gone || bad "with the friend away the host's game holds figures there ($(figures_in host))"
+	join
+	wait_for 30 runs vm ours 1 || verdict VOID "the friend's game does not run its settlement"
+	wait_for 60 figures_same || bad "the host's game holds '$(figures_in host)', the friend's counts '$(figures_in vm)'"
+	wait_for 60 jobs_at_least 1 || bad "the host's game heard of no settlers and jobs ($(dc host wsmode | grep -oE 'jobBenches=[0-9]+'))"
+	say "the friend's figures: $(figures_in vm)"; say "the host's:           $(figures_in host)"
+	say "look: worth of the friend's pieces on the host's own workbench there: mirrorOn=$(field "$(dc host "wsnumbers $BENCH")" mirrorOn) (0: none, or guns alone)"
+	leave
+	wait_for 30 figures_gone || bad "after the friend left the host's game still holds '$(figures_in host)'"
+	wait_for 30 jobs_gone || bad "after the friend left the host's game still holds the jobs of a settlement"
+	join
+	wait_for 60 figures_same || bad "back, the host's game holds '$(figures_in host)', the friend's counts '$(figures_in vm)'"
+	end "the host's game holds the figures and the settlers' jobs of the friend's settlement while the friend is there, and none after"
+}
 clearable() { dc "$1" "wsputaway near $BENCH 4000" | tee "$REPRO_OUT/clearable-$1.txt" | sed 's/.*|//' | grep -oE '[0-9A-F]{8}' | sort -u; }
 hides() { [[ $(dc host "wsputaway $1") == *"culled=true away=true"* ]]; }
 hidden() { local p n=0; while read -r p; do hides "$p" && n=$((n + 1)); done < "$GONE"; echo "$n"; }
@@ -236,4 +265,4 @@ combined() {
 }
 
 need_session
-case "$PART" in show | recruits | cleared | combined | owner | saved) "$PART";; *) verdict VOID "no part '$PART'";; esac
+case "$PART" in show | recruits | figures | cleared | combined | owner | saved) "$PART";; *) verdict VOID "no part '$PART'";; esac

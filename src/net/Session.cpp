@@ -12,6 +12,7 @@
 #include "Redact.h"
 #include <mutex>
 #include <set>
+#include "game/PassengerSeat.h"
 #include "game/Trades.h"
 #include "game/UiAddressEntry.h"
 #include "AddressAllowList.h"
@@ -1856,7 +1857,8 @@ namespace Session
 			// On a friend's vehicle (VehicleRide): their own way is the one they went on it, not the vehicle's.
 			std::optional<Protocol::VehicleRide> onVehicle;
 			if (welcomed) {
-				if (const auto said = VehicleModels::SayRide(*player, { pos.x, pos.y, pos.z })) {
+				const auto seated = PassengerSeat::SayRide();
+				if (const auto said = seated ? seated : VehicleModels::SayRide(*player, { pos.x, pos.y, pos.z })) {
 					onVehicle = said->ride;
 					const bool walked = said->walked && seconds > 0.0f;
 					vx = walked ? (*said->walked)[0] / seconds : 0.0f;
@@ -2043,6 +2045,7 @@ namespace Session
 			Guarded(LEAVE, "Chat", [&] { Chat::Reset(); });
 			Guarded(LEAVE, "Together", [&] { Together::Reset(); });  // our player out of a hug, before the friends' figures go
 			Guarded(LEAVE, "PlacingPreview", [&] { PlacingPreview::Release(); });  // and the pieces friends were placing
+			Guarded(LEAVE, "PassengerSeat", [&] { PassengerSeat::Release(); });  // our player out of a friend's first
 			Guarded(LEAVE, "VehicleModels", [&] { VehicleModels::Release(); });  // and the vehicles they drove
 			Guarded(LEAVE, "Party", [&] { Party::Reset(); });
 			Guarded(LEAVE, "WorldClock", [&] { WorldClock::Reset(); });
@@ -3659,6 +3662,7 @@ namespace Session
 		void DoVehicles(Clock::time_point)
 		{
 			VehicleModels::Frame();
+			PassengerSeat::Frame();
 		}
 
 		void DoAnimations(Clock::time_point)
@@ -3931,6 +3935,7 @@ namespace Session
 		step("the shields", [] { WeaponFire::EndAllShields(); });  // a ghost made against a friend's explosion is never saved
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
 		step("the menu badge", [] { MenuBadges::DropAll(); });  // a node in a stand-in's 3D, never saved: off before it goes all the same
+		step("our seat in one", [] { PassengerSeat::BeforeSaveOrLoad(); });  // no save is made in it; a load ends it
 		step("the friends' vehicles", [] { VehicleModels::DropAll(); });  // the same, and their bodies out of the physics world
 		step("the pieces being placed", [] { PlacingPreview::DropAll(); });  // our own nodes in the cells' 3D, never saved: off all the same
 		step("going down", [] { Downed::OnBeforeSave(); });

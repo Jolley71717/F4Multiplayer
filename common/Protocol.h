@@ -265,6 +265,9 @@ namespace Protocol
 	// and a player who stands on one (PlayerState::ride: that byte is 2, then the driver's number and three F32).
 	// No welcome bytes, no session layout change.
 	//
+	// After 0.48.0 (the release that takes it is a new minor version): a player who sits in a passenger's seat of one: that byte is 3,
+	// and after the same the seat's number (U8) and which way it faces (F32). No welcome bytes, no session layout change.
+	//
 	// After 0.45.1 (the release that takes it is a new minor version): the host's settlers and the job each does
 	// (kReportSettlerJobs 294, kSettlerJobs 295, SettlerJobs). New message ids only, no welcome bytes, no session layout change.
 	//
@@ -291,6 +294,9 @@ namespace Protocol
 	//
 	// The same: which built piece an alias of a shared quest holds in the host's game (kAliasPiece 304, AliasPiece). A new message id only,
 	// no welcome bytes; not in the session file: the host's game says it afresh after a restart.
+	//
+	// The same: a pressure plate that went off (TrapState::kSprung, in
+	// kReportTrap and a live kTraps alone). No new message ids, no welcome bytes, no session layout change.
 	//
 	// 0.48.0: the rules carry a byte more, last (SessionRules::storageGear and gearKept).
 	//
@@ -802,12 +808,14 @@ namespace Protocol
 	{
 		std::uint32_t        driver = 0;
 		std::array<float, 3> at{};
+		std::uint8_t         seat = 0;       // they sit in its seat of this number, from 1 in the mod's own list; 0: they stand
+		float                facing = 0.0f;  // seated: radians, from the way the vehicle faces
 
 		bool operator==(const VehicleRide&) const = default;
 
 		[[nodiscard]] bool Valid() const
 		{
-			return driver != 0 && std::ranges::all_of(at, [](float a_v) { return a_v >= -VehiclePose::MAX_OFFSET && a_v <= VehiclePose::MAX_OFFSET; });
+			return driver != 0 && std::isfinite(facing) && std::abs(facing) <= 8.0f && std::ranges::all_of(at, [](float a_v) { return a_v >= -VehiclePose::MAX_OFFSET && a_v <= VehiclePose::MAX_OFFSET; });
 		}
 	};
 
@@ -2603,7 +2611,8 @@ namespace Protocol
 	// TrapBase traps, a bear trap) that is spent in the sender's game: it went off, a player disarmed it, or a player took it
 	// (a mine picked up, a sprung bear trap carried off). Kept by the server, first come first kept (a take still follows a
 	// disarm), and sent to everyone: live as it happens (each game whose copy is armed sets it off), and in the list a joiner
-	// or a loaded save gets (spent quietly). src/game/TrapRules.h has the rules.
+	// or a loaded save gets (spent quietly). A pressure plate sets itself again: that it went off (kSprung) is passed on as
+	// it happens and never kept, and only its disarming spends it. src/game/TrapRules.h has the rules.
 	struct TrapState
 	{
 		enum State : std::uint8_t
@@ -2611,6 +2620,7 @@ namespace Protocol
 			kFired = 1,     // it went off (stepped on, shot, set off by its trigger)
 			kDisarmed = 2,  // a player disarmed it
 			kTaken = 3,     // a player took it away: it is gone from the world
+			kSprung = 4,    // a pressure plate went off, and is set again: news alone, kept by no one
 		};
 
 		std::uint32_t playerId = 0;  // who reported it (set by the server)
@@ -2637,10 +2647,10 @@ namespace Protocol
 	// Whether a trap's new state replaces the one the session has: none yet, or a take after a spring or a disarm (the trap is
 	// gone from the world now: a sprung bear trap carried off, a disarmed mine picked up). Never the other way: a trap taken
 	// stays taken. A take is believed only from a player standing at the trap (the server's TRAP_REACH), so a report can't
-	// take away every spent trap around its sender.
+	// take away every spent trap around its sender. A plate going off (kSprung) is no state to keep.
 	[[nodiscard]] constexpr bool TrapSupersedes(std::uint8_t a_new, std::optional<std::uint8_t> a_old)
 	{
-		return !a_old || (a_new == TrapState::kTaken && *a_old != TrapState::kTaken);
+		return a_new != TrapState::kSprung && (!a_old || (a_new == TrapState::kTaken && *a_old != TrapState::kTaken));
 	}
 
 	// A power wire's shape. The game makes a wire (a BGSBendableSpline reference) between two things the
@@ -4825,7 +4835,7 @@ namespace Protocol
 			a_writer.F32(a_state.py);
 			a_writer.F32(a_state.pz);
 		}
-		a_writer.U8(a_state.vehicle ? 1 : a_state.ride ? 2 : 0);
+		a_writer.U8(a_state.vehicle ? 1 : a_state.ride ? (a_state.ride->seat != 0 ? 3 : 2) : 0);
 		if (a_state.vehicle) {
 			for (const auto* values : { &a_state.vehicle->offset, &a_state.vehicle->rotation }) {
 				for (const auto v : *values) {
@@ -4836,6 +4846,10 @@ namespace Protocol
 			a_writer.U32(a_state.ride->driver);
 			for (const auto v : a_state.ride->at) {
 				a_writer.F32(v);
+			}
+			if (a_state.ride->seat != 0) {
+				a_writer.U8(a_state.ride->seat);
+				a_writer.F32(a_state.ride->facing);
 			}
 		}
 	}
@@ -4863,11 +4877,15 @@ namespace Protocol
 			state.py = a_reader.F32();
 			state.pz = a_reader.F32();
 		}
-		if (const auto what = a_reader.U8(); what == 2) {
+		if (const auto what = a_reader.U8(); what == 2 || what == 3) {
 			auto& ride = state.ride.emplace();
 			ride.driver = a_reader.U32();
 			for (auto& v : ride.at) {
 				v = a_reader.F32();
+			}
+			if (what == 3) {
+				ride.seat = a_reader.U8();
+				ride.facing = a_reader.F32();
 			}
 		} else if (what != 0) {
 			auto& vehicle = state.vehicle.emplace();
@@ -6052,7 +6070,7 @@ namespace Protocol
 			a_trap.x = a_r.F32();
 			a_trap.y = a_r.F32();
 			a_trap.z = a_r.F32();
-			return a_r.Ok() && IsShareableRef(a_trap.refId) && a_trap.state >= TrapState::kFired && a_trap.state <= TrapState::kTaken && InWorld(a_trap.x) &&
+			return a_r.Ok() && IsShareableRef(a_trap.refId) && a_trap.state >= TrapState::kFired && a_trap.state <= TrapState::kSprung && InWorld(a_trap.x) &&
 			       InWorld(a_trap.y) && InWorld(a_trap.z);
 		}
 	}
@@ -6089,7 +6107,8 @@ namespace Protocol
 		return w.Data();
 	}
 
-	// None if any trap in it is bad (see ReadTrap), or a live one isn't one trap alone.
+	// None if any trap in it is bad (see ReadTrap), or a live one isn't one trap alone, or a list to catch up on (the session
+	// file's too) has a plate going off, which is only ever news.
 	inline std::optional<TrapStates> DecodeTrapStates(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -6103,7 +6122,7 @@ namespace Protocol
 		msg.live = live == 1;
 		msg.traps.resize(count);
 		for (auto& trap : msg.traps) {
-			if (!detail::ReadTrap(r, trap)) {
+			if (!detail::ReadTrap(r, trap) || (!msg.live && trap.state == TrapState::kSprung)) {
 				return std::nullopt;
 			}
 		}

@@ -4,6 +4,8 @@
 #include "game/VehicleRide.h"
 #include "game/VehicleRules.h"
 
+#include <functional>
+
 // The vehicle of a mod that a friend drives or left standing, shown here solid (VehicleRules says what, where and when), and what
 // we tell the others of our player's. The copy is a model of our own hung in the loaded cell's 3D, as the piece a friend is
 // placing is (PlacingPreview), but with its own collision left on and put in the cell's physics world, moved by the engine as
@@ -25,13 +27,22 @@ namespace VehicleModels
 	// stand-in meets), else as it is shown here or, without its mod, as its driver's states have it. a_driver: that player, unless it is us.
 	[[nodiscard]] std::optional<VehicleRules::Place> PlaceNow(std::uint32_t a_playerId, bool a_ours, const RemotePlayers::Driver& a_driver);
 
+	// Each friend's vehicle that is shown here: its player, its base, and where it is drawn.
+	void EachShown(const std::function<void(std::uint32_t, std::uint32_t, const VehicleRules::Pose&)>& a_each);
+
+	// The box of a base shown here, in its own axes, or none.
+	[[nodiscard]] std::optional<VehicleRules::Box> BoxOf(std::uint32_t a_base);
+
 	// A friend's word of theirs (Protocol::Vehicle).
 	void Hear(const Protocol::Vehicle& a_word);
 
 	void OnPlayerLeft(std::uint32_t a_playerId);
 
-	// A friend's stand-in sits in their vehicle here: it goes where the vehicle goes, turned with it, and plays nothing else.
+	// A friend's stand-in sits in a vehicle here, their own or as a passenger of somebody's: it goes where the vehicle goes, turned with it, and plays nothing else.
 	[[nodiscard]] bool Sits(std::uint32_t a_playerId);
+
+	// Whether that is a friend's stand-in which Sits in one.
+	[[nodiscard]] bool SitsInOne(std::uint32_t a_figure);
 
 	// Whether the vehicle of theirs shown here is of that base: the seat their status names is that one then, no furniture of ours.
 	[[nodiscard]] bool Shows(std::uint32_t a_playerId, std::uint32_t a_base);

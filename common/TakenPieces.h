@@ -61,6 +61,25 @@ namespace TakenPieces
 			return true;
 		}
 
+		// The settlements a_which names are forgotten, as BenchNumbersBook::Book::Drop: the words that say so.
+		template <class Which>
+		std::vector<Protocol::TakenPieces> Drop(Which&& a_which)
+		{
+			std::vector<Protocol::TakenPieces> out;
+			std::erase_if(lists, [&](const auto& a_entry) {
+				const bool goes = a_which(a_entry.first);
+				if (goes) {
+					out.push_back({ a_entry.first, {} });
+				}
+				return goes;
+			});
+			if (!out.empty() && lists.empty()) {
+				return { Protocol::TakenPieces{} };
+			}
+			std::ranges::sort(out, {}, &Protocol::TakenPieces::bench);
+			return out;
+		}
+
 		// Whether there was anything to forget.
 		bool Clear() { return std::exchange(lists, {}).size() != 0; }
 
@@ -109,6 +128,9 @@ namespace TakenPieces
 
 		// All is told again (a welcome, or our world was loaded). Whether anything was told.
 		bool Forget() { return told.Clear(); }
+
+		// Another player's game runs that settlement now, or ours does again: what was told of it is kept by nobody.
+		void ForgetAt(std::uint32_t a_bench) { told.Drop([&](std::uint32_t a_told) { return a_told == a_bench; }); }
 
 		[[nodiscard]] std::size_t Benches() const { return told.Benches(); }
 

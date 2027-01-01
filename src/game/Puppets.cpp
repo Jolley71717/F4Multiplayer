@@ -1,6 +1,7 @@
 ﻿#include "Text.h"
 #include "game/Party.h"
 #include "game/Puppets.h"
+#include "game/PassengerSeat.h"
 #include "Runtime.h"
 
 #include "game/ActionState.h"
@@ -2924,7 +2925,7 @@ namespace Puppets
 			if (IsPuppetRef(a_itemActivated) || IsHostileCopyRef(a_itemActivated)) {
 				const char* name = a_itemActivated->GetDisplayFullName();
 				auto        text = std::string{ name ? name : "" };
-				if (pressPast.load() && Trades::Offers(a_itemActivated->GetFormID())) {
+				if (pressPast.load() && !PassengerSeat::Offers() && Trades::Offers(a_itemActivated->GetFormID())) {
 					text += "\n" + Text::Get("trade.prompt");
 				}
 				a_result.Set(text.c_str(), text.size());

@@ -425,6 +425,8 @@ namespace Storage
 				return "storage.build_short";
 			case StorageView::Notice::kPileFull:
 				return "storage.pile_full";
+			case StorageView::Notice::kNoAccess:
+				return "storage.no_access";
 			default:
 				return "storage.closed";
 			}
@@ -534,7 +536,7 @@ namespace Storage
 
 			void Notify(StorageView::Notice a_notice) override
 			{
-				const bool atBench = a_notice == StorageView::Notice::kClosed && bench.menu != BenchMenu::kNone;
+				const bool atBench = (a_notice == StorageView::Notice::kClosed || a_notice == StorageView::Notice::kNoAccess) && bench.menu != BenchMenu::kNone;
 				if (atBench && BenchShown()) {
 					return;  // a supply line's workbench's view closed, not the workbench's: it is tried again quietly (OpenSupply)
 				}

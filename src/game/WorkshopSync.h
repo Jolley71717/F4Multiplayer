@@ -83,10 +83,11 @@ namespace WorkshopSync
 	// trampoline call stubs); no-op after. Every call's bytes are checked first: none patched unless all are as 1.11.240 has
 	// them (the figures are then said in a line on entering workshop mode, as they are anyway).
 	void InstallNumbers();
-	// A friend's game: the host's figures, as the server told them (kBenchNumbers). Main thread.
+	// The figures of the settlements other players' games run, as the server told them (kBenchNumbers). Main thread.
 	void OnBenchNumbers(const Protocol::BenchNumbers& a_numbers);
 	// A friend's game: the host's figures at that settlement (people, beds, happiness and the rest), or none: the host's game
-	// tells none for it (not its player's, the rule off, nothing heard yet). Never any on the host's own game. Any thread.
+	// tells none for it (not its player's, the rule off, nothing heard yet). Never any on the host's own game, nor of a
+	// settlement a friend's game runs. Any thread.
 	[[nodiscard]] std::optional<Protocol::BenchFigures> HostFigures(std::uint32_t a_bench);
 	// What friends' pieces count for at that settlement in this game, by ResourceMirror::Kind (all 0: none, or the host's
 	// figures are the settlement's here). Their beds too, which are put on no workbench. Main thread.

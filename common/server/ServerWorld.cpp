@@ -711,8 +711,18 @@ namespace ServerParts
 		}
 		const auto  known = traps.find(trap->refId);
 		const auto& at = known != traps.end() ? known->second : *trap;
-		const float reach = trap->state == Protocol::TrapState::kFired ? TRAP_RANGE : TRAP_REACH;
+		const bool  wentOff = trap->state == Protocol::TrapState::kFired || trap->state == Protocol::TrapState::kSprung;
+		const float reach = wentOff ? TRAP_RANGE : TRAP_REACH;
 		if (!nearPlayer(a_player, at.cell, at.worldspace, at.x, at.y, at.z, reach)) {
+			return;
+		}
+		// A pressure plate going off: news for whoever is there now, and nothing to keep, as it is set again. One a player
+		// disarmed goes off no more.
+		if (trap->state == Protocol::TrapState::kSprung) {
+			if (known == traps.end()) {
+				trap->playerId = a_player.id;
+				broadcast(Protocol::Encode(Protocol::TrapStates{ true, { *trap } }), true, a_player.key);
+			}
 			return;
 		}
 		if (!Protocol::TrapSupersedes(trap->state, known != traps.end() ? std::optional{ known->second.state } : std::nullopt)) {

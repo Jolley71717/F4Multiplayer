@@ -240,6 +240,19 @@ TEST("ui hold: the queue keeps a few messages and drops the rest, counted")
 	CHECK(queue.Describe() == std::format("shown=1 queued={} held={} dropped=3", Queue::MAX_QUEUED - 1, Queue::MAX_QUEUED + 3));
 }
 
+TEST("ui hold: a message withdrawn while it waits is not shown, and the others keep their order")
+{
+	Queue queue;
+	queue.Push("You're <down>!", false);
+	queue.Push("a", false);
+	queue.Push("b", false);
+	queue.Remove("You're <down>!");  // as it was asked for, not as it was cleaned
+	queue.Remove("never asked for");
+	CHECK(queue.Pop(true) == "a");
+	CHECK(queue.Pop(true) == "b");
+	CHECK(!queue.Pop(true));
+}
+
 TEST("ui hold: markup and control characters from other players are kept out of a message")
 {
 	CHECK(Queue::Clean("<b>Sam</b>\x01 joined\r\n") == "bSam/b joined");
