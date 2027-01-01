@@ -24,9 +24,9 @@ dc vm god on
 need host 'stages 0011B36E' 'stage=0 '
 need vm 'stages 0011B36E' 'stage=0 '
 dc host console player.additem DF42E 1 -- set-up: a rifle and rounds for each
-dc host console player.additem 1F673 900
+dc host console player.additem 1F66A 900
 dc vm console player.additem DF42E 1
-dc vm console player.additem 1F673 900
+dc vm console player.additem 1F66A 900
 dc host queststart 0005DEE4
 wait 2
 dc host console setstage 0005DEE4 20
@@ -152,7 +152,7 @@ talk host pick '^you were there$' 90
 talk host pick '^don.t give up$' 90
 talk host pick '^thanks$' 90
 talk host pick '^yes$' 90
-talk host over 120
+wait 25 -- he goes on at once with the next job (scene 000B140E): that talk is not this quest's, and is left open
 agree 0011B36E 40 -- the quest is over in both games
 need host 'stages 0011B36E' 'done\([0-9]+\)=.*500'
 dc host count 14 1025AC
