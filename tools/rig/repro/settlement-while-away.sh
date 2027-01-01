@@ -6,7 +6,8 @@
 # fell). The server could then name the friend as the one who runs it, and the host's recruits were put away as the host came back.
 #
 # Set-up, by console, said so: both own Sanctuary; RECRUITS settlers there by WorkshopParentScript.CreateActor in the host's game; Tenpines
-# Bluff and Sanctuary found on both maps; Abernathy Farm made the host's from afar. Real: the travels, by each player's own Pip-Boy map.
+# Bluff and Sanctuary found on both maps; Abernathy Farm made the host's from afar. Real: the travels, by each player's own Pip-Boy map
+# (by console Game.FastTravel where the pad can't work the map, said so).
 # Nothing is saved.
 #
 # Exit 0 when all held (REPRO: NO), 1 when something did not (REPRO: YES, each one named), 2 when the scene was not reached (VOID).
@@ -45,12 +46,21 @@ at_least() { [ "$("${@:2}")" -ge "$1" ] 2>/dev/null; }
 # the settlers that stand around the friend in their own game: all are copies, the friend has made none
 theirs() { dc vm 'actors 12000' | tr ';' '\n' | sed 's/^ //' | grep -E "^FF[0-9A-F]{6} '[^']*Settler" | grep -c 'dead=false off=false'; }
 unloaded() { [ "$(field "$(dc "$1" "refinfo $2")" cell)" = 00000000 ]; }
-# travel <who> <marker> <name>: that player's own map takes them there
+near_mark() {   # near_mark <who> <marker>: that player stands by it (the spot beside a big place can be 5500 from its marker)
+	awk -v a="$(dc "$1" pos)" -v b="$(dc "$1" "refinfo $2")" 'function at(s, k) { return match(s, " " k "=[-0-9.]+") ? substr(s, RSTART + 3, RLENGTH - 3) : 1e9 }
+		BEGIN { a = " " a; exit !(sqrt((at(a, "x") - at(b, "x")) ^ 2 + (at(a, "y") - at(b, "y")) ^ 2) <= 8000) }'
+}
+# travel <who> <marker> <name>: that player's own map takes them there. Where the pad can't work the map, this and the later travels are the
+# same travel asked for by console (Game.FastTravel), said so.
+MAP=1
 travel() {
-	dc "$1" focus >/dev/null; rmark "$1" travel
-	bash "$RIG/maptravel.sh" "$1" "$2" "$3" 2>&1 | tee -a "$REPRO_OUT/travel.log" | tail -1
-	[ "${PIPESTATUS[0]}" = 0 ] || verdict VOID "$1's map did not take them to $3 (travel.log)"
+	dc "$1" focus >/dev/null
+	if [ $MAP = 1 ]; then
+		bash "$RIG/maptravel.sh" "$1" "$2" "$3" >> "$REPRO_OUT/travel.log" 2>&1 || { MAP=0; say "the map could not be worked by the pad here ($(tail -1 "$REPRO_OUT/travel.log")): this and the later travels by console (Game.FastTravel, the same travel without the map)"; }
+	fi
+	if [ $MAP = 0 ]; then dc "$1" "console cgf \"Game.FastTravel\" $2" >/dev/null; sleep 4; fi
 	wait_ingame "$1" 60 || verdict VOID "$1 is not in play after the travel to $3"
+	wait_for 30 near_mark "$1" "$2" || verdict VOID "$1 did not come to $3 ($(dc "$1" pos | cut -c1-120))"
 	say "$1 is at $3"
 }
 

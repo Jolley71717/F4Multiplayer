@@ -10,7 +10,8 @@
 # ELSE     VOID when Sanctuary's area did not unload, as then nothing was tried.
 # SAVES    None, in either game.
 # SET-UP   By console, said so in the output: who owns Sanctuary and Abernathy Farm, three recruits (WorkshopParentScript.CreateActor, what
-#          a recruitment beacon calls), and the two places found on both maps. The travels are the Pip-Boy's own map, by the pad.
+#          a recruitment beacon calls), and the two places found on both maps. The travels are the Pip-Boy's own map, by the
+#          pad, or Game.FastTravel by console where the pad can't work the map, said so.
 title  A settlement stays yours while you travel, and its settlers with it
 cell   SanctuaryExt
 restore latest
