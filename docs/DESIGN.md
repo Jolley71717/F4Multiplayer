@@ -9275,7 +9275,7 @@ were short of, and events let go for want of room). The rig plan is `tools/rig/p
 reported, and the friend's take of used materials is refused). `tools/fastlane/elevator.lane` is the other way round: the bot
 builds an elevator and our game holds the copy. `wsuse <copy>` lists its buttons by their place from the car (`parts=`).
 
-## Shared workshop (src/game/SharedWorkshop.h, WorkshopSync.cpp)
+## Shared workshop (src/game/SharedWorkshop.h, WorkshopShared.h, WorkshopKeys.cpp, WorkshopMoves.cpp, WorkshopWaiting.cpp, WorkshopWorldPieces.cpp, WorkshopSync.cpp)
 
 **The ask.** Two players want to build one settlement: a friend's light on the host's generator, a friend's conveyor
 feeding the host's sorter. Settlement power (above) mirrors numbers across games; it can't put two players' pieces on one

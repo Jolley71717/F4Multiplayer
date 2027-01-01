@@ -3,6 +3,7 @@
 // What the parts of WorkshopSync share. The namespace is written in several files, one for each job: WorkshopSync.cpp (all
 // that isn't split off yet), WorkshopBuiltUse.cpp (using what someone built), WorkshopRacks.cpp (armor racks),
 // WorkshopPowered.cpp (which pieces are powered), WorkshopPowerAudit.cpp (no power grid of ours names a copy),
+// WorkshopKeys.cpp, WorkshopMoves.cpp, WorkshopWaiting.cpp, WorkshopWorldPieces.cpp (a friend's workshop mode; WorkshopShared.h),
 // WorkshopSettlers.cpp (their jobs, moves and supply lines), WorkshopPutAway.cpp (ours out of sight at a settlement another game runs),
 // WorkshopDamage.cpp (how wrecked they are) and WorkshopWorth.cpp (what they count for in a settlement). For those files alone: the rest of the mod uses WorkshopSync.h.
 
