@@ -9290,7 +9290,7 @@ were short of, and events let go for want of room). The rig plan is `tools/rig/p
 reported, and the friend's take of used materials is refused). `tools/fastlane/elevator.lane` is the other way round: the bot
 builds an elevator and our game holds the copy. `wsuse <copy>` lists its buttons by their place from the car (`parts=`).
 
-## Shared workshop (src/game/SharedWorkshop.h, WorkshopShared.h, WorkshopKeys.cpp, WorkshopMoves.cpp, WorkshopWaiting.cpp, WorkshopWorldPieces.cpp, WorkshopHosting.cpp, WorkshopSync.cpp)
+## Shared workshop (src/game/SharedWorkshop.h, WorkshopShared.h, WorkshopKeys.cpp, WorkshopMoves.cpp, WorkshopWaiting.cpp, WorkshopWorldPieces.cpp, WorkshopHosting.cpp, WorkshopPicks.cpp, WorkshopBenchUse.cpp, WorkshopSync.cpp)
 
 **The ask.** Two players want to build one settlement: a friend's light on the host's generator, a friend's conveyor
 feeding the host's sorter. Settlement power (above) mirrors numbers across games; it can't put two players' pieces on one
@@ -11254,7 +11254,7 @@ base, permanent, temporary, damage), `wsres sum <bench>` (its pieces as its reco
 `wsres can <ref>` (the engine's test on a piece), `wsres pip [text]` (the Pip-Boy's workshop data), `wsres mod <ref>
 <value> base|perm|temp|damage <delta>`, `wsres find <text>` (buildable objects by name).
 
-## The host's settlement figures (src/game/WorkshopNumbers.h, common/BenchNumbersBook.h, WorkshopSync.cpp)
+## The host's settlement figures (src/game/WorkshopNumbers.h, common/BenchNumbersBook.h, WorkshopFigures.cpp)
 
 At a settlement the host owns, a friend sees the host's figures: power (made and in use), food, water, defense, beds,
 people and happiness. The host's game is the only one that counts that settlement. Before, a friend's workshop bar
@@ -11269,7 +11269,7 @@ shown red), the happiness target less the happiness (the arrow) and the power ra
 members, only those that changed. It runs on menu events (2224975, 2224981), not every frame. (2225003, taken for the
 bar in the investigation, is the selected piece's info card and is left alone.)
 
-**The host's game** (`WorkshopNumbers::Reporter`, `NumbersFrame` in WorkshopSync.cpp), while its `bSharedWorkshop` is
+**The host's game** (`WorkshopNumbers::Reporter`, `NumbersFrame` in WorkshopFigures.cpp), while its `bSharedWorkshop` is
 on, reads once a second what its own bar would show at every settlement its player owns (the engine's list of every
 workshop, data 4797403, what `Workshop::QAllWorkshopsArray` 2194992 returns; loaded or not; the same getters,
 `WorkshopResources::ReadFigures`) and tells the session those whose figures differ from what it last told, all in one
