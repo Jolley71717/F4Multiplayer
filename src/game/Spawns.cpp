@@ -39,6 +39,8 @@
 #include "game/QuestStartRules.h"
 #include "game/QuestSync.h"
 #include "game/RadiantSync.h"
+#include "game/RaidGang.h"
+#include "game/RaidSettlements.h"
 #include "game/RefTag.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -198,6 +200,10 @@ namespace Spawns
 		std::unordered_set<std::uint32_t> ledMissNoted;  // linked to a living actor and calm, not led: said once each (ledMissLogged in all)
 		std::uint32_t                     ledMissLogged = 0;
 		std::uint32_t                     ledShared = 0, ledHeld = 0;
+		// The gang and the hired defenders of our player's raid (RaidGang.h), shared calm: as the led ones are kept.
+		RaidGang::Calm                    raidCalm;
+		std::unordered_set<std::uint32_t> raidHeldNoted;
+		std::uint32_t                     raidShared = 0, raidHeld = 0;
 		// Our companions made at run time (MadeCompanions.h: a robot built at the robot workbench), kept as the led ones are.
 		std::unordered_set<std::uint32_t> madeOffered;
 		std::unordered_set<std::uint32_t> madeHeldNoted;
@@ -1424,11 +1430,11 @@ namespace Spawns
 		}
 
 		// The quests whose own start made our NPC (an alias of theirs that creates its reference holds it, or a radiant's
-		// that places its actors by script: MadeByAlias), to a_fn(quest id). An alias the quest's script forced onto it, or
+		// that places its actors by script: MadeByAlias), to a_fn(quest id, the alias). An alias the quest's script forced onto it, or
 		// that its conditions filled with it, doesn't count otherwise: the NPC is some other quest's, or a settler's, and
 		// that quest's stop never deletes it.
 		template <class Fn>
-		void ForCreators(RE::Actor* a_actor, Fn&& a_fn)
+		void ForCreatingAliases(RE::Actor* a_actor, Fn&& a_fn)
 		{
 			const auto aliases = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraAliasInstanceArray>() : nullptr;
 			if (!aliases) {
@@ -1438,9 +1444,38 @@ namespace Spawns
 			for (const auto& entry : aliases->aliasArray) {
 				if (entry.quest && entry.alias && entry.alias->owningQuest == entry.quest &&
 					MadeByAlias(static_cast<std::uint16_t>(entry.alias->fillType), entry.quest->GetFormID(), a_actor->GetFormID())) {
-					a_fn(entry.quest->GetFormID());
+					a_fn(entry.quest->GetFormID(), *entry.alias);
 				}
 			}
+		}
+
+		// ... to a_fn(quest id).
+		template <class Fn>
+		void ForCreators(RE::Actor* a_actor, Fn&& a_fn)
+		{
+			ForCreatingAliases(a_actor, [&](std::uint32_t a_creator, const RE::BGSBaseAlias&) { a_fn(a_creator); });
+		}
+
+		// What our NPC is to a raid of our player's that is underway (RaidGang.h), and that raid's quest (0: none's).
+		struct RaidLook
+		{
+			RaidGang::Facts facts;
+			std::uint32_t   quest = 0;
+			std::uint32_t   alias = 0;  // the one that made it
+		};
+		RaidLook RaidLookOf(RE::Actor* a_actor, RE::PlayerCharacter* a_player)
+		{
+			RaidLook out;
+			ForCreatingAliases(a_actor, [&](std::uint32_t a_creator, const RE::BGSBaseAlias& a_alias) {
+				if (out.quest == 0 && RaidSettlements::Underway(a_creator)) {
+					out.quest = a_creator;
+					out.alias = a_alias.aliasID;
+					out.facts.ours = true;
+					out.facts.spokesperson = KindOfAlias(&a_alias) == QuestActors::AliasKind::kRef;
+				}
+			});
+			out.facts.fights = out.facts.ours && a_player && OursToShare(a_actor, a_player);
+			return out;
 		}
 
 		// Whether the quest's own start made our NPC (ForCreators): an alias of a_quest that makes its reference (an
@@ -2725,6 +2760,7 @@ namespace Spawns
 		void ForgetOffered(std::uint32_t a_local)
 		{
 			ledOffered.erase(a_local);
+			raidCalm.Forget(a_local);
 			madeOffered.erase(a_local);
 			ownFrames.erase(a_local);
 			reportedKeyed.erase(a_local);
@@ -2891,7 +2927,9 @@ namespace Spawns
 		}
 		// A quest alias's creature the session saw die (QuestAliasDeaths.h): our catch-up or our own run made it anew.
 		// Killed here and never shared, calm or fighting, so the fight that was won is not fought again in both games.
-		if (encounter.quest == 0 && ownedRadiant == 0 && HeldForAliasDeath(a_actor, local, now)) {
+		// Never of one a raid of ours made: each raid makes a gang of its own.
+		const auto raid = player && mayFollow && encounter.quest == 0 && ownedRadiant == 0 ? RaidLookOf(a_actor, player) : RaidLook{};
+		if (encounter.quest == 0 && ownedRadiant == 0 && raid.quest == 0 && HeldForAliasDeath(a_actor, local, now)) {
 			return 0;
 		}
 		if (sharesHeld) {
@@ -2921,11 +2959,32 @@ namespace Spawns
 				return 0;
 			}
 		}
+		// The gang, its spokesperson and the hired defenders of a raid of our player's (RaidGang.h): ours to share calm too, as plain
+		// spawns, from the moment they stand. One the raid settled at the workbench is a settler (above).
+		bool raidOne = false;
+		if (settlerBench == 0) {
+			switch (raidCalm.Look(local, raid.facts, [](std::uint32_t a_local) { return ours.Shares(a_local); })) {
+			case RaidGang::Verdict::kNo:
+				break;
+			case RaidGang::Verdict::kShare:
+				raidOne = true;
+				break;
+			case RaidGang::Verdict::kWait:
+				if (raidHeldNoted.size() >= MAX_BLOCKED_NOTED) {
+					raidHeldNoted.clear();
+				}
+				if (raidHeldNoted.insert(local).second) {
+					++raidHeld;
+					REX::INFO("Spawns: {:08X}, made by our raid {:08X}, waits: {} calm ones of our raids are shared already", local, raid.quest, raidCalm.Size());
+				}
+				return 0;
+			}
+		}
 		// A creature our game made that walks with an NPC our game runs (LedCreatures.h: a supply line's pack brahmin, GitHub
 		// #813): ours to share calm too, as a plain spawn, in one of LedCreatures::MAX_SHARED places. Past them it waits (said
 		// once); one that fights is a fight's spawn as before.
 		std::uint32_t ledBy = 0;
-		if (player && mayFollow && encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0) {
+		if (player && mayFollow && encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0 && !raidOne) {
 			std::erase_if(ledOffered, [](std::uint32_t a_local) { return !ours.Shares(a_local); });
 			const auto look = LedFactsOf(a_actor, player);
 			switch (LedCreatures::Decide(look.facts, ledOffered.size())) {
@@ -2961,7 +3020,7 @@ namespace Spawns
 		// refuses our companion: the Companions' own handling takes a plugin's reference only.
 		MadeCompanions::Facts made;
 		bool                  madeOne = false;
-		if (player && encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0 && ledBy == 0) {
+		if (player && encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0 && !raidOne && ledBy == 0) {
 			std::erase_if(madeOffered, [](std::uint32_t a_local) { return !ours.Shares(a_local); });
 			made = MadeFactsOf(a_actor, player);
 			switch (MadeCompanions::Decide(made, madeOffered.size())) {
@@ -2986,7 +3045,7 @@ namespace Spawns
 				return 0;
 			}
 		}
-		if (!player || (encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0 && ledBy == 0 && !madeOne && !OursToShare(a_actor, player))) {
+		if (!player || (encounter.quest == 0 && ownedRadiant == 0 && settlerBench == 0 && !raidOne && ledBy == 0 && !madeOne && !OursToShare(a_actor, player))) {
 			return 0;
 		}
 		// A calm encounter actor takes one of MAX_CALM places; past them it waits (said once), so a fight's spawns have the
@@ -3009,6 +3068,7 @@ namespace Spawns
 				encounter.quest != 0 ? "a random encounter's" :
 				ownedRadiant != 0    ? "a shared radiant's, made by its start" :
 				settlerBench != 0    ? "a settler of a settlement our game runs" :
+				raidOne              ? "made by our player's raid" :
 				ledBy != 0           ? "a creature walking with an NPC our game runs" :
 				madeOne              ? "a companion made at run time" :
 				                       "hostile to our player or fighting");
@@ -3031,6 +3091,9 @@ namespace Spawns
 			key = { settlerBench, 0 };
 			kind = Protocol::SpawnKind::kSettler;
 		} else if (encounter.quest == 0 && ownedRadiant != 0) {
+			kind = Protocol::SpawnKind::kPlain;
+		} else if (encounter.quest == 0 && raidOne) {
+			// No quest key and no twin, calm or fighting: a friend's own raid of the same quest made another gang.
 			kind = Protocol::SpawnKind::kPlain;
 		} else if (encounter.quest == 0 && ledBy != 0) {
 			// Calm, its leader's: no quest key and no twin (each game's quest makes its enemies, not this).
@@ -3093,6 +3156,10 @@ namespace Spawns
 			return 0;
 		}
 		settlersShared += settler;
+		if (raidOne) {
+			raidCalm.Reported(local, raid.facts);
+			++raidShared;
+		}
 		if (ledBy != 0 && ledOffered.insert(local).second) {
 			++ledShared;
 		}
@@ -3121,13 +3188,14 @@ namespace Spawns
 		}
 		radiantActorsShared += ownedRadiant != 0;
 		if (logged < LOGGED || (settler ? settlersShared <= LOGGED : kind != Protocol::SpawnKind::kPlain && (keyedReported <= LOGGED || encountersShared <= LOGGED)) ||
-			(ownedRadiant != 0 && radiantActorsShared <= LOGGED) || (ledBy != 0 && ledShared <= LOGGED) || (madeOne && madeShared <= LOGGED)) {
+			(ownedRadiant != 0 && radiantActorsShared <= LOGGED) || (ledBy != 0 && ledShared <= LOGGED) || (madeOne && madeShared <= LOGGED) || (raidOne && raidShared <= LOGGED)) {
 			++logged;
 			REX::INFO("Spawns: sharing {:08X} (base {:08X}) as {:08X}{}", local, base, *id,
 				settler                                  ? std::format(", our {} of workbench {:08X}{}", a_actor->race && (static_cast<std::uint32_t>(a_actor->race->data.flags) & QuestActors::RACE_ALLOWS_DIALOGUE) == 0 ? "animal" : "settler", key.quest, OursToShare(a_actor, player) ? "" : " (calm)") :
 				kind == Protocol::SpawnKind::kQuestActor ? std::format(", our quest {:08X}'s creature from alias {}", key.quest, key.alias) :
 				kind == Protocol::SpawnKind::kEncounter  ? std::format(", our encounter {:08X} '{}' alias {}{}", key.quest, QuestName(key.quest), key.alias, calm ? " (calm)" : "") :
 				ownedRadiant != 0                        ? std::format(", made by our shared radiant {:08X} '{}'{}", ownedRadiant, QuestName(ownedRadiant), OursToShare(a_actor, player) ? "" : " (calm)") :
+				raidOne                                  ? std::format(", {} of our raid {:08X} from alias {}{}", raid.facts.spokesperson ? "the spokesperson" : "one", raid.quest, raid.alias, raid.facts.fights ? "" : " (calm)") :
 				ledBy != 0                               ? std::format(", walking with our NPC {:08X} (calm)", ledBy) :
 				madeOne                                  ? std::format(", {}{}", MadeCompanions::Name(made), made.fights ? "" : " (calm)") :
 				                                           std::string{});
@@ -4017,6 +4085,8 @@ namespace Spawns
 		awaitingNoted.Clear();
 		ledOffered.clear();  // the loaded world's ids name other NPCs
 		ledHeldNoted.clear();
+		raidCalm.Clear();
+		raidHeldNoted.clear();
 		ledMissNoted.clear();
 		madeOffered.clear();
 		madeHeldNoted.clear();
@@ -4119,6 +4189,8 @@ namespace Spawns
 		awaitingNoted.Clear();
 		ledOffered.clear();
 		ledHeldNoted.clear();
+		raidCalm.Clear();
+		raidHeldNoted.clear();
 		ledMissNoted.clear();
 		madeOffered.clear();
 		madeHeldNoted.clear();
@@ -4199,11 +4271,13 @@ namespace Spawns
 		const bool encounterRuns = encounter.quest != 0 && QuestRunningHere(encounter.quest);
 		const auto ownedRadiant = mayFollow && (encounter.quest == 0 || !encounterRuns) ? OwnedRadiantOf(actor) : 0u;
 		const auto settlerBench = player && mayFollow && (encounter.quest == 0 || !encounterRuns) && ownedRadiant == 0 ? WorkshopSync::SettlerBenchToShare(*actor) : 0u;
+		const auto raid = player && mayFollow && (encounter.quest == 0 || !encounterRuns) && ownedRadiant == 0 && settlerBench == 0 ? RaidLookOf(actor, player) : RaidLook{};
+		const bool raidWaits = raidCalm.Look(local, raid.facts, [](std::uint32_t a_local) { return ours.Shares(a_local); }) == RaidGang::Verdict::kWait;
 		const auto look = LedFactsOf(actor, player);
 		const auto& f = look.facts;
 		const bool fights = player && OursToShare(actor, player);
 		const auto made = MadeFactsOf(actor, player);
-		const bool noOther = !encounterRuns && ownedRadiant == 0 && settlerBench == 0 && !(mayFollow && LedCreatures::Led(f));
+		const bool noOther = !encounterRuns && ownedRadiant == 0 && settlerBench == 0 && raid.quest == 0 && !(mayFollow && LedCreatures::Led(f));
 		const auto madeVerdict = player && noOther ? MadeCompanions::Decide(made, madeOffered.size()) : MadeCompanions::Verdict::kNo;
 		const bool madeWaits = madeVerdict == MadeCompanions::Verdict::kWait && !madeOffered.contains(local);
 		const bool madeOne = madeVerdict != MadeCompanions::Verdict::kNo && !madeWaits;
@@ -4240,19 +4314,21 @@ namespace Spawns
 			gate = "shared already";
 		} else if (sharesHeld) {
 			gate = "held by the dev channel (sharehold)";
+		} else if (raidWaits) {
+			gate = "a raid's calm one, waiting for a place";
 		} else if (madeWaits) {
 			gate = "a companion made at run time, waiting for a place";
-		} else if (!player || (!encounterRuns && ownedRadiant == 0 && settlerBench == 0 && !LedCreatures::Led(f) && !madeOne && !fights)) {
+		} else if (!player || (!encounterRuns && ownedRadiant == 0 && settlerBench == 0 && raid.quest == 0 && !LedCreatures::Led(f) && !madeOne && !fights)) {
 			gate = "calm and no rule's (not shared)";
 		} else if (SpawnBook::ShareBlock(base, Placeable(SpotOf(actor))) != SpawnBook::Block::kNone) {
 			gate = "blocked (no base or no place)";
 		}
 		return std::format(
-			"share {:08X} gate='{}' high={} level={} spawnId={:08X} copyOf={:08X} followedRadiant={:08X} encounter={:08X}{} ownedRadiant={:08X} settlerBench={:08X} fights={} "
+			"share {:08X} gate='{}' high={} level={} spawnId={:08X} copyOf={:08X} followedRadiant={:08X} encounter={:08X}{} ownedRadiant={:08X} settlerBench={:08X} raid={:08X} raidSpokesperson={} fights={} "
 			"base={:08X} led: links={} leader={:08X} creature={} vertibird={} leaderRunHere={} leaderNear={} ledFails='{}' ledOurs={} "
 			"made: current={} been={} canBe={} madeOurs={}",
 			local, gate, high, process ? static_cast<int>(process->processLevel) : -1, ours.IdOf(local), theirs.IdOf(local), followedRun, encounter.quest,
-			encounter.quest != 0 && !encounterRuns ? "(not running)" : "", ownedRadiant, settlerBench, fights, base, look.links, look.leader, f.creature, f.vertibird,
+			encounter.quest != 0 && !encounterRuns ? "(not running)" : "", ownedRadiant, settlerBench, raid.quest, raid.facts.spokesperson, fights, base, look.links, look.leader, f.creature, f.vertibird,
 			f.leaderRunHere, f.leaderNear, LedCreatures::Failing(f), ledOffered.size(), made.current, made.been, made.canBe, madeOffered.size());
 	}
 
@@ -4272,6 +4348,8 @@ namespace Spawns
 		       std::format(" vehicleCopiesWithheld={} vehicleCopiesGone={}", vehicleCopiesWithheld, vehicleCopiesGone) +  // friends' vehicles kept apart from ours (SpawnBook::VehicleWhy)
 		       // Our creatures that walk with an NPC our game runs (LedCreatures.h): shared now, shared so far, held for want of a place.
 		       std::format(" led: ledOurs={} ledShared={} ledHeld={}", std::ranges::count_if(ledOffered, [](std::uint32_t a_local) { return ours.Shares(a_local); }), ledShared, ledHeld) +
+		       // Those of our player's raids (RaidGang.h): the calm ones shared now, all shared so far, held for want of a place.
+		       std::format(" raidGang: raidGangCalm={} raidGangShared={} raidGangHeld={}", raidCalm.Size(), raidShared, raidHeld) +
 		       // Our companions made at run time (MadeCompanions.h), as the led ones; friends' ones with a copy here, and how often one was blocked.
 		       std::format(" made: madeOurs={} madeShared={} madeHeld={} madeTheirs={} madeBlocked={}",
 			       std::ranges::count_if(madeOffered, [](std::uint32_t a_local) { return ours.Shares(a_local); }), madeShared, madeHeld, companionCopies.size(), companionCopiesBlocked) +

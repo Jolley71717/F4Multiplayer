@@ -10239,6 +10239,26 @@ raid began since. A load forgets the reading. So there is no moment between.
 
 It is the same in a friend's game for the settlements they own and raid.
 
+### A raid's gang before the fight (src/game/RaidGang.h, Spawns.cpp)
+
+As a raid is agreed its quest makes the gang, its spokesperson and the defenders a settlement hires, and they stand about until the
+raider gives the word. They are the raider's game's own references, and calm, so nothing shared them before the first shot: a friend
+beside the raider saw nobody, and then a fight. Now whoever a raid of our player's made is shared from the moment it stands
+(`RaidSettlements::Underway`: from the raid's stage 20 until it is over, as read last; no while a save loads).
+
+- *Who:* an actor in an alias of the raid's quest that creates its reference, so a raid another plugin builds on the same script counts
+  too. The settlement's own settlers are not among them (the next section), and a raider the raid has settled at the workbench is a
+  settler.
+- *How:* a plain spawn, with no new message. It names no quest: a friend's own raid may run the same one, and their gang must never be
+  taken for ours. It goes on as the same spawn into the fight and after it.
+- *How many:* at most `RaidGang::MAX_CALM` (16) calm ones at once. The game's raids make up to seven, the spokesperson beside them,
+  who is in an alias for one alone and never waits. Past the sixteen one waits until a place is free or it fights.
+- *Whose:* the raider's game runs them, be it the host's or a friend's. The raid's quest runs in no other game, and nobody's player
+  or stand-in is put in a faction for it: the copies are in the factions of the raider's own.
+
+Log: `Spawns: sharing <ref> (base <base>) as <id>, one of our raid <quest> from alias <n> (calm)`. `net status`: `raidGangCalm=
+raidGangShared= raidGangHeld=`. Dev `sharewhy <ref>`: `raid= raidSpokesperson=`. Rig plan: `raid-gang`.
+
 ### A raid's dead (common/RaidBook.h, src/game/RaidDeaths.h, RaidGuard.h, RaidWard.cpp)
 
 A settler killed in a player's raid is dead in that player's world and in no other. Everybody else keeps theirs, the host too: the

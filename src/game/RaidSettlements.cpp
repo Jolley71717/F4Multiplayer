@@ -114,6 +114,7 @@ namespace RaidSettlements
 					}
 					continue;
 				}
+				raid.quest = quest->GetFormID();
 				raid.bench = bench->GetFormID();
 				raid.wasOwned = RE::BSScript::get<bool>(*owned);
 				raid.ownedNow = OwnerIsPlayer(bench.get());
@@ -164,6 +165,11 @@ namespace RaidSettlements
 			REX::INFO("RaidSettlements: the raid on the settlement of workbench {:08X} is over, or the world is another: it is {}our player's", id, owner ? "" : "no longer ");
 		}
 		return owns;
+	}
+
+	bool Underway(std::uint32_t a_quest)
+	{
+		return reading.Underway(a_quest, RaidHold::Reading::Clock::now());
 	}
 
 	void Frame()
