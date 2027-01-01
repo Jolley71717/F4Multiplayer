@@ -1137,7 +1137,14 @@ namespace LootTest
 		LootScope::ItemFacts Item(std::uint32_t a_item) override
 		{
 			if (Protocol::IsGearNumber(a_item)) {
-				return wire.Find(a_item) ? LootScope::ItemFacts{ .kind = LootScope::Item::kWeapon, .numbered = true } : LootScope::ItemFacts{};
+				const auto gun = wire.Find(a_item);
+				if (!gun) {
+					return {};
+				}
+				const auto known = items.find(gun->base);  // the base's facts, as the game's (WorldSync's EngineWorld)
+				auto       facts = known != items.end() ? known->second : LootScope::ItemFacts{ .kind = LootScope::Item::kWeapon };
+				facts.numbered = true;
+				return facts;
 			}
 			const auto it = items.find(a_item);
 			return it != items.end() ? it->second : LootScope::ItemFacts{ .kind = LootScope::Item::kMisc };

@@ -75,6 +75,16 @@ TEST("loot scope: weapons and armor never travel, modded, legendary or plain")
 	}
 }
 
+TEST("loot scope: a featured weapon or armor in shared storage is shared like any other")
+{
+	for (const auto kind : { Item::kWeapon, Item::kArmor }) {
+		CHECK(Every(CHEST, ItemFacts{ .kind = kind, .featured = true, .numbered = true }, Scope::kShared));
+		// Anywhere else, where it has no number, each player finds their own.
+		CHECK(Every(CHEST, ItemFacts{ .kind = kind, .featured = true }, Scope::kPersonal));
+		CHECK(OfPickup(ItemFacts{ .kind = kind, .featured = true }) == Scope::kPersonal);
+	}
+}
+
 TEST("loot scope: a workbench, a power armor frame and a vendor's chest are each player's, whatever the item")
 {
 	for (const auto& item : { AMMO, JUNK, ItemFacts{ .kind = Item::kWeapon }, ItemFacts{ .kind = Item::kKey } }) {

@@ -34,7 +34,7 @@ namespace LootScope
 	struct ItemFacts
 	{
 		Item kind = Item::kOther;
-		bool featured = false;    // the FeaturedItem keyword: bobbleheads and magazines
+		bool featured = false;    // the FeaturedItem keyword: bobbleheads and magazines, and a few weapons and armor (each player finds their own; in shared storage, numbered, one is as any other)
 		bool questAlias = false;  // the holder's stack of it fills a quest alias (only known for a take, and only on the receiver)
 		bool numbered = false;    // a weapon or armor by its class's number (GearWire.h), so mods, name and condition go with it
 	};
@@ -95,7 +95,7 @@ namespace LootScope
 		case Item::kBook:
 			return true;
 		default:
-			return a_item.featured || (a_direction == Direction::kTake && a_item.questAlias);
+			return (a_item.featured && !a_item.numbered) || (a_direction == Direction::kTake && a_item.questAlias);
 		}
 	}
 

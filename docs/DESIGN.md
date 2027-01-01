@@ -3595,7 +3595,8 @@ tests play two and three games through it against a real server (tests/LootGame.
   stack held in a quest alias), all weapons and armor, vendors and caps, what companions and settlers
   carry (any living NPC's inventory: trading with a companion, pickpocketing), settlement workbench
   storage (with the host's `bSharedStorage` on, a workbench of a settlement the host owns has one true copy instead:
-  below), power armor frames.
+  below), power armor frames. A few weapons and armor have the keyword too (the Broadsider, the Deliverer): each player
+  finds their own, and in shared storage, where a weapon has its number, one is shared like any other.
 - Shared: ammo, chems, food, junk and other loot in containers and on corpses.
 
 What our player's companion takes from such a container or corpse (told to loot it: +C750B0, ID 2229922) is reported as our
