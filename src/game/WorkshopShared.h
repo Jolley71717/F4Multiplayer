@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/WorkshopParts.h"
+#include "game/WorkshopSync.h"
 
 #include "BuildRules.h"
 #include "game/ConsoleQueue.h"
@@ -720,5 +721,556 @@ namespace WorkshopSync
 		void ServeRepair(const Protocol::WorkshopRequest& a_request);
 		void MakeRequests(Clock::time_point a_now);
 		void CountWiresLater(Clock::time_point a_now);
+
+		// ---- The rest in files of its own (WorkshopSaved, Making, Walks, Compare, Picks, Figures, BenchUse, Dev) ----
+
+		inline constexpr auto                BURIED_LOOK_INTERVAL = std::chrono::seconds(1);
+		inline constexpr std::size_t             MAX_BAD_ANCHORS_WARNED = 64;
+		// Workshop::WorkshopCanScrapRef(TESObjectREFR&, bool): whether workshop mode lets a player scrap
+		// the reference. Not one with the keyword that blocks scrapping; one whose base has a scrap
+		// recipe, or a misc item with components. The bool is false in the game's own scrap check
+		// (Workshop::CanScrapPlacementRef), which lets loose weapons, armor and misc items through.
+		inline constexpr REL::ID CAN_SCRAP_REF{ 0, 0, 2194959 };
+		// When a piece Create makes starts its scripts (OnInit, OnLoad, its power, activate and damage events).
+		enum class Scripts
+		{
+			kByData,    // a copy of another game's piece: not started if its base carries only the bookkeeping script (CopyScripts)
+			kAtFinish,  // the host's piece built for a friend: started once by the finish (FinishPiece), as the workshop starts one
+		};
+		void SayRefused(std::string_view a_whose, std::uint32_t a_ref, std::uint32_t a_base, std::uint32_t a_bench, PieceRefusals::Why a_why, std::string_view a_what);
+		RE::TESObjectCELL* CellFor(const Protocol::WorkshopItem& a_item);
+		bool SpotAttached(const Protocol::WorkshopItem& a_item);
+		WorkshopCells::Where WhereOf(const Protocol::WorkshopItem& a_item);
+		WorkshopCells::Where WhereScrapped(const Protocol::WorkshopItem& a_item);
+		void MoveTo(const Copy& a_copy, const Protocol::WorkshopItem& a_item);
+		void MoveAcross(const Copy& a_copy, const Protocol::WorkshopItem& a_item);
+		bool HoldsItems(RE::TESObjectREFR* a_ref);
+		void Remove(Copy& a_copy, const char* a_why);
+		RE::TESObjectREFR* FindExisting(const Protocol::WorkshopItem& a_item);
+		bool CopyAt(const Protocol::WorkshopItem& a_item);
+		void RefuseAnchor(const Protocol::WorkshopItem& a_item, const RE::TESObjectREFR* a_anchor);
+		WorkshopApply::Placeable CanPlace(const Protocol::WorkshopItem& a_item);
+		std::optional<Copy> Create(const Protocol::WorkshopItem& a_item, Scripts a_scripts = Scripts::kByData);
+		bool ScrapWorldRef(const Protocol::WorkshopItem& a_item);
+		bool WorldPieceEditApplies(const Protocol::WorkshopItem& a_item, RE::TESObjectREFR& a_bench, bool a_move);
+		// The game, as WorkshopApply sees it.
+		struct EngineWorld
+		{
+			using Copy = WorkshopSync::Copy;
+
+			// Its settlement is here, and the cell it stands in attached (SpotAttached): what waits for it is tried again then.
+			bool Loaded(const Protocol::WorkshopItem& a_item)
+			{
+				const auto cell = CellFor(a_item);
+				return cell && (cell->IsInterior() || SpotAttached(a_item));
+			}
+			void Refused(const Protocol::WorkshopItem& a_item, PieceRefusals::Why a_why)
+			{
+				SayRefused(std::format("player {}'s", a_item.playerId), a_item.refId, a_item.base, a_item.workshop, a_why, "not placed here");
+			}
+			WorkshopCells::Where     WhereOf(const Protocol::WorkshopItem& a_item) { return WorkshopSync::WhereOf(a_item); }
+			WorkshopCells::Where     WhereScrapped(const Protocol::WorkshopItem& a_item) { return WorkshopSync::WhereScrapped(a_item); }
+			// Named with a real workbench (else dropped, said once in the log), and within its reach.
+			bool InReach(const Protocol::WorkshopItem& a_item)
+			{
+				if (const auto anchor = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop); !IsWorkbenchAnchor(anchor)) {
+					RefuseAnchor(a_item, anchor);
+					return false;
+				}
+				return WorkshopSync::InReach(a_item);
+			}
+			auto                     StandingOf(const Copy& a_copy) { return WorkshopSync::StandingOf(a_copy); }
+			auto                     Refind(const Copy& a_copy) { return WorkshopSync::StandingOf(a_copy, true); }
+			void                     MoveTo(const Copy& a_copy, const Protocol::WorkshopItem& a_item) { WorkshopSync::MoveTo(a_copy, a_item); }
+			void                     MoveAcross(const Copy& a_copy, const Protocol::WorkshopItem& a_item) { WorkshopSync::MoveAcross(a_copy, a_item); }
+			// A copy made, or found standing from an earlier session: ours to remove, and out of workshop mode's reach. Noted with
+			// the workbench its report names, which a crafting station's copy reads as its settlement (CraftingWorkshop.h).
+			void Keep(const Copy& a_copy, const Protocol::WorkshopItem& a_item)
+			{
+				NoteCopy(a_copy, a_item.workshop, a_item.playerId);
+				WatchRack(a_copy);
+				if (const auto ref = Live(a_copy)) {
+					BlockInteraction(*ref);
+				}
+			}
+			WorkshopApply::Placeable CanPlace(const Protocol::WorkshopItem& a_item) { return WorkshopSync::CanPlace(a_item); }
+			std::optional<Copy>      Create(const Protocol::WorkshopItem& a_item)
+			{
+				auto made = WorkshopSync::Create(a_item);
+				if (made) {
+					Trace::Mark(Trace::MarkId::kWsCopy, made->id, a_item.refId);
+				}
+				return made;
+			}
+			// Destroys what the copy holds (its base's things: it was just made), as the workshop's own build does: there and
+			// then (EmptyNow), before the book's share of the piece goes in.
+			void Empty(const Copy& a_copy)
+			{
+				if (const auto ref = Live(a_copy)) {
+					EmptyNow(*ref);
+				}
+			}
+			bool                     ScrapWorldRef(const Protocol::WorkshopItem& a_item) { return WorkshopSync::ScrapWorldRef(a_item); }
+
+			void Discard(const Copy& a_copy)
+			{
+				Trace::Mark(Trace::MarkId::kWsCopyGone, a_copy.id);
+				ForgetCopy(a_copy);
+				auto copy = a_copy;
+				Remove(copy, "discarded: scrapped, moved, made again or the session ended");
+			}
+
+			// The same, but what our player kept in it goes into a_heir, the copy kept of the same piece (WorkshopApply::Place):
+			// now, or when the graveyard deletes it (Copy::heir, looked up again then).
+			void DiscardInto(const Copy& a_copy, const Copy& a_heir)
+			{
+				Trace::Mark(Trace::MarkId::kWsCopyGone, a_copy.id, a_heir.id);
+				ForgetCopy(a_copy);
+				auto copy = a_copy;
+				copy.heir = a_heir.id;
+				Remove(copy, "made again, or a leftover beside the copy kept");
+			}
+
+			bool OwnLoaded(const Protocol::WorkshopItem& a_item) { return SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId) != nullptr; }
+
+			// Whether it is loose here, at a workbench whose build area isn't loaded far enough to say if it may be taken in.
+			bool OwnWaits(const Protocol::WorkshopItem& a_item)
+			{
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
+				return ref && !ref->IsDisabled() && !ref->IsDeleted() && IsWorkbenchAnchor(bench) && JudgePiece(*ref, *bench, a_item.base).take == UnlinkedPiece::Take::kWait;
+			}
+
+			// Ours of a piece of the world a friend moved, if a friend may move it: the same object, standing, one of that
+			// workbench's own workshop items here too or a loose one that may become it (JudgePiece), and at a settlement whose
+			// pieces that player may arrange here (WorldPieceEditApplies, which says its own refusals).
+			std::optional<Copy> OwnPiece(const Protocol::WorkshopItem& a_item)
+			{
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
+				const char* why = nullptr;
+				if (!ref || ref->IsDisabled() || ref->IsDeleted()) {
+					why = "it is gone here";
+				} else if (!IsWorkbenchAnchor(bench)) {
+					why = "no workbench under the id it names";
+				} else if (const auto judged = JudgePiece(*ref, *bench, a_item.base); judged.take != UnlinkedPiece::Take::kLinked && judged.take != UnlinkedPiece::Take::kTakeIn) {
+					why = judged.why ? judged.why : "its workbench's build area isn't loaded";
+				}
+				if (why) {
+					static std::uint32_t logged = 0;
+					if (logged++ < 16) {
+						REX::INFO("WorkshopSync: player {}'s move of {:08X} (base {:08X}) at workbench {:08X} is not made here: {}", a_item.playerId, a_item.refId, a_item.base,
+							a_item.workshop, why);
+					}
+					return std::nullopt;
+				}
+				if (!WorldPieceEditApplies(a_item, *bench, true)) {
+					return std::nullopt;
+				}
+				return MakeCopy(ref->GetHandle(), Clock::now());
+			}
+
+			// A loose one OwnPiece let through: linked to the workbench, as the engine's drop did in the mover's game.
+			bool LinkOwn(const Copy& a_copy, const Protocol::WorkshopItem& a_item)
+			{
+				const auto ref = Live(a_copy);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
+				if (!ref || !bench || BenchOf(*ref)) {
+					return false;
+				}
+				LinkToBench(*ref, *bench);
+				return true;
+			}
+
+			std::optional<Copy> FindExisting(const Protocol::WorkshopItem& a_item)
+			{
+				const auto existing = WorkshopSync::FindExisting(a_item);
+				return existing ? std::optional<Copy>{ MakeCopy(existing->GetHandle(), Clock::now()) } : std::nullopt;
+			}
+
+			// Keep gave it the keyword (since 0.9.0); nothing else of ours, nor the game, gives a frame that one. Not a
+			// frame that holds anything: Delete hands back only a container's, and a player may have fitted that one out
+			// (or it is their own suit an earlier session took over), so it stays, pieces and all.
+			bool MadeByUs(const Copy& a_copy)
+			{
+				const auto ref = Live(a_copy);
+				return ref && Blocked(*ref) && !HoldsItems(ref.get());
+			}
+
+			// What FindExisting may take over or replace: it carries the keyword our copies carry (Keep gives it, saves keep it) and
+			// is no workshop object of the player's own. A copy that holds items qualifies (its contents are rescued as it goes).
+			bool CarriesKeyword(const Copy& a_copy)
+			{
+				const auto ref = Live(a_copy);
+				return ref && Blocked(*ref) && !IsWorkshopObject(ref.get());
+			}
+
+			bool OursAt(const Protocol::WorkshopItem& a_item) { return WorkshopSync::OursAt(a_item); }
+			bool CopyAt(const Protocol::WorkshopItem& a_item) { return WorkshopSync::CopyAt(a_item); }
+
+			// Only a copy of ours (it has the keyword Keep gives): never a loose thing of the same object.
+			std::optional<Copy> LeftoverAt(const Protocol::WorkshopItem& a_item)
+			{
+				const auto leftover = AtSpot(a_item, [](RE::TESObjectREFR* a_ref) { return !IsWorkshopObject(a_ref) && Blocked(*a_ref); });
+				return leftover ? std::optional<Copy>{ MakeCopy(leftover->GetHandle(), Clock::now()) } : std::nullopt;
+			}
+		};
+		inline constexpr auto CELL_LOOK_INTERVAL = std::chrono::seconds(1);
+		struct AttachedCell
+		{
+			std::uint32_t        id;
+			WorkshopCells::Where where;
+		};
+		// What links a build-area volume (a primitive) to its workbench: the form of the default object
+		// WorkshopLinkedPrimitiveKeyword, as Workshop::IsLocationWithinBuildableArea reads it.
+		inline constexpr REL::ID BUILD_AREA_KEYWORD{ 0, 0, 4797312 };
+		std::uint32_t SpaceOf(const RE::TESObjectCELL* a_cell);
+		bool IsBench(RE::TESObjectREFR* a_ref);
+		const char* WhyNotScrapped(RE::TESObjectREFR* a_ref);
+		RE::TESObjectCELL* CellOf(const SavedScraps::Cell& a_cell);
+		WorkshopCleared::Workshop ClearedWorkshop();
+		// The game, as SavedScraps::Walk asks it.
+		struct WalkEngine
+		{
+			bool host = false;  // the host's game walks
+
+			// The cell's references (their IDs), taken under its lock: the cell's own list changes as
+			// references come and go. Not ones made at runtime: ours, a copy, something dropped.
+			std::optional<SavedScraps::Snapshot> Refs(const SavedScraps::Cell& a_cell)
+			{
+				const auto cell = CellOf(a_cell);
+				if (!cell) {
+					return std::nullopt;
+				}
+				SavedScraps::Snapshot snapshot{ a_cell.persistent ? a_cell.id : SpaceOf(cell), {} };
+				const RE::BSAutoLock  l{ cell->spinLock };
+				snapshot.refs.reserve(cell->references.size());
+				for (const auto& ref : cell->references) {
+					if (ref && Protocol::IsShareableRef(ref->GetFormID())) {
+						snapshot.refs.push_back(ref->GetFormID());
+					}
+				}
+				return snapshot;
+			}
+
+			bool Attached(const SavedScraps::Cell& a_cell) { return CellOf(a_cell) != nullptr; }
+
+			// What the reference is to the walk. Only workbenches are looked for among a worldspace's
+			// persistent references (a_benchesOnly): no more is asked of one switched off there.
+			std::optional<SavedScraps::Seen> Examine(std::uint32_t a_id, bool a_benchesOnly)
+			{
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
+				if (!ref) {
+					return std::nullopt;
+				}
+				if (!ref->IsDisabled()) {
+					if (!a_benchesOnly) {
+						WorkshopCleared::SawStanding(ClearedWorkshop(), a_id);
+					}
+					return IsBench(ref.get()) ? SavedScraps::Seen::kBench : SavedScraps::Seen::kStanding;
+				}
+				if (a_benchesOnly || !ref->IsDeleted()) {
+					return SavedScraps::Seen::kOff;
+				}
+				return WhyNotScrapped(ref.get()) ? SavedScraps::Seen::kDeleted : SavedScraps::Seen::kScrapped;
+			}
+
+			bool Loaded(std::uint32_t a_id) { return SaveGuard::LookUp<RE::TESObjectREFR>(a_id) != nullptr; }
+
+			// Whether the piece stands in the workbench's build area: within its reach (the largest in the
+			// game, before the game's own test), and inside it (see WorkshopSync::InBuildArea).
+			bool InBuildArea(std::uint32_t a_bench, std::uint32_t a_ref)
+			{
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
+				return bench && ref && bench->data.location.GetDistance(ref->data.location) <= BUILD_REACH && WorkshopSync::InBuildArea(*bench, ref->data.location);
+			}
+
+			// Reports the piece scrapped at its workbench, as a scrap made in the session is; false if either
+			// is gone, or the report isn't taken.
+			bool Report(std::uint32_t a_ref, std::uint32_t a_bench)
+			{
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
+				if (!ref || !bench) {
+					return false;
+				}
+				// What the host had scrapped before the session goes from every world. At a settlement a friend's game runs, what
+				// that friend had scrapped is only hidden from the others, and told by that game (false: not in the ledger, so the next
+				// walk finds it again, should the settlement's runner change).
+				if (const auto runner = RunnerOf(a_bench); runner != 0 || !host) {
+					if (runner != 0 && runner == ourId) {
+						WorkshopCleared::SawScrapped(a_bench, a_ref);
+					}
+					return false;
+				}
+				return ReportRef(ref, bench, Protocol::WorkshopOp::kScrapped);
+			}
+		};
+		struct BuiltEngine
+		{
+			// Waits while the send queue is half full: the session's own building goes first.
+			bool Report(const BuiltWalk::Piece& a_piece)
+			{
+				{
+					std::scoped_lock l{ outLock };
+					if (outgoing.Size() >= SendPacer::WORKSHOP_QUEUED / 2) {
+						return false;
+					}
+				}
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_piece.ref) };
+				const auto                             bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_piece.bench);
+				if (a_piece.late && compare.Knows(a_piece.ref)) {
+					return true;  // reported since it was put in line (the workshop's own event)
+				}
+				// (Whose settlement it is may have changed while the piece was in line.)
+				if (ref && bench && !ref->IsDisabled() && !ref->IsDeleted() && SharesBuiltAt(a_piece.bench)) {
+					if (!a_piece.late) {
+						compare.Walked(a_piece.ref, ref->GetHandle().get_handle());
+					}
+					if (ReportRef(ref.get(), bench, Protocol::WorkshopOp::kPlaced) && a_piece.late) {
+						SettleLater(ref.get(), bench);  // the script that placed it may move it yet
+					}
+				}
+				return true;  // gone since: nothing to report
+			}
+		};
+		// The two picks of Workshop::UpdateForegroundReferenceJob that ask Workshop::IsInteractionBlocked (2195179: the
+		// reference has WorkshopBlockInteractionKeyword) at +0x4FA (a 5-byte call, the reference in rcx): the general pick
+		// (+3ABF60; what E, Store, Scrap and the wire's first end act on) and the wire pick (+3AB130; the wire's second end).
+		// The third, the snap magnet (2195313), is left as it is: a copy is never snapped to.
+		inline constexpr REL::ID     PICK_GENERAL{ 2195314 };
+		inline constexpr REL::ID     PICK_WIRE{ 2195312 };
+		inline constexpr REL::ID     IS_INTERACTION_BLOCKED{ 2195179 };
+		inline constexpr std::size_t PICK_BLOCKED_CALL = 0x4FA;
+		// Workshop::CanStoreRef(TESObjectREFR&) (+39F0A0), asked by Workshop::CanStorePlacementItem (+384BD0, which the menu's
+		// button hints ask every frame, and the Cancel key once) at +0x80 and by Workshop::RequestStorePlacementItem (+3853F0) at
+		// +0x8E. Both refuse a copy silently: the key's refusal is counted and said where the menu asks (MENU_STORE_CALL).
+		inline constexpr REL::ID     CAN_STORE_PLACEMENT_ITEM{ 2194963 };
+		inline constexpr REL::ID     REQUEST_STORE_PLACEMENT_ITEM{ 4477212 };
+		inline constexpr REL::ID     CAN_STORE_REF{ 2195195 };
+		inline constexpr std::size_t CAN_STORE_CALL = 0x80;
+		inline constexpr std::size_t REQUEST_STORE_CALL = 0x8E;
+		// Workshop::WorkshopCanScrapRef(TESObjectREFR&, bool) (CAN_SCRAP_REF above), asked by Workshop::CanScrapPlacementRef(bool)
+		// (+39E830, the Scrap button: the hints ask it every frame) at +0x188, refused silently, and by
+		// Workshop::RequestScrapPlacementItem (+385310; only the menu's XButton calls it) at +0x85, refused, counted and said.
+		// Its other callers (the general filter, the navmesh) are left alone: a copy must pass the general filter.
+		inline constexpr REL::ID     CAN_SCRAP_PLACEMENT_REF{ 2195192 };
+		inline constexpr REL::ID     REQUEST_SCRAP_PLACEMENT_ITEM{ 2194966 };
+		inline constexpr std::size_t CAN_SCRAP_CALL = 0x188;
+		inline constexpr std::size_t REQUEST_SCRAP_CALL = 0x85;
+		// The engine's scrap confirmation (ExamineConfirmMenu, opened by Workshop::RequestScrapRef with the rewards worked out
+		// from the piece's recipe) runs Workshop::RequestScrapCallback::OnAccept (+3C19C0) on Yes, which calls
+		// Workshop::ScrapReference(ContextData&, NiPointer<TESObjectREFR>&, BSTArray<BSTTuple<TESBoundObject*, uint>>* rewards)
+		// (+393F30) at +0x107 (a 5-byte call). For a copy of the host's piece that call becomes a request of the host
+		// (ScrapAcceptHook); the rest of OnAccept (the menu's "ItemScrapped", the sound, back to the selected recipe) runs as the
+		// engine wrote it, harmless. The host's own game scraps for a friend with the same function, a null rewards pointer
+		// (the engine then works the yield out itself; an empty array would give nothing), inside the bench and budget scopes.
+		inline constexpr REL::ID     SCRAP_ACCEPT{ 2195603 };
+		inline constexpr std::size_t SCRAP_ACCEPT_CALL = 0x107;
+		// The engine's store confirmation (a plain yes/no message box, MessageMenuManager::CreateYesNoMessage, opened by
+		// Workshop::RequestStorePlacementItem once CanStoreRef passed the piece) runs Workshop::RequestStoreCallback's Run (+3B8180,
+		// the callback's vtable[1], the button in dl: only 0, Yes, goes on) which calls Workshop::DestroyItem(ContextData&,
+		// NiPointer<TESObjectREFR>&, bool store, bool onlyDisconnect, bool quiet) (+393220) at +0xDE (a 5-byte call: rcx the
+		// callback's ContextData copy at +0x18, rdx a local NiPointer of the piece, r8b 1, r9d 0, [rsp+20h] 0; nothing of rax read
+		// after). For a copy of the host's piece that call becomes a request of the host (StoreAcceptHook); the rest of Run (the
+		// placement handle cleared, back to the selected recipe) runs as the engine wrote it, harmless. The host's own game stores
+		// for a friend with the same function (store, not only disconnecting, quiet) inside the bench and budget scopes.
+		inline constexpr REL::ID     STORE_ACCEPT{ 2195501 };
+		inline constexpr std::size_t STORE_ACCEPT_CALL = 0xDE;
+		// Workshop::ExtraData::UseDeletedItem(TESObjectREFR&) (+388950): takes one of the reference's base off the workbench's stored
+		// list (the entry removed at 0), as placing a piece from the store does; true when it found one. The dev stand-in for
+		// placing a stored piece back (wsstored <bench> use <ref>), nothing else.
+		inline constexpr REL::ID USE_DELETED_ITEM{ 2195009 };
+		// The grab. Workshop::SetSelectedEditItem (2195119) is not it: the general pick calls it every frame for whatever the
+		// crosshair is on (the highlight; workshop mode's placement item, PLACEMENT_ITEM, is that piece at idle), and a copy must
+		// be highlighted to be wired. The menu's user event handler (+B2C170) grabs on Accept: with no new piece and nothing held,
+		// it asks Workshop::WorkshopCanSelectRef(TESObjectREFR&) (+384880; a hash list of bases the player may never move,
+		// which a copy passes) of the highlighted piece at +0x148D, and only then repairs it (RequestRepairItem) or picks it up
+		// (UpdateActiveEdit, the ItemGrabbedEvent). Refused there, counted and said. Workshop::CanSelectPlacementRef (+384CD0, the
+		// Move button's hint, every frame) asks it at +0x80: refused silently.
+		inline constexpr REL::ID     WORKSHOP_MENU_EVENT{ 2224981 };
+		inline constexpr REL::ID     WORKSHOP_CAN_SELECT_REF{ 2194958 };
+		inline constexpr REL::ID     CAN_SELECT_PLACEMENT_REF{ 2194964 };
+		inline constexpr std::size_t MENU_SELECT_CALL = 0x148D;
+		inline constexpr std::size_t CAN_SELECT_CALL = 0x80;
+		// The menu's Cancel with nothing held and not placing a new piece asks Workshop::CanStorePlacementItem() at +0xA5B, and
+		// stores the highlighted piece when it may (else workshop mode's own Cancel): the Store key's one call, where its
+		// refusal of a copy is counted and said.
+		inline constexpr std::size_t MENU_STORE_CALL = 0xA5B;
+		// The general pick, read whole (1.11.240): Workshop::UpdateForegroundReferenceJob (2194909, +3820F0), run each frame by a
+		// job (JobListManager, +BD5980) with a Workshop::ContextData made from the player (+3897F0: the ray is the player's
+		// GetEyeVector(origin, direction, false), not the camera), calls it at +0x46 while no new piece is being placed and none
+		// is held. It casts a 0.1-unit shape 600 units along that ray through the cell's havok world (hknpWorld::castShape, every
+		// layer but the actor zone and the navcut), sorts the hits near to far (the collector's sort, 2256236, at +0x3ED), and
+		// for each: a trigger body is skipped; one with no reference (TESHavokUtilities::FindBodyIdRef, 2208693, at +0x469) that
+		// is static or terrain ends the search; the player (the PlayerCharacter singleton, by address), a marker or a primitive
+		// is skipped; a door is taken as its linked reference; then the pick test (IsInteractionBlocked, +0x4FA, hooked above)
+		// and the general filter (2195585, +3BF6F0, at +0x511: a workshop item, or one the player could scrap, build, store or
+		// carry, inside the open workbench's build area, never a used furniture marker). The first reference to reach the test
+		// ends the search: highlighted (+3B7D30, Workshop::SetSelectedEditItem's caller) if it passes both, nothing highlighted
+		// if either refuses it (the "general" flag, r13b, sets the stop at +0x5CD). So whatever stands in front, refused, hides
+		// what is behind it. A friend's stand-in is no player to the engine: standing between the eye and a piece (or on the
+		// player's own spot, where the cast starts inside it) it was refused by the filter and ended every search (the rig's
+		// run at 98d80fd3: "00000014:skipped 00000014:skipped body3413:no-ref FF00103A:filter-no", FF00103A the host's
+		// stand-in, whichever way the VM looked). The hits' call names a stand-in the player, so the engine passes it by as it
+		// passes the player, in the general pick and the wire pick (2195312, the same loop: its FindBodyIdRef call is at +0x469
+		// too). The filter's own call admits a copy the test admitted (a copy is no workshop item of ours, and the filter's other
+		// tests were never written for one), when the copy belongs to the open workbench (the filter's build-area test, kept).
+		inline constexpr REL::ID     FOREGROUND_JOB{ 2194909 };
+		inline constexpr std::size_t FOREGROUND_PICK_CALL = 0x46;
+		inline constexpr REL::ID     FIND_BODY_REF{ 2208693 };
+		inline constexpr std::size_t PICK_HIT_CALL = 0x469;
+		inline constexpr REL::ID     GENERAL_FILTER{ 2195585 };
+		inline constexpr std::size_t PICK_FILTER_CALL = 0x511;
+		// The wire pick's run (1.11.240): the job calls it at +0xCC (the same lambda and context, the flag 0) every frame the
+		// placement item is a wire (TESObjectREFR::IsSpline): one held, and also one only highlighted at idle, when the general
+		// pick has run first in the same frame (the job runs the general pick only with nothing selected or its byte 430f6ee8
+		// 0, at idle; a held wire runs the wire pick alone). Its loop is the general pick's, with its own filter at +0x511:
+		// Workshop's wire filter (2195584, +3BF4B0) passes a reference with the workshopPowerConnection actor value or the
+		// power keyword (4797192, read below; both the base's, so a copy of a piece that has one has it too), passes the
+		// wire's first end, and refuses a reference the bench's grids already connect to the first end. A piece with neither
+		// (a light bulb, 000560DF) is no wire end in any game: the filter refuses it, copy or not.
+		// It asks nothing of owners, workbenches or the build area. What it passes is the wire's target (SetWireTarget,
+		// 2195498, at +0x5C1: its handle in WIRE_TARGET), and the placement update's spline status (2195059) says whether the
+		// wire may go there: CAN_PLACE below is that status (SharedWorkshop::WireStatusName). Watched only: a copy needs nothing
+		// at the wire filter that the pick test (hooked above) doesn't already give it.
+		inline constexpr std::size_t FOREGROUND_WIRE_CALL = 0xCC;
+		inline constexpr REL::ID     WIRE_FILTER{ 2195584 };
+		// The cast's hits, read for the pick watch once sorted: the collector (hknpAllHitsCollector) holds them at +0x20 and
+		// their count at +0x28; each is a hknpCollisionResult of 0x60 bytes: the hit's position in havok units at +0x00, the
+		// fraction of the cast at +0x20, the body id at +0x40 and its shape's collision filter info at +0x4C (the layer in its
+		// low seven bits), as the pick's loop reads them.
+		inline constexpr REL::ID     PICK_SORT{ 2256236 };
+		inline constexpr std::size_t PICK_SORT_CALL = 0x3ED;
+		inline constexpr std::size_t CAST_HITS = 0x20;
+		inline constexpr std::size_t CAST_COUNT = 0x28;
+		inline constexpr std::size_t CAST_STRIDE = 0x60;
+		inline constexpr std::size_t CAST_FRACTION = 0x20;
+		inline constexpr float       CAST_REACH = 600.0f;  // the cast's length (the constant at +2483E54): a fraction of it is a distance
+		inline constexpr std::size_t CAST_BODY = 0x40;
+		inline constexpr std::size_t CAST_FILTER = 0x4C;
+		using IsBlockedFn = bool (*)(RE::TESObjectREFR&);
+		using CanStoreFn = bool (*)(RE::TESObjectREFR&);
+		using UseDeletedFn = bool (*)(RE::Workshop::ExtraData*, RE::TESObjectREFR&);
+		using GeneralPickFn = void (*)(void*, RE::Workshop::ContextData&, bool);  // the pick's lambda, the context, "general"
+		using FindBodyRefFn = RE::TESObjectREFR* (*)(void*, std::uint32_t);      // hknpBSWorld&, hknpBodyId (four bytes, by value)
+		using GeneralFilterFn = bool (*)(void*, RE::TESObjectREFR&);
+		using PickSortFn = void (*)(void*);                                       // the cast's collector
+
+		extern std::uint32_t refound;  // copies found again under their ID, their handle naming nothing (Live)
+		extern std::uint32_t recordsDropped;  // references of ours gone with their record of changes dropped (Bury)
+		extern std::uint32_t recordsNone;
+		extern std::uint32_t recordsKept;
+		extern std::uint32_t recordsPersistent;
+		extern std::uint32_t basesDropped;  // runtime bases of buried actors (a templated turret's) whose record went with the actor's (WorkshopApply::DropsBaseRecord)
+		extern std::uint32_t reburied;  // buried ones found back alive and buried again
+		extern std::uint32_t reburyGivenUp;
+		extern Clock::time_point nextBuriedLook;
+		extern bool inSession;  // welcomed, and not left since: a link failure stays in it (under outLock)
+		extern std::uint32_t editsResent;  // our reports sent again
+		extern std::uint32_t editsOvertaken;
+		extern WorkshopApply::Twins<Key> twins;  // reports another friend's copy stands for (WorkshopApply::TwinOf)
+		extern std::uint32_t worldScrapped;  // pieces of the world itself (a settlement's junk) scrapped by someone else
+		extern std::uint32_t anchorRefused;  // named something that is no workbench here as their workbench
+		extern std::uint32_t scrapRefused;  // scraps of the world refused: not junk workshop mode scraps, or outside the build area
+		extern std::unordered_set<std::uint32_t> scrapsDeferred;
+		extern UnlinkedPiece::HeldScraps scrapsHeld;
+		extern std::unordered_set<std::uint32_t> badAnchorsWarned;
+		extern std::uint32_t itemsRescued;  // copies of containers that held what we kept in them, emptied into our inventory first
+		extern std::uint32_t itemsHandedOn;
+		extern std::unordered_set<std::uint32_t> stockedBases;  // container bases refused for what they hold (logged once each)
+		extern std::uint32_t unplaceable;  // reports of a base we don't have, or that workshop mode doesn't build
+		extern std::uint32_t scriptsAtCreate;  // pieces Create made with their scripts started there (a copy whose base runs some)
+		extern std::uint32_t scriptsAtFinish;  // the host's pieces for a friend, made with their scripts left to the finish
+		extern std::uint32_t copiesWithoutScripts;  // copies made with none started: only the bookkeeping script (CopyStartsScripts)
+		extern std::unordered_set<std::uint32_t> inertBases;  // those copies' bases (logged once each)
+		extern std::unordered_set<std::uint32_t> unplaceableBases;  // logged once each
+		extern std::int64_t applyUsMax;  // the longest frame's placing, in microseconds
+		extern WorkshopAudit::Audit audit;  // under auditLock
+		extern std::optional<std::chrono::steady_clock::time_point> lastAuditFrame;  // under auditLock
+		extern std::uint32_t reportedUnheard;  // ever: past the cap (under reportedLock)
+		extern PieceRefusals::Gate refusals;  // under refusalsLock
+		extern std::uint32_t settledAgain;
+		extern std::uint32_t putBack;  // pieces drawn where they stand again (WorkshopSettle::PutBack)
+		extern std::atomic<std::uint32_t> eventsPosted;  // workshop events that came off the main thread, their work posted
+		extern std::atomic<std::uint32_t> eventsDropped;
+		extern std::uint32_t wiresDrawn;
+		extern bool blockCopies;  // dev (wspower block off): copies can be picked, to try the repair
+		extern std::uint32_t copiesBlocked;
+		extern SavedCopies::Book savedCopies;  // the loaded save's, not settled yet (main thread)
+		extern std::mutex savedCopiesLock;
+		extern std::vector<SavedCopies::Entry> savedCopiesRead;  // the record a load read, until the load's end takes it (under the lock)
+		extern std::vector<std::uint8_t> savedCopiesRecord;  // the record for the save under way, made before it (under the lock)
+		extern Clock::time_point nextSavedCopiesLook;
+		extern std::atomic<std::int64_t> claimInputAt;
+		extern std::set<std::uint32_t> attachedCells;  // the cells attached at the last look
+		extern SavedScraps::Walk<WalkEngine> walk;
+		extern Clock::time_point lastSend;  // when the walk's reports last had their turn
+		extern std::uint32_t builtWorld;  // the worldspace whose persistent cell was looked over
+		extern std::uint32_t benchWorld;  // the worldspace whose persistent cell was looked over for workbenches
+		extern std::atomic<std::uint32_t> craftingAtCopies;  // gathers at a copy of a friend's station, read from our workbench
+		extern std::atomic<std::uint32_t> craftingUnbenched;
+		extern IsBlockedFn originalIsBlocked;
+		extern CanStoreFn originalCanStore;
+		extern GeneralPickFn originalGeneralPick;
+		extern FindBodyRefFn originalFindBodyRef;
+		extern GeneralFilterFn originalGeneralFilter;
+		extern GeneralPickFn originalWirePick;
+		extern GeneralFilterFn originalWireFilter;
+		extern PickSortFn originalPickSort;
+		extern bool picksInstalled;
+		extern std::atomic<std::uint32_t> wirePickRuns;  // the wire pick's calls (each frame the placement item is a wire)
+		extern std::atomic<std::uint32_t> wireTargets;
+		extern std::atomic<std::uint32_t> wireFilterCopyNo;  // copies the wire filter refused (the first few logged, with why)
+		extern std::atomic<std::uint32_t> wireFilterCopyYes;
+		extern std::atomic<std::uint32_t> pickRuns;  // the general pick's calls (each frame workshop mode is up and idle)
+		extern std::atomic<std::uint32_t> pickCopyHits;  // ray hits on a copy (a body of one, whatever came of it)
+		extern std::atomic<std::uint32_t> pickCopyRefused;
+		extern std::atomic<std::uint32_t> filterAdmitted;  // admitted copies the general filter refused, admitted at its call
+		extern std::atomic<std::uint32_t> filterOtherBench;
+		extern std::atomic<std::uint32_t> standInsPassed;  // hits on a friend's stand-in, passed by as the player (either pick)
+		extern std::optional<bool> sharedDev;  // wsmode: the rule forced on or off
+		extern std::atomic<bool> admitsCopies;  // the hooks' gate: the rule on, in a session, not the host (set each frame)
+		extern std::atomic<std::uint32_t> picksAdmitted;  // the pick test let a copy through (every frame the crosshair is on one)
+		extern std::atomic<std::uint32_t> scrapAllRefused;  // the console's ScrapAll refused (InstallScrapAll: a friend's game in a session)
+		extern std::atomic<std::uint32_t> scrapAllRun;
+		extern std::uint32_t hiddenShown;
+		extern std::uint32_t answersLate;  // no answer in ANSWER_WAIT: taken as refused
+		extern std::uint32_t answersUnknown;  // answers to no request of ours
+		extern std::uint32_t straysFound;  // in-session pieces of ours a grid still named (AuditStrays)
+		extern std::uint32_t requestsReasked;
+		extern std::uint32_t answersLateAdopted;  // applied answers that came after ANSWER_WAIT: adopted all the same
+		extern std::uint32_t answeredAtSpot;  // (the host) a build asked with no memory of it, whose piece of ours stood at its spot: answered with it
+		extern std::uint32_t answeredAgain;
+		extern std::uint32_t buildsTakenBack;
+		extern std::uint32_t wiresCountedAtRemoval;
+		extern WorkshopNumbers::Reporter numbersReporter;  // the host's game: what the session was told
+		extern WorkshopNumbers::Announcer numbersAnnouncer;  // a friend's game: the line said on entering workshop mode
+		extern bool numbersServed;  // the host's game told figures this session
+
+		void TakeReported();
+		void ShapeWire(RE::TESObjectREFR& a_ref, const Protocol::WireShape& a_shape);
+		void MendWire(RE::TESObjectREFR& a_ref);
+		bool SafeToDelete(RE::TESObjectREFR& a_ref, Clock::time_point a_now, Clock::duration a_age);
+		void LookAtSavedCopies(Clock::time_point a_now, bool a_mayClaim, bool a_inSession);
+		void LookAtBuried(Clock::time_point a_now, bool a_cellsAttached);
+		std::string WhyNoTurret(const RE::TESBoundObject& a_base);
+		bool ComesStocked(const RE::TESBoundObject* a_base);
+		void TryPendingNear(const WorkshopCells::Where& a_cell);
+		void TryPendingScrapsIn(std::uint32_t a_cell);
+		std::vector<AttachedCell> NewlyAttachedCells(std::vector<WorkshopCells::Where>* a_all = nullptr);
+		bool CellLooked(std::uint32_t a_cell);  // the cell look has seen this cell attached (defined with it, below)
+		RemoteEdits::BuildArea BuildAreaState(const RE::TESObjectREFR& a_bench);
+		void OfferAndReportBuilt(const std::vector<std::uint32_t>& a_cells);
+		void AuditFrame(Clock::time_point a_now);
+		void CompareFrame(Clock::time_point a_now, bool a_host);
+		void ClearWalk();
+		void QueueWalks(const std::vector<AttachedCell>& a_fresh);
+		void WalkAndSend(Clock::time_point a_now, bool a_host);
+		void NoteBenches(const std::vector<AttachedCell>& a_fresh);
+		bool InHand(std::uint32_t a_handle);  // the piece held, or the ghost of a new one
+		bool IsStandIn(RE::TESObjectREFR& a_ref);
+		void NumbersFrame(Clock::time_point a_now);
 	}
 }

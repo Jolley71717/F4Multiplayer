@@ -159,18 +159,18 @@ All of these already checked the call and stepped aside. Now each chains to what
 | SyncAnimProbe.cpp:216 (dev) | paired start +811860 (ID 2214431) | idle start +CE97A0, restart +CE9A70 | 2 | Common |
 | TextureWait.cpp:368 | PositionPlayerJob::Run | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
 | VatsTargets.cpp:228 | VATS IsValidTarget +B16220 (ID 2224729) | four target scans | 4 | Common |
-| WorkshopSync.cpp:8540 | the workshop bar's 13 figures | bar fill +B33110 (ID 2225013) | 13 | one hook each |
-| WorkshopSync.cpp:8711 | workshop picks (scrap, store, select, interaction checks) | nine checks | 11 | all or none, and sites sharing an original reach one function |
-| WorkshopSync.cpp:8720 | the picks' own calls (runs +3ABF60 +3AB130, cast sort +12A44E0, body ref +6AD2F0, filters +3BF6F0) | two picks | 8 | Pick and Joins per shared original |
-| WorkshopSync.cpp:10049 | Local Leader rank +C923C0, caravan filter +B3ABF0, transfer event | caravan menu +B39C70 | 3 | all or none |
-| WorkshopSync.cpp:10267 | send give command +52C310 (ID 2201591) | command mode +D733A0 (ID 2233152) | 1 | |
+| WorkshopFigures.cpp | the workshop bar's 13 figures | bar fill +B33110 (ID 2225013) | 13 | one hook each |
+| WorkshopPicks.cpp | workshop picks (scrap, store, select, interaction checks) | nine checks | 11 | all or none, and sites sharing an original reach one function |
+| WorkshopPicks.cpp | the picks' own calls (runs +3ABF60 +3AB130, cast sort +12A44E0, body ref +6AD2F0, filters +3BF6F0) | two picks | 8 | Pick and Joins per shared original |
+| WorkshopSettlers.cpp | Local Leader rank +C923C0, caravan filter +B3ABF0, transfer event | caravan menu +B39C70 | 3 | all or none |
+| WorkshopSettlers.cpp | send give command +52C310 (ID 2201591) | command mode +D733A0 (ID 2233152) | 1 | |
 | WorkshopPutAway.cpp (InstallCountAway) | count a workbench's linked references +3A71D0 (ID 2195260) | the workshop's recount +386240 (ID 2194984) | 1 | without it none of a friend's own runtime settlers is put away: they stand beside the host's |
 | WorkshopPowered.cpp (InstallProduce) | IsPowered +382530 (ID 2194916) | can produce +3868C0 (ID 2194986) | 1 | |
 | WorkshopPowered.cpp (InstallLights) | IsPowered +382530 (ID 2194916) | light generation +454880 (ID 2198256) | 1 | |
-| WorkshopSync.cpp:10941 | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
-| WorkshopSync.cpp:10956 | IsActivationBlocked +514430 (ID 2201146) | find nearby workshop +37D5C0 (ID 2194879) | 1 | |
-| WorkshopSync.cpp (InstallBenchDoor) | Workshop::StartWorkshop +3960A0 (ID 2195134) | start nearby workshop +37D640 (ID 2194880), +37E390 (ID 2194903; a tail jump, hooked as one) | 2 | Pick and Joins |
-| WorkshopSync.cpp:11034 | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 2 | the second for a power armor frame's station |
+| WorkshopBenchUse.cpp | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
+| WorkshopBenchUse.cpp | IsActivationBlocked +514430 (ID 2201146) | find nearby workshop +37D5C0 (ID 2194879) | 1 | |
+| WorkshopBenchUse.cpp (InstallBenchDoor) | Workshop::StartWorkshop +3960A0 (ID 2195134) | start nearby workshop +37D640 (ID 2194880), +37E390 (ID 2194903; a tail jump, hooked as one) | 2 | Pick and Joins |
+| WorkshopBenchUse.cpp | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 2 | the second for a power armor frame's station |
 
 ## Slot and pointer hooks (`WriteSafeData`)
 
@@ -183,9 +183,9 @@ INFO line when the slot already held another plugin's hook.
 | RollHook.cpp:686 | TESNPC CopyFromTemplateForms +6580A0 (ID 2207448) | checked |
 | Storage.cpp:1284 | the scripts' AddItem and RemoveItem functor Run (IDs 2253314, 2253317) | checked |
 | CreationsReply.cpp:67 | the Creations server check's callback +B04960 (ID 11752899) | checked |
-| WorkshopSync.cpp:10048 | a reference's GetActorValue +507ED0 (ID 2201003) | checked |
-| WorkshopSync.cpp:10287 | Actor's HasKeyword thunk (vtable ID 48089 slot 1) | checked. The thunk's own bytes are still checked too. |
-| WorkshopSync.cpp:11008 | the console's ScrapAll execute +5FA9A0 (ID 2205648) | checked |
+| WorkshopSettlers.cpp | a reference's GetActorValue +507ED0 (ID 2201003) | checked |
+| WorkshopSettlers.cpp | Actor's HasKeyword thunk (vtable ID 48089 slot 1) | checked. The thunk's own bytes are still checked too. |
+| WorkshopBenchUse.cpp | the console's ScrapAll execute +5FA9A0 (ID 2205648) | checked |
 | Dialogue.cpp (Install) | the player's SetCurrentScene +C5C390 (ID 4484329), PlayerCharacter slot 0x5D | checked |
 | Compass.cpp:371, 392 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
 | Equipment.cpp:3054, 3058 | ContainerMenu ProcessMessage and AdvanceMovie | chained |
