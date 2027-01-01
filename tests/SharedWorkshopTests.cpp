@@ -510,6 +510,22 @@ TEST("shared workshop: a request that can't be sent is answered here as the serv
 	CHECK(!LacksBench(Why::kApplied, BENCH, BENCH));  // a piece made, not one lacked
 }
 
+TEST("shared workshop: a piece the plugins placed is the runner's at a friend's settlement, so no wire to it is asked of the host")
+{
+	constexpr std::uint32_t HOSTS = 1, FRIENDS = 2;
+	CHECK(OwnerOfPlaced(0, HOSTS) == HOSTS);
+	CHECK(OwnerOfPlaced(FRIENDS, HOSTS) == FRIENDS);
+	CHECK(OwnerOfPlaced(FRIENDS, 0) == FRIENDS);  // a dedicated server has no host's game
+	// As TakeWire judges it: a request only with both ends the host's.
+	const auto wire = [&](std::uint32_t a_runner, std::uint32_t a_copyOf) {
+		const auto placed = OwnerOfPlaced(a_runner, HOSTS);
+		return KindOfWire(WireEnd::kCopy, WireEnd::kPlaced, a_copyOf == placed && a_copyOf == HOSTS);
+	};
+	CHECK(wire(0, HOSTS) == WireKind::kRequest);
+	CHECK(wire(FRIENDS, HOSTS) == WireKind::kMixed);
+	CHECK(wire(FRIENDS, FRIENDS) == WireKind::kMixed);  // the runner's own: not asked of the host either
+}
+
 TEST("shared workshop: a wire is ours with both ends ours, a request with both ends one builder's copies, and mixed otherwise")
 {
 	CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kOurs, false) == WireKind::kOwn);
@@ -891,6 +907,15 @@ namespace
 			}
 		}
 	};
+}
+
+TEST("shared workshop: a wire nobody gave a thickness is drawn as thick as any other, and any other keeps its own")
+{
+	CHECK(WireThickness(UNSET_WIRE_THICKNESS) == WIRE_THICKNESS);
+	CHECK(WireThickness(WIRE_THICKNESS) == WIRE_THICKNESS);
+	CHECK(WireThickness(2.0f) == 2.0f);
+	CHECK(WireThickness(9.5f) == 9.5f);
+	CHECK(WireThickness(Protocol::WireShape{}.thickness) == WIRE_THICKNESS);
 }
 
 TEST("shared workshop: the host strings a friend's wire with the connection last to decide its ends' power, so the light it wires stays powered")

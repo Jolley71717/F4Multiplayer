@@ -315,6 +315,7 @@ workshop.shared.bench_unopened = 主机还没有打开过这个聚居地的工�
 workshop.shared.host_built = 你不在时，{player}在这里进行了建造。建筑数：{n}
 workshop.shared.host_open_bench = 好友想在你的聚居地建造：打开一次它的工房，好友就能建造了
 workshop.shared.figures = 主机的聚居地：人口 {people}，食物 {food}，水 {water}，电力 {power}（已用 {used}），防御 {safety}，床位 {beds}，幸福度 {happiness}
+workshop.shared.figures_friend = {name} 的聚居地：人口 {people}，食物 {food}，水 {water}，电力 {power}（已用 {used}），防御 {safety}，床位 {beds}，幸福度 {happiness}
 workshop.shared.edit_off = 主机不允许好友在这里拆解或存放其建筑
 workshop.shared.no_right = 主机没有允许你在这里建造
 workshop.shared.no_right_kept = 主机没有允许你在这里建造：这个建筑归你自己

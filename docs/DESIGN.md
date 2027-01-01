@@ -3205,7 +3205,11 @@ another plugin gets.
   registered since. Not to the very front, which was the first try: the engine's first sink finishes the hit event (an event's cause is empty
   until it has run), and a sink of ours before it read none of the player's hits on an NPC as the player's (seen on the rig: no copy hit counted
   in either game). The hook's counts are taken before any sink and its own handling after all of them, so the same applies to a hit the
-  hook handles. Only the hit sink moves: nothing says the deaths, container changes or activations of ours are stopped.
+  hook handles. That order does not last: loading a save takes the scripts' sink off the source and puts it back last (`+10ECAC0`),
+  behind ours, and from then on our player's hits named nobody for the rest of the session (seen on the rig: a friend who
+  loaded a save after joining, `hitEvents=missing`). So `EventTap::Finish` asks the engine's own four readers (`+52B390` target,
+  `+52B3E0` cause, `+52B510` source form, `+52B650` projectile), which fill the event from its HitData, before our handler
+  reads it, wherever our sink stands. Only the hit sink moves: nothing says the deaths, container changes or activations of ours are stopped.
 - **Diagnostics.** Once a session the sinks on the hit, death, container-changed and activate sources are listed in the log (count, module
   and the vtable's offset in it; ours marked). `net status` says `hitTap=on|counting|unhooked hitSent= hitStopped= hitDirect=`: events the
   hook saw, those of them our sink never got, and events our sink got that the hook did not send. CopyWatch's "hit events don't reach the mod"
@@ -4441,8 +4445,8 @@ World traps (src/game/Traps.cpp, rules in src/game/TrapRules.h; protocol 50) are
 mine (a placed grenade projectile, PGRE, whose projectile explodes), a tripwire (script TrapTripwire), a
 tension trigger on a door or a container (TrapTrigTension), a trap proper (TrapBase and its children: a
 grenade bouquet, a gun trap, an IED, a flamethrower, an electric arc, a radiation trap) and a Far Harbor
-bear trap (DLC03:TrapBear). A pressure plate (TrapTrigBase) isn't: it sets itself again. Neither is a
-trap made at runtime (a mine a raider threw, a trap built in a settlement), which no other game has.
+bear trap (DLC03:TrapBear). A pressure plate (TrapTrigPlate) goes off over and over, so it has rules of its own
+(below). Not shared is a trap made at runtime (a mine a raider threw, a trap built in a settlement), which no other game has.
 There is no baseball pitcher in the base game or its DLCs (it is Contraptions Workshop's, a
 workshop-built trap, runtime). Each game watches the traps loaded around its player four times a second
 (found once a second within 12000 units): a scripted trap by its script's state (`Object::currentState`,
@@ -4497,6 +4501,35 @@ the pickup pairing matches the activated reference's base (the mine's projectile
 `disarmed=`, `taken=`, `blasts=` (explosions left to the trap), `countdowns=` (mines a stand-in set counting, given the
 walker's countdown); the dev channel's `traps` lists the watched ones, `traps <ref>` says how one was classified, and
 `traps probe on|off` logs each watched mine's countdown, countdown sound and the actors near it each frame while it counts.
+
+Pressure plates (GitHub #1457; `TrapRules::PlateWatch`, `Traps.cpp` `Plates`). All 73 plates the base game and Nuka-World
+place run `TrapTrigPlate`; no placed trap runs `TrapTrigBase`, which this section used to name. Read from the compiled
+script (the Unofficial Patch's does the same): it counts what is on the plate as things step on and off. From none to some, it goes down
+(`PlateLoweredActual`, the animation `Stage2`). From some to none, it comes up (`Stage1`) and calls `Activate(self, True)`, which
+activates what is linked to it (a grenade bouquet, an IED, an electric arc). **So a plate goes off as the last one steps off it, and
+never under somebody still on it.** A friend's stand-in is a body on our plate as our player is, so each game usually sees each step by
+itself; what was missing is the step a game doesn't see, and the disarm.
+
+- Going off is news, not a state: `TrapState::kSprung` on kReportTrap, passed on live in kTraps and kept by no one. The game
+  whose player or NPC was on the plate reports it; one that saw only a stand-in or copies of friends' NPCs on it doesn't. Who
+  is on it goes by the plate's own size (54 by 40 units, as it is turned) and the living alone; with nobody on it, the nearest within
+  48 units of its edge (`TrapRules::OnPlate`). Plates are looked at each frame, as a
+  run across one is shorter than the traps' four looks a second.
+- One step is one going-off: a report within 1 s after our own plate went off adds nothing, and one that comes first waits
+  0.5 s for the stand-in to take the step here. Only then ours is set off: shown down for 0.3 s, then up, and what it is linked to
+  activated by the script's own call. `ActivateRef` (+5144B0, ID 2201147) with default processing only sends the plate itself no
+  OnActivate (which would press it again) and activates its children (+5650F0, ID 2202689). If somebody stands on ours, it
+  stays down and only what it is linked to goes off; their own step off is a step of its own.
+- Setting itself again needs nothing: each game's script does it. The traps a plate sets off are once-only and on the session's
+  list as before, so a plate stepped on again finds them spent in every game, and a double activation does nothing to them.
+- Disarming (E: the script gives the part and the XP, and disables the plate) is a state: `kDisarmed`, kept by the server, in the session file
+  and sent to joiners. Others' plates are destroyed and disabled without the reward. Before, the press was replayed by the presser's
+  stand-in, which ran the disarm in the friend's game and gave their player the XP. A disarmed plate's `kSprung` is refused.
+- Whoever joins later gets the disarmed plates and the spent traps; a plate somebody stands on goes down in their game as the
+  stand-in arrives on it.
+
+`plates=` reported/set off for friends; `traps` shows a plate as down while somebody is on it. Seen in a game: our own steps each
+reported once, and a plate a bot walked over going off here. Not yet with a second real player, and no disarm.
 
 The Prydwen (src/game/ScriptDoors.h, with Vault 114's gear door; 2026-10-27, a Nexus report on 0.9.2 of a friend who
 didn't see it arrive): the terminal on Fort Hagen's roof (000BF415, after Kellogg) enables a flyover effect
@@ -8014,7 +8047,21 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   first look the engine's direction stands. Its start, its end and the way back to the view are left alone, and so is
   a ragdoll's bleed-out camera. It is the player's own view only: nothing is sent. The engine looks at the player's
   torso, which lies on the ground, so once they look the camera rises (250 units/s) to circle a place 80 units over
-  it, less under a ceiling (one ray up); down at the torso it sat in the player and the floor.
+  it, less under a ceiling (one ray up); down at the torso it sat in the player and the floor. They lie level on a slope
+  too, so the torso can be under it: with something solid between a place 35 units over the feet and the torso, the camera
+  circles over the feet for the rest of that look (`Look::OverFeet`, tested; GitHub #1510).
+- The HUD's notices while down (GitHub #1424; `DownRules::NoticesShown`, tested; `Downed::ShownHook`): every part of the HUD
+  asks whether it is shown (1.11.240: +9BC7D0, ID 2220249), and the answer is no while the player's `IsDead(false)` (+C73DF0,
+  ID 2229903) says dead, which it does of an essential down. The notices were taken and played all the same, unseen: "You're
+  down!", the time left, the friends gone. The bleed-out camera's HUD mode (`VATSPlayback`, pushed by +101F9B0, ID 2248251)
+  was not the cause: the notices' part lists it among its own (+123F50, ID 2177666). A hook on that part's slot alone
+  answers yes in a down of ours; the rest of the HUD stays hidden as the engine has it, and so does everything once the player
+  is dead. What only holds while they wait for help ("You're down!", what comes without help, the seconds left) goes as they
+  are helped up (`Hud::Withdraw`). They are given to the HUD one at a time, each when it has none up (`Hud::NotifyInTurn`,
+  `NoticeHold::InTurn`, tested), so those not yet given are only taken out of our queue. The one the HUD has is hidden and its clip sent to frame
+  80, where `HUDMenu.swf` takes it off itself. Only hidden, two clips played their two seconds each behind an empty shaded
+  box. `NoticeHold::MayEnd` (tested) says when that is safe. The game's own line, "You can't continue fighting."
+  (`sBleedingOutMessage`, given at +C83D38 in +C83990, ID 2230031), is left out of a down of ours (`Downed::GameLineHook`).
 - Crawling while down (`bDownedCrawl`, the host's rule, off by default; `DownRules::Crawl`, tested;
   `Downed::CrawlFrame`): down and waiting for help, the player's own movement input
   moves their own character in their own game: forward 40 units/s along the heading, back at half, and
@@ -9595,6 +9642,10 @@ friend's wire and for the host's. The wire is reported again with its shape
 once drawn (the moved-wire check), and comes back to the friend as a copy drawn from its `WireShape`, unconnected, as wire copies
 are today.
 
+The workshop's wire shaping (+38DB50, ID 2195071) names no thickness, and a new wire's spline data starts at 10 (+2B0F40, ID 2191391),
+where the engine's own wiring gives 1.5 (+384013, +392ACB): a friend's wire was a thick bar (GitHub #1521). So `ShapeBetweenEnds` sets
+1.5 first. A settlement's wire of ours a save holds at 10 is mended as its cell is looked over (`MendWire`; no wire without a workbench), and a copy never takes 10 (`WireThickness`).
+
 **The nets.** Everything above is gated by the rule: off, every path is byte for byte what it was. The three existing layers
 stay (the block keyword on every copy, the 2 s and pre-save audit, Retire-never-delete), and a fourth is added for the mode
 (`AuditStrays`, with the audit): no grid of the friend's may name an in-session piece of theirs the host took over or a wire taken
@@ -10091,10 +10142,24 @@ changes. The others' games hide those pieces for the session as they put their o
 disabled or scrapped, so no save holds a trace of it. Each game judges by its own world what may be hidden: only what its own player
 could scrap there, and nothing scripted, held by a quest, with something in it, or that moves (without collision it would fall, and
 where it lands is saved: a body moves when it is neither fixed nor keyframed). A thing the cell's precombined mesh holds
-(`ExtraCombinedRefs`) stays standing too: that mesh is what is seen of it. How many are left standing, and why, is in the log and in
-`wsputaway`; `wsputaway near <workbench>` says it of what stands around. A loose thing that rested on a hidden piece falls, as with `bPutAwayWalkThrough`.
+(`ExtraCombinedRefs`) stays standing too: that mesh is what is seen of it. With combining on
+(`bUseCombinedObjects`, the game's default) such a thing has no 3D of its own, so it is still seen, and `wsputaway near` counts it as
+`waits` (a known limit). How many are left standing, and why, is in the log and in `wsputaway`; `wsputaway near <workbench>` says it of what stands around. A loose thing that rested on a hidden piece falls, as with `bPutAwayWalkThrough`.
 
-Not covered: others can't build, wire, scrap or give jobs there; the settlement's figures aren't shown; scripted things (beds,
+**What the runner's game says of it.** Its figures ("The host's settlement figures"), its settlers with their jobs, and which of its
+pieces have a settler are told by the runner's game with the messages the host's uses (192, 294, 274), and shown in every other game,
+the host's too. The server takes each settlement's from whoever runs it alone, judged as the report is read, so one still on its way
+from a former runner is dropped. "Forget them all" (a load) and a player's leaving take back only the settlements that player runs. As
+the runner changes, the former one's go before the new one is named: each game leaves out what it hears of a settlement it runs itself.
+Stays the host's alone: the settlers offered for Command, the caravan list and Local Leader rank, the percents of quests' jobs, and the power of the settlement's own pieces. A piece the plugins placed there
+is the runner's, not the host's (`SharedWorkshop::OwnerOfPlaced`), so no wire to it is asked of the host. The host can't open workshop mode
+there, so the bar and the card show it only to another player who owns the place too; an NPC the runner recruited doesn't ask the
+host to be taken in.
+
+A shared quest that counts a settlement's food, water or power (the Minutemen's) counts at a friend's settlement, in every game but the
+runner's, only that player's own pieces there: neither the runner's figures nor the worth of the runner's pieces.
+
+Not covered: others can't build, wire, scrap or give jobs there; scripted things (beds,
 crops) the friend had scrapped aren't told, as at the host's; NPCs still walk around a hidden tree; attacks there are the friend's own; the workbench of a settlement the host comes to
 own is listed as shared storage while a friend still runs it, and an attack there is shared as one on the host's
 (`SettlementAttacks` goes by the owner alone). Of two friends who own a place, the other becomes the runner if they come back first after a restart. A piece a
@@ -11198,7 +11263,8 @@ every one again; a settlement that is no longer its player's is told once as suc
 so a message lost to a busy second is made up for (the server passes on only what differs, so friends hear nothing of
 it). With the rule off it tells "forget them all" once and reads nothing.
 
-**The server** (`BenchNumbersBook`) takes them from the host's game alone and only with the host's `bSharedWorkshop`
+**The server** (`BenchNumbersBook`) takes them from the host's game alone (at a friend's
+settlement from its runner's: "A friend's settlement") and only with the host's `bSharedWorkshop`
 on, keeps the last figures of each workbench (not in the session file), passes on what changed to the others, sends a
 joiner all of them after the settlement owners, and tells everyone to forget them when the host's game leaves. A
 dedicated server has no host's game: nobody's figures are anyone else's.

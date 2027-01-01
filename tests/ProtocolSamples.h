@@ -444,6 +444,8 @@ namespace ProtocolSamples
 		}
 		s.push_back({ "TrapState", Encode(TrapState{ 2, 0x00181819, TrapState::kFired, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f }), D(DecodeTrapState) });
 		s.push_back({ "TrapStates(live)", Encode(TrapStates{ true, { TrapState{ 2, 0x00181819, TrapState::kDisarmed, 0x0001A2B3, 0, 120.0f, -40.5f, 6.0f } } }), D(DecodeTrapStates) });
+		s.push_back({ "TrapState(sprung)", Encode(TrapState{ 0, 0x0016563D, TrapState::kSprung, 0x00074D28, 0, 12.0f, -8.5f, 96.0f }), D(DecodeTrapState) });
+		s.push_back({ "TrapStates(live, sprung)", Encode(TrapStates{ true, { TrapState{ 1, 0x0016563D, TrapState::kSprung, 0x00074D28, 0, 12.0f, -8.5f, 96.0f } } }), D(DecodeTrapStates) });
 		s.push_back({ "TrapStates", Encode(TrapStates{ false, { TrapState{ 0, 0x00181819, TrapState::kFired, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f },
 			TrapState{ 3, 0x0010BE7F, TrapState::kTaken, 0x0001A2B3, 0, 1.0f, 2.0f, 3.0f } } }), D(DecodeTrapStates) });
 		for (const auto type : { MT::kReportObjectHold, MT::kObjectHeld }) {

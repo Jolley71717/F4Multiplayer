@@ -1,0 +1,19 @@
+# down-and-talk.plan: a down on a ramp with its notices, and a friend waiting to join while the menu is open. The talk with a
+# recruited doctor and the teleport to a friend are doctor-talk.plan's. Each part is repro/down-and-talk.sh's, which says what is set-up and what is real input.
+# The bot of the part "waiting" is F4MPBot of the same build, its path in RIG_BOT; it joins over 127.0.0.1.
+
+title  Notices and camera while down and a joiner who waits
+cell   SanctuaryExt
+restore latest
+hostini iMaxPlayers 3
+
+step ramp
+need vm 'net status' 'status=joined' rejoin
+run repro/down-and-talk.sh ramp
+expect exit 0
+
+step waiting
+run repro/down-and-talk.sh waiting
+expect exit 0
+
+final

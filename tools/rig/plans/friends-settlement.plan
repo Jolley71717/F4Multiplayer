@@ -1,7 +1,7 @@
 # friends-settlement.plan: a settlement the friend built alone, in their own save, that the host doesn't own: everybody sees it.
 #
 # FAULT    The host saw nothing of what the friend had built there before the session.
-# ORDER    By worth: the settlement is seen (and what it costs the host in frames), its settlers, what was scrapped there. The change of
+# ORDER    By worth: the settlement is seen (and what it costs the host in frames), its settlers, its figures and jobs, what was scrapped there. The change of
 #          owner is last: after it the friend's pieces are gone from the host's game, as they should be. So the host's save, which needs
 #          them there, is a plan of its own: friends-settlement-saved.
 # ALONE    Each step runs by itself: its script makes what it needs when no step before it did (joinplans.sh friends-settlement:<step>).
@@ -30,6 +30,12 @@ need vm 'net status' 'status=joined' rejoin
 run repro/friends-settlement.sh recruits
 expect exit 0 -- the host's game shows the settlers the friend recruited there, while the friend is in the session
 expect host has 'their settler of workbench 000250FE'
+
+step figures
+need vm 'net status' 'status=joined' rejoin
+run repro/friends-settlement.sh figures
+expect exit 0 -- the host's game holds the figures and the settlers' jobs of the friend's settlement, as the friend's game has them, while the friend is there
+expect host has 'WorkshopSync: the figures of settlements others. games run'
 
 step cleared
 need vm 'net status' 'status=joined' rejoin

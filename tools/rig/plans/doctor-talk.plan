@@ -1,0 +1,35 @@
+# doctor-talk.plan: a talk with a recruited doctor (one player is treated, the other is refused meanwhile), then the teleport to a
+# friend. Each part is repro/down-and-talk.sh's, which says what is set-up and what is real input.
+
+title  A recruited doctor treats one player and refuses the other meanwhile, and the teleport
+cell   SanctuaryExt
+restore latest
+
+step doctor
+need vm 'net status' 'status=joined' rejoin
+run repro/down-and-talk.sh doctor
+expect exit 0
+
+step alone
+run repro/down-and-talk.sh alone
+expect exit 0
+
+step refused
+run repro/down-and-talk.sh refused
+expect exit 0
+
+step treated
+run repro/down-and-talk.sh treated
+expect exit 0
+expect vm none 'stopping scene 0005FD41'
+expect host none 'stopping scene 0005FD41'
+
+step notices
+run repro/down-and-talk.sh notices
+expect exit 0
+
+step teleport
+run repro/down-and-talk.sh teleport
+expect exit 0
+
+final

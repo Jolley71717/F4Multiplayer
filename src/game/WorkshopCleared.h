@@ -17,7 +17,8 @@ namespace WorkshopCleared
 		std::uint32_t us = 0;  // our player's id
 		std::uint32_t (*runnerOf)(std::uint32_t a_bench) = nullptr;                                 // whose game runs the settlement (0: no friend's)
 		bool (*isWorkbench)(RE::TESObjectREFR& a_ref) = nullptr;
-		bool (*scrappable)(RE::TESObjectREFR& a_ref) = nullptr;                                     // workshop mode builds or scraps such a thing, and our game lets a player scrap this one
+		bool (*kind)(RE::TESObjectREFR& a_ref) = nullptr;                                           // workshop mode builds or scraps such a thing (no loose junk)
+		bool (*scrappable)(RE::TESObjectREFR& a_ref) = nullptr;                                     // our game lets a player scrap this one
 		bool (*scripted)(RE::TESObjectREFR& a_ref) = nullptr;
 		bool (*holdsItems)(RE::TESObjectREFR& a_ref) = nullptr;
 		bool (*inArea)(const RE::TESObjectREFR& a_bench, const RE::TESObjectREFR& a_ref) = nullptr;  // in that workbench's cell or worldspace, and in its build area

@@ -212,6 +212,14 @@ namespace UiHold
 			return message;
 		}
 
+		// Takes a message that still waits out again.
+		void Remove(std::string_view a_text)
+		{
+			const auto clean = Clean(a_text);
+			std::scoped_lock l{ lock };
+			std::erase(queued, clean);
+		}
+
 		// Messages handed to the HUD so far.
 		[[nodiscard]] std::uint32_t Shown() const
 		{
