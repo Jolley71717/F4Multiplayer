@@ -7,6 +7,7 @@
 #include "game/HealthShare.h"
 #include "game/NpcClaims.h"
 #include "game/NpcHold.h"
+#include "game/RollingLog.h"
 #include "game/SessionDeaths.h"
 #include "oldgame/OldGameRules.h"
 
@@ -309,6 +310,8 @@ namespace EnemyRules
 			const auto it = owners.find(a_id);
 			return it != owners.end() ? it->second : 0;
 		}
+		// Our game runs it.
+		[[nodiscard]] bool Runs(std::uint32_t a_id) const { return local != 0 && Owner(a_id) == local; }
 		[[nodiscard]] bool KnowsDead(std::uint32_t a_id) const { return dead.Contains(a_id); }
 
 	private:
@@ -339,6 +342,7 @@ namespace EnemyRules
 			kDamageRefused,
 			kAnswer,
 			kHealthSet,
+			kPutBack,
 			kRuns,
 			kCount,
 		};
@@ -362,6 +366,7 @@ namespace EnemyRules
 			kills.Clear();
 			blows.Clear();
 			words.clear();
+			putBack.Clear();
 		}
 
 		void Look(const Reading& a_reading, Clock::time_point a_now)
@@ -651,8 +656,15 @@ namespace EnemyRules
 			}
 			if (const float other = book.Check(a_id, a_one.health, a_now, a_one.maximum); other != 0.0f) {
 				const float before = a_one.health;
+				// The engine heals a wounded enemy in every game by itself, on each of its updates (old +DF6270, ID 90360, current
+				// +CC8990, ID 2230971), at a rate made of its HealRate and its health at most. The runner's own healing comes as
+				// its reports, so ours is taken off again about four times a second for as long as the enemy is hurt, as the
+				// current game does for a copy (CopyWatch). Said once for each enemy, and what followed is counted.
 				if (move(other)) {
-					Note(Line::kHealthSet, "{:08X} changed here by nothing of our player's, put back for player {}, who runs it ({:.1f} -> {:.1f})", a_id, owner, before, a_one.health);
+					if (const auto line = putBack.Note(a_id, std::abs(other), a_now); line.say) {
+						Note(Line::kPutBack, "{:08X} {} here by nothing of our player's, put back for player {}, who runs it ({:.1f} -> {:.1f}{})", a_id, other < 0.0f ? "healed" : "was hurt", owner, before, a_one.health,
+							line.unsaid != 0 ? std::format(", and {} times before, {:.1f} in all", line.unsaid, line.unsaidSum) : std::string{ ", said once in a while" });
+					}
 				}
 			}
 			if (a_now - a_one.sent >= CopyHealth::SEND_EVERY) {
@@ -727,6 +739,7 @@ namespace EnemyRules
 			book.Prune([&](std::uint32_t a_id) { return seen.contains(a_id); });
 			shares.Prune([&](std::uint32_t a_id) { return owned.contains(a_id); }, a_now);
 			claims.Expire(a_now);
+			putBack.Prune(a_now);
 		}
 
 		std::uint32_t     local = 0;
@@ -748,6 +761,7 @@ namespace EnemyRules
 		DamageHold::Book      held;
 		CopyKill::Book        kills;
 		NpcHold::FriendsBlows blows;
+		RollingLog::Repeats   putBack;
 
 		std::vector<std::vector<std::uint8_t>>                          out;
 		std::vector<std::string>                                        lines;

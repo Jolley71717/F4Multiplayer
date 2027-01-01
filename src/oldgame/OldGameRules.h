@@ -58,7 +58,7 @@ namespace OldGameRules
 	}
 
 	// The messages this core acts on. Every other one is dropped unread. Of the session's world only enemies' deaths and health
-	// are shared here (oldgame/EnemyRules.h).
+	// (oldgame/EnemyRules.h) and what leveled ones are rolled as (oldgame/RollRules.h) are shared here.
 	[[nodiscard]] constexpr bool Hears(Protocol::MessageType a_type)
 	{
 		using enum Protocol::MessageType;
@@ -81,6 +81,10 @@ namespace OldGameRules
 		case kActorHealth:
 		case kActorDamaged:
 		case kDamageAnswer:
+		case kSessionWorld:
+		case kRollLives:
+		case kNpcIdentity:
+		case kNpcIdentities:
 			return true;
 		default:
 			return false;

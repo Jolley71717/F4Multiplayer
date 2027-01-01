@@ -8,8 +8,8 @@
 // The parts of the mod on old Fallout 4 (1.10.163), and what each one needs of the game. A part is on only when every
 // address it needs was read in both games' code, with the fields and virtual functions it goes on to use. A unit test
 // holds the lists here against tools/oldgen/read.tsv, and at start each address is looked up in the installed Address
-// Library: a part that lacks one stays off and the log says so. No part here patches the game's code. The use key's
-// replaces two entries of a virtual table (oldgame/Activate.h).
+// Library: a part that lacks one stays off and the log says so. One part patches the game's code, at two calls
+// (oldgame/Rolls.cpp). The use key's replaces two entries of a virtual table (oldgame/Activate.h).
 //
 // Virtual functions the menu calls or is called by, slot by slot the same in both games: IMenu 00-0F, GameMenuBase 10-13,
 // BSInputEventUser 00-08, FunctionHandler 01,
@@ -47,6 +47,13 @@
 // protected), a form's flags +10 bits 5 (deleted) and 11 (disabled). The hit event: target +E0, cause +E8, whether it holds hit
 // data +100, and in that the attacker +40 and the target +44, as handles. Its source has the library's layout, so our sink is
 // one like any plugin's. No hook, and no virtual function is replaced.
+//
+// The rolls'. The leveled actor's resolver calls two functions which are ours instead, at +CE and +52B (oldgame/Rolls.cpp). Fields: a
+// zone's lowest level +31, flags +32 (bit 1) and highest +33. An NPC's base data +68, and in it the flags +08 (bit 7 a level that is
+// its player's times a number, bit 9 each slot rolled by itself), level +0E, lowest +10, highest +12, the slots in use +16, the default
+// template +30, the slots' own +38, the legendary chance +40 (a global, its value +30) and template +48. A leveled list's base +68, and in
+// it the entries +18 (each 18 long, form +00, level +12), their count +29 and flags +2B. The rolled one's extra data (kind 2D),
+// original +18 and 13 templates +20. A reference's parent cell +B8, base form +E0 and extra data +100, a cell's extra data +48.
 namespace OldGameRules
 {
 	struct Need
@@ -159,6 +166,23 @@ namespace OldGameRules
 		Need{ 1582181, 2267874, "MemoryManager::Deallocate" },
 	};
 
+	inline constexpr std::array ROLLS{
+		Need{ 382446, 2192884, "the leveled actor's resolver" },
+		Need{ 544297, 2202656, "TESObjectREFR::IsLeveledCreatureResolved" },
+		Need{ 472572, 2192884, "the build of a leveled actor" },
+		Need{ 1413642, 2202627, "TESObjectREFR::GetEncounterZone" },
+		Need{ 1520699, 2190356, "ExtraDataList::GetEncounterZone" },
+		Need{ 710612, 2200243, "TESObjectCELL's own encounter zone" },
+		Need{ 1254572, 4798032, "the encounter zone that stands for none" },
+		Need{ 917456, 2199472, "BGSEncounterZone's level for the player" },
+		Need{ 1578631, 2190331, "ExtraDataList::GetLevCreaModifier" },
+		Need{ 922962, 2233056, "PlayerCharacter::GetDifficultyLevel" },
+		Need{ 746800, 2209078, "the difficulty's legendary multipliers" },
+		Need{ 661617, 2229734, "Actor::GetLevel" },
+		Need{ 405390, 2189587, "ActorValue::Singleton" },
+		Need{ 1573164, 2267897, "BSReadWriteLock::lock_read" },
+	};
+
 	struct Part
 	{
 		bool                  on = false;
@@ -184,6 +208,7 @@ namespace OldGameRules
 		Part{ false, "Voice chat", "it goes over Steam's voice, never checked here" },
 		Part{ false, "Stand-ins' faces, grenades and power armor", "their addresses are not confirmed" },
 		Part{ true, "Enemies' deaths and health, of those a plugin placed that are hostile and neither essential, protected nor unique", {}, ENEMIES },
+		Part{ true, "The same enemy at a leveled spot, of those a plugin placed and nobody has met yet", {}, ROLLS },
 		Part{ false, "Combat between players, where enemies stand and what they do, and enemies made as the game runs", "not brought over" },
 		Part{ false, "Stand-ins in their players' factions", "its addresses are not confirmed" },
 		Part{ false, "Robots' parts", "their addresses are not confirmed" },

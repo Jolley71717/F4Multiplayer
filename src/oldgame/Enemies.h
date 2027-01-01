@@ -3,6 +3,7 @@
 #include "oldgame/EnemyRules.h"
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -28,6 +29,9 @@ namespace OldGame::Enemies
 
 	// One frame in the world.
 	void Frame(Clock::time_point a_now);
+
+	// Each living shared enemy loaded here that our game runs, until a_visit says false.
+	void EachWeRun(const std::function<bool(const RE::Actor&)>& a_visit);
 
 	// What is to be sent, reliably and in order.
 	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOut();

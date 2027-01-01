@@ -239,6 +239,18 @@ namespace OldGame::Enemies
 		Log();
 	}
 
+	void EachWeRun(const std::function<bool(const RE::Actor&)>& a_visit)
+	{
+		for (const auto& [id, one] : known) {
+			if (one.why != Why::kShared || !share.Runs(id)) {
+				continue;
+			}
+			if (const auto actor = Find(id); actor && !EnemyRules::Dead(LifeOf(*actor)) && !a_visit(*actor)) {
+				return;
+			}
+		}
+	}
+
 	std::vector<std::vector<std::uint8_t>> TakeOut()
 	{
 		return share.TakeOut();

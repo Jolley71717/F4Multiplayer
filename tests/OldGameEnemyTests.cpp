@@ -318,6 +318,33 @@ TEST("old game enemies: harm in one game that no player did is put back where an
 	CHECK(Near(runner->Health(RAIDER), 60.0f));
 }
 
+TEST("old game enemies: a wounded one that heals by itself where it is not run keeps the runner's health, and the log says so once")
+{
+	Two two;
+	two.Run();
+	const auto [runner, copy] = two.Runner(RAIDER);
+	runner->Shoot(RAIDER, 85.0f);
+	two.Run();
+	CHECK(Near(copy->Health(RAIDER), 15.0f));
+	const auto damage = copy->sent[MT::kReportDamage];
+	float      most = 0.0f;
+	for (int i = 0; i < 200; ++i) {  // ten seconds of it, at two health a second
+		copy->Wear(RAIDER, -0.1f);
+		two.Run(1);
+		most = (std::max)(most, copy->Health(RAIDER));
+	}
+	CHECK(most < 17.0f);
+	CHECK(Near(runner->Health(RAIDER), 15.0f));
+	CHECK(copy->sent[MT::kReportDamage] == damage);
+	CHECK(!copy->share.Runs(RAIDER));
+	CHECK(runner->share.Runs(RAIDER));
+	CHECK(std::ranges::count_if(copy->log, [](const auto& a_line) { return a_line.contains("by nothing of our player's"); }) == 1);
+	// Its runner's healing is the truth and goes over.
+	runner->Wear(RAIDER, -30.0f);
+	two.Run();
+	CHECK(std::abs(copy->Health(RAIDER) - 45.0f) < 1.0f);
+}
+
 TEST("old game enemies: a save from before the fight has the session's dead killed, once, and tells nothing new")
 {
 	Two two;
