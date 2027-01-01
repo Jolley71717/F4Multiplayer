@@ -52,6 +52,19 @@ namespace ChoiceAsk
 		std::vector<Theirs> pressed;    // the first button of a box of ours, until Frame takes it
 		std::uint32_t       world = 0;  // counts the loads: a box from before one is nobody's
 
+		// The game's callback of a script's box, as Message.Show makes it (+1114F30, 0x20 bytes). CommonLibF4 has only its vtable.
+		struct ScriptsCallback
+		{
+			std::uintptr_t vtable;    // 00
+			std::uint32_t  refCount;  // 08
+			std::uint32_t  pad0C;     // 0C
+			std::uint32_t  stack;     // 10
+			std::uint32_t  pad14;     // 14
+			void*          vm;        // 18
+		};
+		static_assert(sizeof(ScriptsCallback) == 0x20);
+		static_assert(offsetof(ScriptsCallback, stack) == 0x10);
+
 		class Press final : public RE::IMessageBoxCallback
 		{
 		public:
@@ -217,17 +230,7 @@ namespace ChoiceAsk
 		       boardingAsks.load(std::memory_order_relaxed) && Hud::IsSettled();
 	}
 
-	std::size_t BoxesNow()
-	{
-		const auto manager = RE::MessageMenuManager::GetSingleton();
-		if (!manager) {
-			return 0;
-		}
-		RE::BSAutoReadLock l{ manager->messageRWLock };
-		return manager->messages.size();
-	}
-
-	void WrapBox(std::size_t a_before)
+	void WrapBox(std::uint32_t a_stack)
 	{
 		bool wrapped = false;
 		if (const auto manager = RE::MessageMenuManager::GetSingleton()) {
@@ -236,8 +239,20 @@ namespace ChoiceAsk
 				const std::lock_guard l{ pressedLock };
 				now = world;
 			}
-			RE::BSAutoReadLock l{ manager->messageRWLock };  // the list is only read: the box in it is the one this script just queued
-			if (const auto box = manager->messages.size() == a_before + 1 ? manager->messages.back() : nullptr; box && box->callback) {
+			RE::BSAutoReadLock l{ manager->messageRWLock };  // the list is only read, and the one box changed is this script's own
+			const auto         callbackOf = [&](std::size_t a_index) -> const ScriptsCallback* {
+				const auto box = manager->messages[static_cast<std::uint32_t>(a_index)];
+				return box ? reinterpret_cast<const ScriptsCallback*>(box->callback.get()) : nullptr;
+			};
+			const auto ours = BoxOf(
+				manager->messages.size(), RE::VTABLE::GameScript____ScriptMessageBoxCallback[0].address(), a_stack,
+				[&](std::size_t a_index) {
+					const auto callback = callbackOf(a_index);
+					return callback ? callback->vtable : 0;
+				},
+				[&](std::size_t a_index) { return callbackOf(a_index)->stack; });
+			if (ours) {
+				const auto box = manager->messages[static_cast<std::uint32_t>(*ours)];
 				box->callback = RE::BSTSmartPointer<RE::IMessageBoxCallback>{ new Press(box->callback, now) };
 				wrapped = true;
 			}

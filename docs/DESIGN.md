@@ -11684,9 +11684,11 @@ their own, or got both sides' outcome. What such a stage sets off can't be taken
   is made unasked and the log says so.
 - A lost link, the last friend leaving and the session's end let everything that waits go ahead. A load drops it, and calls nothing
   of the old world. Before a save a waiting script is told its stage was set and the ask goes on without it; a waiting box is
-  told no. So no save holds a script that waits. A save made in that moment and loaded later lacks the stage all the same.
+  told no. So no save holds a script that waits. A save made in that moment lacks the stage, and the player does it again after
+  loading it. Not so 1210 and 1270, which nobody can do again: those two are made as the save comes, as with no answer.
 - The last of Lorenzo's buttons never tries again (DefaultCollectionAlias counts each once), so a refused 1210 is kept: asked for
-  again when the choice is open, and done after 10 s with nobody left to ask.
+  again when the choice is open, and done after 10 s with nobody left to ask. A known limit: a save made while it is kept does
+  not have it, and the button does nothing in a game loaded from that save. Making it for the save would overrule the answer.
 
 ### Who may move a quest on
 

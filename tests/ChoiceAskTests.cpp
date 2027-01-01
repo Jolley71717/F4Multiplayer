@@ -783,6 +783,35 @@ TEST("choice ask: aboard after a welcome or a load, the game asks by itself, onc
 	CHECK(g.sent.size() == 3);
 }
 
+TEST("choice ask: a script's box is told by its callback and the call's stack, not by its place")
+{
+	constexpr std::uintptr_t SCRIPTS = 0x1000, GAMES = 0x2000, OURS = 0x3000, NONE = 0;
+	struct Box
+	{
+		std::uintptr_t vtable = 0;
+		std::uint32_t  stack = 0;
+	};
+	const auto find = [&](const std::vector<Box>& a_boxes, std::uint32_t a_call) {
+		return ChoiceAsk::BoxOf(
+			a_boxes.size(), SCRIPTS, a_call, [&](std::size_t k) { return a_boxes[k].vtable; },
+			[&](std::size_t k) {
+				CHECK(a_boxes[k].vtable == SCRIPTS);  // another callback has nothing to read there
+				return a_boxes[k].stack;
+			});
+	};
+	CHECK(find({ { SCRIPTS, 7 } }, 7) == 0u);
+	CHECK(find({ { SCRIPTS, 7 }, { GAMES, 7 } }, 7) == 0u);  // behind another box, which is shown first
+	CHECK(find({ { SCRIPTS, 8 }, { SCRIPTS, 7 } }, 7) == 1u);
+	CHECK(find({ { SCRIPTS, 7 }, { SCRIPTS, 8 } }, 7) == 0u);
+	CHECK(find({ { NONE, 0 }, { SCRIPTS, 7 }, { NONE, 0 } }, 7) == 1u);
+
+	CHECK(!find({}, 7));
+	CHECK(!find({ { SCRIPTS, 8 }, { GAMES, 7 } }, 7));
+	CHECK(!find({ { NONE, 0 } }, 0));
+	CHECK(!find({ { OURS, 7 } }, 7));  // wrapped already
+	CHECK(!find({ { SCRIPTS, 7 }, { SCRIPTS, 7 } }, 7));  // can't be: left alone
+}
+
 TEST("choice ask: gone ahead at the box without an answer, a late no is known, and it is asked again when open")
 {
 	Game g;

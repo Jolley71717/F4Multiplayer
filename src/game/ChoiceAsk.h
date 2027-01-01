@@ -536,6 +536,26 @@ namespace ChoiceAsk
 		std::uint16_t                   lastNumber = 0;  // never begun again: an old answer fits no new ask
 	};
 
+	// Which of the boxes that wait to be shown a script's call has just queued: the one whose callback is the game's own for a
+	// script's box (a_scripts, its vtable) and keeps that call's stack. Not by its place: the game sorts them, a script's box behind
+	// the others (MessageMenuManager::QueueMessage +1078F50, ID 2249457). None when no box is, or more than one.
+	// a_vtable(k): of the k-th box's callback, 0 with none. a_stack(k): asked of a script's box alone, no other has one.
+	template <class VtableOf, class StackOf>
+	[[nodiscard]] std::optional<std::size_t> BoxOf(std::size_t a_count, std::uintptr_t a_scripts, std::uint32_t a_call, VtableOf&& a_vtable, StackOf&& a_stack)
+	{
+		std::optional<std::size_t> found;
+		for (std::size_t k = 0; k < a_count; ++k) {
+			if (a_vtable(k) != a_scripts || a_stack(k) != a_call) {
+				continue;
+			}
+			if (found) {
+				return std::nullopt;
+			}
+			found = k;
+		}
+		return found;
+	}
+
 	// ---- The game's side (ChoiceAsk.cpp). Main thread, but for WrapsBox and WrapBox ----
 
 	// What becomes of a script's call for a stage of the list (StoryNatives.cpp, where each such call passes): made now, made or
@@ -554,9 +574,8 @@ namespace ChoiceAsk
 	// Whether a box a script shows now makes a choice by its first button, and there is somebody to ask. No while the UI isn't
 	// settled (Hud::IsSettled): the box is the game's alone then, and the choice asked for once the player is aboard. Any thread.
 	[[nodiscard]] bool WrapsBox(std::uint32_t a_message, std::string_view a_script);
-	// How many boxes the game has before it is shown, and after: the one added answers through us. Any thread.
-	[[nodiscard]] std::size_t BoxesNow();
-	void                      WrapBox(std::size_t a_before);
+	// It has been queued by the call of this stack: it answers through us. Any thread.
+	void WrapBox(std::uint32_t a_stack);
 
 	void OnAnswer(const ChoiceAnswer& a_answer);
 	void Frame(bool a_inSession);

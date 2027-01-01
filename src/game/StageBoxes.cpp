@@ -71,9 +71,8 @@ namespace StageBoxes
 			}
 			// The box that makes a story choice: its first button waits for the server's word (ChoiceAsk.h).
 			if (a_this->isLatent && ChoiceAsk::WrapsBox(StoryNatives::FormOf(a_self), StoryNatives::ScriptCalling(a_frame))) {
-				const auto before = ChoiceAsk::BoxesNow();
 				const bool done = original(a_this, a_self, a_vm, a_stackId, a_ret, a_frame);
-				ChoiceAsk::WrapBox(before);
+				ChoiceAsk::WrapBox(a_stackId);
 				return done;
 			}
 			return original(a_this, a_self, a_vm, a_stackId, a_ret, a_frame);
