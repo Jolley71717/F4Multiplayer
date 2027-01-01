@@ -376,17 +376,18 @@ namespace Party
 		}
 
 		// How far along a ray the world's surface is, by the engine's own pick through the cell's physics world (the
-		// call DevCommands' spawnenemies grounds NPCs with). A hit on our own player's body (the camera sits in it in
-		// first person and behind it in third) is passed through. Nothing: the sky, or nothing within reach.
+		// call DevCommands' spawnenemies grounds NPCs with). What can't be seen (PingRules::Seen) and our own player's body (the
+		// camera sits in it in first person and behind it in third) are passed through. Nothing: the sky, or nothing within reach.
 		std::optional<float> SurfaceAlong(RE::TESObjectCELL* a_cell, const PingRules::Ray& a_ray, const RE::NiPoint3& a_feet)
 		{
 			float start = PingRules::MIN_ALONG;
-			for (int tries = 0; tries < 3 && start < PingRules::REACH; ++tries) {
+			for (int tries = 0; tries < PingRules::PASSED && start < PingRules::REACH; ++tries) {
 				const auto from = PingRules::Along(a_ray, start);
 				const auto to = PingRules::Along(a_ray, PingRules::REACH);
 				RE::bhkPickData pick;
 				pick.SetStartEnd({ from.x, from.y, from.z }, { to.x, to.y, to.z });
-				static_cast<void>(a_cell->Pick(pick));  // what it hit is not needed, only where
+				pick.castQuery.m_filterData.m_collisionFilterInfo = PingRules::PICK_LAYER;  // in no collision group
+				static_cast<void>(a_cell->Pick(pick));  // what it hit is read from the result below
 				if (!pick.HasHit()) {
 					return std::nullopt;
 				}
@@ -395,6 +396,10 @@ namespace Party
 					return std::nullopt;
 				}
 				const float along = start + std::clamp(fraction, 0.0f, 1.0f) * (PingRules::REACH - start);
+				if (!PingRules::Seen(static_cast<std::uint32_t>(pick.result.hitBodyInfo.shapeCollisionFilterInfo.val().GetCollisionLayer()))) {
+					start = along + PingRules::PAST;
+					continue;
+				}
 				const auto  hit = PingRules::Along(a_ray, along);
 				const float dx = hit.x - a_feet.x;
 				const float dy = hit.y - a_feet.y;
