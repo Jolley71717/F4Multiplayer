@@ -588,6 +588,7 @@ namespace ServerParts
 		stories.RestorePrints({});
 		stories.RestoreAside({});
 		storyPicksTold.clear();
+		storyChoices.Clear();
 		terminalChoices = {};  // the new session's terminals are untouched; a rejoining maker keeps their player number
 		worldTime.reset();
 		clockPace.Forget();

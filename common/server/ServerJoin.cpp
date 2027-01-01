@@ -66,6 +66,9 @@ namespace ServerParts
 				broadcast(Protocol::Encode(timeScales.Table(groupVatsSpeed)), true, a_player.key);
 			}
 		});
+		step("the story choices of a player who left", [&] {
+			freeChoicesOf(a_player.id);
+		});
 		step("the radio of a player who left", [&] {
 			// A radio station they led goes to the next who listens.
 			std::vector<RadioBook::Word> words;
@@ -225,6 +228,9 @@ namespace ServerParts
 			return;
 		}
 		bool inSession = a_again;
+		if (a_again) {
+			freeChoicesOf(a_player.id);  // the game that had them is gone
+		}
 		// The host's bans, and the lock, before the password: a banned player isn't told whether theirs is right. The
 		// host's own game is never refused for either.
 		if (!local) {

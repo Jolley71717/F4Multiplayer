@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "StoryChoices.h"
 
 #include <algorithm>
 #include <cmath>
@@ -455,6 +456,73 @@ namespace Protocol
 		}
 		const bool piece = msg.ref == 0 ? msg.builder == 0 : (msg.ref >> 24) == 0xFF && msg.ref != 0xFFFFFFFF;
 		return IsShareableRef(msg.quest) && msg.alias <= MAX_ALIAS && piece ? std::optional{ msg } : std::nullopt;
+	}
+
+	// A story choice that shuts another out (common/StoryChoices.h: which, and which side). number: the sender's own for this ask,
+	// never 0; the answer carries it. A side of StoryChoices::NO_SIDE: the yes they had isn't needed any more (number 0).
+	struct ChoiceAsk
+	{
+		std::uint16_t number = 0;
+		std::uint8_t  choice = 0;
+		std::uint8_t  side = 0;
+
+		bool operator==(const ChoiceAsk&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ChoiceAsk& a_msg)
+	{
+		Writer w{ MessageType::kAskChoice };
+		w.U16(a_msg.number);
+		w.U8(a_msg.choice);
+		w.U8(a_msg.side);
+		return w.Data();
+	}
+
+	inline std::optional<ChoiceAsk> DecodeChoiceAsk(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		ChoiceAsk msg;
+		msg.number = r.U16();
+		msg.choice = r.U8();
+		msg.side = r.U8();
+		const bool back = msg.side == StoryChoices::NO_SIDE;
+		return r.AtEnd() && back == (msg.number == 0) && StoryChoices::Is(msg.choice, back ? 0 : msg.side) ? std::optional{ msg } : std::nullopt;
+	}
+
+	// The server's answer: the side that stands (the one asked for: go ahead) and who took it, 0 when nobody can be named. A side
+	// of StoryChoices::NO_SIDE, with number 0: the choice the receiver was refused is open again.
+	struct ChoiceAnswer
+	{
+		std::uint16_t number = 0;
+		std::uint8_t  choice = 0;
+		std::uint8_t  side = 0;
+		std::uint32_t playerId = 0;
+
+		bool operator==(const ChoiceAnswer&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ChoiceAnswer& a_msg)
+	{
+		Writer w{ MessageType::kChoiceAnswer };
+		w.U16(a_msg.number);
+		w.U8(a_msg.choice);
+		w.U8(a_msg.side);
+		w.U32(a_msg.playerId);
+		return w.Data();
+	}
+
+	inline std::optional<ChoiceAnswer> DecodeChoiceAnswer(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		ChoiceAnswer msg;
+		msg.number = r.U16();
+		msg.choice = r.U8();
+		msg.side = r.U8();
+		msg.playerId = r.U32();
+		const bool open = msg.side == StoryChoices::NO_SIDE;
+		return r.AtEnd() && open == (msg.number == 0) && (!open || msg.playerId == 0) && StoryChoices::Is(msg.choice, open ? 0 : msg.side) ? std::optional{ msg } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const StoryPicks& a_msg, MessageType a_type)

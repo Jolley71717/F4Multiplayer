@@ -51,6 +51,7 @@
 #include "TakenPieces.h"
 #include "StageAuthority.h"
 #include "StoryBook.h"
+#include "StoryChoices.h"
 #include "StorageAccess.h"
 #include "StorageBook.h"
 #include "StoragePile.h"

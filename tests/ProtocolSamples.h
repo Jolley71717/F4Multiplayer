@@ -207,6 +207,10 @@ namespace ProtocolSamples
 		s.push_back({ "AliasPiece", Encode(AliasPiece{ 0x05000800, 12, 2, RUNTIME_REF }), D(DecodeAliasPiece) });
 		s.push_back({ "AliasPiece none", Encode(AliasPiece{ 0x05000800, 12 }), D(DecodeAliasPiece) });
 		s.push_back({ "AliasPiece forget", Encode(AliasPiece{}), D(DecodeAliasPiece) });
+		s.push_back({ "ChoiceAsk", Encode(ChoiceAsk{ 7, StoryChoices::kCabotHouse, 1 }), D(DecodeChoiceAsk) });
+		s.push_back({ "ChoiceAsk given back", Encode(ChoiceAsk{ 0, StoryChoices::kMassFusion, StoryChoices::NO_SIDE }), D(DecodeChoiceAsk) });
+		s.push_back({ "ChoiceAnswer", Encode(ChoiceAnswer{ 7, StoryChoices::kCabotHouse, 0, 2 }), D(DecodeChoiceAnswer) });
+		s.push_back({ "ChoiceAnswer open again", Encode(ChoiceAnswer{ 0, StoryChoices::kMassFusion, StoryChoices::NO_SIDE, 0 }), D(DecodeChoiceAnswer) });
 		for (const auto type : { MT::kReportStoryMove, MT::kStoryMove }) {
 			s.push_back({ "StoryMove", Encode(StoryMove{ 2, 5, StoryStep::kLanded, 0x05000800, 0x05000B00, 0, 0x0000003C, 100.0f, -200.0f, 30.0f }, type), D(DecodeStoryMove) });
 			s.push_back({ "StoryMove begun", Encode(StoryMove{ 2, 5, StoryStep::kBegun, 0x05000800, 0x05000B00 }, type), D(DecodeStoryMove) });
@@ -816,6 +820,8 @@ namespace ProtocolSamples
 		case MT::kPingWordOf:
 		case MT::kPlacing:
 		case MT::kAliasPiece:
+		case MT::kAskChoice:
+		case MT::kChoiceAnswer:
 		case MT::kVehicle:
 		case MT::kPartyXp:
 		case MT::kHeartbeatAck:
