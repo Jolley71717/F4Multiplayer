@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -536,6 +537,62 @@ namespace ChoiceAsk
 		std::uint16_t                   lastNumber = 0;  // never begun again: an old answer fits no new ask
 	};
 
+	// A script's call for a stage of the list that came on another thread than the main one. The VM's update runs on one of the
+	// game's job threads too (the rig, 2027-01-01: every stage of Lorenzo's room was called for from one), and the asking is the
+	// main thread's alone: the script sleeps until the next frame decides it. Any thread.
+	class CalledElsewhere
+	{
+	public:
+		struct Call
+		{
+			std::uint32_t quest = 0;
+			std::uint16_t stage = 0;
+			std::uint32_t stack = 0;
+			std::string   by;
+
+			bool operator==(const Call&) const = default;
+		};
+
+		// The choices to ask about now, a bit each. None: every call goes on as the game has it.
+		void Open(std::uint32_t a_choices)
+		{
+			const std::lock_guard l{ lock };
+			open = a_choices;
+		}
+
+		// Whether the call is kept for the main thread, its script asleep. Looked at and kept in one go, so that none comes in
+		// behind a save or a load that has shut it.
+		[[nodiscard]] bool Keep(std::uint8_t a_choice, Call a_call)
+		{
+			const std::lock_guard l{ lock };
+			if ((open >> a_choice & 1) == 0) {
+				return false;
+			}
+			calls.push_back(std::move(a_call));
+			return true;
+		}
+
+		// Shut until opened again: what waited, in its order, to be decided (a save) or dropped (a load).
+		[[nodiscard]] std::vector<Call> Shut()
+		{
+			const std::lock_guard l{ lock };
+			open = 0;
+			return std::exchange(calls, {});
+		}
+
+		[[nodiscard]] std::vector<Call> Take()
+		{
+			const std::lock_guard l{ lock };
+			return std::exchange(calls, {});
+		}
+
+	private:
+		std::mutex        lock;
+		std::uint32_t     open = 0;
+		std::vector<Call> calls;
+	};
+	static_assert(CHOICES.size() <= 32);
+
 	// Which of the boxes that wait to be shown a script's call has just queued: the one whose callback is the game's own for a
 	// script's box (a_scripts, its vtable) and keeps that call's stack. Not by its place: the game sorts them, a script's box behind
 	// the others (MessageMenuManager::QueueMessage +1078F50, ID 2249457). None when no box is, or more than one.
@@ -556,10 +613,10 @@ namespace ChoiceAsk
 		return found;
 	}
 
-	// ---- The game's side (ChoiceAsk.cpp). Main thread, but for WrapsBox and WrapBox ----
+	// ---- The game's side (ChoiceAsk.cpp). Main thread, but for StageCalled, WrapsBox and WrapBox ----
 
 	// What becomes of a script's call for a stage of the list (StoryNatives.cpp, where each such call passes): made now, made or
-	// answered later by us, or answered false now. a_by: what called, for the log.
+	// answered later by us, or answered false now. a_by: what called, for the log. Any thread (CalledElsewhere).
 	enum class Verdict : std::uint8_t
 	{
 		kCall,

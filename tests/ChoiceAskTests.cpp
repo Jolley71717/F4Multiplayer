@@ -7,10 +7,12 @@
 #include "game/ChoiceAsk.h"
 #include "game/HandOver.h"
 
+#include <atomic>
 #include <deque>
 #include <map>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -781,6 +783,63 @@ TEST("choice ask: aboard after a welcome or a load, the game asks by itself, onc
 	g.asks = true;  // welcomed again
 	g.Frame();
 	CHECK(g.sent.size() == 3);
+}
+
+TEST("choice ask: a call on another thread waits for the main one, only while that choice is asked about")
+{
+	using ChoiceAsk::CalledElsewhere;
+	CalledElsewhere             calls;
+	const CalledElsewhere::Call door{ StoryChoices::CABOT_HOUSE, 1260, 7, "a" }, timer{ StoryChoices::CABOT_HOUSE, 1270, 8, "b" };
+	CHECK(!calls.Keep(kCabotHouse, door));  // alone, or before the first look: the game's own way
+	CHECK(calls.Take().empty());
+
+	calls.Open(1u << kCabotHouse);
+	CHECK(!calls.Keep(kMassFusion, door));
+	CHECK(calls.Keep(kCabotHouse, door));
+	CHECK(calls.Keep(kCabotHouse, timer));
+	CHECK(calls.Take() == (std::vector{ door, timer }));  // in their order, and once
+	CHECK(calls.Take().empty());
+
+	// A save or a load: what waits is handed over, and none comes in behind it.
+	CHECK(calls.Keep(kCabotHouse, door));
+	CHECK(calls.Shut() == std::vector{ door });
+	CHECK(!calls.Keep(kCabotHouse, timer));
+	CHECK(calls.Take().empty());
+	calls.Open(1u << kCabotHouse);
+	CHECK(calls.Keep(kCabotHouse, timer));
+}
+
+TEST("choice ask: calls from several threads while a save shuts them: each is kept for us or goes on, none is lost")
+{
+	using ChoiceAsk::CalledElsewhere;
+	constexpr std::uint32_t  EACH = 2000, THREADS = 4;
+	CalledElsewhere          calls;
+	std::atomic<std::size_t> went{ 0 };
+	std::atomic<bool>        over{ false };
+	std::size_t              kept = 0;
+	calls.Open(1u << kCabotHouse);
+	std::vector<std::thread> scripts;
+	for (std::uint32_t t = 0; t < THREADS; ++t) {
+		scripts.emplace_back([&] {
+			for (std::uint32_t k = 0; k < EACH; ++k) {
+				went += !calls.Keep(kCabotHouse, { StoryChoices::CABOT_HOUSE, 1260, k, {} });
+			}
+		});
+	}
+	std::thread frames{ [&] {
+		while (!over) {
+			kept += calls.Take().size();
+			kept += calls.Shut().size();
+			calls.Open(1u << kCabotHouse);
+		}
+	} };
+	for (auto& script : scripts) {
+		script.join();
+	}
+	over = true;
+	frames.join();
+	kept += calls.Take().size();
+	CHECK(kept + went == EACH * THREADS);
 }
 
 TEST("choice ask: a script's box is told by its callback and the call's stack, not by its place")

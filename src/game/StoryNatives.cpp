@@ -354,10 +354,11 @@ namespace StoryNatives
 		// The quest's scenes that play now, or the last known: while the loader adds or frees them (QuestChildren::Held), and off
 		// the main thread. Never with the lock held: it has one of its own.
 		//
-		// Quest.Start and Quest.SetCurrentStageID run on the main thread: neither is registered as callable from a script's tasklet
-		// (+11866B0 ID 2254384 registers them, and NativeFunctionBase's +41 stays 0 from +2101810 ID 2314782), and the VM then leaves the call
-		// (+2124780 ID 2315231) to its own update (+2125ED0 ID 2315237), which the main thread makes (+C339D0 ID 2228917). A stage's
-		// events come from whoever sets the stage, which nothing promises, so that is asked each time.
+		// Quest.Start and Quest.SetCurrentStageID run with the VM's own update, not in a script's tasklet: neither is registered as
+		// callable from one (+11866B0 ID 2254384 registers them, and NativeFunctionBase's +41 stays 0 from +2101810 ID 2314782), and
+		// the VM then leaves the call (+2124780 ID 2315231) to its update (+2125ED0 ID 2315237). That one isn't the main thread's
+		// alone: it runs on the game's job threads as well (the rig, 2027-01-01). So the thread is asked each time, as it is for a
+		// stage's events, which come from whoever sets the stage.
 		StoryRuns::Playing Playing(std::uint32_t a_quest)
 		{
 			if (!MainThread::IsMain()) {

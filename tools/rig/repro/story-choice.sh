@@ -60,7 +60,7 @@ to_stage() {
 	wait_for 20 both_done "$1" "$2" || verdict VOID "$1 stage $2 is not done in both games: host '$(stages host "$1" | cut -c1-120)', vm '$(stages vm "$1" | cut -c1-120)'"
 }
 # both_press <vk>: the same key in both games in the same second
-both_press() { rkey host "$1" 100 & rkey vm "$1" 100 & wait; }
+both_press() { local h v; rkey host "$1" 100 & h=$!; rkey vm "$1" 100 & v=$!; wait $h $v; }  # these two: a bare wait waits for the time cap too
 # asked: what each game's log says of the choice. Both must have asked
 asked() {
 	local g

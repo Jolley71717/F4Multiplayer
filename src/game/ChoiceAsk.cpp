@@ -48,6 +48,8 @@ namespace ChoiceAsk
 
 		std::atomic<bool> boardingAsks{ false };  // Facts::asks of Mass Fusion, for the threads scripts and menus run on
 
+		CalledElsewhere elsewhere;
+
 		std::mutex          pressedLock;
 		std::vector<Theirs> pressed;    // the first button of a box of ours, until Frame takes it
 		std::uint32_t       world = 0;  // counts the loads: a box from before one is nobody's
@@ -192,6 +194,30 @@ namespace ChoiceAsk
 			}
 		}
 
+		// A script's call for a stage of the list, on the main thread.
+		Gate Ask(const StoryChoices::Place& a_place, std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_stack, const std::string& a_by)
+		{
+			Out        out;
+			const auto gate = asker.OnStage(a_place, { .id = a_stack, .quest = a_quest, .stage = a_stage }, FactsNow()[a_place.choice], Clock::now(), out);
+			REX::INFO("ChoiceAsk: {:08X} stage {} is called for by {}: {}", a_quest, a_stage, a_by.empty() ? "a script that can't be told" : a_by, Words(gate));
+			Carry(out);
+			return gate;
+		}
+
+		// The calls that came on another thread: their scripts sleep, so each is made or answered here.
+		void Decide(const std::vector<CalledElsewhere::Call>& a_calls)
+		{
+			for (const auto& call : a_calls) {
+				const auto place = StoryChoices::Find(call.quest, call.stage);
+				const auto gate = place ? Ask(*place, call.quest, call.stage, call.stack, call.by) : Gate::kAlone;
+				if (Goes(gate)) {
+					StoryNatives::LetGo({ call.quest, call.stack, call.stage }, true);
+				} else if (gate == Gate::kRefused) {
+					Wake(call.stack, false);
+				}
+			}
+		}
+
 		std::vector<Theirs> TakePressed()
 		{
 			const std::lock_guard l{ pressedLock };
@@ -205,14 +231,10 @@ namespace ChoiceAsk
 		if (!place) {
 			return Verdict::kCall;
 		}
-		if (!MainThread::IsMain()) {  // Quest.SetCurrentStageID runs on it (StoryNatives.cpp, Playing)
-			REX::WARN("ChoiceAsk: {:08X} stage {} is called for by {} off the main thread: goes on, not asked", a_quest, a_stage, a_by);
-			return Verdict::kCall;
+		if (!MainThread::IsMain()) {
+			return place->asked != StoryChoices::Stage::Asked::kReported && elsewhere.Keep(place->choice, { a_quest, a_stage, a_stack, a_by }) ? Verdict::kHeld : Verdict::kCall;
 		}
-		Out        out;
-		const auto gate = asker.OnStage(*place, { .id = a_stack, .quest = a_quest, .stage = a_stage }, FactsNow()[place->choice], Clock::now(), out);
-		REX::INFO("ChoiceAsk: {:08X} stage {} is called for by {}: {}", a_quest, a_stage, a_by.empty() ? "a script that can't be told" : a_by, Words(gate));
-		Carry(out);
+		const auto gate = Ask(*place, a_quest, a_stage, a_stack, a_by);
 		return Goes(gate) ? Verdict::kCall : gate == Gate::kRefused ? Verdict::kRefused : Verdict::kHeld;
 	}
 
@@ -275,6 +297,7 @@ namespace ChoiceAsk
 	void Frame(bool a_inSession)
 	{
 		linked = a_inSession;
+		Decide(elsewhere.Take());
 		auto       ours = TakePressed();
 		const auto now = Clock::now();
 		if (!linked) {
@@ -302,6 +325,11 @@ namespace ChoiceAsk
 			lastDone[c] = all[c].done;
 		}
 		boardingAsks = all[StoryChoices::kMassFusion].asks;
+		std::uint32_t open = 0;
+		for (std::uint8_t c = 0; c < all.size(); ++c) {
+			open |= all[c].asks && !all[c].done[0] && !all[c].done[1] ? 1u << c : 0u;
+		}
+		elsewhere.Open(open);
 		// Without the watch (a script type not linked yet, or another plugin's hook in its place) a stage's call isn't seen: it goes on
 		// as the game has it, unasked.
 		if (std::ranges::any_of(all, [](const Facts& a_facts) { return a_facts.asks && !a_facts.done[0] && !a_facts.done[1]; })) {
@@ -328,6 +356,7 @@ namespace ChoiceAsk
 	{
 		linked = false;
 		boardingAsks = false;
+		Decide(elsewhere.Shut());
 		Out out;
 		asker.LinkLost(out);
 		Carry(out);
@@ -338,6 +367,7 @@ namespace ChoiceAsk
 	{
 		linked = false;
 		boardingAsks = false;
+		Decide(elsewhere.Shut());
 		Out out;
 		asker.SessionOver(out);
 		Carry(out);
@@ -350,6 +380,7 @@ namespace ChoiceAsk
 		for (const auto& theirs : TakePressed()) {  // not asked yet: its own no
 			(*theirs)(1);
 		}
+		Decide(elsewhere.Shut());  // and none comes in behind it: until the next look a call goes on as the game has it
 		Out out;
 		asker.BeforeSave(MainThread::IsMain(), Clock::now(), out);
 		Carry(out);
@@ -371,6 +402,7 @@ namespace ChoiceAsk
 		loading = true;
 		boardingAsks = false;
 		asker.Loading();
+		(void)elsewhere.Shut();  // never called: their scripts are the old world's
 		outgoing.clear();
 		lastDone = {};
 		std::vector<Theirs> gone;

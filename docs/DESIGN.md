@@ -11682,6 +11682,9 @@ their own, or got both sides' outcome. What such a stage sets off can't be taken
   choice is open and a friend is there); and the boarding box's first button, whose callback in the queued box is ours until the
   answer is there, and then the game's own with 0 or 1. Neither is a new hook. If the watch or the box can't be had, the choice
   is made unasked and the log says so.
+  The VM's update runs on the game's job threads as well as on the main one, and the asking is the main thread's alone. So a
+  call that comes on another thread, while that choice is asked about, sleeps until the next frame decides it (CalledElsewhere).
+  A save, a load and a lost link shut that first and settle what waited there.
 - A lost link, the last friend leaving and the session's end let everything that waits go ahead. A load drops it, and calls nothing
   of the old world. Before a save a waiting script is told its stage was set and the ask goes on without it; a waiting box is
   told no. So no save holds a script that waits. A save made in that moment lacks the stage, and the player does it again after
