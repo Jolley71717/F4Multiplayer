@@ -1,0 +1,21 @@
+# bench-attacked.plan: does a player who is shot at a weapons workbench get out of it, with the HUD and the controls back? (GitHub #1579)
+#
+# A look, not a proof of a fix: the script samples the sit state, the camera and the menus through each round and says what it saw.
+# SCENE    The host at Sanctuary's own weapons workbench (001AB844, placed by the game, not built). Raiders shoot, early and late.
+# SET-UP   By console, said so: a pistol to modify, much health so nobody goes down, the raiders (dev spawnenemies).
+#          Real: the walk up, the pad's A on the bench, the raiders' shots, the pad's stick afterwards.
+# SAVES    None.
+title  Shot at a weapons workbench: does it let the player go
+cell   SanctuaryExt
+restore latest
+newsession
+timeline host 'BenchWatch: |Downed: '
+
+step bench
+need vm 'net status' 'status=joined' rejoin
+run repro/bench-attacked.sh map
+expect exit 0 -- the player got out of the bench every time
+report host 'BenchWatch: '
+
+final
+expect host none 'Save: .* written \(' -- no save on the host in the whole run
