@@ -109,12 +109,34 @@ namespace CrawlPose
 	// the frame before, so on uneven frames one step's way over its own time is several times the speed. It is also how long
 	// they move before the crawl begins, or somebody carried would begin it before they are found to be.
 	inline constexpr float WINDOW = 0.12f;
+	// Seconds down before a crawl shows. The game's fall into its downed pose carries the body some 30 units over about three
+	// seconds (told from a game's log), which by the place alone looks like a crawl.
+	inline constexpr float FALLS = 3.5f;
 	inline constexpr float UNSEEN = 1.0f;          // seconds between two steps from which the way between them is no crawl
 	inline constexpr float STAYS = 2.0f;           // seconds still before they turn back into the game's downed pose
 	inline constexpr float DOWN_INTO = 0.6f;       // seconds from the downed pose into the crawl
 	inline constexpr float BACK = 0.8f;            // ... and back into it
 	inline constexpr float LET_GO = 0.25f;         // ... and out of it when they get up, are knocked over or die: the game's own comes through
 	inline constexpr float LONGEST_STEP = 0.1f;    // seconds: a hitch counts as this much
+
+	// Whether the fall into the downed pose is over, by the animation's own steps.
+	class Fall
+	{
+	public:
+		// a_down: down and not knocked over; otherwise the next fall counts from its start.
+		bool Over(bool a_down, float a_seconds)
+		{
+			if (!a_down) {
+				lain = 0.0f;
+			} else if (a_seconds > 0.0f) {
+				lain = std::min(lain + std::min(a_seconds, LONGEST_STEP), FALLS);
+			}
+			return lain >= FALLS;
+		}
+
+	private:
+		float lain = 0.0f;  // seconds
+	};
 
 	// One actor's crawl, from where they are as their animation steps. Our own player and a friend's stand-in alike, so nothing
 	// about it is sent.

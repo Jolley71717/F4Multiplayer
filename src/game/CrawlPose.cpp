@@ -19,6 +19,7 @@ namespace CrawlPose
 		{
 			bool          may = false;
 			Motion        motion;
+			Fall          fall;
 			Bones         was;             // the game's own pose under the last one laid
 			Bones         laid;            // ... and that one
 			bool          has = false;     // both are set
@@ -194,7 +195,8 @@ namespace CrawlPose
 		if (!root || !down) {
 			shown.may = false;  // until it is allowed again
 		}
-		shown.motion.Step({ .may = shown.may && state.knockState == 0, .x = a_actor->data.location.x, .y = a_actor->data.location.y, .heading = a_actor->data.angle.z, .at = Now() }, a_seconds);
+		const bool lies = shown.may && state.knockState == 0;
+		shown.motion.Step({ .may = shown.fall.Over(lies, a_seconds) && lies, .x = a_actor->data.location.x, .y = a_actor->data.location.y, .heading = a_actor->data.angle.z, .at = Now() }, a_seconds);
 		// Dead or knocked over, their body is the physics', which nothing may be laid over. Helped up, the crawl goes over into the get-up.
 		if (std::exchange(shown.loaded, false) || state.knockState != 0 || DownRules::Dead(life, false)) {
 			shown.motion.End();

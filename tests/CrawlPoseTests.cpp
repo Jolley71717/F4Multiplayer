@@ -346,6 +346,28 @@ TEST("crawl pose: bones keep their lengths, none of it is the game's pose, and o
 	CHECK(!Lay(lost, 0.3f, 0.5f));
 }
 
+TEST("crawl motion: the fall into the downed pose, which carries the body, is no crawl")
+{
+	Motion motion;
+	Fall   fall;
+	float  y = 0.0f;
+	const auto go = [&](float a_speed, float a_seconds, bool a_down = true) {
+		float most = 0.0f;
+		for (float t = 0.0f; t < a_seconds; t += FRAME) {
+			y += a_speed * FRAME;
+			motion.Step({ .may = fall.Over(a_down, FRAME) && a_down, .y = y, .at = Later(FRAME) }, FRAME);
+			most = std::max(most, motion.Weight());
+		}
+		return most;
+	};
+	CHECK(go(10.0f, 3.2f) == 0.0f);  // the fall
+	CHECK(go(0.0f, 1.0f) == 0.0f);   // ... and lying still after it
+	CHECK(go(DownRules::CRAWL_SPEED, 1.0f) == 1.0f);
+	go(0.0f, 1.0f, false);           // helped up
+	CHECK(go(10.0f, 3.2f) == 0.0f);  // down again: its fall counts from its start
+	CHECK(go(DownRules::CRAWL_SPEED, 1.5f) == 1.0f);
+}
+
 TEST("crawl motion: it begins with moving, goes on by the way made, stays a moment and then ends")
 {
 	Motion motion;

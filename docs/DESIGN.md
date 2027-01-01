@@ -7962,6 +7962,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
     0.8 s. Helped up, it lets go within 0.25 s; dead, knocked over or loaded, at once.
     A move faster than 120 units a second is no crawl, told over the last 0.12 s by the clock: a place moves on by the clock and an
     animation's step is as long as the frame before, so on uneven frames one step alone says several times the speed.
+  - No crawl shows in the first 3.5 s down (`Fall`): the game's fall into its downed pose carries the body some 30 units over
+    about three seconds (told from a game's log: the crawl began without a step crawled), which by the place alone is a crawl.
+    Who crawls sooner slides until then.
   - The engine leaves a bone as it was where nothing plays on it, so as the crawl ends each turn that is still ours is put back to
     the game's own. A stand-in's is forgotten as it stops being one (`Puppets::Unregister`).
   - Not in power armor, whose skeleton is another: there they slide as before. The body is level, so on a steep slope or stairs
