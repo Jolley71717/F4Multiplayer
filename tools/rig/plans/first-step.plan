@@ -97,10 +97,9 @@ walkto vm 00057280 0.8 100 30
 aim vm 00057280 9
 press vm 00057280 pad button a 250
 wait 12
-until host 'stages 0011B36E' 'stage=200 ' 12 -- up to the leader, fighting through the plant
+until host 'stages 0011B36E' 'stage=200 ' 20 -- up to the leader, fighting through the plant
 travelto host 0007BD14 150 90 soft
-travelto host 000E68E1 150 90 soft -- the top of the stairs: he may stay on his balcony, right above
-travelto host 000D2260 150 60 soft
+fight host 1200 60 soft -- he may stay on his balcony: the walk ends right below him, and he is shot when he looks over
 enduntil
 need host 'stages 0011B36E' 'stage=200 ' -- the raiders' leader is dead
 agree 0011B36E 40 -- and the friend's quest says so
