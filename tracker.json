@@ -1,7 +1,7 @@
 {
  "release": "0.48.0",
  "known_issues": [],
- "updated": "2027-01-01T07:00:53+00:00",
+ "updated": "2027-01-01T08:51:02+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5821,15 +5821,6 @@
    "note": ""
   },
   {
-   "id": "n6v2r",
-   "title": "Saying yes to Preston before talking to Sturges makes only the host a Minuteman; the friend isn't told",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 2,
-   "note": "",
-   "pr": 1534
-  },
-  {
    "id": "n9zi9",
    "title": "Dedicated server: shared settlements, power, stores and workshop storage (GitHub 1024)",
    "kind": "feature",
@@ -6645,6 +6636,14 @@
   {
    "id": "qzgki",
    "title": "Settlement jobs: a friend whose settlement leader is alive while the host's is dead drops out of the job",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "qzjqo",
+   "title": "Three players on one car: in a passenger's game the other passenger is drawn up to 100 units from their place while it moves",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -8193,15 +8192,6 @@
    "note": "Filed from live play on 0.30.0"
   },
   {
-   "id": "xje8x",
-   "title": "Engine IDs: the every-version check fails for 1.10.980 and 1.10.984",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Out in 0.46.0",
-   "pr": 1445
-  },
-  {
    "id": "xl3ab",
    "title": "Radio stations play the same song at the same time for everyone in the session (GH #964)",
    "kind": "feature",
@@ -8501,6 +8491,14 @@
    "stage": 7,
    "note": "",
    "pr": 279
+  },
+  {
+   "id": "yscyj",
+   "title": "Fusion Vehicles: passenger seats for friends",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ytj9",
