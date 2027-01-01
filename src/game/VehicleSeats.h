@@ -37,6 +37,8 @@ namespace VehicleSeats
 	inline constexpr float       SLOW = 200.0f;       // units a second it may go while one gets in, some 10 km/h
 	inline constexpr float       TAKEN_BY = 45.0f;    // units from a seat somebody of the game's own (a companion) has it
 
+	inline constexpr float       STANDS_OVER = 58.0f;  // hips this high over where a driver is are of one who stands (68): in first person they are told up to 47
+
 	struct Seat
 	{
 		Vec           at{};           // where who sits in it stands on its ground, in the vehicle's own axes
@@ -278,13 +280,13 @@ namespace VehicleSeats
 		return best;
 	}
 
-	// Where the driver's hips are over their seat, in their own axes. a_vehicle: the vehicle from where they are (Protocol::VehiclePose);
+	// Where the driver's hips are over their seat, in their own axes (one sits upright on a slope too). a_vehicle: the vehicle from where they are (Protocol::VehiclePose);
 	// a_hips: as their game told them, from there too; a_seat: their seat (Kind::driver). A passenger's belong in the same place over theirs:
 	// the two seats of a car are alike, and the mod's offset alone says nothing of the pose one sits there in.
 	[[nodiscard]] inline Vec HipsOver(const Pose& a_vehicle, const Vec& a_hips, const Vec& a_seat)
 	{
-		const auto at = VehicleRide::On(a_vehicle, VehicleRules::Turned(a_hips, VehicleRules::HeadingOf(a_vehicle.rotation)));
-		return { at[0] - a_seat[0], at[1] - a_seat[1], at[2] - a_seat[2] };
+		const auto feet = VehicleRules::FeetIn(a_vehicle);
+		return { feet[0] - a_seat[0] + a_hips[0], feet[1] - a_seat[1] + a_hips[1], feet[2] - a_seat[2] + a_hips[2] };
 	}
 
 	// Which way who sits there faces, in the world: radians, clockwise from north as the game's headings are.

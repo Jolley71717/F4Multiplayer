@@ -116,6 +116,19 @@ namespace VehicleRules
 		std::optional<std::array<float, 3>> rest;
 	};
 
+	// Where somebody is in a vehicle's own axes. a_vehicle: it, from where they are.
+	[[nodiscard]] inline std::array<float, 3> FeetIn(const Pose& a_vehicle)
+	{
+		const auto           turn = ObjectShare::FromAngles({ a_vehicle.rotation[0], a_vehicle.rotation[1], a_vehicle.rotation[2] });  // [axis]: where that axis of its own points
+		std::array<float, 3> out{};
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			for (std::size_t i = 0; i < 3; ++i) {
+				out[axis] -= turn[axis][i] * a_vehicle.position[i];
+			}
+		}
+		return out;
+	}
+
 	// How far a driver's stand-in is put from their place, as it faces, so that its hips are where theirs are.
 	class Shift
 	{
@@ -188,7 +201,7 @@ namespace VehicleRules
 				}
 				ref = a_seated->ref;
 				base = a_seated->base;
-				out.word = Say(Protocol::Vehicle{ .base = a_seated->base, .driving = true, .hips = hips.Rest() }, a_now);
+				out.word = Say(Protocol::Vehicle{ .base = a_seated->base, .driving = true, .hips = HipsTold() }, a_now);
 				return out;
 			}
 			if (base == 0) {
@@ -210,6 +223,12 @@ namespace VehicleRules
 
 		// Ours of the one they drive or left standing; 0: none.
 		[[nodiscard]] std::uint32_t Ref() const { return ref; }
+
+		// The kind of it they drive or left standing; 0: none.
+		[[nodiscard]] std::uint32_t Base() const { return base; }
+
+		// Where their hips are from where they are, as the friends are told, once known.
+		[[nodiscard]] const std::optional<std::array<float, 3>>& HipsTold() const { return unseen.Rest() ? unseen.Rest() : hips.Rest(); }
 
 		// Another session, or the same one joined again: nobody there was told of anything, so the next Frame says the one they
 		// left standing afresh. The numbers go on, and the kinds that travelled stay known.
@@ -234,9 +253,30 @@ namespace VehicleRules
 			travel.Hear(seat, a_now);
 			if (!a_seated || a_seated->ref != hipsIn) {
 				hips.Forget();
+				unseen.Forget();
 				hipsIn = a_seated ? a_seated->ref : 0;
 			}
 			hips.Look(a_seated ? a_seated->hips : std::nullopt, a_now);
+			if (!a_seated) {
+				return;
+			}
+			// In first person the mod puts them elsewhere in the vehicle (20 back and 11 down on a motorcycle), where nobody sees their
+			// body. To the others they sit where they sat, so their hips are told from there.
+			Pose vehicle{ .rotation = a_seated->place.pose.rotation };
+			for (std::size_t i = 0; i < 3; ++i) {
+				vehicle.position[i] = a_seated->place.pose.position[i] - a_seated->player[i];
+			}
+			const auto feet = FeetIn(vehicle);
+			if (a_seated->hips || !hips.Rest()) {
+				seenAt = feet;
+				unseen.Forget();
+				return;
+			}
+			auto at = *hips.Rest();
+			for (std::size_t i = 0; i < 3; ++i) {
+				at[i] += seenAt[i] - feet[i];
+			}
+			unseen.Look(at, a_now);
 		}
 
 		[[nodiscard]] std::optional<Protocol::Vehicle> Say(Protocol::Vehicle a_next, Clock::time_point a_now)
@@ -256,6 +296,8 @@ namespace VehicleRules
 
 		StandInSeat::Travel              travel;
 		Hips                             hips;        // our player's, in the furniture hipsIn
+		Hips                             unseen;      // ... in first person, from where they are then
+		std::array<float, 3>             seenAt{};    // where they were in it as their hips were seen last
 		std::uint32_t                    hipsIn = 0;
 		std::set<std::uint32_t>          kinds;    // bases that travelled in this run of the game: a vehicle from the moment one is got into
 		std::uint32_t                    base = 0;  // the one they drive or left standing

@@ -19,6 +19,7 @@
 #include "game/Together.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/WorkshopCells.h"
+#include "net/Session.h"
 
 #include <set>
 
@@ -887,7 +888,11 @@ namespace VehicleModels
 			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
 			return ref && !ref->IsDeleted() && !ref->IsDisabled() ? PlaceOf(*ref) : std::nullopt;
 		};
-		return sender.Frame(seated, left, Clock::now());
+		auto said = sender.Frame(seated, left, Clock::now());
+		if (said.state) {  // our passengers' stand-ins sit as we do
+			PassengerSeat::DriverSits(sender.Base(), { said.state->offset, said.state->rotation }, sender.HipsTold());
+		}
+		return said;
 	}
 
 	std::optional<VehicleRide::Sender::Said> SayRide(RE::PlayerCharacter& a_player, const std::array<float, 3>& a_at)
@@ -1035,7 +1040,8 @@ namespace VehicleModels
 			}
 			if (passenger != passengers.end()) {
 				const auto in = vehicles.find(passenger->ride.driver);
-				told = in != vehicles.end() ? PassengerSeat::HipsIn(in->second.base) : std::nullopt;
+				const auto base = passenger->ride.driver == Session::LocalId() ? sender.Base() : in != vehicles.end() ? in->second.base : 0;
+				told = PassengerSeat::HipsIn(base);
 			}
 			Seat(id, driver, drives || (passenger != passengers.end() && passenger->onIt), passenger != passengers.end(), told, now);
 		}

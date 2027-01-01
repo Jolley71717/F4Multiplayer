@@ -16,6 +16,9 @@ namespace PassengerSeat
 	// The use button (ActivateHandler's button slot, chained). False: seats can't be taken.
 	bool Install();
 
+	// The button would take a seat now, not give something to the driver they look at. Any thread.
+	[[nodiscard]] bool Offers();
+
 	// Each frame, after VehicleModels::Frame.
 	void Frame();
 

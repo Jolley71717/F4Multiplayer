@@ -65,9 +65,16 @@ namespace PassengerSeat
 			bool              fresh = true;
 		};
 
+		// Where a driver's hips were over their seat, once they rested there: as told, and as one in a chair would have them.
+		struct Driven
+		{
+			VehicleRules::Hips told;
+			VehicleRules::Hips guessed;
+		};
+
 		ButtonFn*                                                 original = nullptr;
 		std::map<std::uint32_t, VehicleSeats::Kind>               kinds;  // by base
-		std::map<std::uint32_t, VehicleSeats::Vec>                hips;   // by base: a driver's over their seat
+		std::map<std::uint32_t, Driven>                           driven;  // by base
 		bool                                                      read = false;
 		std::map<std::uint32_t, Seen>                             seen;   // by driver
 		Ride                                                      ride;
@@ -427,6 +434,11 @@ namespace PassengerSeat
 		return true;
 	}
 
+	bool Offers()
+	{
+		return offered;
+	}
+
 	void Frame()
 	{
 		const auto at = Clock::now();
@@ -497,17 +509,20 @@ namespace PassengerSeat
 
 	std::optional<VehicleRide::Vec> HipsIn(std::uint32_t a_base)
 	{
-		const auto it = hips.find(a_base);
-		return it != hips.end() ? std::optional{ it->second } : std::nullopt;
+		const auto it = driven.find(a_base);
+		return it == driven.end() ? std::nullopt : it->second.told.Rest() ? it->second.told.Rest() : it->second.guessed.Rest();
 	}
 
 	void DriverSits(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle, const std::optional<VehicleRide::Vec>& a_hips)
 	{
 		ReadLists();
-		// (One who stands at a helm says nothing of a seat.)
-		if (const auto it = kinds.find(a_base); it != kinds.end() && (a_hips ? (*a_hips)[2] <= VehicleRules::Sitting::SITS_BELOW : !hips.contains(a_base))) {
-			hips[a_base] = VehicleSeats::HipsOver(a_vehicle, a_hips.value_or(CHAIR_HIPS), it->second.driver);
+		const auto it = kinds.find(a_base);
+		if (it == kinds.end()) {
+			return;
 		}
+		const bool sits = a_hips && (*a_hips)[2] <= VehicleSeats::STANDS_OVER;  // one who stands at a helm says nothing of a seat
+		auto&      known = driven[a_base];
+		(sits ? known.told : known.guessed).Look(VehicleSeats::HipsOver(a_vehicle, sits ? *a_hips : CHAIR_HIPS, it->second.driver), Clock::now());
 	}
 
 	std::uint32_t Chair()

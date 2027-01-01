@@ -809,6 +809,29 @@ TEST("vehicle: where the driver's hips rest is told once they sit still, again w
 	CHECK(!other.back().hips);
 }
 
+TEST("vehicle: in first person the driver is put elsewhere in it, and their hips are told where they were seen")
+{
+	Sender     sender;
+	using At = std::array<float, 3>;
+	Time       now{ 1h };
+	const auto sit = [&](At a_player, std::optional<At> a_hips) {
+		Seated seated{ .ref = MADE, .base = 0x0200A800, .place = { .worldspace = 0x3C, .pose = { { 100.0f, 200.0f, 0.0f }, { 0.0f, 0.0f, 1.5707963f } } }, .player = a_player, .hips = a_hips };
+		for (int i = 0; i < 20; ++i) {
+			now += 100ms;
+			(void)sender.Frame(seated, [](std::uint32_t) -> std::optional<Place> { return std::nullopt; }, now);
+		}
+	};
+	const auto told = [&] { return sender.HipsTold().value_or(At{}); };
+	sit({ 84.0f, 200.0f, 31.0f }, std::nullopt);
+	CHECK(!sender.HipsTold());  // never seen: unknown
+	sit({ 84.0f, 200.0f, 31.0f }, At{ 1.0f, 0.0f, 36.0f });
+	CHECK(Apart(told(), { 1.0f, 0.0f, 36.0f }) < 0.01f);
+	sit({ 64.0f, 200.0f, 20.0f }, std::nullopt);  // it faces east: 20 back and 11 down
+	CHECK(Apart(told(), { 1.0f, 20.0f, 47.0f }) < 0.01f);
+	sit({ 84.0f, 200.0f, 31.0f }, At{ 1.0f, 0.0f, 36.0f });
+	CHECK(Apart(told(), { 1.0f, 0.0f, 36.0f }) < 0.01f);
+}
+
 TEST("vehicle: the hips come back as they went, through the server too, and are refused out of reach or for a parked one")
 {
 	auto word = Driving(5);
