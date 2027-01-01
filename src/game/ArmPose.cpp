@@ -1,6 +1,8 @@
 #include "game/ArmPose.h"
 
 #include "game/ArmReach.h"
+#include "game/BoneAccess.h"
+#include "game/CrawlPose.h"
 #include "game/HookChain.h"
 
 #include <algorithm>
@@ -47,27 +49,8 @@ namespace ArmPose
 			const RE::NiTransform* world = nullptr;
 		};
 
-		ArmReach::Bone BoneOf(const RE::NiTransform& a_from)
-		{
-			ArmReach::Bone out;
-			for (std::size_t i = 0; i < 3; ++i) {
-				const auto& row = a_from.rotate.entry[i];
-				out.turn.row[i] = { row.x, row.y, row.z };
-			}
-			out.place = { a_from.translate.x, a_from.translate.y, a_from.translate.z };
-			out.scale = a_from.scale;
-			return out;
-		}
-
-		void SetTurn(RE::NiTransform& a_to, const ArmReach::Turn& a_turn)
-		{
-			for (std::size_t i = 0; i < 3; ++i) {
-				auto& row = a_to.rotate.entry[i];
-				row.x = a_turn.row[i].x;
-				row.y = a_turn.row[i].y;
-				row.z = a_turn.row[i].z;
-			}
-		}
+		using BoneAccess::BoneOf;
+		using BoneAccess::SetTurn;
 
 		struct Names
 		{
@@ -93,10 +76,9 @@ namespace ArmPose
 			Chain out;
 			bool  whole = false;
 			if (const auto tree = RE::BSUtilities::GetFlattenedBoneTree(a_root); tree && tree->bone) {
-				static REL::Relocation<std::int32_t (*)(RE::BSFlattenedBoneTree*, const RE::BSFixedString&)> indexOf{ REL::ID(2270069) };  // +16C69F0
-				const auto upper = indexOf(tree, a_names.upper);
-				const auto elbow = indexOf(tree, a_names.elbow);
-				for (auto at = indexOf(tree, a_names.hand); at >= 0 && at < tree->boneCount && out.joints.size() <= LONGEST; at = tree->bone[at].parent) {
+				const auto upper = BoneAccess::IndexOf(tree, a_names.upper);
+				const auto elbow = BoneAccess::IndexOf(tree, a_names.elbow);
+				for (auto at = BoneAccess::IndexOf(tree, a_names.hand); at >= 0 && at < tree->boneCount && out.joints.size() <= LONGEST; at = tree->bone[at].parent) {
 					auto& bone = tree->bone[at];
 					out.elbow = at == elbow ? out.joints.size() : out.elbow;
 					out.joints.push_back(bone.node ? Joint{ &bone.node->local, &bone.node->world } : Joint{ &bone.local, &bone.world });
@@ -157,19 +139,20 @@ namespace ArmPose
 		void PlayerUpdateHook(RE::Actor* a_this, float a_delta)
 		{
 			originalPlayerUpdate(a_this, a_delta);
+			CrawlPose::AfterAnimation(a_this, a_delta);
 			AfterAnimation(a_this);
 		}
+	}
 
-		void HookPlayer(RE::Actor* a_player)
-		{
-			if (originalPlayerUpdate) {
-				return;
-			}
-			const auto slot = *reinterpret_cast<const std::uintptr_t*>(a_player) + sizeof(void*) * UPDATE_ANIMATION_INDEX;
-			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "ArmPose: the player's animation update");
-			originalPlayerUpdate = *reinterpret_cast<UpdateFn*>(slot);
-			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&PlayerUpdateHook));
+	void HookPlayer(RE::Actor* a_player)
+	{
+		if (originalPlayerUpdate) {
+			return;
 		}
+		const auto slot = *reinterpret_cast<const std::uintptr_t*>(a_player) + sizeof(void*) * UPDATE_ANIMATION_INDEX;
+		HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "ArmPose: the player's animation update");
+		originalPlayerUpdate = *reinterpret_cast<UpdateFn*>(slot);
+		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&PlayerUpdateHook));
 	}
 
 	std::string Hold(RE::Actor* a_actor, bool a_left, float a_x, float a_y, float a_z, float a_weight)

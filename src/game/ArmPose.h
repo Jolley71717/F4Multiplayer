@@ -25,6 +25,9 @@ namespace ArmPose
 	// it a frame before (near 0: the pose holds).
 	std::string Describe();
 
+	// Our player's animation update, hooked for what is laid over it (an arm here, CrawlPose's crawl). Once; main thread.
+	void HookPlayer(RE::Actor* a_player);
+
 	// The animation of this actor was just stepped. Any thread that steps one; nothing while no arm is held.
 	void AfterAnimation(RE::Actor* a_actor);
 }
