@@ -10,6 +10,7 @@ for the rig.
 | `ItemPickup.tla` | Giving an item by dropping it, and a friend picking it up: the offer, the swap for a copy, claims, grants, takes, give-backs, links that drop and come back, and the record each game sends after its welcome (`src/game/Drops.cpp`, `src/game/DropBook.h`, `common/DropStore.h`, `common/Server.cpp`). |
 | `LoosePickup.tla` | Picking up a loose item a plugin placed in the world, which every game has its own copy of (`src/game/WorldSync.cpp`, `common/Server.cpp`). |
 | `QuestStage.tla` | Sharing a quest's stages: each game's poll and outbox, the server's list, the queue that sets a friend's stage, the script-reaction window, a joiner's own progress, links that drop (`src/game/QuestSync.cpp`, `src/game/StageLog.h`, `common/Server.cpp`). |
+| `StoryChoice.tla` | Two players choose against each other at the same moment: one quest, two stages that shut each other out, a late joiner; as the code is, and with the rules `refuse`, `takeback` and `ask`, none of them built (`src/game/QuestSync.cpp`, `common/server/ServerQuests.cpp`). |
 | `KillLoot.tla` | Who owns a kill and its loot: the runner's NPC and the friends' copies, death reports and their credit, kill XP and its shares, takes from the body and the numbered container changes (`src/game/WorldSync.cpp`, `src/game/Party.cpp`, `src/game/NpcHold.h`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/Server.cpp`). |
 | `Workshop.tla` | A friend's build at the host's settlement in the shared-workshop mode: the request, the host's piece and answer, the friend's piece kept when no answer comes, the server's book of pieces, the own-pieces audit after a welcome (`src/game/WorkshopSync.cpp`, `src/game/SharedWorkshop.h`, `src/game/WorkshopApply.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `WeaponFire.tla` | A friend's shot replayed on their stand-in (or on our copy of an NPC another game runs), and what becomes of the actor's own fire: the replay's decision, the hold armed or forgotten, the graph taking or refusing the attack, the fire held, or launched inert, neutral or as the engine's own (`src/game/WeaponFire.cpp`, `src/game/AttackKind.h`, `src/game/InertShot.h`, `src/game/InertShots.cpp`). |
@@ -93,6 +94,12 @@ length of the trace it found):
 | `QuestStage_FixReaction` | as `Quick`, fix `reaction` | pass | pass | 4,354 | 23 | 2 s |
 | `QuestStage_FixCarry` | as `Ahead`, fix `carry` | pass | pass | 1,286 | 19 | 1 s |
 | `QuestStage_Fixed` | 4 stages, 1 failure, `Quick`, every fix | pass | pass | 1,867,213 | 37 | 14 s |
+| `StoryChoice_Today` | 3 players, one joining late, the code as it is | violates `SameChoiceAtRest` | violates `SameChoiceAtRest` | 1,433 | 9 steps | 2 s |
+| `StoryChoice_TodayEnds` | as `Today`, either choice ends the quest | violates `SameChoiceAtRest` | violates `SameChoiceAtRest` | 1,211 | 8 steps | 1 s |
+| `StoryChoice_Refuse` | as `Today`, rule `refuse` | violates `SameChoiceAtRest` | violates `SameChoiceAtRest` | 410 | 7 steps | 1 s |
+| `StoryChoice_TakeBack` | 4 players, one joining late, rule `takeback` | pass | pass | 110,963 | 21 | 2 s |
+| `StoryChoice_TakeBackScripts` | 3 players, rule `takeback`, `OneScriptAtRest` too | violates `OneScriptAtRest` | violates `OneScriptAtRest` | 1,282 | 8 steps | 1 s |
+| `StoryChoice_Ask` | 4 players, one joining late, rule `ask`, `OneScriptAtRest` too | pass | pass | 107,431 | 20 | 3 s |
 | `KillLoot_Calm` | the runner kills, the friend loots, no failure | pass | pass | 104 | 13 | 1 s |
 | `KillLoot_LootRace` | both loot, no failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 604 | 16 steps | 1 s |
 | `KillLoot_LootOffline` | the friend loots, 1 failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 946 | 13 steps | 1 s |
@@ -1141,6 +1148,24 @@ and the connection's episode (a welcome count):
 (`RecvWorld`, `RecvStage`, `SetNext`), with `tests/StageLogTests.cpp`. A test could drive them with a TLC trace's
 sequence of actions, each game's `IsSettled` replaced by the model's `Settled`. The reaction window and the poll's
 filters are in `QuestSync.cpp`, in the game; the server's side (`handleQuestStage`) runs in `tests/ServerFixture.h`.
+
+## StoryChoice: what is modelled, and what it finds
+
+Two stages of one quest that shut each other out, set by two players before either game has heard of the other's. The
+header of `StoryChoice.tla` has the run in plain words. The server keeps and relays both stages (`handleQuestStage`); a game
+drops a friend's stage at or below its own number (`IsSettled`) and takes a higher one. So the player who chose the lower
+one ends with both, the other with the higher alone. Where either script ends the quest, each keeps their own.
+
+No rule is in the code. The model tries three:
+
+- `refuse`, the server keeps the first of the two and drops the other: not enough, the refused game keeps its own.
+- `takeback`, a game also gives up its own for the one the server sends: every game has the same stage, but the refused
+  player's script has run (`OneScriptAtRest` fails). What it did to other quests, to people killed, to items, caps and XP, and
+  what was saved since can't be taken back safely.
+- `ask`, a game asks before it sets one of the two: the same stage everywhere, and only its script ran. The script waits for
+  the server's answer, and what happens when none comes is not modelled.
+
+Left out: failing links, loads and saves, and a joiner whose own save made the choice before.
 
 ## KillLoot: what is modelled
 
