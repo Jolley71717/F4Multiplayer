@@ -1,6 +1,7 @@
 #include "game/StoryNatives.h"
 
 #include "MainThread.h"
+#include "game/ChoiceAsk.h"
 #include "game/ChildWalk.h"
 #include "game/InputLayers.h"
 #include "game/Papyrus.h"
@@ -467,6 +468,25 @@ namespace StoryNatives
 				}
 			}
 			NoteSets(a_self, stage, a_frame);
+			if constexpr (I == SET_STAGE) {
+				if (const auto quest = FormIdOf(a_self); stage <= 0xFFFF && StoryChoices::Find(quest, static_cast<std::uint32_t>(stage))) {
+					switch (ChoiceAsk::StageCalled(quest, static_cast<std::uint16_t>(stage), a_stackId, ScriptCalling(a_frame))) {
+					case ChoiceAsk::Verdict::kCall:
+						break;
+					case ChoiceAsk::Verdict::kRefused:
+						{
+							RE::BSScript::Variable unset;
+							unset = false;
+							a_vm.ReturnFromLatent(a_stackId, unset);
+							a_ret = true;  // the wake has been given
+							return true;
+						}
+					case ChoiceAsk::Verdict::kHeld:
+						a_ret = true;  // the wake will come
+						return true;
+					}
+				}
+			}
 			if (HoldStart(a_self, a_stackId, stage, a_frame)) {
 				a_ret = true;  // the wake will come (LetGo)
 				return true;
@@ -681,6 +701,20 @@ namespace StoryNatives
 		return caller.root == StoryRules::Root::kStage ? std::optional{ Stage{ caller.quest, caller.stage } } : std::nullopt;
 	}
 
+	std::string ScriptCalling(const RE::BSScript::StackFrame& a_frame)
+	{
+		const RE::BSScript::StackFrame* bottom = &a_frame;
+		for (std::size_t depth = 0; bottom->previousFrame && depth < FRAMES; ++depth) {
+			bottom = bottom->previousFrame;
+		}
+		const auto type = bottom->owningObjectType.get();
+		const auto function = bottom->owningFunction.get();
+		if (bottom->previousFrame || !type || !function || !type->GetName()) {
+			return {};
+		}
+		return std::string{ type->GetName() } + "." + std::string{ Text(function->GetName()) };
+	}
+
 	std::uint32_t FormOf(const RE::BSScript::Variable& a_var) { return FormIdOf(a_var); }
 
 	RE::BSScript::IFunction* FindNative(std::string_view a_type, std::string_view a_name) { return Find(PlayerCalls::Call{ a_type, a_name }); }
@@ -701,9 +735,8 @@ namespace StoryNatives
 	void SetSessionScene(std::uint32_t a_scene) { sessionScene.store(a_scene, std::memory_order_relaxed); }
 
 	// a_tries: as a save loads, when the scripts may not be linked yet. Nothing is said then, and the next look isn't put off.
-	void Look(bool a_tries)
+	void Put(bool a_tries)
 	{
-		Listen();
 		std::array<RE::BSScript::IFunction*, CALLS> functions{};
 		for (std::size_t k = 0; k < CALLS; ++k) {
 			functions[k] = Find(NativeAt(k));
@@ -711,7 +744,8 @@ namespace StoryNatives
 				if (a_tries) {
 					return;
 				}
-				if (watching.exchange(false) || !std::exchange(said, true)) {
+				if ((watching.exchange(false) || !said) && listening) {
+					said = true;
 					const auto script = NativeAt(k).type, function = NativeAt(k).name;
 					REX::WARN("StoryShare: {}.{} isn't there to watch; a mod story's stage caught up here moves the player as a live one", script, function);
 				}
@@ -761,14 +795,29 @@ namespace StoryNatives
 		watching = true;
 	}
 
+	void Look(bool a_tries)
+	{
+		Listen();
+		Put(a_tries);
+	}
+
 	void Keep()
 	{
 		const auto now = Clock::now();
-		if (now < nextLook) {
+		if (now < nextLook && listening) {
 			return;
 		}
 		nextLook = now + LOOK_EVERY;
 		Look(false);
+	}
+
+	bool KeepStages()
+	{
+		if (const auto now = Clock::now(); now >= nextLook) {
+			nextLook = now + LOOK_EVERY;
+			Put(false);
+		}
+		return watching;
 	}
 
 	bool Active() { return active.load(); }
@@ -984,6 +1033,7 @@ namespace StoryNatives
 
 	void FriendStage(std::uint32_t a_quest, std::uint16_t a_stage)
 	{
+		ChoiceAsk::FriendStage(a_quest, a_stage);
 		const std::lock_guard l{ lock };
 		if (gate.empty()) {
 			return;

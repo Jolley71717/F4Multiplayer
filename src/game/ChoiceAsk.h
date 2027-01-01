@@ -508,4 +508,38 @@ namespace ChoiceAsk
 		std::array<Row, CHOICES.size()> rows;
 		std::uint16_t                   lastNumber = 0;  // never begun again: an old answer fits no new ask
 	};
+
+	// ---- The game's side (ChoiceAsk.cpp). Main thread, but for WrapsBox and WrapBox ----
+
+	// What becomes of a script's call for a stage of the list (StoryNatives.cpp, where each such call passes): made now, made or
+	// answered later by us, or answered false now. a_by: what called, for the log.
+	enum class Verdict : std::uint8_t
+	{
+		kCall,
+		kHeld,
+		kRefused,
+	};
+	Verdict StageCalled(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_stack, const std::string& a_by);
+
+	// A friend's stage is about to be set here.
+	void FriendStage(std::uint32_t a_quest, std::uint16_t a_stage);
+
+	// Whether a box a script shows now makes a choice by its first button, and there is somebody to ask. No while the UI isn't
+	// settled (Hud::IsSettled): the box is the game's alone then, and the choice asked for once the player is aboard. Any thread.
+	[[nodiscard]] bool WrapsBox(std::uint32_t a_message, std::string_view a_script);
+	// How many boxes the game has before it is shown, and after: the one added answers through us. Any thread.
+	[[nodiscard]] std::size_t BoxesNow();
+	void                      WrapBox(std::size_t a_before);
+
+	void OnAnswer(const ChoiceAnswer& a_answer);
+	void Frame(bool a_inSession);
+	void LinkLost();
+	void SessionOver();
+	void BeforeSave();
+	// A load begins, or a new game. Nothing is asked until Loaded.
+	void Loading();
+	// The world is loaded, and the session has asked for its changes: the server lets go of our choices as it hears that, so what
+	// this world still stands by is asked for behind it.
+	void Loaded();
+	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 }
