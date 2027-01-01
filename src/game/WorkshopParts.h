@@ -2,12 +2,13 @@
 
 // What the parts of WorkshopSync share. The namespace is written in several files, one for each job: WorkshopSync.cpp (all
 // that isn't split off yet), WorkshopBuiltUse.cpp (using what someone built), WorkshopRacks.cpp (armor racks),
-// WorkshopPowered.cpp (which pieces are powered), WorkshopDamage.cpp (how wrecked they are) and WorkshopWorth.cpp (what they
-// count for in a settlement). For those files alone: the rest of the mod uses WorkshopSync.h.
+// WorkshopPowered.cpp (which pieces are powered), WorkshopPowerAudit.cpp (no power grid of ours names a copy),
+// WorkshopDamage.cpp (how wrecked they are) and WorkshopWorth.cpp (what they count for in a settlement). For those files alone: the rest of the mod uses WorkshopSync.h.
 
 #include "Protocol.h"
 #include "game/BuiltUse.h"
 #include "game/BuriedPieces.h"
+#include "game/CopyIds.h"
 #include "game/CopyParts.h"
 #include "game/CraftingWorkshop.h"
 #include "game/MachineShare.h"
@@ -23,6 +24,17 @@
 #include "game/WorkshopPower.h"
 #include "game/WorkshopResend.h"
 #include "game/WorkshopResources.h"
+
+// A grid's links are kept in sets (BSTSet<PowerUtils::GridConnection>), which CommonLibF4 gives no equality: the same
+// connection to the same piece, through the same connector.
+template <>
+struct std::equal_to<RE::PowerUtils::GridConnection>
+{
+	bool operator()(const RE::PowerUtils::GridConnection& a_lhs, const RE::PowerUtils::GridConnection& a_rhs) const noexcept
+	{
+		return a_lhs.connection == a_rhs.connection && a_lhs.connector == a_rhs.connector;
+	}
+};
 
 namespace WorkshopSync
 {
@@ -51,6 +63,12 @@ namespace WorkshopSync
 		// it makes power).
 		inline constexpr REL::ID IS_POWERED{ 0, 0, 2194916 };
 
+		// Workshop::ExtraData::RemoveItem(TESObjectREFR&): takes the reference off the workbench's power grids (its
+		// links with it), as scrapping it does (Workshop::FinishDestroyItem).
+		inline constexpr REL::ID REMOVE_GRID_ITEM{ 0, 0, 2194997 };
+		// SplineUtils::DisconnectSpline(TESObjectREFR&): takes the reference out of the power links (ExtraPowerLinks) of
+		// everything it is linked to, and drops its own; for a wire, what scrapping it does.
+		inline constexpr REL::ID DISCONNECT_SPLINE{ 750682, 2195074, 2195074 };
 		// PowerUtils::ItemGeneratesPower(TESObjectREFR&): its power generated (an actor value) is above 0.
 		inline constexpr REL::ID ITEM_GENERATES_POWER{ 0, 0, 2195079 };
 		// TESObjectLIGH::SwitchLight(TESObjectREFR&, bool off): the lights of a reference's 3D on or off (a LIGH's own, or one in a
@@ -87,6 +105,7 @@ namespace WorkshopSync
 		extern WorkshopGraveyard::List<Copy, CopyId>             graveyard;  // copies waiting to be deleted
 		extern BuriedPieces::Book                                buriedBook;
 		extern std::mutex                                        copyIdsLock;
+		extern CopyIds::Book                                     copyIds;      // under copyIdsLock
 		extern CraftingWorkshop::Benches                         copyBenches;  // under copyIdsLock
 
 		extern CopyParts::Pressable pressable;
@@ -118,7 +137,6 @@ namespace WorkshopSync
 		bool                            IsWire(const RE::TESBoundObject* a_base);
 		bool                            IsTurretBase(std::uint32_t a_base);
 		std::uint32_t                   HandleOf(std::uint32_t a_id);
-		extern RefSet                   retired;  // copies switched off and kept
 		bool                            IsRackBase(const RE::TESForm* a_base);  // an armor rack's (ArmorRacks.h)
 		bool                            IsRackCopy(const RE::TESObjectREFR& a_ref);
 		bool                            OwnPiece(RE::TESObjectREFR& a_ref, bool a_turrets = false, bool a_racks = false);
@@ -128,7 +146,11 @@ namespace WorkshopSync
 		bool                            Blocked(const RE::TESObjectREFR& a_ref);  // a copy workshop mode can't pick
 		bool                            InGraveyard(const RE::TESObjectREFR* a_ref);
 		bool                            AuditSettled();
-		void                            AuditPower(std::string_view a_when);
+		void                            AuditStrays(std::string_view a_when);
+		void                            UnlinkFromBench(RE::TESObjectREFR& a_ref);
+		void                            Unbuild(RE::TESObjectREFR& a_ref, RE::TESObjectREFR* a_bench, bool a_budgeted);
+		bool                            ReportRef(RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_workshop, std::uint8_t a_op);
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> WiresOf(const RE::TESObjectREFR& a_ref);
 		bool                            Serves();                                 // the host's game serves friends' requests
 		bool                            HostsBench(RE::TESObjectREFR* a_bench);
 		bool                            HostsReport(std::uint32_t a_player);
@@ -234,6 +256,25 @@ namespace WorkshopSync
 		void                HushPower();
 		std::string         ShownPowerText(const RE::TESObjectREFR& a_copy);
 		std::optional<bool> PoweredHere(std::uint32_t a_id);
+
+		// ---- The power audit (WorkshopPowerAudit.cpp) ----
+
+		extern WorkshopPower::Counts untied;  // copies found tied into our power, and what became of them
+		extern std::uint32_t         wiresUntied;
+		extern std::uint32_t         audits;
+		extern std::uint32_t         auditSkips;
+		extern RefSet                retired;   // copies switched off and kept
+		extern RefSet                keptTied;  // copies an audit could not take off
+		extern std::uint64_t         frameNumber;     // counted by Frame
+		extern std::uint64_t         gridNamedFrame;  // ~0 once the grids changed: GridNamed reads them again
+
+		std::vector<WorkshopPower::Grid>         GridsOf(const RE::TESObjectREFR* a_bench);
+		bool                                     GridsName(const RE::TESObjectREFR* a_bench, std::uint32_t a_id);
+		const std::unordered_set<std::uint32_t>& GridNamed();
+		bool                                     HasPowerLinks(const RE::TESObjectREFR& a_ref);
+		std::vector<WorkshopPower::Grid>         AllGrids();
+		void                                     TakeOffPower(std::uint32_t a_copy);  // off our grids, then deleted; kept, switched off, if still on one
+		void                                     AuditPower(std::string_view a_when);
 
 		// ---- Damage (WorkshopDamage.cpp) ----
 
