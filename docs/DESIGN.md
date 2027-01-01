@@ -5227,6 +5227,17 @@ stage moves the session forward as any other.
   A game whose world was in the session before that says so once (`back.friend_load`: load a save of yours from before). It also does
   when a story character the session had dead is heard alive in the host's game and stays dead here, since `CopyRevive` never raises
   one. A friend who loads a save before joining again, or who starts the game anew, is told nothing.
+- *Failed quests.* A failure can't be taken back alone either: the engine's reset clears every stage of the quest, a run-once quest
+  never starts again, and its stages set anew would pay twice. So the friend is offered their own save. `WentBack::Failures` keeps
+  when each stage was first seen done here, without those the world was loaded with. After a going back it looks at the quests that
+  read failed here: by their flag, with the stages whose entry fails a quest, or stopped with failed objectives, with the last stage
+  the session had (some fail by their script alone). It compares those stages with the session's list, which is whole with the first
+  packet that holds fewer than `WORLD_STATE_CHUNK` stages. If a quest's are gone from it, one box (`back.friend_ask`) names the first and counts the rest, once the player
+  is out of fights, talks and menus. It offers the newest save from before the earliest of them, of this world only: the save it was
+  loaded from, or one made since. Its first button keeps playing. Without such a save the line above is said instead. A friend who
+  keeps playing doesn't bring the failure back: reports sent before the link went are not sent again after a going back
+  (`LinkOutbox::DropResent`), and neither a stage whose entry fails a quest nor one that failed it here is among the earlier
+  stages a first report brings along (`StageLog::FirstReports`). Quest mods' quests get the line, as their stages come later than the list.
 
 Nothing in the friend's pockets, quests or settlements is undone. The marks and the two counts take session layout 60, written only
 once there are any. An older session file or copy reads as one with none, so locks opened before the update stay open.
@@ -5235,7 +5246,7 @@ once there are any. An older session file or copy reads as one with none, so loc
 save. Pieces built at the host's settlements since are gone, with the materials friends paid for theirs (the question gives the
 number). Given-back items and undone moves carry no weapon mods, as container changes have none.
 
-Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it. Hosting waits the same way
+Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it, and `net back keep` and `net back load` the friend's. Hosting waits the same way
 for one more question, asked once ever: whether to share more quests, of a host whose settings file is from when `sQuests =
 story` was the default (`HostRules::AsksForMoreQuests`, `bMoreQuestsAsked`; `net back yes` and `net back no`). The rig's run is
 `tools/rig/plans/session-back.plan`, and `tools/rig/plans/back-locks.plan` for a friend's game that stays up.

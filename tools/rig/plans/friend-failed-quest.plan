@@ -1,0 +1,23 @@
+# friend-failed-quest.plan: the host goes back to before a mission failed, and the friend is offered their own save from before it.
+#
+# CLAIM    A friend's running game keeps a failure the session no longer has. One box names it and loads the friend's own save.
+# SCENE    Sanctuary. Nuka-Cola Needs runs in both games; both save; the friend gets a pistol; it fails by its own stage.
+# ORDER    The host loads their save while hosting and goes back. The friend is back in, is asked, and says yes with real keys.
+# CHECK    The mission runs in both games, and the friend carries what their save holds: no pistol, nothing twice.
+# BREAK    Before this change a line told the friend to load a save, and nothing more.
+# NOT HERE "Keep playing" and several failures at once (tests/WentBackTests.cpp).
+
+title  The friend's own save from before a failed mission
+cell   SanctuaryExt
+restore latest
+newsession
+hostini sQuests safe -- the setting players have: the mission is shared by it alone
+
+step asked
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/friend-failed-quest.sh
+expect exit 0 -- check: the friend was asked, loaded their save and is back in the session with what it holds
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'

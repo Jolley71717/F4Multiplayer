@@ -213,6 +213,7 @@ namespace QuestSync
 		StageLog::Unstarted                              unstarted;  // stages done here just before their quest was started
 		StageLog::HostStarts                             hostStarts;  // the quests the session has from our catch-up, while we host
 		StageLog::QuickSteps                             quickSteps;  // stages done here moments after a friend's of the same quest
+		WentBack::Failures                               failures;  // of the shared quests, for when the session goes back to before them
 		StageLog::FirstReports                           firstReports;  // the quests this player has reported a stage of in this session
 		StageLog::PlayedBack                             playedBack;  // friends' lower stages done after a higher one
 		std::unordered_set<std::uint32_t>                startedHere;  // quests not started here that a friend's stage started for the session
@@ -2009,6 +2010,46 @@ namespace QuestSync
 			NoteSetHere(a_quest, a_stage);
 		}
 
+		// Whether a stage has an entry that fails its quest (+683860, ID 2208070).
+		bool FailsQuest(RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			return std::ranges::any_of(QuestStageLayout::ItemsOf(a_quest, a_stage), [](const auto* a_item) { return (a_item->flags & QuestStageLayout::Item::kFails) != 0; });
+		}
+
+		// A quest whose failure a going back is looked at for: the game's own, and no radiant. A quest mod's stages come back into
+		// the session later than its list, with the plan, and a radiant's go by its run.
+		bool FailureCounts(const RE::TESQuest* a_quest) { return Official::IsOfficialForm(a_quest) && !RadiantSync::IsRadiant(a_quest); }
+
+		void NoteDone(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			if (FailureCounts(a_quest)) {
+				failures.Done(a_quest->GetFormID(), a_stage, WentBack::Time::clock::now());
+			}
+		}
+
+		// WentBack::Failures::Take's a_failing. Some quests fail without the flag: their stage's script fails the objectives and
+		// stops them (FailAllObjectives, +66A490, ID 2207722, and Stop: FFDiamondCity08's 500).
+		std::optional<std::vector<std::uint16_t>> FailingStages(std::uint32_t a_quest)
+		{
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+			if (!quest) {
+				return std::nullopt;
+			}
+			if ((quest->data.flags & QUEST_FAILED) != 0) {
+				auto stages = QuestStageLayout::Done(quest);
+				std::erase_if(stages, [&](std::uint16_t a_stage) { return !FailsQuest(quest, a_stage); });
+				return stages;
+			}
+			using enum RE::QUEST_OBJECTIVE_STATE;
+			const bool stopped = (quest->data.flags & (QUEST_RUNNING | QUEST_COMPLETED)) == 0;
+			if (stopped && std::ranges::any_of(quest->objectives, [](const auto* a_objective) {
+					return a_objective && (a_objective->state == static_cast<char>(kFailed) || a_objective->state == static_cast<char>(kFailedDisplayed));
+				})) {
+				return std::vector<std::uint16_t>{};
+			}
+			return std::nullopt;
+		}
+
 		// What setting a friend's stage here leaves behind, however it was set: known, not reported back (its scripts'
 		// reactions neither), its scenes and menus the session's, counted.
 		void NoteSetHere(RE::TESQuest* a_quest, std::uint16_t a_stage)
@@ -2016,6 +2057,9 @@ namespace QuestSync
 			const auto id = a_quest->GetFormID();
 			knownStages[id] = std::max(a_quest->currentStage, a_stage);
 			if (const auto known = doneStages.find(id); known != doneStages.end()) {
+				if (!std::ranges::binary_search(known->second.stages, a_stage)) {
+					NoteDone(a_quest, a_stage);
+				}
 				StageLog::Insert(known->second.stages, a_stage);
 				known->second.digest.reset();  // read again at the next look, whether it reads done by then or not
 			}
@@ -4575,6 +4619,7 @@ namespace QuestSync
 		if (RadiantSync::IsRadiant(a_stage.quest)) {
 			return;
 		}
+		failures.Had(a_stage.quest, a_stage.stage);
 		if (a_live) {
 			playedBack.Report(a_stage.playerId, a_stage.quest, a_stage.stage);
 		}
@@ -5099,6 +5144,9 @@ namespace QuestSync
 			StageLog::Stages fresh;
 			if (known->second.digest != digest) {
 				fresh = StageLog::NewlyDone(known->second.stages, QuestStageLayout::Done(quest));
+				for (const auto stage : fresh) {
+					NoteDone(quest, stage);
+				}
 				known->second.digest = digest;
 				if (!fresh.empty()) {
 					StageChanged(id, now);
@@ -5206,7 +5254,7 @@ namespace QuestSync
 			// that moves the player, nor any reward for those stages, long since taken.
 			if (!a_hosting && a_inSession && !Unordered(quest) && !IsCompanion(quest)) {
 				const auto chain = ChainOf(quest);  // nor what this game's own copy of Kellogg's memory set (OthersMemory)
-				early = firstReports.Below(id, fresh, known->second.stages);
+				early = firstReports.Below(id, fresh, known->second.stages, [&](std::uint16_t a_stage) { return FailsQuest(quest, a_stage) || failures.Ours(id, a_stage); });
 				std::erase_if(early, [&](std::uint16_t a_stage) {
 					const auto rule = RuleFor(id, a_stage);
 					return (rule && (rule->flags & StageRules::kMoves)) || StageRules::OthersMemory(chain.row, a_stage, chain.wayInDone);
@@ -5269,6 +5317,9 @@ namespace QuestSync
 					}
 				}
 				outgoing.Add(Protocol::Encode(msg, Protocol::MessageType::kReportQuestStage), story, safe, true);
+				if (a_inSession) {
+					failures.Had(id, stage);
+				}
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards). A stage that is that player's own (kOwn, the same bit) is no payment.
 				if (const auto rule = RuleFor(id, stage); rule && StageRules::IsPayment(*rule) && a_inSession && !std::ranges::binary_search(early, stage)) {
@@ -5312,6 +5363,25 @@ namespace QuestSync
 			REX::INFO("QuestSync: {} stage reports kept for the last session dropped: this welcome is into another", dropped);
 		}
 		outgoing.NewSession();
+	}
+
+	void OnWelcome(std::uint64_t a_session, bool a_wentBack, bool a_undid)
+	{
+		if (a_wentBack) {
+			// Sent before the session went back, and about to go once more as a lost link may have swallowed it: a quest's failure
+			// would be the session's again.
+			if (const auto dropped = outgoing.DropResent(); dropped != 0) {
+				REX::INFO("QuestSync: {} stage reports are not sent again: the session went back to before them", dropped);
+			}
+		}
+		failures.OnWelcome(a_session, a_undid, Clock::now());
+	}
+
+	void OnSessionList(std::span<const Protocol::QuestStage> a_stages) { failures.Listed(a_stages); }
+
+	std::optional<std::vector<WentBack::Failed>> TakeUndoneFailures()
+	{
+		return failures.Take(Clock::now(), FailingStages);
 	}
 
 	void OnPlayerLeft(std::uint32_t a_playerId)
@@ -5418,6 +5488,7 @@ namespace QuestSync
 
 	void Rebaseline()
 	{
+		failures.OnLoad();
 		QuestTallies::Reset();
 		EndWaived("a world is loaded");  // first: nothing is reset with a price still at 0
 		knownStages.clear();

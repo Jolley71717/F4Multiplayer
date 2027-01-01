@@ -134,6 +134,14 @@ namespace LinkOutbox
 			downSince.reset();
 		}
 
+		// The session went back to an earlier save: what was sent before that and waits to go again is undone in it. What was made
+		// since the link went is new to it, and goes. Returns how many were dropped.
+		std::size_t DropResent()
+		{
+			recent.clear();
+			return std::erase_if(reports, [](const Entry& a_entry) { return a_entry.again && !a_entry.must; });
+		}
+
 		[[nodiscard]] std::size_t Size() const { return reports.size(); }
 
 		// Reports put back to go again after a link failure, all told.
@@ -147,6 +155,7 @@ namespace LinkOutbox
 			bool   safe = false;
 			bool   resend = false;
 			bool   must = false;
+			bool   again = false;  // put back after a link failure
 		};
 
 		struct Sent
@@ -162,6 +171,7 @@ namespace LinkOutbox
 			for (auto& sent : recent) {
 				if (a_now - sent.sentAt < RESEND_WINDOW) {
 					again.push_back(std::move(sent.entry));
+					again.back().again = true;
 				}
 			}
 			recent.clear();
