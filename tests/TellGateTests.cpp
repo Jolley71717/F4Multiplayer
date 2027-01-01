@@ -59,7 +59,10 @@ namespace
 		StoryDoor::Look                desk{ .loaded = true };
 		TellGate::Gate              gate;
 		LinkOutbox::Sessions           sessions;
+		std::uint64_t                  session = 0;
 		bool                           in = false;
+		bool                           stuck = false;  // the world state is still on its way, and all behind it (one ordered stream)
+		std::vector<std::vector<std::uint8_t>> onTheWay;
 		Clock::time_point              now = Clock::now();
 		std::map<std::uint32_t, int>   told;     // what reached the server
 		std::map<std::uint32_t, int>   changed;  // what a friend's or the session's word changed here
@@ -109,7 +112,7 @@ namespace
 				const auto known = book.Known(a_id);
 				look.seen = look.changed = !known || known->open != RS::kYes;
 			}
-			switch (DoorShare::OnLook(TellGate::Held(look, gate.MaySay(in, now)))) {
+			switch (DoorShare::OnLook(TellGate::Held(look, gate.MaySay(now)))) {
 			case DoorShare::Look::kBaseline:
 				entry.lastSent = state;
 				break;
@@ -134,7 +137,7 @@ namespace
 		{
 			const auto known = book.Known(DESK_DOOR);
 			desk.sessionUnlocked = known && known->locked == RS::kNo;
-			switch (TellGate::Held(rule.See(desk, now), gate.MaySay(in, now))) {
+			switch (TellGate::Held(rule.See(desk, now), gate.MaySay(now))) {
 			case StoryDoor::Do::kTell:
 				{
 					const RS state{ DESK_DOOR, desk.open ? RS::kYes : RS::kNo, RS::kNo };
@@ -182,7 +185,11 @@ namespace
 
 		void Takes(Fixture& a_f)
 		{
-			const auto packets = Received(a_f, peer);
+			std::ranges::move(Received(a_f, peer), std::back_inserter(onTheWay));
+			if (stuck) {
+				return;
+			}
+			const auto packets = std::exchange(onTheWay, {});
 			for (const auto& world : WorldStates(packets)) {
 				for (const auto& state : world.refStates) {
 					Offer(state);
@@ -231,21 +238,36 @@ namespace
 			changed[a_state.refId] += !thing.reads.SameState(before);
 		}
 
-		// WorldSync::Reset: a load or a lost link.
-		void Forgets()
+		// WorldSync::Reset after a load.
+		void Loads()
 		{
+			gate.Loaded(now);
+			rule.Clear();
 			watched.clear();
 			book.Clear();
+		}
+
+		// WorldSync::Reset as a link fails, or an attempt to make it again.
+		void Fails()
+		{
+			in = false;
 			rule.Clear();
-			gate.Expect(now);
+			if (gate.Lost(now)) {
+				watched.clear();
+				book.Clear();
+			}
 		}
 
 		void Loses(Fixture& a_f)
 		{
 			a_f.fake->Drop(peer);
 			REQUIRE(a_f.fake->Settle());
-			in = false;
-			Forgets();
+			Fails();
+		}
+
+		[[nodiscard]] bool HoldsAny() const
+		{
+			return std::ranges::any_of(watched, [](const auto& a_entry) { return a_entry.second.held; });
 		}
 
 		// The server lets us in (Session's kWelcome, WorldSync::OnWelcome). Its world state is on its way.
@@ -254,6 +276,7 @@ namespace
 			const auto welcome = a_f.Join(peer, Fixture::MakeHello("Anne", a_identity));
 			REQUIRE(welcome);
 			in = true;
+			session = welcome->sessionId;
 			if (gate.Welcome(!sessions.Welcome(welcome->sessionId).world, now)) {
 				watched.clear();
 				book.Clear();
@@ -289,22 +312,38 @@ namespace
 	}
 }
 
-TEST("doors before the welcome: nothing is said before the welcome and the session's word, and it is said without that word after a while")
+TEST("doors before the welcome: nothing is said before the session's word, or without that word after a while; alone nothing waits")
 {
-	TellGate::Gate gate;
-	const auto        now = Clock::now();
-	gate.Expect(now);
-	CHECK(!gate.MaySay(false, now));
-	CHECK(!gate.MaySay(false, now + 1h));  // no session, however long
-	CHECK(gate.Welcome(false, now + 1h));
-	CHECK(!gate.MaySay(true, now + 1h));
-	CHECK(!gate.MaySay(true, now + 1h + TellGate::Gate::STATE_WITHIN - 1ms));
-	CHECK(gate.MaySay(true, now + 1h + TellGate::Gate::STATE_WITHIN));
+	using Gate = TellGate::Gate;
+	Gate       gate;
+	const auto now = Clock::now();
+	CHECK(gate.MaySay(now));  // no session yet: nothing waits
+	CHECK(!gate.Lost(now));
+	CHECK(gate.MaySay(now));
+	CHECK(gate.Welcome(false, now));
+	CHECK(!gate.MaySay(now));
+	CHECK(!gate.MaySay(now + Gate::STATE_WITHIN - 1ms));
+	CHECK(gate.MaySay(now + Gate::STATE_WITHIN));
 	gate.StateTaken();
-	CHECK(gate.MaySay(true, now + 1h));
-	CHECK(!gate.MaySay(false, now + 1h));
-	CHECK(!gate.Welcome(true, now + 2h));  // the same session: what waits is kept, but its word is to come again
-	CHECK(!gate.MaySay(true, now + 2h));
+	CHECK(gate.MaySay(now));
+	gate.Loaded(now + 1min);  // in the session: its word is asked for again
+	CHECK(!gate.MaySay(now + 1min));
+	gate.StateTaken();
+
+	const auto down = now + 1h;
+	CHECK(gate.Lost(down));
+	CHECK(!gate.MaySay(down));
+	CHECK(!gate.Lost(down + 5s));  // an attempt that failed
+	gate.Loaded(down + 1min);
+	CHECK(!gate.MaySay(down + Gate::RECONNECT_GRACE - 1ms));
+	CHECK(gate.MaySay(down + Gate::RECONNECT_GRACE));  // from the failure on, whatever was tried or loaded since
+	auto late = gate;
+	CHECK(!gate.Welcome(true, down + Gate::RECONNECT_GRACE - 1ms));
+	CHECK(!gate.MaySay(down + Gate::RECONNECT_GRACE - 1ms));
+	CHECK(late.Welcome(true, down + Gate::RECONNECT_GRACE));
+	CHECK(!late.MaySay(down + Gate::RECONNECT_GRACE));
+	CHECK(gate.Lost(down + 1h));  // the next failure is a first one again
+	CHECK(!gate.MaySay(down + 1h));
 
 	using Do = StoryDoor::Do;
 	CHECK(TellGate::Held(Do::kTell, false) == Do::kNothing);
@@ -321,7 +360,7 @@ TEST("doors before the welcome: a lair door and Vault 118's desk door found open
 	Game    anne{ 1 };
 	anne.things.at(LAIR_DOOR).reads.open = RS::kYes;
 	OpensDesk(anne);
-	anne.Forgets();  // the server is switched to
+	anne.Fails();  // the server is switched to
 	anne.Runs(f);    // the link comes up
 	anne.Joins(f, ANNE);
 	anne.Runs(f);
@@ -352,6 +391,10 @@ TEST("doors before the welcome: a gate, a wall, a lock and a used door that open
 	anne.Uses(PLAIN, RS::kYes);
 	OpensDesk(anne);
 	anne.Runs(f);
+	for (int attempt = 0; attempt < 3; ++attempt) {
+		anne.Fails();  // the host's server isn't back yet
+		anne.Runs(f);
+	}
 	CHECK(anne.told.empty());
 	Clear(f, { 2 });
 	anne.Joins(f, ANNE);
@@ -392,6 +435,46 @@ TEST("doors before the welcome: what waited for one session is not told in anoth
 	CHECK(anne.Told(DESK_DOOR) == 1);
 }
 
+TEST("doors before the welcome: after five minutes without a link the player is alone: nothing waits, and only what is always said is told")
+{
+	for (const bool late : { false, true }) {
+		Fixture f;
+		Game    anne{ 1 };
+		anne.Joins(f, ANNE);
+		anne.Runs(f);
+		anne.Loses(f);
+		const auto down = anne.now;
+		anne.Runs(f);
+		anne.things.at(GATE).reads.open = RS::kYes;
+		anne.things.at(SAFE).reads.locked = RS::kNo;
+		anne.things.at(LAIR_DOOR).reads.open = RS::kYes;
+		OpensDesk(anne);
+		anne.Runs(f);
+		CHECK(anne.HoldsAny());
+		if (late) {
+			anne.now = down + TellGate::Gate::RECONNECT_GRACE;
+			anne.Runs(f);
+			CHECK(!anne.HoldsAny());
+			anne.Uses(PLAIN, RS::kYes);
+			anne.things.at(WALL).reads.open = RS::kYes;
+			anne.Runs(f);
+			CHECK(!anne.HoldsAny());
+		} else {
+			anne.now = down + TellGate::Gate::RECONNECT_GRACE - 1s;
+		}
+		CHECK(anne.told.empty());
+		anne.Joins(f, ANNE);
+		anne.Runs(f);
+		anne.Runs(f);
+		CHECK(anne.Told(GATE) == (late ? 0 : 1));
+		CHECK(anne.Told(SAFE) == (late ? 0 : 1));
+		CHECK(anne.Told(PLAIN) == 0);
+		CHECK(anne.Told(WALL) == 0);
+		CHECK(anne.Told(LAIR_DOOR) == 1);
+		CHECK(anne.Told(DESK_DOOR) == 1);
+	}
+}
+
 TEST("doors before the welcome: a save loaded while the link is down empties what waited; what opens in the loaded world after it is told")
 {
 	Fixture f;
@@ -403,7 +486,7 @@ TEST("doors before the welcome: a save loaded while the link is down empties wha
 	anne.things.at(GATE).reads.open = RS::kYes;
 	anne.things.at(SAFE).reads.locked = RS::kNo;
 	anne.Runs(f);
-	anne.Forgets();  // the load: in its world the gate is shut again, and the safe was open all along
+	anne.Loads();  // the load: in its world the gate is shut again, and the safe was open all along
 	anne.things.at(GATE).reads.open = RS::kNo;
 	anne.Runs(f);
 	anne.things.at(WALL).reads.open = RS::kYes;
@@ -413,6 +496,74 @@ TEST("doors before the welcome: a save loaded while the link is down empties wha
 	CHECK(anne.Told(GATE) == 0);
 	CHECK(anne.Told(SAFE) == 0);
 	CHECK(anne.Told(WALL) == 1);
+}
+
+TEST("doors before the welcome: with no world state within fifteen seconds what waits is told all the same, and not again when one comes late")
+{
+	Fixture f;
+	Game    anne{ 1 };
+	Game    bob{ 2 };
+	bob.desk.locked = true;
+	bob.Joins(f, 0xB0B);
+	bob.Runs(f);
+	for (const auto open : { RS::kYes, RS::kNo }) {  // the session's word of this one is that it is shut
+		bob.Uses(PLAIN, open);
+		bob.Runs(f);
+	}
+	anne.Joins(f, ANNE);
+	anne.Runs(f);
+	anne.Loses(f);
+	anne.Runs(f);
+	for (const auto id : { GATE, WALL, LAIR_DOOR }) {
+		anne.things.at(id).reads.open = RS::kYes;
+	}
+	anne.things.at(SAFE).reads.locked = RS::kNo;
+	anne.Uses(PLAIN, RS::kYes);
+	OpensDesk(anne);
+	anne.Runs(f);
+	const auto all = { GATE, WALL, LAIR_DOOR, SAFE, PLAIN, DESK_DOOR };
+	anne.stuck = true;
+	anne.Joins(f, ANNE);
+	const auto welcomed = anne.now;
+	while (anne.now + 5s < welcomed + TellGate::Gate::STATE_WITHIN) {
+		anne.Runs(f);
+	}
+	CHECK(anne.told.empty());
+	anne.Runs(f);
+	anne.Runs(f);
+	for (const auto id : all) {
+		CHECK(anne.Told(id) == 1);
+	}
+	bob.told.clear();
+	bob.changed.clear();
+	bob.Runs(f);
+
+	anne.stuck = false;  // the world state from before they told anything, and the server's answers to what they told
+	for (int i = 0; i < 3; ++i) {
+		anne.Runs(f);
+		bob.Runs(f);
+	}
+	anne.stuck = true;
+	f.fake->Deliver(1, Protocol::Encode(Protocol::WorldRequest{ anne.session, 0 }));  // and one made after it
+	anne.Runs(f);
+	REQUIRE(WorldStates(anne.onTheWay).size() == 1);
+	anne.stuck = false;
+	for (int i = 0; i < 3; ++i) {
+		anne.Runs(f);
+		bob.Runs(f);
+	}
+	for (const auto id : all) {
+		CHECK(anne.Told(id) == 1);
+	}
+	for (const auto id : { GATE, WALL, LAIR_DOOR, SAFE, DESK_DOOR }) {
+		CHECK(anne.Changed(id) == 0);
+		CHECK(bob.Changed(id) == 1);
+	}
+	CHECK(anne.Changed(PLAIN) == 2);  // the one door the session had another word of: shut by the old word, opened by the answer behind it
+	CHECK(anne.IsOpen(PLAIN));
+	CHECK(bob.Changed(PLAIN) == 1);
+	CHECK(bob.IsOpen(PLAIN));
+	CHECK(bob.told.empty());
 }
 
 TEST("doors before the welcome: where a friend worked the same doors meanwhile, one word stands for all at once and no door goes back and forth")
