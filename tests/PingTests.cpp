@@ -455,6 +455,16 @@ TEST("ping rules: with no target the ping goes on the surface, else where the pl
 	CHECK(PingRules::SpotFor(ray, NaN, standing).y == 6.0f);
 }
 
+TEST("ping rules: a ping stops at what can be seen, never at a trigger box, a zone or an invisible wall")
+{
+	for (const std::uint32_t seen : { 0u, 1u, 2u, 3u, 4u, 8u, 9u, 10u, 13u, 17u, 20u, 26u, 28u, 29u, 32u, 55u, 60u }) {
+		CHECK(PingRules::Seen(seen));
+	}
+	for (const std::uint32_t unseen : { 6u, 7u, 12u, 15u, 16u, 18u, 21u, 22u, 23u, 24u, 27u, 30u, 31u, 34u, 40u, 47u, 48u, 51u, 54u, 56u }) {
+		CHECK(!PingRules::Seen(unseen));
+	}
+}
+
 TEST("ping rules: distances in whole meters")
 {
 	CHECK(PingRules::Meters(0.0f) == 0);

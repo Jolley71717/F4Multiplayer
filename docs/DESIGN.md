@@ -7851,6 +7851,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   off again under 1.75 m, so stairs and slopes don't make it flicker. The game's building pieces are 198 to 256 units a floor (2.8
   to 3.7 m), so one floor always shows it. It is drawn with the shape and redrawn only when it changes. The Pip-Boy's
   maps draw the same mark, from the same memory (`Compass::FriendArrow`); pings have none.
+- Where a ping lands: the first thing the player can see on the crosshair's line (`SurfaceAlong`, `PingRules::Seen`). The ray asks
+  with the item picker's collision layer, whose record meets no trigger box, zone or sensor, and goes on past an invisible wall.
+  Asked with no layer, as it was, a ping at the ground beyond the Castle's wall stayed in the air 3 m away.
 - Pings (`PingGestures.h`, shared with SkyrimCoop; `PingRules.h`, `Party.cpp`, `UiPingHud.cpp`; tested): a tap is "look
   here", a second tap within 350 ms "enemy here", 400 ms of holding "going here", and a tap with the crosshair on our own
   mark takes it away. A tap goes out on release without waiting for a second one, which then only changes what the same

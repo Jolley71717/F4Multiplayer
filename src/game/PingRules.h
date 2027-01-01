@@ -90,6 +90,39 @@ namespace PingRules
 		return { a_ray.from.x + a_ray.direction.x * a_distance, a_ray.from.y + a_ray.direction.y * a_distance, a_ray.from.z + a_ray.direction.z * a_distance };
 	}
 
+	// The collision layer the crosshair's ray asks with: the item picker's (L_ITEMPICKER of Fallout4.esm), whose record meets
+	// what can be seen and no trigger box, zone or sensor. With none set a ray meets those too, and a ping hung in the air at
+	// the edge of one.
+	inline constexpr std::uint32_t PICK_LAYER = 40;
+	// Such things the ray still meets and goes on past, at most; how far behind each it goes on.
+	inline constexpr int   PASSED = 24;
+	inline constexpr float PAST = 2.0f;
+
+	// Whether a body of this collision layer (RE::COL_LAYER) is something the player sees, for a ping to stop at. Not: what only
+	// tells who is in it, an invisible wall, a character's controller (their limbs are on a layer of their own), and the
+	// layers that only ask. One a mod's record adds is taken for solid.
+	[[nodiscard]] constexpr bool Seen(std::uint32_t a_layer)
+	{
+		switch (a_layer) {
+		case 6:   // projectile
+		case 7:   // spell
+		case 12:  // trigger
+		case 15:  // not collidable
+		case 16:  // cloud trap
+		case 18:  // portal
+		case 21:  // acoustic space
+		case 22:  // actor zone
+		case 23:  // projectile zone
+		case 24:  // gas trap
+		case 27:  // invisible wall
+		case 30:  // character controller
+		case 31:  // stair helper
+			return false;
+		default:
+			return a_layer < 34 || a_layer == 55 || a_layer > 56;  // 34 to 54 and 56: boxes, sensors and what only asks; 55: clutter
+		}
+	}
+
 	// Something the crosshair may be on: an NPC, an item or a friend, by its middle and its size.
 	struct Candidate
 	{
