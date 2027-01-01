@@ -28,19 +28,27 @@ FOES=""
 shooters() { FOES=$(dc host "spawnenemies $RAIDER $N $RING" | grep -oE 'ids=[0-9A-F,]+' | cut -d= -f2 | tr , ' '); [ -n "$FOES" ]; }
 no_shooters() { local f; for f in $FOES; do dc host "remove $f" >/dev/null; done; FOES=""; dc host 'console player.stopcombat' >/dev/null; }
 at_bench() {   # set-up (console): placed 130 units from the bench, on the first side from which the crosshair gets it
-	local b a x; b=$(dc host "refinfo $BENCH")
+	[ "$BY" = console ] && return 0
+	local b a x how; b=$(dc host "refinfo $BENCH")
 	for a in $SIDE 0 45 90 135 180 225 270 315; do
 		x=$(awk -v x="$(field "$b" x)" -v y="$(field "$b" y)" -v z="$(field "$b" z)" -v r="$(field "$b" rz)" -v a="$a" 'BEGIN { t = (r + a) * 3.14159265 / 180; printf "%.1f %.1f %.1f", x + 130 * sin(t), y + 130 * cos(t), z + 8 }')
 		set -- $x; dc host "console player.setpos x $1" >/dev/null; dc host "console player.setpos y $2" >/dev/null; dc host "console player.setpos z $3" >/dev/null; sleep 1.5
-		dc host "turnto $BENCH 300" >/dev/null; sleep 1
-		dc host controls | grep -qi "pick=$BENCH qc=1" && { [ "$SIDE" = "$a" ] || say "the bench is taken from its side at $a degrees"; SIDE=$a; return 0; }
-	done; return 1
+		for how in "" aim "aim -25" "aim 20"; do
+			dc host "turnto $BENCH 300 $how" >/dev/null; sleep 0.8
+			dc host controls | grep -qi "pick=$BENCH qc=1" && { [ "$SIDE" = "$a" ] || say "the bench is taken from its side at $a degrees"; SIDE=$a; BY=pad; return 0; }
+		done
+		[ -z "$LOOKED" ] && say "  from $a degrees: $(dc host controls | grep -oE 'pick=[^ ]+ qc=[01]'), $(dc host pos | grep -oE ' [xyz]=[-0-9.]+' | paste -sd' ')"
+	done
+	# no side gives it to the crosshair: the same use asked for by console (the bench's own Activate by the player)
+	[ -z "$LOOKED" ] && say "the crosshair gets the bench from no side: it is used by console (activate player) from here on"
+	LOOKED=1; BY=console; SIDE=${SIDE:-0}; return 0
 }
-SIDE=""
+SIDE=""; BY=""; LOOKED=""
 stands() { local a b; a=$(xy); sleep 0.7; b=$(xy); [ "$(apart "$a" "$b")" -lt 3 ]; }
 moved() {   # how far the stick takes the player
 	local a b; dc host 'pad stick l 0 0 200' >/dev/null; sleep 0.5; a=$(xy); dc host 'pad stick l 0 -1 1200' >/dev/null; sleep 1.7; b=$(xy); apart "$a" "$b"
 }
+use() { if [ "$BY" = console ]; then dc host "console $BENCH.activate player" >/dev/null; else dc host 'pad button a' >/dev/null; fi; }
 ms() { date +%s%3N; }
 
 need_session
@@ -54,7 +62,7 @@ for when in $ROUNDS; do
 	at_bench || { say "round $r ($when): the crosshair never came on the bench: $(dc host controls | grep -oE 'pick=.{0,40}')"; if [ $r = 3 ] && [ -z "$SIDE" ]; then verdict VOID "the bench could not be reached from any side"; fi; continue; }
 	h0=$(health); spawned=""
 	if [[ $when == -* ]]; then shooters; spawned=$(ms); sleep "${when#-}"; fi
-	t0=$(ms); dc host 'pad button a' >/dev/null; opened=""; hit=""; free=""; last=""
+	t0=$(ms); use; opened=""; hit=""; free=""; last=""
 	while :; do
 		now=$(ms); t=$((now - t0)); [ $t -gt $((WATCH * 1000)) ] && break
 		q=$(dc host pos); p=$(field "$q" sit); h=$(field "$q" hp); m=$(open); c=$(camera)
