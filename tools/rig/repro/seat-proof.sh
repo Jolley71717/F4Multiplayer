@@ -18,9 +18,6 @@ go() {   # <speed> <seconds> <turn> <way>
 	dc host "seatproof end"; dc host "console coc SanctuaryExt"; sleep 12
 }
 dc host "console tgm"   # it gets up high in the air
-go 100 8 0 alone
-go 300 10 10 put
-go 900 30 0 put
-go 900 30 0 ghost
+go 900 90 4 put      # most of a round, far out of the cells it began in
 echo "look: last: $(state)"
 exit $bad

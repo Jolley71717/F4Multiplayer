@@ -43,6 +43,7 @@ namespace SeatProof
 		int                 frames = 0;
 		float               apartMost = 0.0f;   // the reference from where it should be, before we put it there
 		float               drawnMost = 0.0f;   // the same of the drawn figure, from the drawn chair
+		int                 handed = 0;         // cells the chair was handed over to
 		int                 notSitting = 0;     // frames in which they were not in the chair
 
 		RE::PlayerCharacter* Us() { return RE::PlayerCharacter::GetSingleton(); }
@@ -68,10 +69,10 @@ namespace SeatProof
 			const auto  root = us->Get3D(false);
 			const auto  camera = RE::PlayerCamera::GetSingleton();
 			const auto& p = us->data.location;
-			return std::format("seatproof: sit={} in={:08X} chair={:08X} loaded={} chairCell={:08X} cell={:08X} at=({:.0f},{:.0f},{:.0f}) chairAt=({:.0f},{:.0f},{:.0f}) drawn=({:.0f},{:.0f},{:.0f}) first={} going={} frames={} apart={:.1f} drawnApart={:.1f} out={}",
+			return std::format("seatproof: sit={} in={:08X} chair={:08X} loaded={} chairCell={:08X} cell={:08X} at=({:.0f},{:.0f},{:.0f}) chairAt=({:.0f},{:.0f},{:.0f}) drawn=({:.0f},{:.0f},{:.0f}) first={} going={} frames={} apart={:.1f} drawnApart={:.1f} out={} handed={}",
 				static_cast<int>(us->DoGetSitSleepState()), in ? in->GetFormID() : 0, ref ? ref->GetFormID() : 0, ref && ref->Get3D() != nullptr, theirs ? theirs->GetFormID() : 0, cell ? cell->GetFormID() : 0, p.x,
 				p.y, p.z, ref ? ref->data.location.x : 0.0f, ref ? ref->data.location.y : 0.0f, ref ? ref->data.location.z : 0.0f, root ? root->world.translate.x : 0.0f, root ? root->world.translate.y : 0.0f,
-				root ? root->world.translate.z : 0.0f, camera && camera->QCameraEquals(RE::CameraStates::kFirstPerson), going, frames, apartMost, drawnMost, notSitting);
+				root ? root->world.translate.z : 0.0f, camera && camera->QCameraEquals(RE::CameraStates::kFirstPerson), going, frames, apartMost, drawnMost, notSitting, handed);
 		}
 
 		void Ghost(bool a_on)
@@ -108,6 +109,28 @@ namespace SeatProof
 			const auto ref = chair.get();
 			const bool done = ref->ActivateRef(us, nullptr, 1, false, false, false);
 			return std::format("seatproof: activated {:08X}: {}", ref->GetFormID(), done);
+		}
+
+		// The chair is handed to the exterior cell it is in now, or it goes with the one it was made in as that unloads.
+		// (TESObjectREFR::MoveRefToNewSpace +514F80, 2201149, as workshop mode's drop does. Never into a cell that isn't attached: it
+		// would take the chair's 3D.)
+		void IntoItsCell(RE::TESObjectREFR& a_ref)
+		{
+			const auto from = a_ref.GetParentCell();
+			const auto us = Us();
+			const auto to = us ? us->GetParentCell() : nullptr;
+			if (!from || !to || from == to || from->IsInterior() || to->IsInterior() || !to->IsAttached() || from->worldSpace != to->worldSpace) {
+				return;
+			}
+			const auto grid = [](float a_at) { return static_cast<int>(std::floor(a_at / 4096.0f)); };
+			const auto data = to->GetCoordinates();
+			if (!data || data->cellX != grid(a_ref.data.location.x) || data->cellY != grid(a_ref.data.location.y)) {
+				return;  // ours hasn't changed yet
+			}
+			const RE::NiPointer<RE::TESObjectREFR> held{ &a_ref };
+			a_ref.MoveRefToNewSpace(nullptr, from->worldSpace);
+			++handed;
+			REX::INFO("SeatProof: handed over {:08X} -> {:08X}: {}", from->GetFormID(), to->GetFormID(), State());
 		}
 
 		void Stop(std::string_view a_why)
@@ -172,7 +195,7 @@ namespace SeatProof
 			offsetHeading = us->data.angle.z - heading;
 			frames = 0;
 			apartMost = drawnMost = 0.0f;
-			notSitting = 0;
+			notSitting = handed = 0;
 			began = last = told = Clock::now();
 			going = true;
 			return std::format("seatproof: going {} at {} for {} s, turning {}: {}", how, speed, seconds, turn, State());
@@ -233,6 +256,7 @@ namespace SeatProof
 			us->SetPosition(Seat(), true);
 			us->SetHeading(heading + offsetHeading);
 		}
+		IntoItsCell(*ref);
 		++frames;
 	}
 }
