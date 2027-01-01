@@ -3,19 +3,28 @@
 // What the parts of WorkshopSync share. The namespace is written in several files, one for each job: WorkshopSync.cpp (all
 // that isn't split off yet), WorkshopBuiltUse.cpp (using what someone built), WorkshopRacks.cpp (armor racks),
 // WorkshopPowered.cpp (which pieces are powered), WorkshopPowerAudit.cpp (no power grid of ours names a copy),
+// WorkshopSettlers.cpp (their jobs, moves and supply lines), WorkshopPutAway.cpp (ours out of sight at a settlement another game runs),
 // WorkshopDamage.cpp (how wrecked they are) and WorkshopWorth.cpp (what they count for in a settlement). For those files alone: the rest of the mod uses WorkshopSync.h.
 
 #include "Protocol.h"
+#include "SettlementRunners.h"
+#include "SettlerRoster.h"
+#include "game/BenchCompare.h"
 #include "game/BuiltUse.h"
+#include "game/BuiltWalk.h"
 #include "game/BuriedPieces.h"
 #include "game/CopyIds.h"
 #include "game/CopyParts.h"
 #include "game/CraftingWorkshop.h"
 #include "game/MachineShare.h"
+#include "game/PutAway.h"
 #include "game/RackGearShare.h"
 #include "game/RefSet.h"
+#include "game/RemoteEdits.h"
 #include "game/ResourceMirror.h"
 #include "game/SendPacer.h"
+#include "game/SettlerTransfers.h"
+#include "game/SharedWorkshop.h"
 #include "game/WorkshopApply.h"
 #include "game/WorkshopDamage.h"
 #include "game/WorkshopGraveyard.h"
@@ -339,6 +348,159 @@ namespace WorkshopSync
 		void ResourceFrame(Clock::time_point a_now);
 		void ClearResourcesForNewWorld(bool a_newGame);
 		void TakeResourcesOff(std::string_view a_why);
+
+		// ---- Whose game runs a settlement, and what the host's game said ----
+
+		std::uint32_t RunnerOf(std::uint32_t a_bench);  // the friend whose game runs the settlement (SettlementRunners.h; 0: none). Any thread
+		bool RunByAnother(std::uint32_t a_bench);       // ...and it isn't our player
+		bool          RunsAny();                        // whether our game runs any
+		std::size_t   RunnersKnown();
+
+		extern std::mutex               runnersLock;
+		extern SettlementRunners::Table runners;  // under runnersLock
+
+		extern std::uint32_t           ourId;            // our player ID in the session (OnWelcome)
+		extern bool                    hosting;          // Frame's a_host
+		extern SettlerTransfers::Heard hostSettlements;  // a friend's game: what the host's game said (the main thread)
+		extern SettlerRoster::Book     roster;           // a friend's game: the host's settlers, as the server told them (main thread)
+
+		bool HandsOver();  // a friend's game: what our player builds is the host's game's to make
+		bool HostsCopy(std::uint32_t a_id);                                // our copy of one of the host's pieces. Under copyIdsLock
+		bool CopyOfPlayers(std::uint32_t a_id, std::uint32_t a_player);  // ...of that player's. Under copyIdsLock
+		bool IsPendingPiece(std::uint32_t a_id);  // a piece of ours that waits for the host's answer
+		bool IsPowerPieceRef(const RE::TESObjectREFR& a_ref);
+		bool TiedToPower(const RE::TESObjectREFR& a_ref);
+		bool OwnBench(RE::TESObjectREFR* a_bench);
+		bool OursAt(const Protocol::WorkshopItem& a_item);  // a piece of ours, the same object, at that piece's spot
+		BuiltWalk::Piece PieceOf(RE::TESObjectREFR& a_ref);
+		void RecountBench(RE::TESObjectREFR& a_bench);
+		const RE::BGSKeyword* CommandKeyword();
+
+		extern std::mutex                                       actorPiecesLock;
+		extern std::unordered_map<std::uint32_t, std::uint32_t> actorPieces;  // turrets and robots we reported, by id, with the workbench. Under actorPiecesLock
+
+		inline constexpr std::uint32_t PERSISTENT_FLAG = 1u << 10;  // the reference's form flag (as SaveGuard reads it)
+		inline constexpr REL::ID RECALCULATE_RESOURCES{ 2194984 };  // Workshop::RecalculateResources(TESObjectREFR& bench)
+		inline constexpr REL::ID COUNT_LINKED{ 2195260 };  // +3A71D0: its count of the workbench's linked references (PutAwayCount.h)
+		inline constexpr REL::ID COUNTS_FOR_BENCH{ 2194917 };  // +382610: char(TESObjectREFR*), asked of each once; not 0: it counts
+		inline constexpr REL::ID ADD_RESOURCE{ 2195481 };  // +3B5670: (a reference's and the workbench's addresses, a value); 0: no more
+
+		// ---- The shared workshop, as its other parts use it ----
+
+		extern std::atomic<std::uint32_t>                       hostId;  // the host's player ID (0: no host's game)
+		extern std::unordered_map<std::uint32_t, std::uint32_t> copyBuilders;     // under copyIdsLock
+		extern std::set<std::uint32_t>                          notOwnedBenches;  // Benches::IsNotOwned, for the hooks. Under copyIdsLock
+		extern SharedWorkshop::Requests requests;  // what our player asked of the host
+		extern SharedWorkshop::Benches                          taught;           // what the answers taught
+		extern std::atomic<bool>                                friendsGame;
+		extern std::atomic<bool>                                mayBuild;
+		extern std::atomic<std::uint32_t>                       loadGeneration;
+		extern std::mutex                                       reportedLock;
+		extern std::vector<std::pair<Protocol::WorkshopItem, std::uint32_t>> compareInbox;  // under reportedLock
+		extern BenchCompare::Compare                            compare;       // what a script builds. The main thread
+		extern BuiltWalk::Walk                                  builtWalk;
+		extern Clock::time_point                                nextCellLook;
+
+		bool              RuleOn();
+		bool              EditAllowed();
+		std::uint32_t     OpenBench();  // the workbench workshop mode is open at (0: none)
+		RemoteEdits::Spot SpotOfRef(const RE::TESObjectREFR& a_ref);
+		bool              StillSame(RE::TESObjectREFR* a_ref, std::uint32_t a_id, const RE::TESBoundObject* a_base, bool a_live);
+		bool              SpotLoaded(const Protocol::WorkshopItem& a_item);  // its settlement is here, and the cell it stands in attached
+		void              NoteNotOwned(std::uint32_t a_bench);
+		void              NoteOwned(std::uint32_t a_bench);
+		void              PushShared(std::vector<std::uint8_t> a_packet);
+		void              PushShared(const Protocol::WorkshopRequest& a_request);
+		void              NotifyAnswer(const char* a_notice, Protocol::WorkshopAnswer::Why a_why, std::uint32_t a_lacked);
+
+		// ---- The settlers (WorkshopSettlers.cpp) ----
+
+		extern std::mutex                  hostOwnedLock;
+		extern std::vector<std::uint32_t>  hostOwned;  // the host's settlements, ascending, for the hooks. Under hostOwnedLock
+		extern SettlementRunners::Reporter ownSent;    // what the server was told that our player owns
+		extern Clock::time_point           nextOwnRound;
+		extern bool                        lookAgain;  // the attached cells are looked over again for what our player built
+		extern std::uint32_t               doorExits;  // workshop mode left for the player
+
+		bool SharesBuiltAt(std::uint32_t a_bench);      // whether our game tells what our player built there before the session
+		bool HostsBench(RE::TESObjectREFR* a_bench);    // the host's game: a settlement our player owns, and that our game runs
+		bool TellsOf(RE::TESObjectREFR* a_bench);       // ...or a friend's game: whether the others are told what our game says of it (figures, jobs, taken pieces)
+		bool Tells();                                   // ...and whether there may be any such settlement
+		bool HostRunsBench(std::uint32_t a_bench);      // the host's game is known to run the settlement
+		bool RefusesOpening(std::uint32_t a_bench);     // the host hasn't let our player build there
+		void DoorFrame(Clock::time_point a_now);
+		// The shared workshop's settlers (SettlerRequests.h): the answer to our player's job for one of
+		// the host's settlers, and the host's game's serving of a friend's.
+		void SettlerAnswered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending, std::uint32_t a_lacked);
+		void ServeSettler(const Protocol::WorkshopRequest& a_request);
+		void AnswerSettler(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why);  // a friend's job turned down or served
+		// ...and the host's settlers named to friends (SettlerRoster.h): each frame of the shared workshop (the host's game
+		// tells them, a friend's offers Command on them), and what goes when the world does (a_leaving: the session too).
+		void SettlersFrame(Clock::time_point a_now);
+		void SettlersForget(bool a_leaving);
+		void SettlersWelcome();
+
+		// ---- Ours, put away at a settlement another game runs (WorkshopPutAway.cpp) ----
+
+		inline constexpr std::uint32_t DISABLED_FLAG = 1u << 11;  // TESForm::formFlags: the reference is disabled (TESForm::IsDisabled)
+
+		extern PutAway::Away putAway;
+		extern std::map<std::uint32_t, SharedWorkshop::KeptAs> keptOwnPieces;  // of ours, kept as our own in this session, with how each stood then
+		extern bool putAwayNoted;
+		extern Clock::time_point nextPutAway;
+		extern PutAway::Settlers settlersAway;  // under settlersAwayLock
+		extern std::unordered_map<std::uint32_t, RE::ObjectRefHandle> settlersAwayHandles;  // under settlersAwayLock
+		extern std::mutex settlersAwayLock;
+		extern bool settlersAwayReady;  // its hooks are in
+		extern std::uint64_t settlersSaved;
+		extern PutAway::RobotsBefore robotsBefore;  // our robots there from before the session
+
+		// The engine's side of PutAway::Settlers' flag work (BeforeSave, AfterSave, Detaching). settlersAwayLock held.
+		struct SettlerFlags
+		{
+			RE::NiPointer<RE::TESObjectREFR> Ref(std::uint32_t a_ref) const
+			{
+				const auto it = settlersAwayHandles.find(a_ref);
+				auto       ref = it != settlersAwayHandles.end() ? it->second.get() : RE::NiPointer<RE::TESObjectREFR>{};
+				return ref && ref->GetFormID() == a_ref && !ref->IsDeleted() ? ref : RE::NiPointer<RE::TESObjectREFR>{};
+			}
+			bool Disabled(std::uint32_t a_ref) const
+			{
+				const auto ref = Ref(a_ref);
+				return ref && ref->IsDisabled();
+			}
+			void ClearDisabled(std::uint32_t a_ref) const
+			{
+				if (const auto ref = Ref(a_ref)) {
+					std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_and(~DISABLED_FLAG);
+				}
+			}
+			void SetDisabled(std::uint32_t a_ref) const
+			{
+				if (const auto ref = Ref(a_ref)) {
+					std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_or(DISABLED_FLAG);
+				}
+			}
+		};
+
+		bool PutsAwayAt(std::uint32_t a_bench);  // whether pieces of ours at this workbench are put away
+		bool PutAwayActive();
+		std::vector<std::uint32_t> PutAwayBenches();
+		bool PutAwayEligibleHere(RE::TESObjectREFR& a_ref);
+		bool TurretYields(RE::TESObjectREFR& a_ref);  // ...and for a turret (PutAway::Yields)
+		bool OursPutAway(RE::Actor& a_actor);         // whether that actor is one of them, or waits to be
+		void PutAwayHide(RE::TESObjectREFR& a_ref, bool a_cull, bool a_collision);
+		void PutAwayShow(RE::TESObjectREFR& a_ref, std::uintptr_t a_root, bool a_force = false);
+		void PutAwayShowAll(const char* a_why);
+		void PutAwayFrame(Clock::time_point a_now);
+		bool IsSettlementAnimal(const RE::Actor& a_actor);
+		PutAway::SettlerFacts SettlerAwayFacts(RE::Actor& a_actor, std::uint32_t a_bench, bool a_lookForCover = true);
+		bool WatchScriptDisables();  // a script's and the console's Disable, watched before their already-disabled check
+		void SettlersShowAll(const char* a_why);
+		void SettlersForgetWorld();
+		void SettlersAwayFrame(Clock::time_point a_now);
+		void InstallSettlersAway();
+		std::string DescribePutAwayState();
 	}
 	using namespace Parts;
 }
