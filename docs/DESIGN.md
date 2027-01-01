@@ -7927,7 +7927,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   our input blocked. Each step starts from none and each frame takes what the step left, so a key let go, a menu or
   the game in the background ends the crawl by the next frame. The first input of a down is logged ("crawl input
   while down").
-- How the crawl looks (GitHub #1442; `CrawlPose`, its pose and timing tested in `CrawlPoseTests.cpp`; seen in a game on a friend and on oneself). The game has
+- How the crawl looks (GitHub #1442; `CrawlPose`, its pose and timing tested in `CrawlPoseTests.cpp`; laying a crawl over the
+  downed pose was seen in a game on a friend and on oneself with an earlier, flat clip, the hands-and-knees one below not yet). The game has
   no crawl for a human, and no way to be given one while they are down. In all three human graphs (MTBehavior.hkx,
   WeaponBehavior.hkx, MeleeBehavior.hkx) the downed pose is state 55 (`EssentialDownState`) of the outermost state machine, and the
   events that play an animation by its file (`dyn_ActivationLoop` and the others `IdleFile` uses) are transitions of a machine
@@ -7935,20 +7936,37 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   Leaving 55 for it would lose the get-up, which only 55 has (`EssentialDownExit`), and going back plays the fall again.
   So the crawl is laid over the downed pose bone by bone, right after the graph's step and before the engine works out the bones'
   places in the world, where `ArmPose` lays an arm. The graph is told nothing, and its downed pose and get-up play on underneath.
-  - The clip is `Crawl_Fwd_Loop` of Quaternius's Universal Animation Library (CC0), as 16 keys of 20 bones' turns in
-    `CrawlClip.h`, written by `tools/crawl-clip.py`. No file goes into Data. The skeleton keeps its own bone lengths, and the
-    hands and fingers keep what they hold.
+  - The clip is our own: a crawl on hands and knees, a hand and the other side's knee together, which `tools/crawl-clip.py`
+    works out from a gait's numbers (where the hands and knees are set down and how long they lie, how the hips and the chest
+    sway; the arms by where the wrists must be, the hips by how high the lying knee holds them). It reads, fits and copies no
+    animation file, of the game's or of anybody's. It writes `CrawlClip.h`: 32 keys of 20 bones' turns, the hips' place and
+    the wrists' places, and how far the body goes in a round. No file goes into Data, and the fingers and toes keep the
+    game's pose.
+  - The palms and knees carry: the arms about upright under the shoulders, the thighs under the hips, the shins back along
+    the ground with the tops of the feet down, the back about level, the face ahead and down. The skeleton keeps its own
+    bone lengths, which the clip can't know, so `CrawlPose::Lay` puts the knee that lies as high as the clip has it, nods the
+    back until the arms are as much bent as the clip has them, and bends each arm (`ArmReach::Pose`) until its wrist is where
+    the clip has it. So a hand on the ground neither floats, sinks nor slides whatever the arms' length, and the whole body
+    is never lifted to clear one joint, which would make it bob. A knee slides a little on a thigh longer or shorter than the
+    clip's (1.6 units over its lying for 8%).
+  - What is around a joint is not in the ground: the joints are as high as the skin around them is thick (knee 4, wrist 3.1,
+    ankle 3.2 units), a lying hand's knuckles are higher than its wrist so that bent fingers come down to the ground
+    instead of going into it, and the foot's ball is higher than the ankle for the toes. The tests keep it with a skin around
+    each joint and fingers and toes past the last one. Fingers bent hard still end up to a unit in the ground.
   - `CrawlPose::Motion` goes by the actor's own place and heading at each step of their animation, for our own player and a
-    friend's stand-in alike, so nothing is sent. It goes on by the way made (59 units a round), so a hand on the ground stays there at any
-    speed, and backward it runs in reverse. They go over into it in 0.6 s, the legs round by the
-    sides so that they never stand up between the two, stay in it for 2 s after the last move, and turn back in
+    friend's stand-in alike, so nothing is sent. It goes on by the way made (42 units a round, `CrawlClip::STRIDE`), so a hand
+    or knee on the ground stays there at any speed, and backward it runs in reverse. They go over into it in 0.6 s, the legs
+    round by the sides so that they never stand up between the two, the hips rising ahead of the legs so that the knees
+    come under them, and no end of a limb's bone (nor where the fingers and toes end) under the ground on the way, whatever
+    pose they come from. They stay in it for 2 s after the last move, and turn back in
     0.8 s. Helped up, it lets go within 0.25 s; dead, knocked over or loaded, at once.
     A move faster than 120 units a second is no crawl, told over the last 0.12 s by the clock: a place moves on by the clock and an
     animation's step is as long as the frame before, so on uneven frames one step alone says several times the speed.
   - The engine leaves a bone as it was where nothing plays on it, so as the crawl ends each turn that is still ours is put back to
     the game's own. A stand-in's is forgotten as it stops being one (`Puppets::Unregister`).
-  - Not in power armor, whose skeleton is another: there they slide as before. The body lies level, so on a steep slope or stairs
-    part of it is in the ground. `crawlpose` on the dev channel says what it does.
+  - Not in power armor, whose skeleton is another: there they slide as before. The body is level, so on a steep slope or stairs
+    the hands or the shins are in the ground or over it (the chest and head, a thigh's length up, less than when it lay flat).
+    A weapon in the hand goes where the hand does. `crawlpose` on the dev channel says what it does.
 - A death loads the newest save (`src/game/AutoSaveRules.h`, tested; `AutoSave.cpp`). The teleport key's
   `coc`/`cow` is not travel to the engine, so it made none of the autosaves a load door or fast travel makes,
   and a bleed-out could take a player back ten minutes or more while the world, caught up from the session,
