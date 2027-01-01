@@ -45,6 +45,13 @@ namespace QuestHeld
 				return DropBook::QuestHolds(link);
 			});
 		}
+
+		// An item picked up from where it lay as a reference keeps that reference, which has the aliases (+28F390 looks there).
+		RE::NiPointer<RE::TESObjectREFR> OriginalOf(const RE::ExtraDataList* a_extra)
+		{
+			const auto handles = a_extra->GetByType<RE::ExtraReferenceHandles>();
+			return handles ? handles->originalRef.get() : nullptr;
+		}
 	}
 
 	bool Holds(const RE::ExtraDataList* a_extra)
@@ -55,9 +62,18 @@ namespace QuestHeld
 		if (AliasHolds(a_extra)) {
 			return true;
 		}
-		// An item picked up from where a plugin placed it keeps its reference, which has the aliases (+28F390 looks there).
-		const auto handles = a_extra->GetByType<RE::ExtraReferenceHandles>();
-		const auto original = handles ? handles->originalRef.get() : nullptr;
+		const auto original = OriginalOf(a_extra);
 		return original && AliasHolds(original->extraList.get());
+	}
+
+	std::string_view Describe(const RE::ExtraDataList* a_extra)
+	{
+		if (!a_extra) {
+			return "none";
+		}
+		const auto original = OriginalOf(a_extra);
+		const bool aliased = a_extra->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray) ||
+		                     (original && original->extraList && original->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray));
+		return Holds(a_extra) ? "held" : aliased ? "watched" : "none";
 	}
 }

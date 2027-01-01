@@ -2054,8 +2054,8 @@ namespace Drops
 			}
 			for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
 				++stacks;
-				out += std::format("; stack x{}", stack->count);
 				const auto extra = stack->extra.get();
+				out += std::format("; stack x{}", stack->count);
 				const auto instance = extra ? extra->GetByType<RE::BGSObjectInstanceExtra>() : nullptr;
 				if (instance && instance->values) {
 					out += std::format(" tpl={} mods=", instance->itemIndex);
@@ -2071,6 +2071,7 @@ namespace Drops
 				if (const auto text = extra ? extra->GetByType<RE::ExtraTextDisplayData>() : nullptr; text && !text->displayName.empty()) {
 					out += std::format(" name='{}'", text->displayName.c_str());
 				}
+				out += std::format(" quest={}", QuestHeld::Describe(extra));
 			}
 		}
 		return std::format("{:08X}: stacks={}", a_base, stacks) + out;

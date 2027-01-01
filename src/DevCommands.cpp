@@ -2543,6 +2543,20 @@ namespace DevCommands
 			return RadiantSync::DumpAliases(quest);
 		}
 
+		// aliasforce <questHex> <alias> <refHex>: puts that reference in a running quest's alias, as its own script would.
+		std::string AliasForceCommand(std::string_view a_args)
+		{
+			const auto    args = SplitArgs(a_args);
+			const auto    id = args.size() == 3 ? ParseHex(args[0]) : std::nullopt;
+			const auto    ref = args.size() == 3 ? ParseHex(args[2]) : std::nullopt;
+			const auto    quest = id ? RE::TESForm::GetFormByID<RE::TESQuest>(*id) : nullptr;
+			std::uint32_t alias = 0;
+			if (!quest || !ref || std::from_chars(args[1].data(), args[1].data() + args[1].size(), alias).ec != std::errc{}) {
+				return "error: usage: aliasforce <questHex> <alias> <refHex>";
+			}
+			return RadiantSync::ForceAliasRefNow(quest, alias, *ref) ? "ok" : "error: not made (the quest doesn't run, or has no such alias)";
+		}
+
 		// radiantstart <questHex> <refHex|-> [locationHex|-] [alias=formHex ...]: starts a radiant quest as the story manager's event
 		// would, for the rig (the console's startquest can't fill these): its aliases filled from the event forced to that reference
 		// (the settlement's workshop, the quest giver) and that location (`-` with a reference: the reference's own location), and
@@ -6771,6 +6785,7 @@ namespace DevCommands
 			Entry{ "stages", Stages },
 			Entry{ "questlog", QuestLog },
 			Entry{ "aliases", Aliases },
+			Entry{ "aliasforce", AliasForceCommand },
 			Entry{ "radiantstart", RadiantStart },
 			Entry{ "queststart", QuestStartCommand },
 			Entry{ "questverdicts", QuestVerdicts },
