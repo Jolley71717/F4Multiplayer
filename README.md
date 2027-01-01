@@ -8,7 +8,7 @@ Multiplayer mod for Fallout 4, built as an F4SE plugin using [CommonLibF4](https
 
 You don't have to be a programmer. Play it with a friend and [tell me what broke](https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml), or fix a line in your own [language](dist/lang).
 
-If you do write code, start with a [good first issue](https://github.com/Jolley71717/F4Multiplayer/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), or pick something bigger from [help wanted](https://github.com/Jolley71717/F4Multiplayer/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22). Each one has notes on where to look. Leave a comment so nobody else starts on the same thing. [CONTRIBUTING](CONTRIBUTING.md) shows how to build it, and your name stays on your work.
+The issues are sorted by how hard they are. [No code needed](https://github.com/Jolley71717/F4Multiplayer/issues?q=is%3Aissue+is%3Aopen+label%3A%22no+code+needed%22) is playing and telling us what happened. [Beginner](https://github.com/Jolley71717/F4Multiplayer/issues?q=is%3Aissue+is%3Aopen+label%3A%22level%3A+beginner%22) is small and self-contained, [intermediate](https://github.com/Jolley71717/F4Multiplayer/issues?q=is%3Aissue+is%3Aopen+label%3A%22level%3A+intermediate%22) needs some reading first, and [advanced](https://github.com/Jolley71717/F4Multiplayer/issues?q=is%3Aissue+is%3Aopen+label%3A%22level%3A+advanced%22) goes into the game's engine. Most have notes on where to look. Leave a comment so nobody else starts on the same thing. [CONTRIBUTING](CONTRIBUTING.md) shows how to build it, and your name stays on your work.
 
 ## How it's made
 
