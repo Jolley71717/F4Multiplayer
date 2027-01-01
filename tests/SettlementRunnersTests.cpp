@@ -262,6 +262,83 @@ TEST("settlement runners: a game tells its list once, on a change, and again aft
 	CHECK((reporter.Round({ SANCTUARYS, RED_ROCKETS })));
 }
 
+namespace
+{
+	// As read while its area is unloaded: the workbench is in no cell, so neither a cell nor a worldspace is known.
+	OwnSettlement Away(OwnSettlement a_one)
+	{
+		a_one.cell = 0;
+		a_one.worldspace = 0;
+		return a_one;
+	}
+
+	constexpr std::chrono::steady_clock::time_point START{ std::chrono::hours(1) };
+}
+
+TEST("settlement runners: a settlement stays in the list while its player is away from it")
+{
+	SettlementRunners::Reporter reporter;
+	CHECK((reporter.Round({ SANCTUARYS, RED_ROCKETS }, START) == OwnSettlements{ { SANCTUARYS, RED_ROCKETS } }));
+	CHECK((!reporter.Round({ Away(SANCTUARYS), RED_ROCKETS }, START + std::chrono::seconds(5))));         // no news
+	CHECK((!reporter.Round({ Away(SANCTUARYS), Away(RED_ROCKETS) }, START + std::chrono::minutes(60))));  // however long
+	CHECK(reporter.Unplaced().empty());
+	// A real loss of another is told at once, with where the far one last stood.
+	CHECK((reporter.Round({ Away(SANCTUARYS) }, START + std::chrono::minutes(61)) == OwnSettlements{ { SANCTUARYS } }));
+	// Told again after a load, far from it: as it was.
+	reporter.Forget();
+	CHECK((reporter.Round({ Away(SANCTUARYS) }, START + std::chrono::minutes(62)) == OwnSettlements{ { SANCTUARYS } }));
+	// And lost itself.
+	CHECK((reporter.Round({}, START + std::chrono::minutes(63)) == OwnSettlements{}));
+}
+
+TEST("settlement runners: a list with a place never read waits, and the rest isn't held back for long")
+{
+	using SettlementRunners::Reporter;
+	Reporter reporter;
+	CHECK((!reporter.Round({ Away(SANCTUARYS), RED_ROCKETS }, START)));
+	CHECK((reporter.Unplaced() == std::vector<std::uint32_t>{ SANCTUARY }));
+	CHECK((!reporter.Round({ Away(SANCTUARYS), RED_ROCKETS }, START + Reporter::HOLD - std::chrono::seconds(1))));
+	CHECK((reporter.Round({ Away(SANCTUARYS), RED_ROCKETS }, START + Reporter::HOLD) == OwnSettlements{ { RED_ROCKETS } }));
+	CHECK((reporter.Round({ Away(SANCTUARYS) }, START + Reporter::HOLD + std::chrono::seconds(5)) == OwnSettlements{}));  // lost meanwhile: told at once by now
+	CHECK((reporter.Round({ SANCTUARYS }, START + Reporter::HOLD + std::chrono::seconds(10)) == OwnSettlements{ { SANCTUARYS } }));
+	CHECK(reporter.Unplaced().empty());
+}
+
+// Two games and the server's book. Each player's game reads what it owns; the places go missing as its player travels away.
+TEST("settlement runners: a settlement two players own stays with who runs it while both are away")
+{
+	for (const bool hostOwns : { true, false }) {
+		SettlementRunners::Book     book;
+		SettlementRunners::Reporter first;   // the host's game, or a friend's where the host owns nothing
+		SettlementRunners::Reporter second;  // another friend's
+		const std::uint32_t         runner = hostOwns ? 1 : 2;
+		const std::uint32_t         other = hostOwns ? 2 : 3;
+		const auto                  tell = [&](std::uint32_t a_player, SettlementRunners::Reporter& a_game, OwnSettlement a_at, int a_second) {
+			if (const auto told = a_game.Round({ a_at }, START + std::chrono::seconds(a_second))) {
+				book.Report(a_player, told->owned, START + std::chrono::seconds(a_second));
+			}
+		};
+		if (!hostOwns) {
+			book.Report(1, {}, START);
+		}
+		tell(runner, first, SANCTUARYS, 0);
+		tell(other, second, SANCTUARYS, 0);
+		CHECK(book.Decide(true, 1, SOMEBODY, ALONE, START).size() == 1);
+		CHECK(book.Of(SANCTUARY) == runner);
+		// The runner's game reads no place first; the other's old word still holds, and nobody is there.
+		tell(runner, first, Away(SANCTUARYS), 30);
+		CHECK(book.Decide(true, 1, NOBODY, ALONE, START + std::chrono::seconds(30)).empty());
+		tell(other, second, Away(SANCTUARYS), 35);
+		CHECK(book.Decide(true, 1, NOBODY, ALONE, START + std::chrono::seconds(35)).empty());
+		// The other one is back first, then the runner.
+		tell(other, second, SANCTUARYS, 60);
+		CHECK(book.Decide(true, 1, SOMEBODY, ALONE, START + std::chrono::seconds(90)).empty());
+		tell(runner, first, SANCTUARYS, 100);
+		CHECK(book.Decide(true, 1, SOMEBODY, ALONE, START + std::chrono::seconds(100)).empty());
+		CHECK(book.Of(SANCTUARY) == runner);
+	}
+}
+
 TEST("settlement runners: a friend as the first runner waits too while somebody stands there, if others have built there")
 {
 	SettlementRunners::Book book;
