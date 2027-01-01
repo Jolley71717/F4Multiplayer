@@ -1,0 +1,29 @@
+# story-choice-a.plan: two players choose against each other in the same second: the host takes the killing and the Institute.
+#
+# CLAIM    The first to ask has the choice in both games. The other's is not made, and they read whose it is.
+# NEEDS    A world where The Secret of Cabot House and Mass Fusion are not done (the friend's save too).
+# ALONE    Each step runs by itself. story-choice-a and -b are the same with the players' sides swapped: run both, each from a fresh start.
+# SAVES    Nobody saves.
+# SET-UP   By console, said so in the output: the quests at the stage before the choice, the players placed (repro/story-choice.sh).
+# NOT SEEN A lost link in the seconds of the ask, a save made in them, a third player (tests/ChoiceAskTests.cpp and StoryChoicesTests.cpp have them).
+# First run: where the players stand for the buttons, the relay's trigger and the vertibird is not proven. A miss there is VOID and says where.
+title  Story choices: the first to ask has it, in both games (the host takes the killing and the Institute)
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'ChoiceAsk: '
+
+step cabot
+need vm 'net status' 'status=joined' rejoin
+run repro/story-choice.sh cabot host
+expect exit 0 -- one way for Lorenzo in both games, the other in neither
+expect both has 'ChoiceAsk: asks '
+expect both none 'ChoiceAsk: .*no answer in'
+
+step fusion
+need vm 'net status' 'status=joined' rejoin
+run repro/story-choice.sh fusion host
+expect exit 0 -- one side to Mass Fusion in both games, the other in neither
+expect both has 'ChoiceAsk: asks '
+expect both none 'ChoiceAsk: .*could not be told among'
+expect both none 'ChoiceAsk: .*no answer in'
