@@ -154,6 +154,7 @@ namespace Text
 		{ "chat.send", "Send" },
 		{ "chat.you", "You" },
 		{ "chat.line", "{player}: {text}" },
+		{ "chat.left", "{player} left ({time})" },
 		{ "chat.alone", "Nobody else is in the session to read it" },
 		{ "chat.too_fast", "Too many lines at once. Send it again in a moment." },
 		// Hugs, high fives and holding hands (Together.cpp).

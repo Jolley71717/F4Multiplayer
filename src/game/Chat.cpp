@@ -8,6 +8,8 @@
 #include "game/UiChatEntry.h"
 #include "game/UiPages.h"
 
+#include <Windows.h>
+
 #include <format>
 #include <utility>
 
@@ -66,6 +68,17 @@ namespace Chat
 		if (!UiPages::DrawChat()) {  // the box isn't open: top left
 			Hud::Notify(line);
 		}
+	}
+
+	void OnPlayerLeft(const std::string& a_name)
+	{
+		if (!Config::Get().textChat || a_name.empty()) {
+			return;
+		}
+		SYSTEMTIME now{};
+		GetLocalTime(&now);
+		lines.Add(Text::Format("chat.left", { { "player", a_name }, { "time", UiChatEntry::ClockTime(now.wHour, now.wMinute) } }));
+		static_cast<void>(UiPages::DrawChat());
 	}
 
 	std::vector<Protocol::Chat> TakeOutgoing() { return std::exchange(outgoing, {}); }

@@ -126,6 +126,7 @@ chat.hint = 工作階段中的所有人都看得到。Enter 傳送，Esc 關閉�
 chat.send = 傳送
 chat.you = 你
 chat.line = {player}：{text}
+chat.left = {player} 離開了（{time}）
 chat.alone = 工作階段中沒有其他人
 chat.too_fast = 一次傳送得太多。請稍後再傳送。
 together.asks_hug = {player} 想擁抱你。按 {key} 同意。

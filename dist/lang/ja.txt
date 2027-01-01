@@ -137,6 +137,7 @@ chat.hint = セッションの全員に表示されます。Enterで送信、Esc
 chat.send = 送信
 chat.you = あなた
 chat.line = {player}：{text}
+chat.left = {player}が退出（{time}）
 chat.alone = セッションにはほかに誰もいません
 chat.too_fast = 一度に送りすぎです。少ししてからもう一度送ってください。
 together.asks_hug = {player}がハグしたがっています。{key}で「はい」。
