@@ -436,7 +436,7 @@ namespace PassengerSeat
 
 	bool Offers()
 	{
-		return offered;
+		return offered || HoldsSaves();
 	}
 
 	void Frame()
@@ -590,6 +590,9 @@ namespace PassengerSeat
 			const bool busy = ride.Busy();
 			pressed = busy;
 			return busy ? "vehicleseat: getting out" : "vehicleseat: in none";
+		}
+		if (!us) {
+			return "vehicleseat: no player yet";
 		}
 		const auto  ref = chair.get();
 		const auto  choice = us && !ride.Busy() && Free(*us) ? Choose(*us) : std::nullopt;

@@ -263,9 +263,10 @@ namespace Protocol
 	// After 0.45.0 (the release that takes it is a new minor version): the vehicle of a mod that a player drives (kVehicle 289, Vehicle),
 	// and where it is from its driver, in their state (PlayerState::vehicle: a byte last in the state, six F32 after it when it is 1);
 	// and a player who stands on one (PlayerState::ride: that byte is 2, then the driver's number and three F32).
+	// No welcome bytes, no session layout change.
+	//
 	// After 0.48.0 (the release that takes it is a new minor version): a player who sits in a passenger's seat of one: that byte is 3,
 	// and after the same the seat's number (U8) and which way it faces (F32). No welcome bytes, no session layout change.
-	// No welcome bytes, no session layout change.
 	//
 	// After 0.45.1 (the release that takes it is a new minor version): the host's settlers and the job each does
 	// (kReportSettlerJobs 294, kSettlerJobs 295, SettlerJobs). New message ids only, no welcome bytes, no session layout change.

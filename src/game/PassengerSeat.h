@@ -19,7 +19,7 @@ namespace PassengerSeat
 	// A driver's hips from where they are, when their game told none: where a driver's are in that kind (HipsIn). a_vehicle: as DriverSits.
 	[[nodiscard]] std::optional<VehicleRide::Vec> DriverHips(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle);
 
-	// The button would take a seat now, not give something to the driver they look at. Any thread.
+	// The button is ours now: it would take a seat, or gets them out of theirs. It gives nothing to the friend they look at. Any thread.
 	[[nodiscard]] bool Offers();
 
 	// Each frame, after VehicleModels::Frame.
