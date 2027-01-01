@@ -57,7 +57,7 @@ panel() { dc "$1" "aliases $(mq04 "$1")" | tr '|' '\n' | grep -E ' BuildArea02Ac
 budget() {
 	local w; w=$(field "$(dc "$1" "scriptvars $(bench "$1") $VAULT WorkshopParent")" WorkshopParent)
 	w=$(field "$(dc "$1" "scriptvars $w WorkshopParentScript WorkshopMaxTriangles")" WorkshopMaxTriangles)
-	dc "$1" "av $(bench "$1") $w" | grep -oE '^[0-9]+'
+	dc "$1" "av $(bench "$1") $w" | awk '/^[0-9]/ { printf "%.0f", $1 }'   # a round value is said as 3e+06
 }
 runners() { field "$(dc host wsputaway)" runners; }
 
