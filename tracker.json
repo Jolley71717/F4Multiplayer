@@ -1,7 +1,7 @@
 {
  "release": "0.49.0",
  "known_issues": [],
- "updated": "2027-01-01T21:30:40+00:00",
+ "updated": "2027-01-01T23:07:08+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -807,6 +807,14 @@
    "note": ""
   },
   {
+   "id": "37mgf",
+   "title": "A friend can't see attackers a quest brings from an unloaded cell, such as the Castle siege's (GH 1571, since 0.48.0)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "37wuz",
    "title": "One save made with the mod switched off: shared chests' changes are made twice, gifts are lost or doubled",
    "kind": "bug",
@@ -931,8 +939,9 @@
    "title": "Chat list says who left and when (Graham, PR 1562)",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1562
   },
   {
    "id": "3ylo",
@@ -1649,8 +1658,9 @@
    "title": "Text chat: what was written can't be read after the other player has left",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1558
   },
   {
    "id": "6oa1",
@@ -3695,8 +3705,9 @@
    "title": "Crawling while downed has no animation",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1517
   },
   {
    "id": "eldm",
@@ -8183,6 +8194,14 @@
    "note": ""
   },
   {
+   "id": "wxr1t",
+   "title": "Downed: on being helped up in first person the player sees empty sky for about half a second before their own view comes back",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "wyzqe",
    "title": "Two players making opposite story choices at the same moment must end up with the same result",
    "kind": "feature",
@@ -8231,6 +8250,14 @@
    "stage": 7,
    "note": "",
    "pr": 282
+  },
+  {
+   "id": "xa8bq",
+   "title": "A ping can stop in the air instead of landing under the crosshair (GH 1569)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "xcyj",
