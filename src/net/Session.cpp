@@ -28,6 +28,7 @@
 #include "game/BodyFacing.h"
 #include "game/CellEffects.h"
 #include "game/CharacterBinding.h"
+#include "game/ChoiceAsk.h"
 #include "game/ClickWatch.h"
 #include "game/CombatReactions.h"
 #include "game/ConsoleQueue.h"
@@ -934,6 +935,7 @@ namespace Session
 					}
 					if (empty.quests) {
 						QuestSync::OnSessionChanged();
+						ChoiceAsk::SessionOver();
 					}
 					if (std::exchange(joiningTyped, false)) {
 						Config::RememberAddress(serverAddress);  // only an address that was joined is kept
@@ -1345,6 +1347,11 @@ namespace Session
 			case MessageType::kStoryMove:
 				if (const auto msg = Protocol::DecodeStoryMove(a_data)) {
 					StoryShare::OnMove(*msg);
+				}
+				break;
+			case MessageType::kChoiceAnswer:
+				if (const auto msg = Protocol::DecodeChoiceAnswer(a_data)) {
+					ChoiceAsk::OnAnswer(*msg);
 				}
 				break;
 			case MessageType::kStoryPicks:
@@ -2060,6 +2067,7 @@ namespace Session
 			Guarded(LEAVE, "GrabSync", [&] { GrabSync::BeforeSaveOrLoad(false); });  // nor our player, nor a stand-in, in a grab
 			Guarded(LEAVE, "TerminalSync", [&] { TerminalSync::Reset(); });
 			// Nothing of the session reaches a solo game: no stage still waiting is set, and the story is our own.
+			Guarded(LEAVE, "ChoiceAsk", [&] { ChoiceAsk::LinkLost(); });  // a script that waits for the server's word goes on
 			Guarded(LEAVE, "QuestSync", [&] { QuestSync::OnSessionEnded(); });
 			Guarded(LEAVE, "StoryShare", [&] { StoryShare::OnSessionEnded(); });
 			Guarded(LEAVE, "SettlementGoals", [&] { SettlementGoals::OnSessionEnded(); });  // each settlement goal's percent is our own game's again
@@ -2144,6 +2152,7 @@ namespace Session
 			Guarded(LEAVE, "WorldSync", [&] { WorldSync::OnSessionLeft(); });    // the last session's loot rule (bPerPlayerLoot) holds no more
 			Guarded(LEAVE, "WorkshopSync", [&] { WorkshopSync::OnSessionLeft(); });  // nothing asked of the last session's host is asked again (a link failure alone keeps it)
 			Guarded(LEAVE, "StoryShare", [&] { StoryShare::OnServerChanged(); });  // ... nor are the stages only that host's game runs
+			Guarded(LEAVE, "ChoiceAsk", [&] { ChoiceAsk::SessionOver(); });  // its holds are none of the next one's
 			Guarded(LEAVE, "QuestSync", [&] { QuestSync::OnServerChanged(); });  // what was kept for the last session isn't the next one's
 			Guarded(LEAVE, "Spawns", [&] { Spawns::OnServerChanged(); });     // ... nor is the next session a rejoin of our encounter runs
 			worldOut.NewSession();         // ... nor what our world did while the link was down
@@ -3333,6 +3342,12 @@ namespace Session
 				}
 			}
 			QuestSync::Frame(welcomed, hostedServer && hostedServer->Running());
+			ChoiceAsk::Frame(welcomed);
+			for (auto& packet : ChoiceAsk::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
 			QuestTallies::Frame(welcomed, hostedServer && hostedServer->Running());
 			SettlementGoals::Frame(welcomed);
 			if (welcomed) {
@@ -3873,8 +3888,10 @@ namespace Session
 		step("the storage", [] { Storage::BeforeSaveOrLoad(); });  // no save holds the session's things in a friend's copy
 		if (a_load) {
 			step("the held quest starts", [] { StoryShare::BeforeLoad(); });  // none of the save's scripts is held before its world is there
+			step("the story choices", [] { ChoiceAsk::Loading(); });  // what waits for an answer is the old world's
 		} else {
 			step("the held quest starts", [] { StoryShare::BeforeSave(); });  // no save holds a script that waits for a friend's picks
+			step("the story choices", [] { ChoiceAsk::BeforeSave(); });  // nor one that waits to be told whose choice stands
 		}
 		step("the world events", [] { SendWorldEvents(); });
 		// Before a save, what of ours can stays in the world, drawn as it is, and is kept out of the save all the same
@@ -3968,6 +3985,7 @@ namespace Session
 		Guarded(LOADED, "Storage", [&] { Storage::OnGameLoaded(); });
 		Guarded(LOADED, "Achievements", [&] { Achievements::OnGameLoaded(); });
 		Guarded(LOADED, "StageBoxes", [&] { StageBoxes::OnGameLoaded(); });
+		Guarded(LOADED, "ChoiceAsk", [&] { ChoiceAsk::Loading(); });
 		Guarded(LOADED, "MapShare", [&] { MapShare::Rebaseline(); });
 		Guarded(LOADED, "Downed", [&] { Downed::OnGameLoaded(); });
 		Guarded(LOADED, "Party", [&] { Party::OnGameLoaded(); });
@@ -4046,6 +4064,7 @@ namespace Session
 					REX::INFO("Session: save loaded; asking for the session's changes since #{}", a_request.containerFrom);
 				});
 		});
+		Guarded(LOADED, "ChoiceAsk", [&] { ChoiceAsk::Loaded(); });  // behind the request above, at which the server lets go of our story choices
 		wentBackNotice.OnLoad(welcomed);
 		DropBackQuestion();
 		backUndone.clear();  // (a start that failed after a yes: not another world's)
