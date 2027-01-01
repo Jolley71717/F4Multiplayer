@@ -39,6 +39,11 @@ namespace
 	constexpr std::uint32_t V118_DOOR = 0x000338E0;
 	constexpr std::size_t   VAULT_118 = 2;
 
+	// Fallout4.esm: DN017 (ArcJet Systems), its stage 85 that puts the engine core's power on, the control room's door.
+	constexpr std::uint32_t DN017 = 0x00080834;
+	constexpr std::uint16_t POWER_ON = 85;
+	constexpr std::size_t   ARCJET = 3;
+
 	// The quests as a game with Fallout4.esm (its load-order byte is 00) and Far Harbor (03 here) loaded has them.
 	const std::vector<std::uint32_t> QUESTS{ DN142, BOS_ENABLE, 0x03000000 | V118_INTRO };
 
@@ -71,7 +76,7 @@ namespace
 
 TEST("script doors: the list holds Vault 114's gear door (DN142's 50) and only stages it was checked for")
 {
-	REQUIRE(ScriptDoors::DOORS.size() == 3);
+	REQUIRE(ScriptDoors::DOORS.size() == 4);
 	const auto& vault = ScriptDoors::DOORS[VAULT_114];
 	CHECK(vault.file == "Fallout4.esm");
 	CHECK(vault.quest == DN142);
@@ -157,6 +162,8 @@ TEST("script doors: the stages the survey left out are not listed (docs/script-d
 		Stage{ "Fallout4.esm", 0x000C5093, 730 },  // DN019JoinCult: the amphitheater door, a reward for joining
 		Stage{ "Fallout4.esm", 0x001243D6, 15 },   // DN083_Barney (Gun Run): objectives, and Barney runs to his bunker
 		Stage{ "Fallout4.esm", 0x00080834, 200 },  // DN017 (Arcjet): set by BoS101, which QuestSync shares
+		Stage{ "Fallout4.esm", 0x00080834, 80 },   //   the generators' terminal: its timer starts the synths' attack
+		Stage{ "Fallout4.esm", 0x00080834, 86 },   //   the attack itself
 		Stage{ "Fallout4.esm", 0x0006F08A, 20 },   // DN130 (Cambridge PD): set by BoS100, which QuestSync shares
 		Stage{ "DLCCoast.esm", 0x000052B7, 100 },  // DLC03AcadiaDialogue: set by DLC03DialogueDiMA, which QuestSync shares
 		Stage{ "DLCCoast.esm", 0x000140FC, 20 },   // DLC03KyeDialogue: ends the talk with Kye
@@ -812,4 +819,109 @@ TEST("script doors: the host's lever opens the friend's door and a late joiner's
 	CHECK(caughtUp == 1);
 	CHECK(late.Pending(VAULT_114));
 	CHECK(CountOf(LookFor(late, AtTheDoor(), now, Book::SETTLE + 1s), Act::kSet) == 1);
+}
+
+TEST("script doors: ArcJet's power is DN017's 85 alone, told by whoever has it, and waits for our own Call to Arms")
+{
+	const auto& power = ScriptDoors::DOORS[ARCJET];
+	CHECK(ScriptDoors::ARCJET == ARCJET);
+	CHECK(power.file == "Fallout4.esm");
+	CHECK(power.quest == DN017);
+	CHECK(power.stage == POWER_ON);
+	CHECK(power.door == 0x001463ED);
+	CHECK(power.loaded);   // its timer waits for the buttons' 3D
+	CHECK(!power.starts);  // Call to Arms starts DN017 in every game
+	CHECK(power.owned);
+	CHECK(ScriptDoors::Owns("Fallout4.esm", DN017, POWER_ON));
+	for (const std::uint16_t own : std::initializer_list<std::uint16_t>{ 20, 35, 40, 60, 80, 86, 87, 90, 100, 140, 200 }) {
+		CHECK(!ScriptDoors::Owns("Fallout4.esm", DN017, own));
+	}
+
+	// Its gate: the generators started in our own Call to Arms, or that quest over.
+	const auto gate = ScriptDoors::GateOf(ARCJET);
+	REQUIRE(gate != nullptr);
+	CHECK(gate->quest == 0x0006F5C1);
+	CHECK(std::ranges::find(gate->stages, 260) != gate->stages.end());
+	// Every row a joiner tells has a gate, so nobody's old save puts another's story past where it is.
+	for (std::size_t i = 0; i < ScriptDoors::DOORS.size(); ++i) {
+		CHECK(ScriptDoors::DOORS[i].owned == (ScriptDoors::GateOf(i) != nullptr));
+	}
+}
+
+TEST("script doors: a joiner whose ArcJet has the power tells it as they come in, and nothing else they have open")
+{
+	auto now = Clock::now();
+	Book joiner;
+	joiner.ReportOwned();
+	CHECK(joiner.See(ARCJET, Elsewhere(true), now) == Act::kReport);
+	CHECK(joiner.See(VAULT_114, Elsewhere(true), now) == Act::kNone);
+	CHECK(joiner.See(PRYDWEN, Elsewhere(true), now) == Act::kNone);
+	CHECK(joiner.See(VAULT_118, Elsewhere(true), now) == Act::kNone);
+	CHECK(CountOf(LookFor(joiner, Elsewhere(true), now, 10s, ARCJET), Act::kReport) == 0);
+
+	Book without;  // no power there: nothing to tell, and told when it comes
+	without.ReportOwned();
+	CHECK(without.See(ARCJET, Elsewhere(), now) == Act::kNone);
+	CHECK(without.See(ARCJET, AtTheDoor(true), now) == Act::kReport);
+}
+
+TEST("script doors: a game left without ArcJet's power gets it, the host's or the joiner's, and not before its own generators ran")
+{
+	for (const bool hostHasIt : { true, false }) {
+		Fixture f;
+		JoinAs(f, 1, "Alice");  // the host
+		JoinAs(f, 2, "Bob");
+		Clear(f, { 1, 2 });
+		const PeerId has = hostHasIt ? 1 : 2;
+		const PeerId stuck = hostHasIt ? 2 : 1;
+
+		auto now = Clock::now();
+		Book theirs;
+		if (hostHasIt) {
+			theirs.ReportOpen();
+		} else {
+			theirs.ReportOwned();
+		}
+		REQUIRE(theirs.See(ARCJET, Elsewhere(true), now) == Act::kReport);
+		f.fake->Deliver(has, Protocol::Encode(Protocol::QuestStage{ DN017, POWER_ON }, MT::kReportQuestStage));
+		const auto stages = Decoded(Received(f, stuck), MT::kQuestStage, Protocol::DecodeQuestStage);
+		REQUIRE(stages.size() == 1);
+		const std::vector<std::uint32_t> quests{ DN142, BOS_ENABLE, 0, DN017 };
+		REQUIRE(ScriptDoors::Find(quests, stages[0].quest, stages[0].stage) == ARCJET);
+
+		Book ours;
+		ours.Take(ARCJET);
+		auto early = AtTheDoor();
+		early.running = false;  // the gate shut: our terminal must stay usable
+		CHECK(CountOf(LookFor(ours, early, now, 5min, ARCJET), Act::kSet) == 0);
+		CHECK(CountOf(LookFor(ours, Elsewhere(), now, 5min, ARCJET), Act::kSet) == 0);
+		CHECK(ours.Pending(ARCJET));
+		CHECK(CountOf(LookFor(ours, AtTheDoor(), now, Book::SETTLE + 1s, ARCJET), Act::kSet) == 1);
+		CHECK(CountOf(LookFor(ours, AtTheDoor(true), now, 1min, ARCJET), Act::kReport) == 0);
+		CHECK(!ours.Pending(ARCJET));
+	}
+}
+
+TEST("script doors: the elevator outside ArcJet is switched on once each time it loads, while the power waits for us")
+{
+	using ScriptDoors::Lift;
+	const auto run = [](Lift& a_lift, bool a_wanted, bool a_loaded, bool a_canApply, Clock::time_point& a_now, Clock::duration a_for) {
+		int asked = 0;
+		for (const auto end = a_now + a_for; a_now < end; a_now += 500ms) {
+			asked += a_lift.See(a_wanted, a_loaded, a_canApply, a_now) ? 1 : 0;
+		}
+		return asked;
+	};
+	auto now = Clock::now();
+	Lift lift;
+	CHECK(run(lift, true, false, true, now, 1min) == 0);               // not loaded
+	CHECK(run(lift, true, true, true, now, Lift::SETTLE - 500ms) == 0);  // its own script turns it off as it loads
+	CHECK(run(lift, true, true, true, now, 1min) == 1);
+	CHECK(run(lift, true, false, true, now, 1s) == 0);
+	CHECK(run(lift, true, true, true, now, 1min) == 1);  // loaded anew
+
+	Lift none;
+	CHECK(run(none, false, true, true, now, 1min) == 0);  // nobody has the power, or we have it ourselves
+	CHECK(run(none, true, true, false, now, 1min) == 0);  // a menu
+	CHECK(run(none, true, true, true, now, 1s) == 1);     // the power came on while we stood there
 }

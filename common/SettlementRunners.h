@@ -3,6 +3,7 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -24,6 +25,8 @@
 // - A settlement nobody runs yet gets its runner at once, unless a friend is to run it and another player's pieces stand there:
 //   that, and every change of one somebody runs, waits until no player stands there, as the pieces would go from under them.
 //   So a host who becomes the owner with a friend's settlement around them stays a guest there until everyone has left it.
+// - A settlement a friend comes to own during the session, and nobody runs, waits HOST_SAYS for the host's game to say whether it
+//   is the host's too: a quest they share gives it to both, and whose game tells of it first is chance (#1548).
 // - The host as a settlement's first runner is no change to any game: nothing is taken out and nobody is told.
 // - Those friends run are kept with the session (SessionFile, layout 64): carried on, they are no first naming.
 // - A runner who left the session, or lost the settlement, stays named until somebody else is to run it: their pieces stand.
@@ -38,6 +41,12 @@ namespace SettlementRunners
 	// How far from its workbench a player still stands at the settlement (units), in the same interior cell or worldspace: as
 	// far as a build there is taken from (RemoteEdits::EDITOR_REACH).
 	inline constexpr float REACH = 16384.0f;
+
+	using Clock = std::chrono::steady_clock;
+
+	// How long a friend's newly won settlement waits for the host's word: each game looks at what it owns every 5 s, and a shared
+	// quest's stage takes a moment to reach the other (4 s apart in the log of #1548).
+	inline constexpr auto HOST_SAYS = std::chrono::seconds(20);
 
 	// A settlement's runner changed: from another player (0: nobody ran it).
 	struct Change
@@ -61,14 +70,17 @@ namespace SettlementRunners
 	{
 	public:
 		// Every settlement the player owns now, in place of what they told before.
-		void Report(std::uint32_t a_player, const std::vector<Protocol::OwnSettlement>& a_owned)
+		void Report(std::uint32_t a_player, const std::vector<Protocol::OwnSettlement>& a_owned, Clock::time_point a_now = {})
 		{
 			auto [it, fresh] = owners.try_emplace(a_player);
 			if (fresh) {
 				it->second.order = ++orders;
 			}
-			it->second.benches.clear();
+			const auto before = std::exchange(it->second.benches, {});
 			for (const auto& one : a_owned) {
+				if (!fresh && !before.contains(one.bench)) {
+					wonAt.try_emplace(one.bench, a_now);  // (what a player's game tells first is what they came with)
+				}
 				it->second.benches.insert(one.bench);
 				if (const auto run = runners.find(one.bench); run != runners.end()) {
 					run->second.at = one;
@@ -90,7 +102,7 @@ namespace SettlementRunners
 		// while it is in the session (0: not now). a_stands: whether any player is at the place (or may be). a_others: whether the
 		// session has pieces at the workbench that anyone but the player built. What changed.
 		template <class Stands, class Others>
-		std::vector<Change> Decide(bool a_hosted, std::uint32_t a_host, Stands&& a_stands, Others&& a_others)
+		std::vector<Change> Decide(bool a_hosted, std::uint32_t a_host, Stands&& a_stands, Others&& a_others, Clock::time_point a_now = {})
 		{
 			std::vector<Change> out;
 			if (a_hosted && (a_host == 0 || !Heard(a_host))) {
@@ -102,6 +114,9 @@ namespace SettlementRunners
 				const auto now = run != runners.end() ? run->second.player : 0;
 				const auto next = Next(bench, now);
 				if (next == now || next == 0) {
+					continue;
+				}
+				if (const auto won = wonAt.find(bench); a_hosted && now == 0 && next != host && won != wonAt.end() && a_now - won->second < HOST_SAYS) {
 					continue;
 				}
 				if (now == 0 && runners.size() >= MAX_BENCHES) {
@@ -192,10 +207,12 @@ namespace SettlementRunners
 			std::erase_if(places, [&](const auto& a_entry) {
 				return std::ranges::none_of(owners, [&](const auto& a_owner) { return a_owner.second.benches.contains(a_entry.first); });
 			});
+			std::erase_if(wonAt, [&](const auto& a_entry) { return !places.contains(a_entry.first); });
 		}
 
 		std::map<std::uint32_t, Owner>                   owners;  // by player
 		std::map<std::uint32_t, Protocol::OwnSettlement> places;  // where each owned settlement's workbench stands
+		std::map<std::uint32_t, Clock::time_point>       wonAt;   // those somebody came to own during the session: since when
 		std::map<std::uint32_t, Run>                     runners;
 		std::uint64_t                                    orders = 0;
 		std::uint32_t                                    host = 0;  // the host's player, once it was in the session
