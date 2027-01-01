@@ -414,39 +414,36 @@ TEST("sim quests: who says yes to Preston before they have talked to Sturges mak
 TEST("sim quests: Sanctuary's talk with Sturges starts The First Step, and a friend's game waits for that run before it runs the talk's stage")
 {
 	constexpr std::uint32_t FIRST_STEP = 0x0011B36E;  // MinRecruit00: each game would pick its own settlement and raiders for it
-	const auto give = [](Client& a_player, bool a_comes) {
+	const auto give = [](Client& a_player) {
 		auto talk = NotStarted({ 20, 100, 220, 225, 230 });
 		talk.quiet = { 20, 100, 220, 225, 230 };
 		talk.starts = { { 220, { FIRST_STEP, 50 } } };
 		a_player.GiveQuest(MIN01, std::move(talk));
 		auto job = NotStarted({ 50, 100, 500 });
 		job.running = false;
-		job.safe = !a_comes;  // (the model has no runs: its stages stand for the run, and a quest the session doesn't share for one that never comes)
 		a_player.GiveQuest(FIRST_STEP, std::move(job));
 	};
 	for (const bool comes : { true, false }) {
 		Session s{ SharedStory() };
 		auto&   host = s.Host();
 		auto&   bob = s.Player("Bob");
-		give(host, comes);
-		give(bob, comes);
+		give(host);
+		give(bob);
 		REQUIRE(host.Join());
 		REQUIRE(bob.Join());
 		Settled(s);
 		for (const std::uint16_t stage : Stages{ 20, 100, 220, 230 }) {
 			host.Stage(MIN01, stage);
 		}
-		s.PlayFor(5s);
-		const auto& history = bob.Quests().History();
-		const auto  talk = std::ranges::find(history, std::pair<std::uint32_t, std::uint16_t>{ MIN01, 220 });
-		const auto  job = std::ranges::find(history, std::pair<std::uint32_t, std::uint16_t>{ FIRST_STEP, 50 });
+		s.PlayFor(4s);
+		// Waited for, and so is the job's own 50, which would start one of this game's own as well.
+		CHECK((Done(bob, MIN01) == Stages{ 20, 100 }));
+		CHECK(!bob.Quests().Of(FIRST_STEP).running);
 		if (comes) {
-			REQUIRE(talk != history.end());
-			CHECK(job < talk);  // the other player's run first, so the talk's script starts none
+			bob.Quests().Start(FIRST_STEP);  // the host's run starts here (RadiantSync, which this model doesn't have)
+			s.PlayFor(3s);
 		} else {
-			CHECK(talk == history.end());  // waited for
-			CHECK(job == history.end());
-			s.PlayFor(10s);
+			s.PlayFor(12s);  // it doesn't: nobody is stuck
 		}
 		CHECK((Done(bob, MIN01) == Stages{ 20, 100, 220, 230 }));
 		CHECK(bob.Quests().Has(FIRST_STEP, 50));
