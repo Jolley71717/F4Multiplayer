@@ -20,10 +20,16 @@ dc host god on
 dc vm god on
 coc host DLC01Lair01
 coc vm DLC01Lair01
+# A door is said and taken within 1200 units (DoorShare::REPORT_REACH). The floor is on the y side of it; beside it in x a player falls and is put back at the entrance.
+until host 'pos' ' y=5[6-9][0-9][0-9]\.' 6 -- set-up: both players at the first security door
+dc host console 'player.moveto 01008773 0 -300 0'
+wait 6
+enduntil
+until vm 'pos' ' y=5[6-9][0-9][0-9]\.' 6
+dc vm console 'player.moveto 01008773 0 -350 0'
+wait 6
+enduntil
 wait 5
-dc host console 'player.moveto 01000ACB 400 0 0' -- set-up: both players at the first security door
-dc vm console 'player.moveto 01000ACB 300 0 0'
-wait 15
 need host 'openstate 01000ACB' 'open=closed' -- shut in both games
 need host 'openstate 01000AD1' 'open=closed'
 need vm 'openstate 01000ACB' 'open=closed'
@@ -44,6 +50,7 @@ need host 'openstate 01000AD1' 'open=closed'
 
 step joined
 need vm 'net status' 'status=joined' rejoin
+need vm 'pos' ' y=5[6-9][0-9][0-9]\.' -- still at the door
 until host 'openstate 01000ACB' 'open=open' 40
 wait 2
 enduntil
