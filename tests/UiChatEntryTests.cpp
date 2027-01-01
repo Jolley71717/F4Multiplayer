@@ -77,3 +77,10 @@ TEST("chat entry: with nobody else here the box opens only for lines there are t
 	lines.Clear();  // another session
 	CHECK(!Opens(true, lines));
 }
+
+TEST("chat entry: the time a friend left at reads as a 24-hour clock")
+{
+	CHECK(ClockTime(14, 30) == "14:30");
+	CHECK(ClockTime(0, 5) == "00:05");
+	CHECK(ClockTime(9, 0) == "09:00");
+}

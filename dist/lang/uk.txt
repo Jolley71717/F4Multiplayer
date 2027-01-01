@@ -140,6 +140,7 @@ chat.hint = Його бачать усі в сеансі. Enter надсилає
 chat.send = Надіслати
 chat.you = Ви
 chat.line = {player}: {text}
+chat.left = {player} вийшов ({time})
 chat.alone = У сеансі більше нікого немає
 chat.too_fast = Забагато рядків одразу. Надішліть його ще раз трохи згодом.
 together.asks_hug = {player} хоче обійнятися. {key}: погодитися.

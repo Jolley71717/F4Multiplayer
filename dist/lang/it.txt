@@ -127,6 +127,7 @@ chat.hint = La leggono tutti nella sessione. Invio manda, Esc chiude.
 chat.send = Invia
 chat.you = Tu
 chat.line = {player}: {text}
+chat.left = {player} è uscito ({time})
 chat.alone = Non c'è nessun altro nella sessione che possa leggere
 chat.too_fast = Troppe righe in una volta. Inviala di nuovo tra un momento.
 together.asks_hug = {player} vuole un abbraccio. {key} per dire sì.

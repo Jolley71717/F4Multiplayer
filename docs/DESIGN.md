@@ -11522,6 +11522,9 @@ outlives a lost link, as when the host leaves, and is gone when our player leave
 session. With `bTextChat` off a game shows no line and its key does nothing. A game keeps the server's budget too, so a line
 the server would drop stays in the box.
 
+When a friend leaves, the list says so with the time on this PC's clock, "Sam left (14:30)" (`Chat::OnPlayerLeft`, by the
+server's kPlayerLeft). It counts as a line to read, so the key opens the box for it. A link that is lost adds no line.
+
 A game says kReportChat (260) with the line, and the server sends kChat (261), with the
 writer's player id put in by the server, to everyone else in the session: wherever they are, down or in a menu. The writer
 gets nothing back. Nothing is kept: a later joiner gets no earlier lines, and the session file has none. **The text goes in no

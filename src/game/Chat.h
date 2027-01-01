@@ -16,6 +16,8 @@ namespace Chat
 	[[nodiscard]] std::string OpenRefusal();
 
 	void Hear(const Protocol::Chat& a_message);
+	// A friend left: the list says so, with the time on this PC's clock. The notice is Session's.
+	void OnPlayerLeft(const std::string& a_name);
 	[[nodiscard]] std::vector<Protocol::Chat> TakeOutgoing();
 
 	// The newest lines, for the page.

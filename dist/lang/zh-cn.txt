@@ -126,6 +126,7 @@ chat.hint = 会话中的所有人都能看到。Enter 发送，Esc 关闭。
 chat.send = 发送
 chat.you = 你
 chat.line = {player}：{text}
+chat.left = {player} 离开了（{time}）
 chat.alone = 会话中没有其他人
 chat.too_fast = 一次发送得太多。请稍后再发送。
 together.asks_hug = {player} 想拥抱你。按 {key} 同意。
