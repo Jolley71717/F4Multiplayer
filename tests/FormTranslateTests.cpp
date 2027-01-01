@@ -555,6 +555,37 @@ TEST("form translate: a gift in a container the other game lacks is not passed t
 	CHECK(listed->last);
 }
 
+TEST("form translate: a friend's drop from a plugin we lack is told of, where it lies in our numbering, and nothing else is")
+{
+	using FormTranslate::LackedDropOf;
+	DroppedItem drop{ .dropId = 5, .ownerId = 2, .nonce = 7, .base = THEIRS, .count = 1, .templateIndex = 0xFFFF, .cell = SESSION_SHARED };
+	const auto  read = [](const DroppedItem& a_drop) { return LackedDropOf(Encode(a_drop, MT::kDropPlaced), MISSING); };
+	const auto  base = read(drop);
+	REQUIRE(base);
+	CHECK(base->form == THEIRS);
+	CHECK(base->item.cell == SHARED);
+	CHECK(base->item.dropId == 5u);
+
+	DroppedItem modded = drop;
+	modded.base = 0x0004F46A;
+	CHECK(!read(modded));  // all of it is here
+	modded.mods = { { SESSION_SHARED, 0, 0 }, { THEIRS, 1, 0 } };
+	const auto mod = read(modded);
+	REQUIRE(mod);
+	CHECK(mod->form == THEIRS);
+
+	DroppedItem gift = drop;
+	gift.holder = SESSION_SHARED;
+	CHECK(!read(gift));
+	DroppedItem unnumbered = drop;
+	unnumbered.dropId = 0;
+	CHECK(!read(unnumbered));
+	DroppedItem away = drop;
+	away.cell = THEIRS;
+	CHECK(!read(away));
+	CHECK(!LackedDropOf(Encode(drop, MT::kReportDrop), MISSING));
+}
+
 TEST("form translate: a job for a settler names the settler in the other numbering; a settler the other side lacks drops the request")
 {
 	using Protocol::WorkshopRequest;

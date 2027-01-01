@@ -1,0 +1,23 @@
+# quest-tracked-gun.plan: a gun that a quest only keeps an eye on is dropped beside the friend, who takes it with its mods.
+#
+# CLAIM    The friend sees the Tesla cannon the host drops, and picks it up with its mods. The host has it no more.
+# NEEDS    The Creation ccBGSFO4046 (Tesla Cannon) in both games: step plugin says so and ends the plan if one lacks it.
+# SAVES    Nobody saves. The quest is started in the host's game, so the plan ends with that world thrown away.
+# SET-UP   By console and dev command, said so in the output: the gun made, put in the quest's alias 6 and picked up.
+# BREAK    0.48.0 keeps the gun from the friend: the look "shown" fails there.
+# NOT SEEN A friend whose game lacks the Creation (tests/FormTranslateTests.cpp has the rule), a gift and a trade of such a gun (one rule for the three).
+title   a gun a quest only keeps an eye on can be given to a friend
+cell    SanctuaryExt
+restore latest
+newsession
+
+step plugin
+need vm 'net status' 'status=joined' rejoin
+run repro/quest-tracked-gun.sh plugin
+expect exit 0 -- both games have the Creation
+
+step drop
+need vm 'net status' 'status=joined' rejoin
+run repro/quest-tracked-gun.sh
+expect exit 0 -- gone, shown, taken, the same, once
+final

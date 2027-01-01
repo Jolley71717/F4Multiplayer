@@ -36,6 +36,22 @@ TEST("drop book: weapons, armor, ammo, aid and junk are given; keys, notes, book
 	CHECK(DropBook::Judge(Facts(Item::kOther)) == Givable::kNotItem);
 }
 
+TEST("drop book: a gun or armor with the featured keyword is given and taken as any other, a bobblehead is not")
+{
+	// The Broadsider, the Deliverer, the Silver Shroud's costume and the Tesla cannon of its Creation all have it.
+	for (const auto kind : { Item::kWeapon, Item::kArmor }) {
+		auto unique = Facts(kind);
+		unique.featured = true;
+		CHECK(DropBook::Judge(unique) == Givable::kGive);
+		CHECK(DropBook::Receivable(kind, true));
+		unique.questItem = true;  // a quest may still hold on to it
+		CHECK(DropBook::Judge(unique) == Givable::kQuest);
+	}
+	for (const auto kind : { Item::kMisc, Item::kAid, Item::kBook, Item::kKey }) {
+		CHECK(!DropBook::Receivable(kind, true));
+	}
+}
+
 TEST("drop book: a quest item, or one whose base or a mod exists in our game only, stays ours")
 {
 	auto quest = Facts(Item::kWeapon);
@@ -47,6 +63,20 @@ TEST("drop book: a quest item, or one whose base or a mod exists in our game onl
 	auto modded = Facts(Item::kWeapon);
 	modded.runtimeMod = true;
 	CHECK(DropBook::Judge(modded) == Givable::kNotEverywhere);
+}
+
+TEST("drop book: a gun a quest only keeps an eye on is given; a quest item, and one an open objective wants, are not")
+{
+	using DropBook::QuestHolds;
+	using DropBook::QuestLink;
+	// The Tesla cannon's alias (optional, no quest item) and the holotape's beside it (a quest item), the quest running.
+	CHECK(!QuestHolds(QuestLink{ .known = true, .running = true }));
+	CHECK(QuestHolds(QuestLink{ .known = true, .questObject = true, .running = true }));
+	// A quest item stays one when its quest is over: the game decides by the alias alone.
+	CHECK(QuestHolds(QuestLink{ .known = true, .questObject = true }));
+	CHECK(QuestHolds(QuestLink{ .known = true, .running = true, .wanted = true }));
+	CHECK(!QuestHolds(QuestLink{ .known = true, .wanted = true }));
+	CHECK(QuestHolds(QuestLink{}));
 }
 
 TEST("drop book: a stack is given up to what one dropped reference holds")

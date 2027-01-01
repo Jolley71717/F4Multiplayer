@@ -75,6 +75,8 @@ namespace Drops
 
 	// Messages from the server (a gift's are Gifts', and never come here: Session).
 	void OnPlaced(const Protocol::DroppedItem& a_drop);
+	// A friend's drop our game can't make, as it lacks a_plugin: our player is told once a plugin, when it lies near them.
+	void OnLacked(const Protocol::DroppedItem& a_drop, const std::string& a_plugin);
 	void OnGone(const Protocol::DropGone& a_gone);
 	void OnList(const Protocol::DropList& a_list);
 
