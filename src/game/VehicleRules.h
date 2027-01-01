@@ -65,6 +65,7 @@ namespace VehicleRules
 	inline constexpr auto  HIPS_REST_FOR = 1s;     // ... for this long: seated, no longer getting in
 	inline constexpr float SHIFT_MOST = 64.0f;     // units a stand-in is put from its driver's place: further is no seat's pose
 	inline constexpr float SHIFT_UP_MOST = 20.0f;  // ... and up or down: one who stands at the wheel is no reason to sit in the air
+	inline constexpr float RIDER_UP_MOST = 50.0f;  // ... for a passenger, told of by hips that sit: a motorcycle's seats are 31 over the place its mod names
 	inline constexpr float SHIFT_SPEED = 60.0f;    // ... units a second on the way there
 
 	struct Place
@@ -119,15 +120,15 @@ namespace VehicleRules
 	class Shift
 	{
 	public:
-		// a_told: theirs; a_own: our stand-in's, in the pose it plays. Without both, or with the two too far apart, it goes back to none.
-		const std::array<float, 3>& Frame(const std::optional<std::array<float, 3>>& a_told, const std::optional<std::array<float, 3>>& a_own, Clock::time_point a_now)
+		// a_told: theirs; a_own: our stand-in's, in the pose it plays; a_upMost: how far up or down it may go. Without both, or with the two too far apart, it goes back to none.
+		const std::array<float, 3>& Frame(const std::optional<std::array<float, 3>>& a_told, const std::optional<std::array<float, 3>>& a_own, Clock::time_point a_now, float a_upMost = SHIFT_UP_MOST)
 		{
 			std::array<float, 3> want{};
 			if (a_told && a_own && Apart(*a_told, *a_own) <= SHIFT_MOST) {
 				for (std::size_t i = 0; i < 3; ++i) {
 					want[i] = (*a_told)[i] - (*a_own)[i];
 				}
-				if (std::abs(want[2]) > SHIFT_UP_MOST) {
+				if (std::abs(want[2]) > a_upMost) {
 					want[2] = 0.0f;
 				}
 			}

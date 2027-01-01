@@ -67,6 +67,20 @@ TEST("vehicle seats: a passenger's hips belong over their seat as the driver's a
 	}
 }
 
+TEST("vehicle seats: a passenger is put up onto a motorcycle's seat, which is well over the place its mod names")
+{
+	// Measured in a game: the driver stands 16 behind and 31 over the place named, and sits 36 over that.
+	const auto over = HipsOver({ { 0.0f, 16.0f, -31.0f }, {} }, { 0.0f, 0.0f, 36.0f }, {});
+	VehicleRules::Shift rider, driver;
+	for (int i = 0; i <= 20; ++i) {
+		rider.Frame(over, Vec{ 0.0f, 0.0f, 36.0f }, T0 + i * 100ms, VehicleRules::RIDER_UP_MOST);
+		driver.Frame(over, Vec{ 0.0f, 0.0f, 36.0f }, T0 + i * 100ms);
+	}
+	CHECK(Near(rider.Now()[1], -16.0f));
+	CHECK(Near(rider.Now()[2], 31.0f));
+	CHECK(Near(driver.Now()[2], 0.0f));
+}
+
 TEST("vehicle seats: the driver's seat is the marked one wherever it is in the list")
 {
 	const auto kinds = Read(R"({"vehicles":{"A.esp|1":{"seats":[{"offset":[1,0,0]},{"offset":[0,0,0],"marker":"DriverSeat"}]}}})");

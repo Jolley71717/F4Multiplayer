@@ -40,7 +40,7 @@ namespace PassengerSeat
 		constexpr float         DROP = 8.0f;                   // units over the vehicle's underside they are let go of
 		constexpr std::uintmax_t BIGGEST_FILE = 4u << 20;
 		// Where the hips of who sits in the chair are from where they are put (the game's Chair\Neutral\PoseA, measured in 1.11.240).
-		constexpr VehicleSeats::Vec CHAIR_HIPS{ 0.0f, 0.0f, 34.0f };
+		constexpr VehicleSeats::Vec CHAIR_HIPS{ 0.0f, 0.0f, 36.0f };
 
 		// What they are in.
 		struct Seated
@@ -280,7 +280,7 @@ namespace PassengerSeat
 			if (!ref) {
 				return;
 			}
-			const auto by = VehicleRules::Turned(now.shift.Frame(HipsIn(now.base), CHAIR_HIPS, Clock::now()), now.seat.facing);
+			const auto by = VehicleRules::Turned(now.shift.Frame(HipsIn(now.base), CHAIR_HIPS, Clock::now(), VehicleRules::RIDER_UP_MOST), now.seat.facing);
 			const auto at = VehicleRide::At(now.vehicle, { now.seat.at[0] + by[0], now.seat.at[1] + by[1], now.seat.at[2] + by[2] });
 			if (now.sent) {
 				now.apart = (std::max)(now.apart, VehicleRide::Apart(PlaceOf(a_us), PlaceOf(*ref)));

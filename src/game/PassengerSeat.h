@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/VehicleRide.h"
+#include "game/VehicleRules.h"
 
 #include <array>
 #include <optional>

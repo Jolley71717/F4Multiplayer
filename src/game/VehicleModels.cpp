@@ -783,7 +783,7 @@ namespace VehicleModels
 			const auto  high = rest && root && root->world.scale > 0.0f ? std::optional{ (*rest)[2] / root->world.scale } : std::nullopt;
 			const bool  armed = figure && DrawMatch::StateOf(std::to_underlying(static_cast<const RE::ActorState&>(*figure).weaponState)) != DrawMatch::State::kSheathed;
 			// (Not from hips that show another pose: it would sink or float while that is put right.)
-			it->second.shift.Frame(a_told, high && *high <= VehicleRules::Sitting::SITS_BELOW ? rest : std::nullopt, a_now);
+			it->second.shift.Frame(a_told, high && *high <= VehicleRules::Sitting::SITS_BELOW ? rest : std::nullopt, a_now, passenger ? VehicleRules::RIDER_UP_MOST : VehicleRules::SHIFT_UP_MOST);
 			const int retakes = sitting.Retakes();
 			switch (sitting.Frame({ .figure = figure ? figure->GetFormID() : 0,
 									  .drives = a_shown,
