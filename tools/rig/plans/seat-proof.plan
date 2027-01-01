@@ -1,0 +1,12 @@
+# seat-proof.plan: does the engine keep our player in a chair that is moved as fast as a car, and over the borders of cells?
+# Our player sits in an invisible chair of ours (dev command seatproof), which is moved three ways: the chair alone, with our
+# player put on it each frame, and the same without their collision. Figures, no verdict: "look:" lines. SAVES none.
+title  A moving chair: does it keep our player
+cell   SanctuaryExt
+restore latest
+newsession
+
+step sit
+need vm 'net status' 'status=joined' rejoin
+run repro/seat-proof.sh
+expect exit 0 -- seated, moved and up again
