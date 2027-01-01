@@ -283,6 +283,7 @@ target("F4MPBot")
     analyze()
     werror()
     add_files("bot/**.cpp")
+    add_includedirs("src")  -- for headers with no game dependency, e.g. game/VehicleRide.h
 
 -- unit tests for the protocol, the server and the game-free client logic (no game needed). Built by a
 -- plain `xmake build`, so whatever runs the tests after a build never runs an old binary.
