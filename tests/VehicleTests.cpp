@@ -803,10 +803,12 @@ TEST("vehicle: where the driver's hips rest is told once they sit still, again w
 	const auto leant = sit(At{ 1.0f, 8.0f, 34.0f }, 2s);
 	REQUIRE(!leant.empty());
 	CHECK((leant.back().hips == At{ 1.0f, 8.0f, 34.0f }));
-	// Another of the kind: known by itself first.
+	// Another of the kind, in first person from the start: they sit there as they did in the last one. Of another kind nothing is known.
 	const auto other = sit(std::nullopt, 3s, MADE + 1);
 	REQUIRE(!other.empty());
-	CHECK(!other.back().hips);
+	CHECK((other.back().hips == At{ 1.0f, 8.0f, 34.0f }));
+	auto truck = In(100.0f, TRUCK, MADE + 2);
+	CHECK(std::ranges::none_of(Run(sender, truck, GONE, now, 3s), [](const Vehicle& w) { return w.hips.has_value(); }));
 }
 
 TEST("vehicle: in first person the driver is put elsewhere in it, and their hips are told where they were seen")

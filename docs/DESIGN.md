@@ -7920,7 +7920,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   under it on a motorcycle (measured). So a passenger's hips, ours and a stand-in's, go over their seat where the driver's are over
   theirs, as the driver's game told them, or as a chair has them while it hasn't (they have only driven in first
   person). In first person the mod puts the driver 20 further back and 11 down on a motorcycle (measured), so their game tells the hips
-  from there. Known gap: the driver's mod doesn't know of our passengers, so a companion who gets in later may take the same seat.
+  from there, also in another of a kind they once drove in third person. Hips never told are taken from another driver of that kind, or
+  as a chair has them. Known gap: the driver's mod doesn't know of our passengers, so a companion who gets in later may take the same seat.
 - Our own vehicle doesn't run over its rider (`RiderStrike.h`, tested). The mod knocks down and hits whoever is in the vehicle's way,
   and at speed it took the stand-in on its roof for one ("struck ... at 7.2 m/s"). Knocked down, a stand-in is where its ragdoll is,
   for 5 to 6 seconds, up to 2,000 units off. The mod asks by `AIProcess::KnockExplosion` (+D35990, ID 2232384), which queues a task,

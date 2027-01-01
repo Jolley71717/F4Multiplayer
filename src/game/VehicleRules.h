@@ -243,6 +243,12 @@ namespace VehicleRules
 		}
 
 	private:
+		struct Body
+		{
+			std::array<float, 3> feet{};  // in the vehicle's own axes
+			std::array<float, 3> hips{};  // from there
+		};
+
 		void Judge(const std::optional<Seated>& a_seated, Clock::time_point a_now)
 		{
 			std::optional<Protocol::Seat> seat;
@@ -261,20 +267,26 @@ namespace VehicleRules
 				return;
 			}
 			// In first person the mod puts them elsewhere in the vehicle (20 back and 11 down on a motorcycle), where nobody sees their
-			// body. To the others they sit where they sat, so their hips are told from there.
+			// body. To the others they sit where they sat, in this one or the last of its kind, so their hips are told from there.
 			Pose vehicle{ .rotation = a_seated->place.pose.rotation };
 			for (std::size_t i = 0; i < 3; ++i) {
 				vehicle.position[i] = a_seated->place.pose.position[i] - a_seated->player[i];
 			}
 			const auto feet = FeetIn(vehicle);
-			if (a_seated->hips || !hips.Rest()) {
-				seenAt = feet;
+			if (a_seated->hips && hips.Rest()) {
+				if (bodies.size() < KINDS_KEPT || bodies.contains(a_seated->base)) {
+					bodies[a_seated->base] = { feet, *hips.Rest() };
+				}
 				unseen.Forget();
 				return;
 			}
-			auto at = *hips.Rest();
+			const auto body = bodies.find(a_seated->base);
+			if (body == bodies.end()) {
+				return;
+			}
+			auto at = body->second.hips;
 			for (std::size_t i = 0; i < 3; ++i) {
-				at[i] += seenAt[i] - feet[i];
+				at[i] += body->second.feet[i] - feet[i];
 			}
 			unseen.Look(at, a_now);
 		}
@@ -297,7 +309,7 @@ namespace VehicleRules
 		StandInSeat::Travel              travel;
 		Hips                             hips;        // our player's, in the furniture hipsIn
 		Hips                             unseen;      // ... in first person, from where they are then
-		std::array<float, 3>             seenAt{};    // where they were in it as their hips were seen last
+		std::map<std::uint32_t, Body>    bodies;      // by base: where they were in it as their hips were seen last
 		std::uint32_t                    hipsIn = 0;
 		std::set<std::uint32_t>          kinds;    // bases that travelled in this run of the game: a vehicle from the moment one is got into
 		std::uint32_t                    base = 0;  // the one they drive or left standing

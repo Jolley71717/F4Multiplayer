@@ -1036,7 +1036,11 @@ namespace VehicleModels
 			const auto passenger = drives ? passengers.end() : std::ranges::find(passengers, id, &RemotePlayers::Passenger::id);
 			auto told = shown.HipsOf(id);
 			if (drives && driver.drawn && driver.drawn->vehicle) {
-				PassengerSeat::DriverSits(view->base, { driver.drawn->vehicle->offset, driver.drawn->vehicle->rotation }, told);
+				const VehicleRules::Pose at{ driver.drawn->vehicle->offset, driver.drawn->vehicle->rotation };
+				PassengerSeat::DriverSits(view->base, at, told);
+				if (!told) {  // they have only driven in first person
+					told = PassengerSeat::DriverHips(view->base, at);
+				}
 			}
 			if (passenger != passengers.end()) {
 				const auto in = vehicles.find(passenger->ride.driver);

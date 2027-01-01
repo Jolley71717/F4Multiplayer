@@ -289,6 +289,13 @@ namespace VehicleSeats
 		return { feet[0] - a_seat[0] + a_hips[0], feet[1] - a_seat[1] + a_hips[1], feet[2] - a_seat[2] + a_hips[2] };
 	}
 
+	// The other way round: a driver's hips from where they are, by where they are over their seat.
+	[[nodiscard]] inline Vec HipsFrom(const Pose& a_vehicle, const Vec& a_over, const Vec& a_seat)
+	{
+		const auto feet = VehicleRules::FeetIn(a_vehicle);
+		return { a_over[0] + a_seat[0] - feet[0], a_over[1] + a_seat[1] - feet[1], a_over[2] + a_seat[2] - feet[2] };
+	}
+
 	// Which way who sits there faces, in the world: radians, clockwise from north as the game's headings are.
 	[[nodiscard]] inline float HeadingIn(const Pose& a_vehicle, float a_facing)
 	{

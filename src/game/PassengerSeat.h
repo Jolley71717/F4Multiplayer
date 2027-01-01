@@ -16,6 +16,9 @@ namespace PassengerSeat
 	// The use button (ActivateHandler's button slot, chained). False: seats can't be taken.
 	bool Install();
 
+	// A driver's hips from where they are, when their game told none: where a driver's are in that kind (HipsIn). a_vehicle: as DriverSits.
+	[[nodiscard]] std::optional<VehicleRide::Vec> DriverHips(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle);
+
 	// The button would take a seat now, not give something to the driver they look at. Any thread.
 	[[nodiscard]] bool Offers();
 

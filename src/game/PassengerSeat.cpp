@@ -525,6 +525,12 @@ namespace PassengerSeat
 		(sits ? known.told : known.guessed).Look(VehicleSeats::HipsOver(a_vehicle, sits ? *a_hips : CHAIR_HIPS, it->second.driver), Clock::now());
 	}
 
+	std::optional<VehicleRide::Vec> DriverHips(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle)
+	{
+		const auto over = HipsIn(a_base);
+		return over ? std::optional{ VehicleSeats::HipsFrom(a_vehicle, *over, kinds.at(a_base).driver) } : std::nullopt;
+	}
+
 	std::uint32_t Chair()
 	{
 		const auto ref = chair.get();

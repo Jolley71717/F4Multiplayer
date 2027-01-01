@@ -64,6 +64,9 @@ TEST("vehicle seats: a passenger's hips belong over their seat as the driver's a
 		CHECK(Near(over[0], 1.0f));
 		CHECK(Near(over[1], 18.0f));
 		CHECK(Near(over[2], 30.0f));
+		// Another driver of that kind, whose game told no hips, is put where this one's are.
+		const auto from = HipsFrom({ way, { 0.0f, 0.0f, heading } }, over, seat);
+		CHECK((Near(from[0], hips[0]) && Near(from[1], hips[1]) && Near(from[2], hips[2])));
 	}
 }
 
