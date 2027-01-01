@@ -119,8 +119,10 @@ walk host -38300 35040 0.9 200 40 soft -- down the street: the game refuses fast
 walk vm -38300 35040 0.9 200 40 soft
 fight host 3000 300 soft
 fight vm 3000 120 soft
-run maptravel.sh host 0009B1B1 Tenpines
-expect exit 0 -- the host is back at Tenpines Bluff
+until host 'pos' 'cell=0000DD52' 5 -- the host is back at Tenpines Bluff: the map refuses while an enemy is near, so each try fights and gets away first
+fight host 2500 90 soft
+run mapaway.sh host 0009B1B1 Tenpines
+enduntil
 travelto host $SETTLER 200 240
 walkto host $SETTLER 0.8 110 30
 aim host $SETTLER 9
@@ -135,7 +137,7 @@ dc vm scriptvars 0009B1AC WorkshopScript OwnedByPlayer
 expect reply 'OwnedByPlayer=true' -- and the friend's
 dc vm count 14 F
 expect reply '^[1-9]' -- the friend has caps too
-run maptravel.sh vm 0009B1B1 Tenpines
+run mapaway.sh vm 0009B1B1 Tenpines
 expect exit 0 -- and the friend is back there too
 
 step thanks
@@ -143,11 +145,8 @@ need host 'stages 0011B36E' 'stage=4(50|75) ' -- the settlers have answered
 run maptravel.sh host 00072A48 Sanctuary
 expect exit 0 -- the host is back in Sanctuary
 wait 6
-until host 'dialogue' 'dialogueMenu=false.*playerScene=00000000' 20 -- Sturges may come up with a few words first: the host looks at him till he is done
-dc host turnto 0001A4D8 250 3
-wait 3
-enduntil
-travelto host 0001A4D7 200 400
+run meet.sh host 0001A4D7
+expect exit 0 -- the host is with Preston, who walks about; whoever speaks up on the way is listened to
 walkto host 0001A4D7 0.8 110 30
 aim host 0001A4D7 9
 press host 0001A4D7 pad button a 250
