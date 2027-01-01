@@ -10,16 +10,17 @@ need vm 'net status' 'status=joined' rejoin
 run repro/down-and-talk.sh doctor
 expect exit 0
 
+step alone
+run repro/down-and-talk.sh alone
+expect exit 0
+
 step refused
 run repro/down-and-talk.sh refused
 expect exit 0
 
 step treated
-talk vm pick '^cure me$' 60 -- the friend, in that talk
-talk vm pick '^cure health' 60
 run repro/down-and-talk.sh treated
 expect exit 0
-talk vm over 60
 expect vm none 'stopping scene 0005FD41'
 expect host none 'stopping scene 0005FD41'
 
