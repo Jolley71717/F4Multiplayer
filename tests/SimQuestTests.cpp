@@ -395,7 +395,7 @@ TEST("sim quests: who says yes to Preston before they have talked to Sturges mak
 
 		auto& user = byFriend ? bob : host;
 		auto& other = byFriend ? host : bob;
-		for (const std::uint16_t stage : { 20, 100, 220, 225, 230, 2000 }) {
+		for (const std::uint16_t stage : Stages{ 20, 100, 220, 225, 230, 2000 }) {
 			user.Stage(MIN01, stage);
 			s.PlayFor(70s);  // longer than what is kept of a quest not started (StageLog::Unstarted)
 		}
