@@ -77,11 +77,21 @@ namespace RemotePlayers
 		bool                               placeless = false;  // somewhere our game lacks (NoteUnplaced)
 	};
 	[[nodiscard]] Driver DriverOf(std::uint32_t a_id);
+	// The friends who say they sit in somebody's vehicle as passengers.
+	struct Passenger
+	{
+		std::uint32_t         id = 0;
+		Protocol::VehicleRide ride;
+		bool                  onIt = false;  // and their stand-in is on it, as that vehicle is shown here
+	};
+	[[nodiscard]] std::vector<Passenger> Passengers();
 	// Dev (vehicles): the friends who ride on a vehicle, how far their stand-in is from their place on it, and how far that is from where
 	// they say they are.
 	[[nodiscard]] std::string DescribeRiders();
 	// The stand-ins that ride on our own player's vehicle, by form: on the way onto it and off it, and through a hop, too.
 	[[nodiscard]] std::vector<std::uint32_t> RidersOnOurs();
+	// Those on a friend's, as it is shown here.
+	[[nodiscard]] std::vector<RE::NiPointer<RE::Actor>> RidersOnFriends();
 	// Every friend's stand-in there is, with its player: those in use, and those that still stand while they wait to be taken away.
 	void EachStandIn(const std::function<void(std::uint32_t a_id, RE::Actor& a_actor)>& a_each);
 	// The form ID of a player's stand-in, or 0 when they have none right now.

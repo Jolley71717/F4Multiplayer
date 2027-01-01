@@ -52,7 +52,7 @@ TEST("vehicle ride: the state carries it both ways for 16 bytes, one who drives 
 	Protocol::PlayerState state{ .sequence = 3, .worldspace = WORLD };
 	const auto            without = Protocol::Encode(state).size();
 	CHECK(!Protocol::DecodePlayerState(Protocol::Encode(state))->ride);
-	state.ride = Ride{ 7, { 1.0f, -2.0f, 130.0f } };
+	state.ride = Ride{ .driver = 7, .at = { 1.0f, -2.0f, 130.0f } };
 	CHECK(Protocol::Encode(state).size() == without + 16);
 	const auto read = Protocol::DecodePlayerState(Protocol::Encode(state));
 	REQUIRE(read);
@@ -63,6 +63,15 @@ TEST("vehicle ride: the state carries it both ways for 16 bytes, one who drives 
 		spoilt.ride->at[1] = bad;
 		CHECK(!Protocol::DecodePlayerState(Protocol::Encode(spoilt)));
 	}
+	auto seated = state;
+	seated.ride->seat = 4;
+	seated.ride->facing = -1.5f;
+	CHECK(Protocol::Encode(seated).size() == without + 21);
+	const auto sits = Protocol::DecodePlayerState(Protocol::Encode(seated));
+	REQUIRE(sits);
+	CHECK(sits->ride == seated.ride);
+	seated.ride->facing = NAN_F;
+	CHECK(!Protocol::DecodePlayerState(Protocol::Encode(seated)));
 	auto nobodys = state;
 	nobodys.ride->driver = 0;
 	CHECK(!Protocol::DecodePlayerState(Protocol::Encode(nobodys)));
@@ -87,7 +96,7 @@ TEST("vehicle ride: the server passes it on, but not of somebody who isn't there
 	std::uint32_t sequence = 0;
 	const auto    heard = [&](std::uint32_t a_driver) {
 		Protocol::PlayerState state{ .sequence = ++sequence, .worldspace = WORLD, .x = static_cast<float>(sequence) };
-		state.ride = Ride{ a_driver, { 5.0f, 6.0f, 7.0f } };
+		state.ride = Ride{ .driver = a_driver, .at = { 5.0f, 6.0f, 7.0f } };
 		f.fake->TakeSent(2);
 		f.fake->Deliver(1, Protocol::Encode(state));
 		std::optional<Protocol::PlayerState> out;
@@ -108,7 +117,7 @@ TEST("vehicle ride: the server passes it on, but not of somebody who isn't there
 		CHECK(out->x == static_cast<float>(sequence));  // where they are goes on whatever they ride
 		return out->ride;
 	};
-	CHECK((heard(bob->playerId) == Ride{ bob->playerId, { 5.0f, 6.0f, 7.0f } }));
+	CHECK((heard(bob->playerId) == Ride{ .driver = bob->playerId, .at = { 5.0f, 6.0f, 7.0f } }));
 	CHECK(!heard(alice->playerId));
 	CHECK(!heard(9999));
 }
@@ -197,7 +206,7 @@ TEST("vehicle ride: seen first on it they are there at once, and off it they go 
 	const Pose    car{ { 390.0f, 0.0f, 0.0f }, {} };
 	Placer        placer;
 	Time          now{ 1h };
-	Placer::Facts facts{ .worldspace = WORLD, .told = { 300.0f, 0.0f, 120.0f }, .ride = Ride{ 4, { 0.0f, 0.0f, 120.0f } }, .vehicle = car };
+	Placer::Facts facts{ .worldspace = WORLD, .told = { 300.0f, 0.0f, 120.0f }, .ride = Ride{ .driver = 4, .at = { 0.0f, 0.0f, 120.0f } }, .vehicle = car };
 	auto          spot = placer.Place(facts, now);
 	CHECK(Near(spot.at, { 390.0f, 0.0f, 120.0f }));
 	CHECK(spot.ours);
@@ -218,7 +227,7 @@ TEST("vehicle ride: seen first on it they are there at once, and off it they go 
 	CHECK(frames * FRAME <= 450ms);
 	CHECK(Near(spot.at, facts.told));
 	// Back onto it: as smoothly.
-	facts.ride = Ride{ 4, { 0.0f, 0.0f, 120.0f } };
+	facts.ride = Ride{ .driver = 4, .at = { 0.0f, 0.0f, 120.0f } };
 	facts.vehicle = car;
 	for (int i = 0; i < 30; ++i) {
 		spot = placer.Place(facts, now += FRAME);
@@ -241,7 +250,7 @@ TEST("vehicle ride: seen first on it they are there at once, and off it they go 
 	CHECK(spot.at == facts.told);
 	// Nor from one world to another, both outdoors.
 	Placer there;
-	facts = { .worldspace = WORLD, .told = {}, .ride = Ride{ 4, {} }, .vehicle = Pose{ { 100.0f, 0.0f, 0.0f }, {} } };
+	facts = { .worldspace = WORLD, .told = {}, .ride = Ride{ .driver = 4, .at = {} }, .vehicle = Pose{ { 100.0f, 0.0f, 0.0f }, {} } };
 	CHECK(there.Place(facts, now).onIt);
 	facts.worldspace = WORLD + 1;
 	facts.ride.reset();
@@ -253,7 +262,7 @@ TEST("vehicle ride: from one friend's vehicle onto another's they go over smooth
 {
 	Placer        placer;
 	Time          now{ 1h };
-	Placer::Facts facts{ .worldspace = WORLD, .told = {}, .ride = Ride{ 4, {} }, .vehicle = Pose{ { 100.0f, 0.0f, 0.0f }, {} } };
+	Placer::Facts facts{ .worldspace = WORLD, .told = {}, .ride = Ride{ .driver = 4, .at = {} }, .vehicle = Pose{ { 100.0f, 0.0f, 0.0f }, {} } };
 	static_cast<void>(placer.Place(facts, now));
 	facts.ride->driver = 5;
 	facts.vehicle = Pose{ { -100.0f, 0.0f, 0.0f }, {} };
@@ -270,7 +279,7 @@ TEST("vehicle ride: a place on it too far from where they say they are is not us
 {
 	Placer        placer;
 	Time          now{ 1h };
-	Placer::Facts facts{ .worldspace = WORLD, .told = {}, .ride = Ride{ 4, {} }, .vehicle = Pose{ { 300.0f, 0.0f, 0.0f }, {} } };
+	Placer::Facts facts{ .worldspace = WORLD, .told = {}, .ride = Ride{ .driver = 4, .at = {} }, .vehicle = Pose{ { 300.0f, 0.0f, 0.0f }, {} } };
 	auto          spot = placer.Place(facts, now);
 	CHECK(!spot.ours);  // parked, and 300 away
 	CHECK(spot.at == facts.told);

@@ -9,6 +9,7 @@
 #include "game/ModelCopy.h"
 #include "game/OpenMenus.h"
 #include "game/OwnVehicle.h"
+#include "game/PassengerSeat.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/RiderStrikes.h"
@@ -55,6 +56,7 @@ namespace VehicleModels
 		// Sitting at a vertibird's controls, in the game's own archives. Played by its file (IdleFile), as the game's own way into a
 		// seat (SnapIntoInteraction) takes furniture in the world, which a copy isn't.
 		constexpr const char* DRIVES_FILE = R"(Actors\Character\Animations\Furniture\Vertibird\Pilot\PoseA_Idle1.hkx)";
+		constexpr const char* RIDES_FILE = R"(Actors\Character\Animations\Furniture\Vertibird\JumpSeat\PoseA_Idle1.hkx)";  // a passenger
 
 		constexpr std::size_t MAX_NODES = 512;  // the largest known has 464
 		constexpr std::size_t MAX_KINDS = 32;   // models held at a time: the numbers come from other players' games
@@ -93,9 +95,11 @@ namespace VehicleModels
 			VehicleRules::Hips    hips;  // the stand-in's own, in the pose it plays
 			VehicleRules::Shift   shift;
 			Clock::time_point     lookedAt{};
+			bool                  passenger = false;  // of somebody's: another pose, and nobody tells where their hips are
 			std::uint32_t         through = 0;  // the stand-in whose collision we took off (NoCollision); 0: none
 		};
 		std::map<std::uint32_t, Driver>  drivers;  // by player
+		std::vector<std::uint32_t>       carried;  // the stand-ins CarryRiders has
 		VehicleRide::Sender              rides;     // our own player, on a friend's
 		std::uint32_t                    rideTold = 0;  // whose, for the log
 		// A friend's stand-in while we have a vehicle of our own: no body of the stand-in's meets it (OwnVehicle).
@@ -749,12 +753,21 @@ namespace VehicleModels
 		}
 
 		// The driver's stand-in sits in it, or gets up. a_shown: they drive, and their vehicle is drawn here.
-		void Seat(std::uint32_t a_player, const RemotePlayers::Driver& a_driver, bool a_shown, Clock::time_point a_now)
+		void Seat(std::uint32_t a_player, const RemotePlayers::Driver& a_driver, bool a_shown, bool a_passenger, Clock::time_point a_now)
 		{
 			const auto it = a_shown ? drivers.try_emplace(a_player).first : drivers.find(a_player);
 			if (it == drivers.end()) {
 				return;
 			}
+			if (a_shown && std::exchange(it->second.passenger, a_passenger) != a_passenger) {
+				a_shown = false;  // from the one into the other: up first
+				it->second.passenger = !a_passenger;
+				if (it->second.sitting.Idle()) {
+					it->second.passenger = a_passenger;
+					a_shown = true;
+				}
+			}
+			const bool passenger = it->second.passenger;
 			auto&      sitting = it->second.sitting;
 			auto&      hips = it->second.hips;
 			const auto figure = a_driver.figure.get();
@@ -769,7 +782,7 @@ namespace VehicleModels
 			const auto  high = rest && root && root->world.scale > 0.0f ? std::optional{ (*rest)[2] / root->world.scale } : std::nullopt;
 			const bool  armed = figure && DrawMatch::StateOf(std::to_underlying(static_cast<const RE::ActorState&>(*figure).weaponState)) != DrawMatch::State::kSheathed;
 			// (Not from hips that show another pose: it would sink or float while that is put right.)
-			it->second.shift.Frame(shown.HipsOf(a_player), high && *high <= VehicleRules::Sitting::SITS_BELOW ? rest : std::nullopt, a_now);
+			it->second.shift.Frame(passenger ? std::nullopt : shown.HipsOf(a_player), high && *high <= VehicleRules::Sitting::SITS_BELOW ? rest : std::nullopt, a_now);
 			const int retakes = sitting.Retakes();
 			switch (sitting.Frame({ .figure = figure ? figure->GetFormID() : 0,
 									  .drives = a_shown,
@@ -781,9 +794,9 @@ namespace VehicleModels
 			case VehicleRules::Sitting::Do::kPlay:
 				{
 					Together::OnFriendRides(a_player);  // a hug or an emote of theirs ends first, so no later stop of it ends this
-					const auto said = IdleFile::Play(figure, DRIVES_FILE, true);
+					const auto said = IdleFile::Play(figure, passenger ? RIDES_FILE : DRIVES_FILE, true);
 					sitting.Asked(said.starts_with("asked"), a_now);
-					Log(std::format("player {}'s stand-in sits in their vehicle: {}", a_player, said));
+					Log(std::format("player {}'s stand-in sits in {} vehicle: {}", a_player, passenger ? "a friend's" : "their", said));
 					break;
 				}
 			case VehicleRules::Sitting::Do::kStop:
@@ -807,6 +820,29 @@ namespace VehicleModels
 			if (!a_shown && (sitting.Idle() || !figure)) {
 				drivers.erase(it);
 			}
+		}
+
+		// A stand-in that rides on a friend's vehicle is put on its place each frame, and the copy under its feet is solid: the engine carried
+		// it on as well, and it was drawn up to 101 units ahead at full gas. So no collision for it meanwhile, as for the driver's.
+		void CarryRiders()
+		{
+			static std::vector<std::uint32_t> now;
+			now.clear();
+			for (const auto& figure : RemotePlayers::RidersOnFriends()) {
+				NoCollision(*figure, true);
+				Still(*figure);
+				now.push_back(figure->GetFormID());
+			}
+			for (const auto id : carried) {
+				const bool seated = std::ranges::any_of(drivers, [&](const auto& a_entry) { return a_entry.second.through == id; });
+				if (std::ranges::find(now, id) != now.end() || seated) {
+					continue;
+				}
+				if (const auto figure = SaveGuard::LookUp<RE::Actor>(id)) {
+					NoCollision(*figure, false);
+				}
+			}
+			carried = now;
 		}
 
 		void TakeAllOff(std::string_view a_why)
@@ -835,7 +871,7 @@ namespace VehicleModels
 			const auto middle = a_player.currentProcess ? a_player.currentProcess->middleHigh : nullptr;
 			const auto seat = middle ? middle->occupiedFurniture.get() : nullptr;
 			// Furniture one sits in alone: never a seat on an actor (a vertibird's), a workbench or a power armor frame.
-			if (seat && !seat->IsDeleted() && Seats::IsSeatBase(seat->GetObjectReference())) {
+			if (seat && !seat->IsDeleted() && seat->GetFormID() != PassengerSeat::Chair() && Seats::IsSeatBase(seat->GetObjectReference())) {
 				if (const auto place = PlaceOf(*seat)) {
 					seated = VehicleRules::Seated{ .ref = seat->GetFormID(), .base = seat->GetObjectReference()->GetFormID(), .place = *place, .player = a_at };
 					// In first person nobody sees our body, and its bones needn't be in the pose others would see.
@@ -891,6 +927,21 @@ namespace VehicleModels
 		return view && !(view->driving && a_driver.placeless) ? std::optional{ view->place } : std::nullopt;
 	}
 
+	void EachShown(const std::function<void(std::uint32_t, std::uint32_t, const VehicleRules::Pose&)>& a_each)
+	{
+		for (const auto& [player, vehicle] : vehicles) {
+			if (vehicle.copy && vehicle.under) {
+				a_each(player, vehicle.base, PoseOf(*vehicle.copy));
+			}
+		}
+	}
+
+	std::optional<VehicleRules::Box> BoxOf(std::uint32_t a_base)
+	{
+		const auto it = kinds.find(a_base);
+		return it != kinds.end() && it->second.model ? std::optional{ it->second.box } : std::nullopt;
+	}
+
 	void Hear(const Protocol::Vehicle& a_word)
 	{
 		shown.Hear(a_word, Clock::now());
@@ -926,9 +977,16 @@ namespace VehicleModels
 		}
 		KeepApart();
 		RiderStrikes::Now(RemotePlayers::RidersOnOurs());
+		CarryRiders();
 		static std::vector<std::uint32_t> players;  // (kept, so a frame with no vehicle allocates nothing)
 		players.clear();
 		shown.Each([](std::uint32_t a_player, std::uint32_t) { players.push_back(a_player); });
+		const auto passengers = RemotePlayers::Passengers();
+		for (const auto& passenger : passengers) {
+			if (std::ranges::find(players, passenger.id) == players.end()) {
+				players.push_back(passenger.id);
+			}
+		}
 		for (const auto& [player, driver] : drivers) {  // who left theirs, until they are up
 			if (std::ranges::find(players, player) == players.end()) {
 				players.push_back(player);
@@ -963,7 +1021,9 @@ namespace VehicleModels
 				seen.insert(id);
 			}
 			const auto it = shows ? vehicles.find(id) : vehicles.end();
-			Seat(id, driver, shows && view->driving && it != vehicles.end() && it->second.under, now);
+			const bool drives = shows && view->driving && it != vehicles.end() && it->second.under;
+			const auto passenger = drives ? passengers.end() : std::ranges::find(passengers, id, &RemotePlayers::Passenger::id);
+			Seat(id, driver, drives || (passenger != passengers.end() && passenger->onIt), passenger != passengers.end(), now);
 		}
 		std::erase_if(vehicles, [&](auto& a_entry) {
 			if (seen.contains(a_entry.first)) {

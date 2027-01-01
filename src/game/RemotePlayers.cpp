@@ -73,6 +73,7 @@
 #include "game/Spawns.h"
 #include "game/Together.h"
 #include "game/VehicleModels.h"
+#include "game/VehicleSeats.h"
 #include "net/Session.h"
 #include "game/WeaponFire.h"
 
@@ -253,6 +254,8 @@ namespace RemotePlayers
 			// On a friend's vehicle (VehicleRide), from the first time they rode; where that has them this frame, and whose.
 			std::optional<VehicleRide::Placer> ride;
 			VehicleRide::Placer::Spot          rideSpot;
+			std::optional<Protocol::VehicleRide> rideSeat;     // ... in a passenger's seat of it, as they say
+			float                              rideHeading = 0.0f;  // which way that seat faces this frame
 			std::uint32_t                      rideOn = 0;
 			std::uint32_t                      rideFrames = 0;     // on it, this ride
 			float                              rideApart = 0.0f;  // ... and the farthest from where they said they were
@@ -1906,6 +1909,7 @@ namespace RemotePlayers
 				}
 			};
 			a_player.rideSpot = {};
+			a_player.rideSeat = a_state.ride && a_state.ride->seat != 0 ? a_state.ride : std::nullopt;
 			const bool elsewhere = a_player.seat || a_player.seatHeld || a_state.vehicle || StandInClimb::Busy(a_player.climb.phase) || Together::PlaceOf(a_player.id) || Rides::SeatOf(a_actor) ||
 			                       (a_actor && a_actor->IsDead(false));
 			if (elsewhere || !a_actor || (!a_player.ride && !a_state.ride)) {
@@ -1933,6 +1937,7 @@ namespace RemotePlayers
 				facts.ride = a_state.ride;
 				if (place && place->cell == a_state.cell && place->worldspace == a_state.worldspace) {
 					facts.vehicle = place->pose;
+					a_player.rideHeading = VehicleSeats::HeadingIn(place->pose, a_state.ride->facing);
 				}
 			}
 			const auto spot = a_player.rideSpot = a_player.ride->Place(facts, a_now);
@@ -4431,6 +4436,17 @@ namespace RemotePlayers
 		return it != players.end() ? Driver{ .drawn = it->second.vehicleDrawn, .figure = RE::NiPointer<RE::Actor>{ GetActor(it->second) }, .able = it->second.able, .loading = it->second.loading.Now(Clock::now()).has_value(), .placeless = it->second.place.beyond } : Driver{};
 	}
 
+	std::vector<Passenger> Passengers()
+	{
+		std::vector<Passenger> out;
+		for (const auto& [id, player] : players) {
+			if (player.rideSeat) {
+				out.push_back({ .id = id, .ride = *player.rideSeat, .onIt = player.rideOn != 0 && player.rideSpot.ours });
+			}
+		}
+		return out;
+	}
+
 	std::string DescribeRiders()
 	{
 		std::string out;
@@ -4455,6 +4471,20 @@ namespace RemotePlayers
 			const auto actor = player.rideOn != 0 && player.rideOn == Session::LocalId() ? GetActor(player) : nullptr;
 			if (actor) {
 				out.push_back(actor->GetFormID());
+			}
+		}
+		return out;
+	}
+
+	std::vector<RE::NiPointer<RE::Actor>> RidersOnFriends()
+	{
+		std::vector<RE::NiPointer<RE::Actor>> out;
+		for (const auto& [id, player] : players) {
+			if (player.rideOn == 0 || player.rideOn == Session::LocalId() || !player.rideSpot.ours) {
+				continue;
+			}
+			if (const RE::NiPointer<RE::Actor> actor{ GetActor(player) }) {
+				out.push_back(actor);
 			}
 		}
 		return out;
@@ -5700,6 +5730,19 @@ namespace RemotePlayers
 					.rate = RealTime::PlayerRate(remote.id),
 					.place = true,
 					.ownHeight = true,  // on the seat, not on our ground
+				});
+				continue;
+			}
+
+			// The same in a passenger's seat of somebody's, where their state says it is on the vehicle as our game has it.
+			if (rides && remote.rideSeat && remote.able && VehicleModels::Sits(remote.id)) {
+				const auto shift = VehicleRules::Turned(VehicleModels::ShiftOf(remote.id), remote.rideHeading);
+				Puppets::SetTarget(actor, Puppets::Motion{
+					.position = { spot.x + shift[0], spot.y + shift[1], spot.z + shift[2] },
+					.heading = remote.rideHeading,
+					.rate = RealTime::PlayerRate(remote.id),
+					.place = true,
+					.ownHeight = true,
 				});
 				continue;
 			}

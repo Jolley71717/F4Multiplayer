@@ -1,0 +1,38 @@
+#pragma once
+
+#include "game/VehicleRide.h"
+
+#include <array>
+#include <optional>
+#include <string>
+
+// Our player in a passenger seat of a friend's vehicle (VehicleSeats.h says which seat, when, and the steps). The vehicle as our game shows
+// it is no furniture (VehicleModels), so they sit in an invisible chair of ours, which is there only for the ride. Each frame the
+// chair goes where the seat is, they are put on it, and it is handed to the cell it is in, or it would go with the one it was made in.
+// The use button gets them in and out. No save is made meanwhile. Main thread, but for HoldsSaves.
+namespace PassengerSeat
+{
+	// The use button (ActivateHandler's button slot, chained). False: seats can't be taken.
+	bool Install();
+
+	// Each frame, after VehicleModels::Frame.
+	void Frame();
+
+	// Our chair, or 0: no vehicle of a mod that our player drives, and no furniture a friend's game could find.
+	[[nodiscard]] std::uint32_t Chair();
+
+	// What our state says of the ride, or none while they sit in none.
+	[[nodiscard]] std::optional<VehicleRide::Sender::Said> SayRide();
+
+	// They are in a seat, or on the way in or out: no save now. Any thread.
+	[[nodiscard]] bool HoldsSaves();
+
+	// Before a save or a load: the chair goes. Maybe on the load's thread.
+	void BeforeSaveOrLoad();
+
+	// The session ends: they get out.
+	void Release();
+
+	// Dev (seat): "take", "leave", or nothing for what there is.
+	[[nodiscard]] std::string Command(std::string_view a_args);
+}

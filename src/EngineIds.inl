@@ -1,9 +1,10 @@
 // Written by F4MPTests with F4MP_WRITE_ENGINE_IDS (docs/HOOKS.md, "Other game versions"), not by hand. Numbers of
 // 1.11.240's only: lengths, fingerprints and places, none of the game's code.
 
-inline constexpr std::array<Row, 950> TABLE{ {
+inline constexpr std::array<Row, 952> TABLE{ {
 	Row{ 5497, Kind::kVtable, 168, 0x3A844193E43FBF0F, 0x1 },
 	Row{ 7077, Kind::kVtable, 24, 0xA2839835380FA15C, 0x1 },
+	Row{ 16994, Kind::kVtable, 96, 0x696D0BA7FAE7AA63, 0x1 },
 	Row{ 48089, Kind::kVtable, 32, 0x0E752F23F411A94A, 0x1 },
 	Row{ 115170, Kind::kVtable, 64, 0x06EC4F589D5F884E, 0x1 },
 	Row{ 137209, Kind::kVtable, 24, 0x34F695DA73EB9A23, 0x1 },
@@ -616,6 +617,7 @@ inline constexpr std::array<Row, 950> TABLE{ {
 	Row{ 2234111, Kind::kFunction, 752, 0x0C6B6AB9130F0D2C, 0x1 },
 	Row{ 2234801, Kind::kFunction, 1232, 0x14E886582655237A, 0x1 },
 	Row{ 2234814, Kind::kFunction, 1024, 0xA39BB069E802ED92, 0x1 },
+	Row{ 2234876, Kind::kFunction, 528, 0x00779B823B4DABB6, 0x1 },
 	Row{ 2235285, Kind::kFunction, 592, 0x0EFF77C179EFE381, 0x200 },
 	Row{ 2235293, Kind::kFunction, 112, 0x1541A9161C4C5076, 0x1 },
 	Row{ 2235324, Kind::kFunction, 176, 0x1B62B29BEEA9D8C5, 0x1 },
