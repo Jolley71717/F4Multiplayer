@@ -23,6 +23,8 @@ namespace RaidWard
 
 	// Whether somebody else's raid has it, and none of ours: no kill of the session's lands on it, and our game doesn't offer to run it.
 	[[nodiscard]] bool Spares(std::uint32_t a_refId);
+	// Whether a raid of our own player's, underway, has it: our game keeps running it.
+	[[nodiscard]] bool Ours(std::uint32_t a_refId);
 	// Whether it died in somebody else's raid: hidden here.
 	[[nodiscard]] bool Hides(std::uint32_t a_refId);
 

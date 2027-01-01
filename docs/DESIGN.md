@@ -10245,8 +10245,8 @@ nothing. Of a settlement in the host's world the server knows what the host's ga
 the settlers named aren't checked beyond being a plugin's. Nobody can run one of a raid's dead but a raider whose game has it alive
 again, well after a load and the death (a save from before): then it is off that raider's dead, and alive for all once no raider is left.
 
-*Everybody else's game* shields the settlers of a raid underway (essential by an override of its own, and never offered to the session, so
-the raider's game runs them) and hides one who died in it: alive, enabled and in its job, but not drawn, silent, held where it stood and
+*Everybody else's game* shields the settlers of a raid underway (essential by an override of its own, and never offered to the session; one it
+runs as the raid begins is let go, and the raider's game hands none of them on, so that game runs them all and its gang can win) and hides one who died in it: alive, enabled and in its job, but not drawn, silent, held where it stood and
 touching nothing. It is not disabled, as that leaves a mark in the save. Both the taking of a death and the kill itself refuse such a
 settler (`RaidWard::Refuses`), whichever comes first, the raid or the death. All of it comes off before a save or a load and as the
 session is left. One our player talks to, and our own companion, is shielded and not hidden.

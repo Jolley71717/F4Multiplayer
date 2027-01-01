@@ -1,0 +1,45 @@
+# nuka-raid.plan: the host raids a settlement with Nuka-World's Disciples that the friend's own world owns too, with the friend there.
+#
+# FAULT    A raid is the raider's alone: the settlement stays the friend's, and who dies in it lives on in every other world.
+# SCENE    Tenpines Bluff with its own two settlers, in a fresh world. Made by console and the dev channel: repro/nuka-raid.sh says what.
+# SAVES    The friend's game saves once (nukaraid1). The host's never does.
+# ORDER    Each step needs the ones before.
+pr     1
+title  A Nuka-World raid of the host, seen by a friend who owns the settlement too
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'RaidSettlements: |RaidWard: |letting [0-9A-F]+ go: it is a settler'
+
+step own
+run repro/nuka-raid.sh own
+expect exit 0 -- both games own the settlement
+
+step raid
+need vm 'net status' 'status=joined' rejoin
+run repro/nuka-raid.sh raid
+expect exit 0 -- the settlers are shielded in the friend's game, which runs none of them, and the settlement is still the friend's
+expect host has 'RaidSettlements: our player raids the settlement of workbench 0009B1AC'
+
+step fight
+run repro/nuka-raid.sh fight
+expect exit 0 -- a settler dies in the host's world, and lives on hidden in the friend's
+expect host has 'died in a raid of our player.s: told so'
+
+step over
+run repro/nuka-raid.sh over
+expect exit 0 -- after the raid the friend still owns the settlement, and the dead settler is still hidden
+
+step saved
+run repro/nuka-raid.sh saved
+expect exit 0 -- out of the session nothing of ours is left on a settler
+
+step alone
+load vm nukaraid1
+run repro/nuka-raid.sh alone
+expect exit 0 -- the friend's save, played alone, has the settler at the settlement, and mortal
+
+step rejoin
+load vm nukaraid1
+run repro/nuka-raid.sh rejoin
+expect exit 0 -- back in the session the settler is hidden again

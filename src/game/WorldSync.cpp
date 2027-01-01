@@ -2331,7 +2331,8 @@ namespace WorldSync
 			facts.workshopItem = WorkshopSync::IsWorkbenchAnchor(a_ref) || WorkshopSync::WorkbenchOf(*a_ref) != nullptr;
 			if (!facts.playerOwned && !facts.workshopItem) {
 				const auto bench = RE::Workshop::FindNearestValidWorkshop(*a_ref);
-				facts.inOwnedSettlement = bench && OwnedByPlayer(bench->GetOwner()) && RE::Workshop::IsLocationWithinBuildableArea(*bench, a_ref->data.location);
+				// Ours through a raid of our player's on it too: what stands there stays the settlement's storage.
+				facts.inOwnedSettlement = bench && RaidSettlements::Owns(bench) && RE::Workshop::IsLocationWithinBuildableArea(*bench, a_ref->data.location);
 			}
 			return LootScope::IsStorage(facts);
 		}

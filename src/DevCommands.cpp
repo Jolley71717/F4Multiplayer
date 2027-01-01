@@ -2584,6 +2584,39 @@ namespace DevCommands
 			return RadiantSync::StartWithEvent(RE::TESForm::GetFormByID<RE::TESQuest>(*quest), *ref, *loc, aliases);
 		}
 
+		// storyevent <keywordHex> <refHex> [value1] [value2]: Keyword.SendStoryEvent with that reference's location, for the rig: the
+		// story manager starts the quest an add-on starts so, its aliases and its script's OnStoryScript as in play (a Nuka-World raid: its
+		// keyword, the settlement's workbench, the gang). Whether a quest started shows in the quest.
+		std::string StoryEvent(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto id = args.size() >= 2 && args.size() <= 4 ? ParseHex(args[0]) : std::nullopt;
+			const auto keyword = id ? RE::TESForm::GetFormByID<RE::BGSKeyword>(*id) : nullptr;
+			const auto ref = keyword ? LookupRef(args[1]) : nullptr;
+			const auto whole = [](std::string_view a_text, std::int32_t& a_out) {
+				const auto [end, error] = std::from_chars(a_text.data(), a_text.data() + a_text.size(), a_out);
+				return error == std::errc{} && end == a_text.data() + a_text.size();
+			};
+			std::int32_t value1 = 0;
+			std::int32_t value2 = 0;
+			if (!ref || (args.size() > 2 && !whole(args[2], value1)) || (args.size() > 3 && !whole(args[3], value2))) {
+				return "error: usage: storyevent <keywordHex> <refHex> [value1] [value2]";
+			}
+			const auto location = ref->GetCurrentLocation();
+			if (!location) {
+				return "error: that reference is in no location";
+			}
+			const auto self = Papyrus::BoundObject(keyword, "Keyword", true);
+			const auto where = Papyrus::BoundObject(location, "Location", true);
+			const bool sent = self && where && Papyrus::CallOn(self, "SendStoryEvent", [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
+				a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 5 };
+				a_out[0] = where;
+				a_out[3] = value1;
+				a_out[4] = value2;
+			});
+			return sent ? std::format("sent: {:08X} at location {:08X}, values {} {}", keyword->GetFormID(), location->GetFormID(), value1, value2) : "error: could not send (no script object)";
+		}
+
 		// queststart <questHex>: starts a quest through the engine's own start (QuestStart), for the rig: the console's
 		// `startquest` does nothing for a quest the story manager starts from an event (a change-location quest such as
 		// FFGoodneighbor08 or DLC01Lair_ChangeLocation, a radiant job). Its aliases fill as their definitions say, with no event:
@@ -6773,6 +6806,7 @@ namespace DevCommands
 			Entry{ "aliases", Aliases },
 			Entry{ "radiantstart", RadiantStart },
 			Entry{ "queststart", QuestStartCommand },
+			Entry{ "storyevent", StoryEvent },
 			Entry{ "questverdicts", QuestVerdicts },
 			Entry{ "stories", Stories },
 			Entry{ "global", Global },

@@ -11,8 +11,8 @@
 
 // What our game does with the settlers of somebody else's raid (common/RaidBook.h): in our world none of them may die.
 //
-// While the raid is underway they are shielded: essential through an override of ours, and never offered or taken over by our game, so
-// the raider's runs them. One that died in it is hidden for as long as we are in the session: alive, enabled and in its job, but not
+// While the raid is underway they are shielded: essential through an override of ours, and never offered or taken over by our game. One it
+// runs already is let go, so the raider's game has them all. One that died in it is hidden for as long as we are in the session: alive, enabled and in its job, but not
 // seen, held where it stood and touching nothing. A settler of a raid of our own player's too, underway, is left alone: they came to
 // fight it. Everything of ours comes off before a save, as the session ends, and as the settler is alive in the raider's world again.
 //
@@ -70,6 +70,13 @@ namespace RaidGuard
 
 		// No kill of the session's lands on it here, and our game doesn't offer to run it.
 		[[nodiscard]] bool Spares(std::uint32_t a_settler) const { return Judge(a_settler) != Do::kLeave; }
+
+		// A settler of a raid of our own player's, underway. Our game runs it and hands it to nobody: the others' games shield it, and would
+		// not take it.
+		[[nodiscard]] bool Ours(std::uint32_t a_settler) const
+		{
+			return std::ranges::any_of(raids, [&](const RaidBook::Raid& a_raid) { return a_raid.raider == us && std::ranges::binary_search(a_raid.settlers, a_settler); });
+		}
 
 		// All that Judge has something for.
 		[[nodiscard]] std::map<std::uint32_t, Do> All() const

@@ -39,6 +39,7 @@ namespace RaidWard
 		bool                            changed = false;
 		std::map<std::uint32_t, Held>   held;
 		std::unordered_set<std::uint32_t> refusedLogged;
+		std::string                     saidRaids;  // the raids of others, as last logged
 		std::uint32_t                   refused = 0;
 		std::uint32_t                   hiddenSoFar = 0;
 		std::uint32_t                   putBackPlace = 0;
@@ -185,6 +186,20 @@ namespace RaidWard
 		MainThread::Assert("RaidWard::OnRaids");
 		book.Raids(a_raids, NpcSync::LocalPlayer());
 		changed = true;
+		std::string now;
+		for (const auto& raid : a_raids) {
+			if (raid.raider == NpcSync::LocalPlayer()) {
+				continue;
+			}
+			now += std::format("{}player {} raids the settlement of workbench {:08X}, its settlers", now.empty() ? "" : "; ", raid.raider, raid.bench);
+			for (const auto settler : raid.settlers) {
+				now += std::format(" {:08X}", settler);
+			}
+		}
+		if (now != saidRaids) {
+			REX::INFO("RaidWard: {}", now.empty() ? "no other player's raid is underway now" : now + ": none of them dies in our world");
+			saidRaids = std::move(now);
+		}
 	}
 
 	bool Died(std::uint32_t a_refId, const std::vector<std::uint32_t>& a_raiders)
@@ -215,6 +230,11 @@ namespace RaidWard
 	bool Spares(std::uint32_t a_refId)
 	{
 		return book.Spares(a_refId);
+	}
+
+	bool Ours(std::uint32_t a_refId)
+	{
+		return book.Ours(a_refId);
 	}
 
 	bool Hides(std::uint32_t a_refId)

@@ -37,6 +37,18 @@ TEST("raid guard: the settlers of another's raid are shielded, and one that dies
 	CHECK(book.All().empty());
 }
 
+TEST("raid guard: our own raid's settlers are ours to run while it is underway, another's never")
+{
+	Book book;
+	book.Raids({ HOSTS, BOBS }, BOB);
+	CHECK(book.Ours(ANNA));  // both raid there
+	CHECK(book.Ours(CLEO));
+	CHECK(!book.Ours(BORIS));
+	book.Raids({ HOSTS }, BOB);
+	CHECK(!book.Ours(ANNA));
+	CHECK(!book.Ours(CLEO));
+}
+
 TEST("raid guard: a joiner's game told only of the dead hides them")
 {
 	Book book;
