@@ -1,0 +1,28 @@
+# arcjet-power.plan: the host starts ArcJet's generators, and the friend gets the power too.
+#
+# FAULT    The elevators, the control room's door and the lights came on only for the player at the terminal.
+# SCENE    Call to Arms in a fresh world, the host inside, the friend outside. Made by console: repro/arcjet-power.sh says what.
+# ORDER    Each step needs the ones before.
+pr     PRNUM
+title  The main power of ArcJet comes on for a friend who was outside
+cell   SanctuaryExt
+restore latest
+newsession
+hostini sQuests safe -- the setting players have
+timeline both 'ArcJet|00080834|0006F5C1'
+
+step begin
+run repro/arcjet-power.sh begin
+expect exit 0 -- the host is at the generators and the friend outside
+
+step live
+run repro/arcjet-power.sh live
+expect exit 0 -- the friend's elevator outside works
+
+step ride
+run repro/arcjet-power.sh ride
+expect exit 0 -- it takes the friend in
+
+step power
+run repro/arcjet-power.sh power
+expect exit 0 -- the friend has the elevators, the door and the lights, and no second attack

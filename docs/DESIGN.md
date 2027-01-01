@@ -6006,6 +6006,13 @@ quest is past the lock (or when it loads there, a save's too), from any distance
 session has the door open (`ScriptDoors::STORY_LOCKS`, `StoryDoor`). Vault 81's and Vault 114's rows need none: no script of
 theirs locks a door, and a gear door has no open state a press could tell.
 
+ArcJet's main power is the fourth row (DN017's 85; 2027-01-01, a Nexus report of a friend left without the elevators). DN017 is
+repeatable, so QuestSync shares none of its stages, while Call to Arms (BoS101) goes on for both. Its 85 is set here once the control
+room's door is loaded and this game's own Call to Arms is past the generators (`ScriptDoors::STORY_GATES`: before that the terminal
+must stay usable). The stage before it, 80, isn't shared: it starts the synths' attack, so only the lights it switches on are. A
+friend outside is let in by the elevator on the surface, switched on by itself (`ScriptDoors::Lift`). The row is told by whoever has
+the power as they come into a session, the host or a joiner (`Door::owned`), so a game left without it before this is mended too.
+
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 
 Stages are reported only once the player has started the quest, which the game shows by the first objective. What the
