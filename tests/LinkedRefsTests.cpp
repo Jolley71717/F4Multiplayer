@@ -153,7 +153,7 @@ TEST("linked refs: a part's ID held in a settlement piece's links is looked up, 
 // only ask whether there is a link. The guard is on the source, as the game can't run in a test.
 TEST("linked refs: the plugin reads where a link points only through LinkedTargets")
 {
-	const std::set<std::string> WORKSHOP_PARTS{ "src/game/WorkshopKeys.cpp", "src/game/WorkshopSync.cpp", "src/game/WorkshopWorldPieces.cpp" };
+	const std::set<std::string> WORKSHOP_PARTS{ "src/game/WorkshopHosting.cpp", "src/game/WorkshopKeys.cpp", "src/game/WorkshopWorldPieces.cpp" };
 	const auto root = SourceTree::Root();
 	REQUIRE(root);  // run the tests from the repository or its build folder
 	const auto count = [](const std::string& a_code, std::string_view a_what) {

@@ -9275,7 +9275,7 @@ were short of, and events let go for want of room). The rig plan is `tools/rig/p
 reported, and the friend's take of used materials is refused). `tools/fastlane/elevator.lane` is the other way round: the bot
 builds an elevator and our game holds the copy. `wsuse <copy>` lists its buttons by their place from the car (`parts=`).
 
-## Shared workshop (src/game/SharedWorkshop.h, WorkshopShared.h, WorkshopKeys.cpp, WorkshopMoves.cpp, WorkshopWaiting.cpp, WorkshopWorldPieces.cpp, WorkshopSync.cpp)
+## Shared workshop (src/game/SharedWorkshop.h, WorkshopShared.h, WorkshopKeys.cpp, WorkshopMoves.cpp, WorkshopWaiting.cpp, WorkshopWorldPieces.cpp, WorkshopHosting.cpp, WorkshopSync.cpp)
 
 **The ask.** Two players want to build one settlement: a friend's light on the host's generator, a friend's conveyor
 feeding the host's sorter. Settlement power (above) mirrors numbers across games; it can't put two players' pieces on one
@@ -10910,7 +10910,7 @@ location and why. Not run in a game; the steps are in the pull request (a friend
 the friend's own save, to live at one of the friend's settlements: the notice shows, the settler stays where the host's game
 has it in both games, and the friend's save holds no new settler).
 
-## Settlement damage and repair (src/game/WorkshopDamage.h, WorkshopDamage.cpp, WorkshopSync.cpp, Destructibles.cpp)
+## Settlement damage and repair (src/game/WorkshopDamage.h, WorkshopDamage.cpp, WorkshopRepairs.cpp, Destructibles.cpp)
 
 **The ask.** Raiders wreck the host's generator. The friend's copy of it should look wrecked too, and only then; and a
 friend who walks up to it in workshop mode and presses Repair should get it repaired, in the host's game, for the
