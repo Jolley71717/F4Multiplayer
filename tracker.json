@@ -1,7 +1,7 @@
 {
  "release": "0.48.0",
  "known_issues": [],
- "updated": "2027-01-01T02:52:37+00:00",
+ "updated": "2027-01-01T07:00:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1218,6 +1218,14 @@
    "pr": 262
   },
   {
+   "id": "4y60x",
+   "title": "Friend isn't made a Minuteman when the host says yes to Preston before Sturges's talk",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "4z4gi",
    "title": "Radio: the hold on the host's own broadcast does not keep, it is stopped again 2-3 times a second",
    "kind": "bug",
@@ -1297,14 +1305,6 @@
    "stage": 7,
    "note": "",
    "pr": 270
-  },
-  {
-   "id": "59um",
-   "title": "Menu: Settings > Password while hosting goes Back to Host controls",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 0,
-   "note": "Found on the rig: Back from Password while hosting goes to Host controls"
   },
   {
    "id": "5buv",
@@ -3906,15 +3906,6 @@
    "pr": 643
   },
   {
-   "id": "fp8w3",
-   "title": "Saves: each of our 18 save records is wired by hand in four places",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Out in 0.46.0",
-   "pr": 1423
-  },
-  {
    "id": "ftrh3",
    "title": "Robot companions: a name given at the robot workbench isn't shown to friends",
    "kind": "bug",
@@ -5828,6 +5819,15 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "n6v2r",
+   "title": "Saying yes to Preston before talking to Sturges makes only the host a Minuteman; the friend isn't told",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 2,
+   "note": "",
+   "pr": 1534
   },
   {
    "id": "n9zi9",
