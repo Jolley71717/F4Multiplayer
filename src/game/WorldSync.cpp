@@ -59,6 +59,7 @@
 #include "game/NpcHold.h"
 #include "game/NpcSync.h"
 #include "game/Official.h"
+#include "game/LoadElevators.h"
 #include "game/OpenMenus.h"
 #include "game/PendingContainers.h"
 #include "game/QuestStageLayout.h"
@@ -379,6 +380,14 @@ namespace WorldSync
 		std::array<ScriptDoors::StoryDoor, ScriptDoors::STORY_LOCKS.size()> storyDoors;  // the doors a quest's start locks until its scene opens them
 		std::array<std::uint32_t, ScriptDoors::STORY_LOCKS.size()>          storyLockRefs{};    // ... by this game's ID (0: not in this game)
 		std::array<std::uint32_t, ScriptDoors::STORY_LOCKS.size()>          storyLockQuests{};  // ... and their quests
+		// The load elevators a terminal switches on (LoadElevators::ELEVATORS), by this game's IDs (a button 0: not in this game).
+		struct ElevatorIds
+		{
+			std::array<std::uint32_t, LoadElevators::MAX_BUTTONS> buttons{};
+			std::uint32_t                                         global = 0, enabler = 0;
+		};
+		std::array<ElevatorIds, LoadElevators::ELEVATORS.size()>          elevatorIds{};
+		std::array<LoadElevators::Place, LoadElevators::ELEVATORS.size()> elevators;
 		std::vector<std::uint32_t> scriptDoorQuests;  // ScriptDoors::DOORS[i]'s quest by this game's ID (0: not in this game)
 		std::vector<std::uint32_t> scriptDoorRefs;    // ... and its door
 		std::vector<std::uint32_t> scriptDoorEffects;  // ... and the effect whose own flight sets the stage here (0: none)
@@ -4342,6 +4351,92 @@ namespace WorldSync
 			}
 		}
 
+		// LoadElevators::ELEVATORS by the IDs this game has them under.
+		void ResolveElevators()
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			if (!handler) {
+				return;
+			}
+			const auto here = [&](std::uint32_t a_id) { return a_id != 0 ? handler->LookupFormID(a_id, LoadElevators::PLUGIN) : 0; };
+			for (std::size_t i = 0; i < elevatorIds.size(); ++i) {
+				const auto& row = LoadElevators::ELEVATORS[i];
+				std::ranges::transform(row.buttons, elevatorIds[i].buttons.begin(), here);
+				elevatorIds[i].global = here(row.global);
+				elevatorIds[i].enabler = here(row.enabler);
+			}
+		}
+
+		// The elevator a state's reference stands for (the row's first button), or nullopt.
+		std::optional<std::size_t> ElevatorOf(std::uint32_t a_refId)
+		{
+			const auto it = std::ranges::find_if(elevatorIds, [&](const ElevatorIds& a_ids) { return a_refId != 0 && a_ids.buttons[0] == a_refId; });
+			return it != elevatorIds.end() ? std::optional{ static_cast<std::size_t>(it - elevatorIds.begin()) } : std::nullopt;
+		}
+
+		// Whether a load elevator's button is switched off, as its script has it; nullopt: no script to read yet. Until the
+		// plugin's values are all in the script, a False is only the default: the object is made with the count of those left
+		// (+20E9F00, ID 2314439), and it goes down as each is set (+2125580, ID 2315232).
+		std::optional<bool> ElevatorOff(RE::TESObjectREFR* a_button)
+		{
+			const auto object = Papyrus::BoundObject(a_button, LoadElevators::SCRIPT, false);
+			if (!object || !object->IsConstructed() || object->remainingPropsToInit != 0) {
+				return std::nullopt;
+			}
+			const auto off = object->GetProperty(RE::BSFixedString{ LoadElevators::OFF.data() });
+			return off && off->is<bool>() ? std::optional{ RE::BSScript::get<bool>(*off) } : std::nullopt;
+		}
+
+		// The load elevators a terminal switches on (LoadElevators): one that works here is said to the others, and one that
+		// works in another player's game is switched on here, by the calls the terminal's own script makes.
+		void LookAtElevators(Clock::time_point a_now, bool a_canApply)
+		{
+			for (std::size_t i = 0; i < elevatorIds.size(); ++i) {
+				const auto& ids = elevatorIds[i];
+				const auto& row = LoadElevators::ELEVATORS[i];
+				if (ids.buttons[0] == 0) {
+					continue;
+				}
+				std::array<RE::TESObjectREFR*, LoadElevators::MAX_BUTTONS> buttons{};
+				LoadElevators::Place::Look                                 look;
+				look.count = LoadElevators::ButtonsOf(row);
+				for (std::size_t b = 0; b < look.count; ++b) {
+					const auto button = SaveGuard::LookUp<RE::TESObjectREFR>(ids.buttons[b]);
+					if (button && !button->IsDeleted()) {
+						buttons[b] = button;
+						look.buttons[b] = { !button->IsDisabled() && button->Get3D() && button->GetParentCell(), ElevatorOff(button) };
+					}
+				}
+				const auto enabler = ids.enabler != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(ids.enabler) : nullptr;
+				const auto global = ids.global != 0 ? RE::TESForm::GetFormByID<RE::TESGlobal>(ids.global) : nullptr;
+				look.canApply = a_canApply;
+				look.enablerOff = enabler && !enabler->IsDeleted() && enabler->IsDisabled();
+				look.globalUnset = global && global->value != 1.0f;
+
+				const auto act = elevators[i].See(look, a_now);
+				if (act.say) {
+					Protocol::RefState told{ ids.buttons[0] };
+					told.open = Protocol::RefState::kYes;
+					Queue(Protocol::Encode(told, Protocol::MessageType::kReportRefState));
+					REX::INFO("WorldSync: {} ({:08X}) works here; said to the others", row.what, ids.buttons[0]);
+				}
+				for (std::size_t b = 0; b < look.count; ++b) {
+					if (act.switchOn[b]) {
+						const bool called = Papyrus::CallMethod(buttons[b], LoadElevators::SCRIPT, LoadElevators::SWITCH_ON, false);
+						REX::INFO("WorldSync: {} ({:08X}) works in another player's game; {}", row.what, ids.buttons[b], called ? "switching it on here" : "its script took no call, asked again later");
+					}
+				}
+				if (act.enable) {
+					ConsoleQueue::Run(std::format("{:08X}.enable", ids.enabler));
+					REX::INFO("WorldSync: {}: the way in ({:08X}) is brought here too", row.what, ids.enabler);
+				}
+				if (act.setGlobal) {
+					global->value = 1.0f;
+					REX::INFO("WorldSync: {}: the terminal's own note of it ({:08X}) is set", row.what, ids.global);
+				}
+			}
+		}
+
 		// Starts the quest whose stage opens a door, for a friend's stage, where it never ran (ScriptDoors::Door::starts).
 		void StartDoorQuest(std::size_t a_door, RE::TESQuest* a_quest)
 		{
@@ -4473,6 +4568,7 @@ namespace WorldSync
 			}
 			LookAtFlight(canApply);
 			LookAtPowerLift(a_now, canApply);
+			LookAtElevators(a_now, canApply);
 			for (std::size_t i = 0; i < scriptDoorQuests.size(); ++i) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(scriptDoorQuests[i]);
 				if (!quest) {
@@ -4712,6 +4808,7 @@ namespace WorldSync
 		Storage::Install();  // workshop mode and the scripts' item changes, for the host's workbench
 		FindVendorChests();
 		ResolveScriptDoors();
+		ResolveElevators();
 		ResolveGateLists();
 		ResolveLairDoors();
 	}
@@ -4724,6 +4821,9 @@ namespace WorldSync
 		reports.Host(a_hostId);     // with a shared story, the host's game speaks for the story (DeathReports::Book::Live)
 		dead.Expect(Clock::now());  // the session's world state follows the welcome
 		lairBook.OnWelcome();       // this session's server may lack what we said before it
+		for (auto& elevator : elevators) {
+			elevator.OnWelcome();  // nor what elevators work here
+		}
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
 	}
 
@@ -4823,6 +4923,13 @@ namespace WorldSync
 		void OfferRefState(const Protocol::RefState& a_state, bool a_inWorld, bool a_retry = false)
 		{
 			if (!IsShareableRef(a_state.refId)) {
+				return;
+			}
+			// A load elevator's button stands for the elevator: it works for one, so for all, wherever they are (LoadElevators).
+			if (const auto elevator = ElevatorOf(a_state.refId)) {
+				if (a_state.open == Protocol::RefState::kYes) {
+					elevators[*elevator].Heard();
+				}
 				return;
 			}
 			const bool storyLock = StoryLockOf(a_state.refId).has_value();
@@ -6008,6 +6115,9 @@ namespace WorldSync
 		}
 		scriptDoorsReported = false;
 		powerLift.Clear();
+		for (auto& elevator : elevators) {
+			elevator.Clear();
+		}
 		nextDoorLook = {};
 		nextDoorPoll = {};  // loadedDoors is kept: the doors still loaded fire no new load event, and the rest are dropped when read
 		doorSweep.clear();

@@ -76,6 +76,7 @@ These are the gaps worth closing, most noticed first. None of them is a quest st
 4. **Lifts and moving platforms.** Done for the lifts of four scripts (DESIGN.md, "Lifts"): a press sends every game's car to
    the same floor, and a stand-in rides the car of the game it is drawn in. A lift with another script gets the press replayed (3).
    Load elevators (`LoadElevatorPanelScript`, `loadelevatordoorscript`) teleport whoever uses them: each player rides their own.
+   The four a terminal switches on get that shared (2027-01-01, src/game/LoadElevators.h).
 
 Since then (`SharedGates`, src/game/SharedGates.h): 1 and 2 are closed for gates that run `Default2StateActivator` and
 no other script (the scripts that extend it set stages or sound klaxons, and are left out, as are Mass Fusion's gates):
@@ -254,7 +255,7 @@ Not quest stages, so not the list's; how each kind reaches a friend today:
 | Terminals linking plain doors | LinkTerminalDoor (33), LinkTerminalDoorLockUnlock (13), others (11) | ALREADY SHARED: the linked door is put on watch when the terminal is used, and its lock and open state are shared |
 | Terminals linking gates | LinkTerminalSwitchDoor (96 gates), LinkTerminalDoor to an activator (3), Med-Tek's terminals | not shared: gap 1 |
 | Triggers that unlock or open as the player walks in | DefaultUnlockDoorOnTriggerEnter, BunkerHil_UnlockGateScript, DNFinancial21_TriggerScript, ccBGSFO4115 DoorUnlockTriggerScript | each player's own: the friend walking in sets off their own |
-| Load elevators | LoadElevatorPanelScript (160 refs), loadelevatordoorscript (87), ElevatorDoorForwardActivationScript | nothing to share: each player rides their own |
+| Load elevators | LoadElevatorPanelScript (160 refs), loadelevatordoorscript (87), ElevatorDoorForwardActivationScript | each player rides their own; that a terminal switched one on is shared (`LoadElevators`, 4 places) |
 | Lifts and platforms | SimpleElevatorMasterScript (20), PowerLiftMiniCartScript (16), DN084_GlassElevatorScript (story), DLC03 boats | the press is replayed while loaded (gap 4) |
 
 ## Notes

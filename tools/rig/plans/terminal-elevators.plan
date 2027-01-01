@@ -1,0 +1,32 @@
+# terminal-elevators.plan: a load elevator that a terminal switches on for one player works for the other.
+#
+# CLAIM    Greenetech Genetics, the Federal Surveillance Center, Med-Tek's laboratory and Listening Post Bravo: once the elevator
+#          works in the host's game, the friend's button has power and its press opens the door.
+# SCENE    A fresh world, both players at the elevator. By console: the moves, and the calls the terminal's script makes on the host's
+#          side (repro/terminal-elevators.sh). The hack and the terminal's menu aren't played.
+# COVERS   A button that loads later (Greenetech's other floor), the way in that is enabled (the surveillance center), and a friend
+#          who joins after it was switched on (Listening Post Bravo).
+# OTHER WAY The friend at the terminal is the same rule in the other game (tests/LoadElevatorsTests.cpp); it isn't played.
+# ORDER    The steps don't need each other; the last one leaves and joins again.
+pr     1559
+title  Elevators a terminal switches on work for both players
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'elevator|000B46|000E825|0010281D|000DCC2'
+
+step greenetech
+run repro/terminal-elevators.sh greenetech
+expect exit 0 -- both of the friend's buttons work
+
+step surveillance
+run repro/terminal-elevators.sh surveillance
+expect exit 0 -- the friend has the panel, the call button and the door on the street
+
+step medtek
+run repro/terminal-elevators.sh medtek
+expect exit 0 -- the friend's button works
+
+step bravo
+run repro/terminal-elevators.sh bravo
+expect exit 0 -- a friend who joins later finds it working
