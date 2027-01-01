@@ -9,7 +9,7 @@
 #          players have been to before (the quest marks them, but the game travels only to a place its player has found). The rest is walked, travelled, shot and answered with the pad.
 # SKIPPED  Four stretches, all by the Pip-Boy's map: Sanctuary to Tenpines Bluff, on to the plant, back to Tenpines Bluff, back to
 #          Sanctuary. The first two rest on the set-up. Nothing of the story happens on the way.
-# The friend stands off while the host talks to the settlers: they speak to whoever comes first.
+# The friend comes to Tenpines Bluff once the host has talked to the settlers: they come and speak to whoever arrives first, at once.
 title  The First Step, from the offer to the thanks, in two games
 cell   SanctuaryExt
 restore latest
@@ -61,16 +61,15 @@ need host 'markers 0009B1B1' '\[.[2367ABEF]' -- a place to travel to
 need vm 'markers 0009B1B1' '\[.[2367ABEF]' -- a place to travel to
 run maptravel.sh host 0009B1B1 Tenpines
 expect exit 0 -- the host is at Tenpines Bluff
-run maptravel.sh vm 0009B1B1 Tenpines
-expect exit 0 -- and so is the friend
 set SETTLER host 'aliases 0011B36E' 'SettlementSpokesman [^|]*here=([0-9A-F]{8})'
-travelto host $SETTLER 200 240
 talk host pick '^take it easy$' 90
 talk host pick '^minutemen are back$' 60
 talk host pick 'take care of them$' 60
 talk host over 90
 need host 'stages 0011B36E' 'done\([0-9]+\)=.*100' -- taken on
 agree 0011B36E 40 -- in both games
+run maptravel.sh vm 0009B1B1 Tenpines -- the friend comes after the talk: the settler speaks to whoever arrives, at once
+expect exit 0 -- and so is the friend
 
 step raiders
 need host 'stages 0011B36E' 'done\([0-9]+\)=.*100' -- the settlers have asked
