@@ -17,6 +17,7 @@ Everyone in a session needs 0.48.x, so update together. A 0.47 game and a 0.48 g
 - **You see the notices while you're down,** also the one that says a friend can help you up. Thanks to the contributor who made it.
 - **The camera no longer looks up from under the ground** when you're down on a slope. Thanks to the contributor who made it.
 - **Somebody waiting to join shows up in the host's menu while it's open.** Thanks to the contributor who made it.
+- **Wires a friend strings in your settlement are as thin as your own.** Thanks to the contributor who made it.
 - **A talk with a settlement's doctor plays to its end** for a friend.
 - **Two friends can no longer talk to the same recruited settler at once.**
 - **Vault 88's quests go by what the host built,** also in a friend's game.

@@ -8,6 +8,7 @@ Big waves of enemies from other mods should no longer be partly invisible to a f
 Your shots still count as yours after you load a save in a session.
 You see the notices while you're down, and the camera no longer looks up from under the ground on a slope.
 Somebody waiting to join shows up in the host's menu while it's open.
+Wires a friend strings in your settlement are as thin as your own.
 A talk with a settlement's doctor plays to its end for a friend.
 Two friends can no longer talk to the same recruited settler at once.
 Vault 88's quests go by what the host built, also in a friend's game.
