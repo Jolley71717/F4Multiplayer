@@ -485,12 +485,12 @@ namespace PassengerSeat
 		return it != hips.end() ? std::optional{ it->second } : std::nullopt;
 	}
 
-	void DriverSits(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle, const VehicleRide::Vec& a_hips)
+	void DriverSits(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle, const std::optional<VehicleRide::Vec>& a_hips)
 	{
 		ReadLists();
 		// (One who stands at a helm says nothing of a seat.)
-		if (const auto it = kinds.find(a_base); it != kinds.end() && a_hips[2] <= VehicleRules::Sitting::SITS_BELOW) {
-			hips[a_base] = VehicleSeats::HipsOver(a_vehicle, a_hips, it->second.driver);
+		if (const auto it = kinds.find(a_base); it != kinds.end() && (a_hips ? (*a_hips)[2] <= VehicleRules::Sitting::SITS_BELOW : !hips.contains(a_base))) {
+			hips[a_base] = VehicleSeats::HipsOver(a_vehicle, a_hips.value_or(CHAIR_HIPS), it->second.driver);
 		}
 	}
 

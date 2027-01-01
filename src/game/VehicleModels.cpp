@@ -1030,8 +1030,8 @@ namespace VehicleModels
 			const bool drives = shows && view->driving && it != vehicles.end() && it->second.under;
 			const auto passenger = drives ? passengers.end() : std::ranges::find(passengers, id, &RemotePlayers::Passenger::id);
 			auto told = shown.HipsOf(id);
-			if (drives && told && driver.drawn && driver.drawn->vehicle) {
-				PassengerSeat::DriverSits(view->base, { driver.drawn->vehicle->offset, driver.drawn->vehicle->rotation }, *told);
+			if (drives && driver.drawn && driver.drawn->vehicle) {
+				PassengerSeat::DriverSits(view->base, { driver.drawn->vehicle->offset, driver.drawn->vehicle->rotation }, told);
 			}
 			if (passenger != passengers.end()) {
 				const auto in = vehicles.find(passenger->ride.driver);

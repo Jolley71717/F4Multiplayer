@@ -7918,7 +7918,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   too. A stand-in never counts as having a seat by where it is (a driver sits 32 units from a motorcycle's second one), and one that sits in
   a vehicle doesn't take the button from a seat. The place the mod names is where the driver stands in a car, but 16 ahead of and 31
   under it on a motorcycle (measured). So a passenger's hips, ours and a stand-in's, go over their seat where the driver's are over
-  theirs, as the driver's game told them. Known gap: the driver's mod doesn't know of our passengers, so a companion who gets in later may take the same seat.
+  theirs, as the driver's game told them, or as a chair has them while it hasn't (they drive in first person). Known gap: the driver's mod doesn't know of our passengers, so a companion who gets in later may take the same seat.
 - Our own vehicle doesn't run over its rider (`RiderStrike.h`, tested). The mod knocks down and hits whoever is in the vehicle's way,
   and at speed it took the stand-in on its roof for one ("struck ... at 7.2 m/s"). Knocked down, a stand-in is where its ragdoll is,
   for 5 to 6 seconds, up to 2,000 units off. The mod asks by `AIProcess::KnockExplosion` (+D35990, ID 2232384), which queues a task,

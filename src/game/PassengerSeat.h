@@ -25,8 +25,9 @@ namespace PassengerSeat
 	// Where a passenger's hips are over their seat in a vehicle of that kind, in their own axes, or none while that isn't known: the last
 	// driver's were over theirs (VehicleSeats::HipsOver).
 	[[nodiscard]] std::optional<VehicleRide::Vec> HipsIn(std::uint32_t a_base);
-	// Somebody drives one of that kind and told of their hips. a_vehicle: it, from where they are; a_hips: from there too, as they face.
-	void DriverSits(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle, const VehicleRide::Vec& a_hips);
+	// Somebody drives one of that kind. a_vehicle: it, from where they are; a_hips: theirs, from there too, as they face, once told. Until
+	// then (they drive in first person) they are taken to sit as one does in a chair.
+	void DriverSits(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle, const std::optional<VehicleRide::Vec>& a_hips);
 
 	// What our state says of the ride, or none while they sit in none.
 	[[nodiscard]] std::optional<VehicleRide::Sender::Said> SayRide();
