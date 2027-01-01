@@ -11513,10 +11513,13 @@ for 0.25 s before the last one ends, so that nobody stands up in between. The le
 
 `iKeyChat` (Y) opens a box in the multiplayer menu's movie, over a page of its own (the movie sizes a dialog by the page under
 it). It types as the password and address boxes do, by the player's own keyboard layout. Enter sends and closes. Esc closes and
-keeps the line for the next time.
+keeps the line for the next time. With nobody else in the session the key still opens the box if the list has lines, so what a
+friend wrote before they left can be read (`UiChatEntry::Opens`). Enter then says that nobody is there to read it, and the line
+stays in the box. With no lines the key only says so.
 
-A friend's line shows top left as a notice, or in the list if the box is open. The list holds the session's last 50 lines and is
-gone with it. With `bTextChat` off a game shows no line and its key does nothing. A game keeps the server's budget too, so a line
+A friend's line shows top left as a notice, or in the list if the box is open. The list holds the session's last 50 lines. It
+outlives a lost link, as when the host leaves, and is gone when our player leaves, joins elsewhere or is welcomed into another
+session. With `bTextChat` off a game shows no line and its key does nothing. A game keeps the server's budget too, so a line
 the server would drop stays in the box.
 
 A game says kReportChat (260) with the line, and the server sends kChat (261), with the

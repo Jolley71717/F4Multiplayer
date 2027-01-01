@@ -934,6 +934,7 @@ namespace Session
 					const auto empty = keptFor.Welcome(msg->sessionId);  // what was kept is another session's: none of it goes here
 					if (empty.world) {
 						worldOut.NewSession();
+						Chat::Reset();
 					}
 					if (empty.quests) {
 						QuestSync::OnSessionChanged();
@@ -2040,7 +2041,7 @@ namespace Session
 			Guarded(LEAVE, "WeaponFire", [&] { WeaponFire::DropHandThrowables(); });
 			Guarded(LEAVE, "MenuBadges", [&] { MenuBadges::DropAll(); });
 			Guarded(LEAVE, "MenuBadges", [&] { MenuBadges::Release(); });  // the model and our node it hangs under go with the session
-			Guarded(LEAVE, "Chat", [&] { Chat::Reset(); });
+			Guarded(LEAVE, "Chat", [&] { Chat::OnDisconnected(); });  // the lines stay to be read (SwitchServer forgets them)
 			Guarded(LEAVE, "Together", [&] { Together::Reset(); });  // our player out of a hug, before the friends' figures go
 			Guarded(LEAVE, "PlacingPreview", [&] { PlacingPreview::Release(); });  // and the pieces friends were placing
 			Guarded(LEAVE, "PassengerSeat", [&] { PassengerSeat::Release(); });  // our player out of a friend's first
@@ -2152,6 +2153,7 @@ namespace Session
 			worldOut.NewSession();         // ... nor what our world did while the link was down
 			keptFor.Left();
 			Guarded(LEAVE, "QuestRewards", [&] { QuestRewards::OnServerChanged(); });
+			Guarded(LEAVE, "Chat", [&] { Chat::Reset(); });
 			serverAddress = std::move(a_address);
 			client = &ConnectionFor(serverAddress);
 			nextConnectAttempt = {};

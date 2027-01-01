@@ -20,17 +20,23 @@ namespace Chat
 		TokenBucket                 budget = ChatRules::Budget();  // the server's: what it would drop isn't sent
 		std::uint32_t               sent = 0;
 		std::uint32_t               heard = 0;
+
+		bool Alone() { return RemotePlayers::List().empty(); }
 	}
 
-	std::string Refusal()
+	std::string OpenRefusal()
 	{
-		return RemotePlayers::List().empty() ? Text::Get("chat.alone") : std::string{};
+		return UiChatEntry::Opens(Alone(), lines) ? std::string{} : Text::Get("chat.alone");
 	}
 
 	bool Send(std::string_view a_text)
 	{
 		auto text = ChatRules::Cleaned(a_text);
-		if (text.empty() || !Refusal().empty()) {
+		if (text.empty()) {
+			return false;
+		}
+		if (Alone()) {
+			Hud::Notify(Text::Get("chat.alone"));
 			return false;
 		}
 		if (!budget.Take(TokenBucket::Clock::now())) {
@@ -66,11 +72,16 @@ namespace Chat
 
 	std::string Page() { return lines.Page(); }
 
-	void Reset()
+	void OnDisconnected()
 	{
-		lines.Clear();
 		outgoing.clear();
 		budget = ChatRules::Budget();
+	}
+
+	void Reset()
+	{
+		OnDisconnected();
+		lines.Clear();
 		UiPages::ForgetChat();
 	}
 

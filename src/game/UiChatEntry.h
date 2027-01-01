@@ -113,4 +113,10 @@ namespace UiChatEntry
 	private:
 		std::deque<std::string> lines;
 	};
+
+	// Whether the key opens the box: with nobody here to read a line, only for what was written before they left.
+	[[nodiscard]] inline bool Opens(bool a_alone, const Lines& a_lines)
+	{
+		return !a_alone || a_lines.Size() > 0;
+	}
 }
