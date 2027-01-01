@@ -314,7 +314,7 @@ namespace ScriptDoors
 			}
 		}
 
-		// A friend's game, as it comes into the session: what it has done of the rows that are everybody's to tell (Door::owned).
+		// A friend's game, let into the session (its world's state came): what it has done of the rows that are everybody's to tell (Door::owned).
 		void ReportOwned()
 		{
 			for (std::size_t i = 0; i < DOORS.size(); ++i) {

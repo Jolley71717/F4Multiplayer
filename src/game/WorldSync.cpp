@@ -4464,12 +4464,8 @@ namespace WorldSync
 			if (!InWorld()) {
 				return;
 			}
-			if (!std::exchange(scriptDoorsReported, true)) {
-				if (a_hosting) {
-					scriptDoors.ReportOpen();
-				} else {
-					scriptDoors.ReportOwned();
-				}
+			if (a_hosting && !std::exchange(scriptDoorsReported, true)) {
+				scriptDoors.ReportOpen();
 			}
 			const bool canApply = CanApply() && !GameStop::Now();  // a menu pauses scripts
 			if (canApply) {
@@ -5085,6 +5081,8 @@ namespace WorldSync
 				QuestSync::Apply(stage, false);
 			}
 		}
+		// Now, not as the link comes up: what a game tells before the server's welcome is lost.
+		scriptDoors.ReportOwned();
 		REX::INFO("WorldSync: session state: {} dead, {} container changes from #{}, {} pickups, {} doors, {} quest stages",
 			a_state.deadActors.size(), a_state.containerChanges.size(), a_state.containerFirstIndex, a_state.pickedUp.size(),
 			a_state.refStates.size(), std::ranges::count_if(a_state.questStages, [](const Protocol::QuestStage& a_stage) { return !QuestTally::IsMarkNumber(a_stage.stage); }));

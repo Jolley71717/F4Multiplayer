@@ -6011,7 +6011,7 @@ repeatable, so QuestSync shares none of its stages, while Call to Arms (BoS101) 
 room's door is loaded and this game's own Call to Arms is past the generators (`ScriptDoors::STORY_GATES`: before that the terminal
 must stay usable). The stage before it, 80, isn't shared: it starts the synths' attack, so only the lights it switches on are. A
 friend outside is let in by the elevator on the surface, switched on by itself (`ScriptDoors::Lift`). The row is told by whoever has
-the power as they come into a session, the host or a joiner (`Door::owned`), so a game left without it before this is mended too.
+the power once the server has let them in, the host or a joiner (`Door::owned`), so a game left without it before this is mended too.
 
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 
