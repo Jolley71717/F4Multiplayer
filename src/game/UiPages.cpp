@@ -2006,7 +2006,7 @@ namespace UiPages
 		if (UiPanel::Showing() || !Hud::IsSettled() || !Config::Get().textChat) {
 			return;
 		}
-		if (const auto why = Chat::Refusal(); !why.empty()) {
+		if (const auto why = Chat::OpenRefusal(); !why.empty()) {
 			Hud::Notify(why);
 			return;
 		}
