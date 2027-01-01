@@ -77,7 +77,7 @@ namespace LoadElevators
 	// plays the switched off state; a call in between would leave it working and looking dead.
 	inline constexpr auto SETTLE = std::chrono::seconds(3);
 
-	// How long a button is given to switch on before it is asked again.
+	// How long a button (or the enabler) is given before it is asked again.
 	inline constexpr auto ASK_AGAIN = std::chrono::seconds(10);
 
 	// One elevator in this game: whether the session has it on, and what is still to do here.
@@ -152,7 +152,10 @@ namespace LoadElevators
 				wait.asked = a_now;
 				act.switchOn[i] = true;
 			}
-			act.enable = a_look.enablerOff;
+			if (a_look.enablerOff && (!enableAsked || a_now - *enableAsked >= ASK_AGAIN)) {
+				enableAsked = a_now;
+				act.enable = true;
+			}
 			// Last of all. With the global set the terminal no longer offers the switch, so a player who left the session before
 			// every button here was on would have no way to switch it on.
 			act.setGlobal = allOn && a_look.globalUnset;
@@ -166,8 +169,9 @@ namespace LoadElevators
 			std::optional<Clock::time_point> asked;
 			bool                             worked = false;  // seen working this session: one that is off again was switched off here, and stays off
 		};
-		std::array<Wait, MAX_BUTTONS> waits;
-		bool                          on = false;    // in the session
-		bool                          told = false;  // by us
+		std::array<Wait, MAX_BUTTONS>    waits;
+		std::optional<Clock::time_point> enableAsked;
+		bool                             on = false;    // in the session
+		bool                             told = false;  // by us
 	};
 }

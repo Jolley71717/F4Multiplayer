@@ -4436,7 +4436,7 @@ events rather than an "Open" (a protectron's pod, which has the ambush keywords 
 and an enable or disable a script does outside a shared stage (a stage that is shared is played in each game with its
 enables, and EnableChain switches on what a runner's NPC needs). A destructible object's stages are shared
 (Destructibles), and so are the doors, gates and walls above.
-Not shared: load elevators, a load door's open state (its lock is), automatic doors, doors whose script answers OnOpen (an ambush,
+Not shared: who rides a load elevator (that a terminal gave it power is, below), a load door's open state (its lock is), automatic doors, doors whose script answers OnOpen (an ambush,
 a stage), blocks activation or opens the door itself, the track system's doors in the Mechanist's lair, Pulowski shelters, and the story's (Vault 111, Mass Fusion).
 
 Lifts go to the same floor in every game, see "Lifts" below.
@@ -6012,6 +6012,15 @@ room's door is loaded and this game's own Call to Arms is past the generators (`
 must stay usable). The stage before it, 80, isn't shared: it starts the synths' attack, so only the lights it switches on are. A
 friend outside is let in by the elevator on the surface, switched on by itself (`ScriptDoors::Lift`). The row is told by whoever has
 the power once the server has let them in, the host or a joiner (`Door::owned`), so a game left without it before this is mended too.
+
+Four load elevators get their power from a terminal's own script, with no stage to share: Greenetech Genetics, the Federal Surveillance
+Center, Med-Tek's laboratory and Listening Post Bravo (`LoadElevators::ELEVATORS`, read off the scripts). Once one works in a player's
+game (its button's `bStartDeactivated` is False), that is said as the open state of the row's first button (`RefState`, which the server
+keeps for whoever joins later), again after every welcome. The other games switch theirs on by the calls the terminal makes:
+`MakeElevatorFunctional` on each button once it has been loaded for 3 s (its first load would play the dead look over it), the enable
+of what brings the way in, and last the terminal's own global, so the terminal offers the switch until every button works. Switching
+one off again stays with the player who did it. Each player still rides alone. A game of a version before this reads no open state
+of a button and is left as it was. `specs/tla/TerminalSwitch.tla` checks the rule.
 
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 

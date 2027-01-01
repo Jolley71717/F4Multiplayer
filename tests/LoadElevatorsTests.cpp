@@ -254,6 +254,12 @@ TEST("load elevators: a call that did nothing is made again, not every look")
 		calls += place.See(look, now).switchOn[0];
 	}
 	CHECK(calls == 3);
+	look.enablerOff = true;  // nor an enabler that stays off
+	int enables = 0;
+	for (int i = 0; i < 30; ++i, now += 500ms) {  // 15 s
+		enables += place.See(look, now).enable;
+	}
+	CHECK(enables == 2);
 	look.buttons[0].off.reset();  // no script to read: nothing is called
 	CHECK(!place.See(look, now + 1min).switchOn[0]);
 }
