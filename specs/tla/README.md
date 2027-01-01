@@ -172,6 +172,13 @@ length of the trace it found):
 | `EncounterRuns_FixSaveSpread` | as `SaveSpread`, every fix | pass | pass | 20,974 | 29 | 4 s |
 | `EncounterRuns_FixFightSpread` | as `FixFight`, `Spread`; every fix | pass | pass | 1,809 | 21 | 2 s |
 | `EncounterRuns_Fixed3Spread` | as `Fixed3`, `Spread`; every fix; simulated, 20,000 behaviours | pass | pass | 1,594,682 drawn | - | 17 s |
+| `TerminalSwitch_Two` | 2 games, 2 buttons, 2 leaves, 1 switching off | pass | pass | 230,088 | 28 | 28 s for all seven |
+| `TerminalSwitch_Old` | as `Two`, a friend has it on from before | pass | pass | 88,488 | 26 | |
+| `TerminalSwitch_Three` | 3 games, 1 button, 1 leave, 1 switching off | pass | pass | 435,088 | 24 | |
+| `TerminalSwitch_Unshared` | 2 games, 1 button, not shared | violates `WorksAtRest` | violates `WorksAtRest` | | | |
+| `TerminalSwitch_OldUntold` | 2 games, 1 button, only a use in the session told | violates `WorksAtRest` | violates `WorksAtRest` | | | |
+| `TerminalSwitch_Early` | 2 games, 1 button, called while it loads | violates `LooksRight` | violates `LooksRight` | | | |
+| `TerminalSwitch_GlobalFirst` | 2 games, 2 buttons, 1 leave, the global first | violates `NeverStranded` | violates `NeverStranded` | | | |
 
 The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `EncounterRuns` rows are from a local run with 2 workers (the rig was in use). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
 `ItemPickup_FixUnblocked` and `ItemPickup_Fixed` (since `HelloPending`, "A note on the link model"), are from a local
