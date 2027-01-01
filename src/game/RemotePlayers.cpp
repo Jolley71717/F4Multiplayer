@@ -65,6 +65,7 @@
 #include "game/NpcSync.h"
 #include "game/Papyrus.h"
 #include "game/ParkedSuits.h"
+#include "game/PassengerSeat.h"
 #include "game/Puppets.h"
 #include "game/RealTime.h"
 #include "game/RefTag.h"
@@ -5340,9 +5341,12 @@ namespace RemotePlayers
 			// for holding still and put there each frame from this.
 			// On a lift's car: from our own car (Ridden).
 			// On a friend's vehicle: on it as our game has it (OnVehicle). On our own one it is where it is: we sit in it, not on their spot.
+			// So is who sits in the one our player sits in: on a motorcycle they are 32 apart, nearer than StandInSpace lets anybody stand.
 			auto       carried = *state;
 			const bool rides = OnVehicle(remote, carried, actor, now);
-			const auto spot = rides && remote.rideOn == Session::LocalId() ? RE::NiPoint3{ carried.x, carried.y, carried.z } : SpotOf(remote, rides ? carried : Ridden(remote, *state, actor, now), player);
+			const auto with = PassengerSeat::RidesWith();
+			const bool together = rides ? remote.rideOn == Session::LocalId() || (with != 0 && remote.rideOn == with && remote.rideSeat) : with != 0 && remote.id == with && remote.vehicleDrawn && remote.vehicleDrawn->vehicle;
+			const auto spot = together ? RE::NiPoint3{ carried.x, carried.y, carried.z } : SpotOf(remote, rides ? carried : Ridden(remote, *state, actor, now), player);
 
 			if (actor && look.left != StandInRange::Left::kKeep) {
 				++leftBehind;

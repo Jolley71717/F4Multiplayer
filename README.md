@@ -77,7 +77,7 @@ Other mods:
 - **[Workshop Plus](https://www.nexusmods.com/fallout4/mods/35005)** works from F4Multiplayer 0.40.3 on. On older versions, flying in workshop mode crashes the game in a session.
 - **[Sim Settlements 2](https://www.nexusmods.com/fallout4/mods/47976)** partly works. Friends see the plots, but many buildings are still incomplete on their screen.
 - **[New Equipment Overhaul (NEO)](https://www.nexusmods.com/fallout4/mods/65761)** has a known problem. Friends may see your character without armor.
-- **[Fusion Vehicles](https://www.nexusmods.com/fallout4/mods/112130)** works from F4Multiplayer 0.46.0 on. Friends who have the mod too see the vehicle you drive and can ride along standing on it. There are no passenger seats, and motorcycles, a third player and saving during a ride are untested.
+- **[Fusion Vehicles](https://www.nexusmods.com/fallout4/mods/112130)** works from F4Multiplayer 0.46.0 on. Friends who have the mod too see the vehicle you drive and can ride along standing on it. From 0.49.0 they can also sit in its free seats, motorcycles included. They press the use button by a seat, and again to get out. They can't save until they are out.
 - **Fallout: London** doesn't work yet, because it needs Fallout 4 1.10.163.
 
 ## Building

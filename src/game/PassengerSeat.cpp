@@ -531,6 +531,11 @@ namespace PassengerSeat
 		return over ? std::optional{ VehicleSeats::HipsFrom(a_vehicle, *over, kinds.at(a_base).driver) } : std::nullopt;
 	}
 
+	std::uint32_t RidesWith()
+	{
+		return ride.Busy() ? now.driver : 0;
+	}
+
 	std::uint32_t Chair()
 	{
 		const auto ref = chair.get();

@@ -35,6 +35,9 @@ namespace PassengerSeat
 	// then (they drive in first person) they are taken to sit as one does in a chair.
 	void DriverSits(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle, const std::optional<VehicleRide::Vec>& a_hips);
 
+	// The player in whose vehicle our player sits, or 0.
+	[[nodiscard]] std::uint32_t RidesWith();
+
 	// What our state says of the ride, or none while they sit in none.
 	[[nodiscard]] std::optional<VehicleRide::Sender::Said> SayRide();
 
