@@ -3,7 +3,7 @@
 # A look, not a proof of a fix: the script samples the sit state, the camera and the menus through each round and says what it saw.
 # SCENE    The host at Sanctuary's own weapons workbench (001AB844, placed by the game, not built). Raiders shoot, early and late.
 # SET-UP   By console, said so: a pistol to modify, much health so nobody goes down, the raiders (dev spawnenemies).
-#          Real: the walk up, the pad's A on the bench, the raiders' shots, the pad's stick afterwards.
+#          The player is placed by the bench. Real: the pad's A on the bench, the raiders' shots, the pad's stick afterwards.
 # SAVES    None.
 title  Shot at a weapons workbench: does it let the player go
 cell   SanctuaryExt
@@ -13,7 +13,7 @@ timeline host 'BenchWatch: |Downed: '
 
 step bench
 need vm 'net status' 'status=joined' rejoin
-run repro/bench-attacked.sh map
+run repro/bench-attacked.sh
 expect exit 0 -- the player got out of the bench every time
 report host 'BenchWatch: '
 
