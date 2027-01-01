@@ -40,6 +40,6 @@ while :; do
 	[ $rc = 1 ] && [[ $last == stuck* ]] && [ $n -lt ${#asides[@]} ] && [ $left -ge 20 ] || exit $rc
 	[ -n "$y" ] || exit 1
 	read -r ax ay <<<"${asides[$n]}"; n=$((n + 1))
-	echo "$who: stuck at $x $y, side step $n: $(bash "$RIG_DIR/walkto.sh" "$who" $((x + ax)) $((y + ay)) 0.8 40 5 2>&1 | tail -1)"
+	echo "$who: stuck at $x $y, side step $n: $(bash "$(dirname "${BASH_SOURCE[0]}")/walkto.sh" "$who" $((x + ax)) $((y + ay)) 0.8 40 5 2>&1 | tail -1)"
 	left=$((end - SECONDS)); [ $left -ge 10 ] || exit 1
 done
