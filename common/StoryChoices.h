@@ -160,7 +160,7 @@ namespace StoryChoices
 				row.side = a_side;
 			}
 			std::erase(row.refused, a_player);
-			const auto until = CHOICES[a_choice].sides[a_side].holds == Holds::kShortly ? a_now + HOLD_FOR : Clock::time_point::max();
+			const auto until = CHOICES[a_choice].sides[a_side].holds == Holds::kShortly ? a_now + HOLD_FOR : (Clock::time_point::max)();  // in brackets: Windows has a macro of that name
 			const auto it = std::ranges::find(row.holders, a_player, &Holder::player);
 			if (it == row.holders.end()) {
 				row.holders.push_back({ a_player, until });
