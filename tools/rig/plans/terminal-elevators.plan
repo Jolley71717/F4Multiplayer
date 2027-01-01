@@ -8,7 +8,7 @@
 #          who joins after it was switched on (Listening Post Bravo).
 # OTHER WAY The friend at the terminal is the same rule in the other game (tests/LoadElevatorsTests.cpp); it isn't played.
 # ORDER    The steps don't need each other; the last one leaves and joins again.
-pr     PRNUMBER
+pr     1559
 title  Elevators a terminal switches on work for both players
 cell   SanctuaryExt
 restore latest
