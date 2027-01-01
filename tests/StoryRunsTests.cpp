@@ -68,6 +68,27 @@ TEST("story runs: a stage with no script is told done before it is told begun, a
 	CHECK(book.Running({ QUEST, 30 }));
 }
 
+TEST("story runs: a look at the book between an entry's end and its beginning, both on a script's thread, leaves no script running")
+{
+	Book book;
+	book.Set({ QUEST, 10 }, true, false, 0s, T0);
+	book.Ended({ { QUEST, 10 } }, T0);
+	book.Tidy(T0);
+	book.Began({ { QUEST, 10 } }, T0);
+	CHECK(!book.Running({ QUEST, 10 }));
+	CHECK(book.Kept().empty());
+	book.Tidy(T0 + 1s);
+	CHECK(!book.Leaves(Kind::kMoves, StageOf(10), true, T0 + 11s));
+	// A script that does run stays counted through any number of looks, until its end.
+	book.Set({ QUEST, 20 }, true, false, 0s, T0);
+	book.Began({ { QUEST, 20 } }, T0);
+	book.Tidy(T0 + 1s);
+	book.Tidy(T0 + 240s);
+	CHECK(book.Running({ QUEST, 20 }));
+	book.Ended({ { QUEST, 20 } }, T0 + 241s);
+	CHECK(!book.Running({ QUEST, 20 }));
+}
+
 TEST("story runs: an entry whose conditions fail is told done and never begun, and says nothing of the stage's others")
 {
 	// The game asks each entry's conditions as it comes to it: the refused one is before the one that runs, or after it.
