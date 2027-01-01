@@ -12,6 +12,7 @@
 #include "game/GiftNotes.h"
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
+#include "game/QuestHeld.h"
 #include "game/SaveGuard.h"
 #include "game/StandInGear.h"
 #include "game/Storage.h"
@@ -79,7 +80,7 @@ namespace Gifts
 						text && text->ownerInstance.get() == RE::ExtraTextDisplayData::DisplayDataType::kCustomName && !text->displayName.empty()) {
 						entry.name = text->displayName.c_str();
 					}
-					entry.quest = extra->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
+					entry.quest = QuestHeld::Holds(extra);
 				}
 				entry.equipped = stack->IsEquipped();
 				out.push_back(std::move(entry));

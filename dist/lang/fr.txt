@@ -380,6 +380,7 @@ workshop.shared.transfer_host_away = L'hôte n'est pas dans cette colonie : ses 
 workshop.shared.send_theirs = Ce PNJ est à un autre joueur : seul son jeu peut l'envoyer dans une colonie
 drops.container_hint = Les armes et armures que vous mettez dans un conteneur restent dans votre partie uniquement. Pour en donner une à un ami, lâchez-la près de lui
 drops.not_given = Vos amis ne peuvent pas ramasser cet objet : il reste au sol dans votre partie uniquement
+drops.lacked = Un ami a déposé ici un objet que vous ne voyez pas : il vient de {plugin}, que votre jeu n'a pas
 drops.taken_first = Un ami l'a ramassé avant vous
 storage.closed = La copie de l'hôte de ce conteneur n'est pas ouverte pour l'instant (il en est loin, ou sa partie a chargé) : il s'est fermé, réessayez quand l'hôte en sera proche
 storage.too_many_kinds = Il y a trop d'armes et d'armures différentes dans cette partie pour les conteneurs partagés. Rien n'a été déplacé

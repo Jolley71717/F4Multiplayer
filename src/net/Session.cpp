@@ -884,6 +884,9 @@ namespace Session
 				auto result = FormTranslate::Translate(a_data, forms, FormTranslate::Way::kToLocal);
 				NoteSkips(result, FormTranslate::Way::kToLocal, a_data);
 				if (result.kind == FormTranslate::Result::Kind::kDropped) {
+					if (const auto lacked = FormTranslate::LackedDropOf(a_data, forms)) {
+						Drops::OnLacked(lacked->item, Redact::OneLine(forms.SessionPlugin(lacked->form)));
+					}
 					return;
 				}
 				// A friend whose state named a place our game lacks (a DLC or mod): somewhere we cannot reach, not where

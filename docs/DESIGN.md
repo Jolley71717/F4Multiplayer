@@ -4653,9 +4653,16 @@ So players give each other items by dropping them, and the server decides who ha
   code), so the drops act only in a frame where one of them is (`DropBook::MoveStarting`). Each drop that makes way so
   logs which trigger it was: a move, a loading screen, or its cell going.
 - Not given, staying on the giver's ground in their game only (said once a session): keys, notes,
-  holotapes, books, bobbleheads, magazines (everyone collects their own), quest items, an item whose base
+  holotapes, books, bobbleheads, magazines (everyone collects their own), quest items (below), an item whose base
   or a mod was made at runtime (no other game has it: `DropBook::Judge`), more than one reference holds.
   Caps can't be dropped in Fallout 4: they still go through a container (shared as before).
+  A quest item is what the game won't let its player drop: an item in a quest alias with the quest-object flag
+  (+34A020, +28F390, +2ABF00). One in an alias without it is only kept an eye on (the Tesla cannon of its Creation is
+  one) and is given, unless a running quest's objective that is shown and not done points at that alias
+  (`DropBook::QuestHolds`, read by `QuestHeld`): the session's copy fills no alias, and the objective would be left with
+  nothing. Gifts and trades ask the same.
+  A friend whose game lacks the plugin of the item or of a mod on it gets no copy. They are told once a plugin, when it
+  lies near them (`drops.lacked`, `FormTranslate::LackedDropOf`).
   Worn, such an item is not shown whole either: the gear a game reports for its player leaves out an item whose
   base was made at runtime and the mods made at runtime of the others, so a friend's game shows the stand-in
   without the item, or builds it without those mods. Both the drop and the worn item say so in the giver's log

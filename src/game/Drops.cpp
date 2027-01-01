@@ -9,6 +9,7 @@
 #include "game/ItemCopies.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
+#include "game/QuestHeld.h"
 #include "game/RefTag.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
@@ -40,6 +41,7 @@ namespace Drops
 
 		// A copy stands while our player is this near where its item lies (well inside the cells the game has loaded
 		// around them), and goes once they are farther than REMOVE_RANGE (it is placed again when they come back).
+		constexpr std::size_t MAX_LACKED_SAID = 8;  // plugins named to our player, a session
 		constexpr float PLACE_RANGE = 5000.0f;
 		constexpr float REMOVE_RANGE = 7000.0f;
 		// Where an item our player dropped is looked for when the engine's event names no reference.
@@ -206,6 +208,7 @@ namespace Drops
 		Clock::time_point                      nextPlace{};
 		bool                                   hinted = false;     // the container hint, once a session
 		bool                                   refusalSaid = false;  // the refusal, once a session
+		std::unordered_set<std::string>        lackedSaid;           // plugins a friend's drop needed and our game lacks, once a session each
 		bool                                   standInMissSaid = false;  // a press on a friend's stand-in that found no copy at its feet, once a session
 
 		std::uint32_t dropped = 0, notGiven = 0, reported = 0, refused = 0, swapped = 0, received = 0, placed = 0, placeFailed = 0, removed = 0;
@@ -337,7 +340,7 @@ namespace Drops
 				facts.featured = ItemCopies::Featured(base);
 				facts.runtimeBase = base->IsCreated();
 			}
-			facts.questItem = a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
+			facts.questItem = QuestHeld::Holds(a_ref->extraList.get());
 			if (const auto instance = InstanceOf(a_ref); instance && instance->values) {
 				for (const auto& data : instance->GetIndexData()) {
 					if (!data.disabled && (data.objectID >> 24) == 0xFF) {
@@ -1586,6 +1589,17 @@ namespace Drops
 		}
 	}
 
+	void OnLacked(const Protocol::DroppedItem& a_drop, const std::string& a_plugin)
+	{
+		const auto player = Player();
+		const auto cell = player ? player->GetParentCell() : nullptr;
+		if (a_plugin.empty() || !cell || !Near(a_drop, cell, player->data.location, PLACE_RANGE) || lackedSaid.size() >= MAX_LACKED_SAID || !lackedSaid.insert(a_plugin).second) {
+			return;
+		}
+		REX::INFO("Drops: player {}'s drop {} isn't shown here: it needs {}, which our game doesn't have", a_drop.ownerId, a_drop.dropId, a_plugin);
+		Hud::Notify(Text::Format("drops.lacked", { { "plugin", a_plugin } }));
+	}
+
 	void OnPlaced(const Protocol::DroppedItem& a_drop)
 	{
 		if (a_drop.holder != 0) {
@@ -1840,6 +1854,7 @@ namespace Drops
 		}
 		hinted = false;
 		refusalSaid = false;
+		lackedSaid.clear();
 		standInMissSaid = false;
 		listening = true;
 		const auto told = RecordForServer(true);

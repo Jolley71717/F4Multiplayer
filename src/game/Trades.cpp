@@ -12,6 +12,7 @@
 #include "game/Hud.h"
 #include "game/ItemCopies.h"
 #include "game/OpenMenus.h"
+#include "game/QuestHeld.h"
 #include "game/RemotePlayers.h"
 #include "game/Rides.h"
 #include "game/SaveGuard.h"
@@ -132,7 +133,7 @@ namespace Trades
 					auto                item = ItemCopies::ItemOf(object, extra);
 					DropBook::ItemFacts facts{ .kind = ItemCopies::KindOf(object), .count = 1 };
 					facts.featured = ItemCopies::Featured(object);
-					facts.questItem = extra && extra->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
+					facts.questItem = QuestHeld::Holds(extra);
 					facts.runtimeBase = object->IsCreated();
 					facts.runtimeMod = item && std::ranges::any_of(item->mods, [](const Protocol::ItemMod& a_mod) { return (a_mod.mod >> 24) == 0xFF; });
 					TradeBook::Stack one{ .count = static_cast<std::int64_t>(stack->count), .equipped = stack->IsEquipped() };

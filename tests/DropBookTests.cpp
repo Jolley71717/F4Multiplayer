@@ -49,6 +49,20 @@ TEST("drop book: a quest item, or one whose base or a mod exists in our game onl
 	CHECK(DropBook::Judge(modded) == Givable::kNotEverywhere);
 }
 
+TEST("drop book: a gun a quest only keeps an eye on is given; a quest item, and one an open objective wants, are not")
+{
+	using DropBook::QuestHolds;
+	using DropBook::QuestLink;
+	// The Tesla cannon's alias (optional, no quest item) and the holotape's beside it (a quest item), the quest running.
+	CHECK(!QuestHolds(QuestLink{ .known = true, .running = true }));
+	CHECK(QuestHolds(QuestLink{ .known = true, .questObject = true, .running = true }));
+	// A quest item stays one when its quest is over: the game decides by the alias alone.
+	CHECK(QuestHolds(QuestLink{ .known = true, .questObject = true }));
+	CHECK(QuestHolds(QuestLink{ .known = true, .running = true, .wanted = true }));
+	CHECK(!QuestHolds(QuestLink{ .known = true, .wanted = true }));
+	CHECK(QuestHolds(QuestLink{}));
+}
+
 TEST("drop book: a stack is given up to what one dropped reference holds")
 {
 	CHECK(DropBook::Judge(Facts(Item::kAmmo, Protocol::MAX_DROP_COUNT)) == Givable::kGive);

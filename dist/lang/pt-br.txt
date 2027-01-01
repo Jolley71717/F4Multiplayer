@@ -376,6 +376,7 @@ workshop.shared.transfer_host_away = O anfitrião não está neste assentamento:
 workshop.shared.send_theirs = Esse NPC é de outro jogador: só o jogo dele pode enviá-lo para um assentamento
 drops.container_hint = Armas e armaduras que você guarda em um contêiner ficam só no seu jogo. Para dar uma a um amigo, largue-a perto dele
 drops.not_given = Seus amigos não podem pegar este item: ele fica no chão só no seu jogo
+drops.lacked = Um amigo largou aqui algo que você não vê: vem de {plugin}, que o seu jogo não tem
 drops.taken_first = Um amigo pegou primeiro
 storage.closed = A cópia do anfitrião deste contêiner não está aberta agora (ele está longe dele, ou o jogo dele carregou): ele foi fechado, tente de novo quando o anfitrião estiver perto
 storage.too_many_kinds = Há armas e armaduras diferentes demais neste jogo para os contêineres compartilhados. Nada foi movido

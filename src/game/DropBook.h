@@ -32,11 +32,29 @@ namespace DropBook
 	{
 		LootScope::Item kind = LootScope::Item::kOther;
 		bool            featured = false;     // a bobblehead or a magazine
-		bool            questItem = false;    // the engine marks it a quest item (it can't be dropped anyway)
+		bool            questItem = false;    // a quest holds on to it (QuestHolds)
 		bool            runtimeBase = false;  // its base form was made at runtime (FF......): no other game has it
 		bool            runtimeMod = false;   // one of its mods was (a mod made at runtime, which ModsOn leaves out)
 		std::int32_t    count = 0;
 	};
+
+	// One quest alias an item fills, as the game has it now (QuestHeld reads it).
+	struct QuestLink
+	{
+		bool known = false;        // its quest and alias could be read
+		bool questObject = false;  // the alias makes it a quest item: the game doesn't let the player drop it either
+		bool running = false;      // the quest runs
+		bool wanted = false;       // an objective that is shown and not done points at the alias
+	};
+
+	// Whether the quest holds on to the item, so it isn't given: a quest item, or one its player is being sent after (the
+	// session's copy of a given item fills no alias, so the objective would be left with nothing). An alias alone is no
+	// reason: many a quest only keeps an eye on the gun it handed out, and the game lets the player drop or sell that one.
+	// A link that can't be read holds.
+	constexpr bool QuestHolds(const QuestLink& a_link)
+	{
+		return !a_link.known || a_link.questObject || (a_link.running && a_link.wanted);
+	}
 
 	enum class Givable : std::uint8_t
 	{
