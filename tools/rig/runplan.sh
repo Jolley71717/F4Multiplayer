@@ -164,7 +164,7 @@ check_words() {
 	press) [ $n -ge 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] || { echo "press wants <host|vm> <refHex|\$NAME|name:text> <command...>"; return; } ;;
 	talk) [[ ${TOK[1]} =~ $WHO_RE ]] && case "${TOK[2]}" in pick) [ $n -ge 4 ] && [ $n -le 5 ] && re_ok "${TOK[3]}" && [[ -z ${TOK[4]} || ${TOK[4]} =~ ^[1-9][0-9]*$ ]] ;; over) [ $n -ge 3 ] && [ $n -le 4 ] && [[ -z ${TOK[3]} || ${TOK[3]} =~ ^[1-9][0-9]*$ ]] ;; *) false ;; esac || { echo "talk wants <host|vm> pick <regex on the answer> [seconds], or <host|vm> over [seconds]"; return; } ;;
 	agree) [ $n -ge 2 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] && [[ -z ${TOK[2]} || ${TOK[2]} =~ ^[1-9][0-9]*$ ]] && [[ -z ${TOK[3]} || ${TOK[3]} =~ ^except=[0-9]+(,[0-9]+)*$ ]] || { echo "agree wants <questHex|\$NAME> [seconds [except=<stage,stage>]]"; return; } ;;
-	fight) [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^[1-9][0-9]*$ ]] && [[ -z ${TOK[3]} || ${TOK[3]} =~ ^[1-9][0-9]*$ ]] || { echo "fight wants <host|vm> <radius> [seconds]"; return; } ;;
+	fight) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^[1-9][0-9]*$ ]] && [[ -z ${TOK[3]} || ${TOK[3]} =~ ^[1-9][0-9]*$ ]] || { echo "fight wants <host|vm> <radius> [seconds] [soft]"; return; } ;;
 	until) [ $n = 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[4]} =~ ^[1-9][0-9]*$ ]] && re_ok "${TOK[3]}" || { echo "until wants <host|vm> <command> <regex> <tries>"; return; } ;;
 	enduntil) [ $n = 1 ] || { echo "enduntil takes nothing"; return; } ;;
 	bot) [ $n -ge 3 ] && [[ ${TOK[2]} =~ $BOT_RE ]] || { echo "bot wants start|stop and a name (letters and digits, 2 to 16)"; return; }
@@ -433,6 +433,7 @@ talk host pick '^(yes|obviously)$' 40 -- the cores are handed over
 talk host over
 agree $REF 30 except=5,10 -- both games are at the same place
 fight host 2500 90
+fight vm 2500 60 soft
 load vm F4MPRigStuck -- the save made while held
 PLAN
 	plan_load "$d/vars.plan" > "$d/plan.err" && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: vars.plan does not read:"; cat "$d/plan.err"; }
@@ -828,15 +829,16 @@ agree_step() {
 }
 # fight_step <who> <radius> <seconds> <label>: the player shoots the enemies within the radius with the pad's trigger, the nearest in
 # sight first, and walks up to one behind a wall, until none has been there for 4 s. One enemy gets 60 s, then it is passed over and
-# named. Somebody left standing is RIG: a fight the script lost says nothing about the mod
+# named. Somebody left standing is RIG: a fight the script lost says nothing about the mod. With soft nobody to fight is fine, and
+# somebody left is a WARN
 fight_step() {
-	local who=$1 r=$2 s=$3 lab=$4 t clear=0 skip="" ref dist los got old="" since=0 shots=0; t=$((SECONDS + s)); echo "  $who fights what is within $r for up to $s s"
+	local who=$1 r=$2 s=$3 lab=$4 soft=${5:-0} t clear=0 skip="" ref dist los got old="" since=0 shots=0; t=$((SECONDS + s)); echo "  $who fights what is within $r for up to $s s"
 	while [ $SECONDS -lt $t ]; do
 		got=$(dc "$who" "enemies $r"); [[ $got == error* || -z $got ]] && { sleep 1; continue; }
 		read -r ref dist los <<<"$(fight_next "$got" "$skip")"
 		if [ -z "$ref" ]; then
 			clear=$((clear + 1)); [ $clear -ge 4 ] || { sleep 1; continue; }
-			[ -n "$old" ] || { setup_fault "$who: $(_label "somebody within $r to fight" "$lab")" "nobody was ever in sight or fighting: ${got:0:200}"; stop_step "there was no fight"; return; }
+			[ -n "$old" ] || { [ "$soft" = 1 ] && { echo "  nobody there fights or is in sight: ${got:0:160}"; return; }; setup_fault "$who: $(_label "somebody within $r to fight" "$lab")" "nobody was ever in sight or fighting: ${got:0:200}"; stop_step "there was no fight"; return; }
 			[ -z "$skip" ] && { pass "$who: $(_label "nobody within $r is left to fight" "$lab")" "$shots shots$([[ $got == none* ]] || echo "; calm and out of sight, left alone: ${got:0:120}")"; return; }
 			break
 		fi
@@ -846,6 +848,7 @@ fight_step() {
 			dc "$who" "turnto $ref 150 aim" >/dev/null; sleep 0.25; dc "$who" "pad trigger r 1 150" >/dev/null; shots=$((shots + 1)); sleep 0.35
 		else bash "$RIG_DIR/walkto.sh" "$who" "$ref" 1 250 6 >/dev/null 2>&1; fi
 	done
+	[ "$soft" = 1 ] && { warn "$who: $(_label "nobody within $r is left to fight" "$lab")" "after $shots shots${skip:+, passed over: $skip} (soft: the step goes on): $(dc "$who" "enemies $r" | cut -c1-200)"; return; }
 	setup_fault "$who: $(_label "nobody within $r is left to fight" "$lab")" "after $shots shots${skip:+, passed over: $skip}: $(dc "$who" "enemies $r" | cut -c1-200)"; stop_step "a fight did not end"
 }
 do_line() {  # one plan line, the words in TOK, its label in $1, where it is in $2
@@ -934,7 +937,7 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		else LAST_REPLY=$got; setup_fault "$who: $(_label "press ${TOK[2]}" "$lab")" "refused: ${got:0:200}"; stop_step "a press was not on its reference"; fi ;;
 	talk) talk_step "$who" "${TOK[2]}" "${TOK[3]}" "${TOK[4]}" "$lab" ;;
 	agree) agree_step "${TOK[1]}" "${TOK[2]:-20}" "${TOK[3]#except=}" "$lab" ;;
-	fight) fight_step "$who" "${TOK[2]}" "${TOK[3]:-120}" "$lab" ;;
+	fight) local soft=0; _soft && soft=1; fight_step "$who" "${TOK[2]}" "${TOK[3]:-120}" "$lab" $soft ;;
 	wait) echo "  wait ${TOK[1]} s"; sleep "${TOK[1]}" ;;
 	waitfor)
 		t=$((SECONDS + ${TOK[3]%.*})); echo "  wait up to ${TOK[3]} s for $who /${TOK[2]}/"
