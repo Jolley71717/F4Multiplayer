@@ -374,6 +374,43 @@ TEST("sim quests: the Prydwen's arrival, a stage that shows no objective, reache
 	}
 }
 
+TEST("sim quests: who says yes to Preston before they have talked to Sturges makes the others Minutemen too, though Sanctuary has shown no objective yet")
+{
+	const auto give = [](Client& a_player) {
+		auto quest = NotStarted({ 20, 100, 220, 225, 230, 250, 1000, 2000 });
+		quest.quiet = { 20, 100, 220, 225, 230, 250, 2000 };  // only 1000 shows one
+		quest.awards = { { 2000, SANCTUARY_ACHIEVEMENT } };
+		a_player.GiveQuest(MIN01, std::move(quest));
+	};
+	// By the friend, then by the host.
+	for (const bool byFriend : { true, false }) {
+		Session s{ SharedStory() };
+		auto&   host = s.Host();
+		auto&   bob = s.Player("Bob");
+		give(host);
+		give(bob);
+		REQUIRE(host.Join());
+		REQUIRE(bob.Join());
+		Settled(s);
+
+		auto& user = byFriend ? bob : host;
+		auto& other = byFriend ? host : bob;
+		for (const std::uint16_t stage : { 20, 100, 220, 225, 230, 2000 }) {
+			user.Stage(MIN01, stage);
+			s.PlayFor(70s);  // longer than what is kept of a quest not started (StageLog::Unstarted)
+		}
+		CHECK(!user.Quests().Of(MIN01).started);
+		CHECK((Done(other, MIN01) == Stages{ 20, 100, 220, 225, 230, 2000 }));
+		CHECK(other.Quests().Achievements().contains(SANCTUARY_ACHIEVEMENT));
+
+		// Sturges's talk later: nothing is told twice.
+		user.Stage(MIN01, 250);
+		user.Stage(MIN01, 1000);
+		s.PlayFor(10s);
+		CHECK((Order(other, MIN01) == std::vector<std::uint16_t>{ 20, 100, 220, 225, 230, 2000, 250, 1000 }));
+	}
+}
+
 TEST("sim quests: with each player's own story, a friend finishing Sanctuary moves the side quest on in your game but doesn't make you a Minuteman or end yours")
 {
 	Session s;  // sStory = own

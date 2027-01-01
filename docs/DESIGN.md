@@ -6022,6 +6022,10 @@ with the same holds, in order and ahead of the stage that started the quest, and
 started here stays as it was. The friend's game runs each stage's script, so a scene an early stage starts begins there and
 is ended by the stage that ended it, as in any catch-up.
 
+Sanctuary still kept one thing back. Sturges's talk (250) brings its 1000, and a player can say yes to Preston (2000) before it.
+No objective was shown by then, so no friend became a Minuteman with them. It counts as started from its 20 now, the end of the talk in
+Concord (`StageRules::STAGE_STARTS`, as Shadow of Steel does from its 5), and each stage is told as it is done.
+
 ### A step done moments after a friend's (StageLog::QuickSteps)
 
 A stage seen done here within 3 s of a friend's stage of the same quest being set here is most often that stage's script
