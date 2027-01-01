@@ -804,7 +804,7 @@ TEST("stage rules: Kellogg's memory and the story after it count as started wher
 	CHECK(!FindChainStart(File::kCoast, 0x0229EA));     // by file and form ID
 }
 
-TEST("stage rules: Shadow of Steel counts as started from the Prydwen's arrival, its 5, which shows no objective (STAGE_STARTS)")
+TEST("stage rules: Shadow of Steel and Sanctuary count as started from their first stage, which shows no objective (STAGE_STARTS)")
 {
 	using namespace StageRules;
 	const auto proj = [](const StageStart& a_row) { return std::tuple{ a_row.file, a_row.quest }; };
@@ -814,11 +814,15 @@ TEST("stage rules: Shadow of Steel counts as started from the Prydwen's arrival,
 		const auto file = static_cast<File>(row.file);
 		CHECK(FindStageStart(file, row.quest) == &row);
 		CHECK(!FindChainStart(file, row.quest));    // one rule for each
-		CHECK(!Find(row.quest, row.stage, file));  // it does nothing to the player: set in every friend's game
+		const auto rule = Find(row.quest, row.stage, file);
+		CHECK((!rule || rule->flags == kStory));  // it does nothing to the player: set in every friend's game that shares the story
 	}
 	const auto arrival = FindStageStart(File::kFallout4, 0x02BF21);
 	REQUIRE(arrival);
 	CHECK(arrival->stage == 5);
+	const auto sanctuary = FindStageStart(File::kFallout4, 0x05DEE4);
+	REQUIRE(sanctuary);
+	CHECK(sanctuary->stage == 20);
 	CHECK(!FindStageStart(File::kCoast, 0x02BF21));     // by file and form ID
 	CHECK(!FindStageStart(File::kFallout4, 0x02BF20));  // BoS200, Semper Invicta: shows its objectives
 }
