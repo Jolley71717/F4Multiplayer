@@ -1,10 +1,11 @@
 # first-step.plan: 'The First Step' from Preston's offer to his thanks, played by two games.
 #
 # CLAIM    Preston's first settlement quest goes through for both players: the offer, the settlers' plea, the raiders' leader, the
-#          settlers' answer and Preston's thanks, with the settlement owned and the reward given in both games.
+#          settlers' answer and Preston's thanks, with the settlement owned and the reward given in both games. The host's yes to leading
+#          the Minutemen makes both players members (Sanctuary's quest at its 2000 in both, with no word to Sturges before).
 # HAPPENED Each stage is asked for in the host's game before the step goes on, and the friend's game must agree with it.
 # ELSE     The run's places are picked by the game. The plan is written for Tenpines Bluff and the Corvega plant, and stops if it gets others.
-# SET-UP   By command: Sanctuary's quest at the point where the settlers have arrived (0005DEE4 stages 1 and 100, as Concord's end sets
+# SET-UP   By command: Sanctuary's quest at the point where the settlers have arrived (0005DEE4 stages 20 and 100, as Concord's end sets
 #          them), Preston beside the host, a rifle for each player, god mode, and Tenpines Bluff and the Corvega plant as places both
 #          players have been to before (the quest marks them, but the game travels only to a place its player has found). The rest is walked, travelled, shot and answered with the pad.
 # SKIPPED  Four stretches, all by the Pip-Boy's map: Sanctuary to Tenpines Bluff, on to the plant, back to Tenpines Bluff, back to
@@ -28,7 +29,7 @@ dc vm console player.additem DF42E 1
 dc vm console player.additem 1F673 900
 dc host queststart 0005DEE4
 wait 2
-dc host console setstage 0005DEE4 1
+dc host console setstage 0005DEE4 20
 wait 8
 dc host console setstage 0005DEE4 100
 wait 2
@@ -159,6 +160,13 @@ dc host count 14 1025AC
 expect reply '^1' -- the host's flare gun
 dc vm count 14 1025AC
 expect reply '^1' -- the friend's
+dc host infaction 14 00068043
+expect reply 'true' -- the host is one of the Minutemen
+wait 20
+dc vm stages 0005DEE4
+expect reply 'done\([0-9]+\)=.*2000' -- the friend's Sanctuary quest is done as the host's is
+dc vm infaction 14 00068043
+expect reply 'true' -- and the friend is one of the Minutemen
 
 final
 expect both none 'ended a conversation that held our player'
