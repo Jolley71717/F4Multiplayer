@@ -146,6 +146,9 @@ namespace Sim
 		[[nodiscard]] const Quest& Of(std::uint32_t a_id) const { return quests.at(a_id); }
 		[[nodiscard]] bool Has(std::uint32_t a_id, std::uint16_t a_stage) const { return Modelled(a_id) && quests.at(a_id).done.contains(a_stage); }
 
+		// The run of a shared job that came from another game starts here (RadiantSync, which this model doesn't have).
+		void StartRun(std::uint32_t a_id) { Start(a_id); }
+
 		// The game sets a stage (the player got there, a script set it, or the console did): TESQuest::SetStage.
 		void Do(std::uint32_t a_id, std::uint16_t a_stage)
 		{

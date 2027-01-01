@@ -413,7 +413,7 @@ TEST("sim quests: who says yes to Preston before they have talked to Sturges mak
 
 TEST("sim quests: Sanctuary's talk with Sturges starts The First Step, and a friend's game waits for that run before it runs the talk's stage")
 {
-	constexpr std::uint32_t FIRST_STEP = 0x0011B36E;  // MinRecruit00: each game would pick its own settlement and raiders for it
+	static constexpr std::uint32_t FIRST_STEP = 0x0011B36E;  // MinRecruit00: each game would pick its own settlement and raiders for it
 	const auto give = [](Client& a_player) {
 		auto talk = NotStarted({ 20, 100, 220, 225, 230 });
 		talk.quiet = { 20, 100, 220, 225, 230 };
@@ -440,7 +440,7 @@ TEST("sim quests: Sanctuary's talk with Sturges starts The First Step, and a fri
 		CHECK((Done(bob, MIN01) == Stages{ 20, 100 }));
 		CHECK(!bob.Quests().Of(FIRST_STEP).running);
 		if (comes) {
-			bob.Quests().Start(FIRST_STEP);  // the host's run starts here (RadiantSync, which this model doesn't have)
+			bob.Quests().StartRun(FIRST_STEP);  // the host's
 			s.PlayFor(3s);
 		} else {
 			s.PlayFor(12s);  // it doesn't: nobody is stuck
