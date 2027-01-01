@@ -1,7 +1,7 @@
 {
- "release": "0.48.0",
+ "release": "0.49.0",
  "known_issues": [],
- "updated": "2027-01-01T09:58:02+00:00",
+ "updated": "2027-01-01T21:30:40+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -89,6 +89,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.0",
    "pr": 806
+  },
+  {
+   "id": "08hpw",
+   "title": "Typing in the chat also works build mode behind it (GH 1565)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "0bhu",
@@ -358,15 +366,6 @@
    "priority": 2,
    "stage": 0,
    "note": "Reported on GitHub #751 (0.27.0)"
-  },
-  {
-   "id": "199gc",
-   "title": "Windows build fails when the checkout path contains spaces",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Out in 0.46.0",
-   "pr": 1437
   },
   {
    "id": "19ja",
@@ -928,6 +927,14 @@
    "note": ""
   },
   {
+   "id": "3ygc3",
+   "title": "Chat list says who left and when (Graham, PR 1562)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "3ylo",
    "title": "Couch co-op: two copies on one PC with Nucleus Co-op split screen",
    "kind": "feature",
@@ -1222,7 +1229,7 @@
    "title": "Friend isn't made a Minuteman when the host says yes to Preston before Sturges's talk",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": ""
   },
   {
@@ -1305,6 +1312,14 @@
    "stage": 7,
    "note": "",
    "pr": 270
+  },
+  {
+   "id": "5boeh",
+   "title": "A unique gun or armor (FeaturedItem keyword) in shared storage is hidden from friends, and a friend's own can be doubled",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "5buv",
@@ -1630,6 +1645,14 @@
    "note": "Shipped in 0.29.12"
   },
   {
+   "id": "6nk8r",
+   "title": "Text chat: what was written can't be read after the other player has left",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "6oa1",
    "title": "Share more quests: a host setting adding every quest an automatic safety rule passes",
    "kind": "feature",
@@ -1690,6 +1713,14 @@
    "stage": 7,
    "note": "Shipped in 0.14.0 (2026-11-08, GitHub + Nexus)",
    "pr": 300
+  },
+  {
+   "id": "6upur",
+   "title": "Taking Independence: the Mirelurk Queen never comes for a player whose friend destroyed the Castle's eggs (GH 1545)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "6wnup",
@@ -2079,6 +2110,14 @@
    "partial": "0.19.0"
   },
   {
+   "id": "8myke",
+   "title": "Sim Settlements 2: a plot's stage, lights and furniture missing for the friend, building there",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "8n8f8",
    "title": "Pings: the mark over a corpse hangs at standing height",
    "kind": "bug",
@@ -2148,15 +2187,6 @@
    "pr": 191,
    "partial": "0.9.0",
    "desc": "A player reported that containers looted while the friend was in another area were not emptied for them, though loose items were. Each game rolls its own loot, so a friend's take only removed the stacks their copy held. 0.9.0 sends a marker when a container is left bare, and looting done while you are away waits until you come back to that area."
-  },
-  {
-   "id": "8vyha",
-   "title": "Taking from a friend's creature is judged a power armor loan and refused every frame",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Out in 0.46.0",
-   "pr": 1462
   },
   {
    "id": "8w282",
@@ -2260,6 +2290,14 @@
    "note": "Built and tested on two real games, off by default behind bSharedStorage; a few stress cases wait for the long test.",
    "pr": 179,
    "desc": "Players asked for items in shared storage to stay in step across games. Until now each game held its own copy of a container, so copies could drift: a friend's take removed that item type from your stash, or a load quietly rolled one copy back. With the host setting bSharedStorage on, the host's game keeps the one true copy of each home and settlement container, and everyone's takes and puts go through it. Only ammo, aid and junk are shared this way; weapons, armor, keys and notes stay per player."
+  },
+  {
+   "id": "9fa0n",
+   "title": "Sanctuary's recruited settlers gone after coming back from Cambridge Polymer Labs; population still 12 (0.48.0)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "9iieb",
@@ -2622,15 +2660,6 @@
    "note": ""
   },
   {
-   "id": "b22fc",
-   "title": "Talks: two friends can talk to the same doctor at once when that settler was made at run time",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 1513
-  },
-  {
    "id": "b47oa",
    "title": "Vault 81: the door opens for the host after the intercom talk and stays shut for the friend (third report, 0.34.2)",
    "kind": "bug",
@@ -2822,15 +2851,6 @@
    "pr": 192,
    "partial": "0.9.0",
    "desc": "After a player died and reloaded, they often could not hurt enemies. Enemies are made untouchable for a moment during a friend's explosion, and a save written at that moment kept them that way. 0.9.0 stops that from being saved, and the next release repairs enemies an older save kept in that state. We tested the repair on two real games but not yet with a real old save."
-  },
-  {
-   "id": "bmhvt",
-   "title": "Clinic: the friend misses the doctor's closing scene after being healed",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 1511
   },
   {
    "id": "bq7za",
@@ -3235,14 +3255,6 @@
    "note": ""
   },
   {
-   "id": "d2e3x",
-   "title": "WorkshopSync.cpp: split into parts",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "d5ix",
    "title": "Nuka-World RobCo Battlezone: scripted spawns heal on hit for a few seconds, then it fixes itself",
    "kind": "bug",
@@ -3393,6 +3405,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed in 0.15.1"
+  },
+  {
+   "id": "dsat1",
+   "title": "A chained door stands open but its chain is back after a load, and likely in a friend's game too (GH 1546)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "dssj4",
@@ -3839,14 +3859,6 @@
    "pr": 809
   },
   {
-   "id": "fdowj",
-   "title": "Stuck-dialogue log line: leave out the time a Barter or Container window is open",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "fewf",
    "title": "Catching up a friend's story can send you into Kellogg's memories",
    "kind": "bug",
@@ -3879,6 +3891,14 @@
    "stage": 7,
    "note": "shipped in 0.23.0 (GitHub + Nexus, 2026-11-26)",
    "pr": 628
+  },
+  {
+   "id": "fl74l",
+   "title": "GitHub issue 1557: a friend's builds disappear when the host's game takes over their settlement",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "fllm",
@@ -3973,6 +3993,14 @@
    "stage": 7,
    "note": "",
    "pr": 1401
+  },
+  {
+   "id": "g0lnb",
+   "title": "The First Step: the settler at Tenpines sometimes doesn't greet by themself, a press starts the talk",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "g1gdr",
@@ -4144,6 +4172,14 @@
    "note": "Out in 0.34.0"
   },
   {
+   "id": "gpdas",
+   "title": "A friend's kill while the link is down is never told: the NPC stands alive for the others",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "gpyl4",
    "title": "Crawling while downed probably does nothing",
    "kind": "bug",
@@ -4239,6 +4275,14 @@
    "pr": 194,
    "partial": "0.9.1 and 0.9.2",
    "desc": "On 0.9.0 often only one player could hurt an enemy; the others' shots did nothing or healed back. 0.9.1 fixed the main cause, and 0.9.2 fixed a late health update that healed hits back. Reports about mirelurks and powerful or legendary enemies are still open: we think a tougher version of the enemy in one game can absorb the shots. Reports with the game's log are welcome."
+  },
+  {
+   "id": "h7fyq",
+   "title": "ArcJet Systems: the power comes on only for the player who used the terminal (friend's elevator dead, control room door shut)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": ""
   },
   {
    "id": "h8oq",
@@ -5057,6 +5101,14 @@
    "note": ""
   },
   {
+   "id": "kddba",
+   "title": "Shared storage: a friend is told they can't open the workbench at Sanctuary, both players claimed it (GH 1542)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "kex59",
    "title": "Save: 764's held refs let go off the main thread at a second save in one loading screen",
    "kind": "bug",
@@ -5073,6 +5125,14 @@
    "stage": 7,
    "note": "Merged for the next release",
    "pr": 236
+  },
+  {
+   "id": "kheuh",
+   "title": "StoryRuns Tidy counts on no stage being set while it runs, but scripts set stages on job threads too",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "kihp",
@@ -5877,6 +5937,14 @@
    "note": ""
   },
   {
+   "id": "nkbhz",
+   "title": "Settlements: one won together in the session can be run by the friend's game (no shared wiring or power there) (GH 1548)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "nnzu",
    "title": "Question: a death reloads the newest save, losing what was looted since (bSaveOnDown off by default)",
    "kind": "feature",
@@ -6637,7 +6705,7 @@
    "title": "Three players on one car: in a passenger's game the other passenger is drawn up to 100 units from their place while it moves",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
+   "stage": 7,
    "note": ""
   },
   {
@@ -7190,7 +7258,7 @@
    "title": "Shared workshop: a guest can't wire a generator to a raider radio beacon (error), the host can",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Part shipped in 0.32.0. The friend still doesn't see the wire, which is tracked on its own",
    "pr": 905,
    "partial": "0.32.0"
@@ -7318,6 +7386,14 @@
    "pr": 233
   },
   {
+   "id": "ti4po",
+   "title": "Dropped Tesla cannon not seen by the friend",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "tjdb8",
    "title": "A friend's settler that dropped an item loses that item when it is put away at the host's settlement",
    "kind": "bug",
@@ -7425,7 +7501,7 @@
    "id": "u7rb",
    "title": "Friends join the host's conversation with an NPC (hold E on the host's stand-in) and stand by them during it",
    "kind": "feature",
-   "priority": 4,
+   "priority": 2,
    "stage": 1,
    "note": "Design written: three phases (listen in, see the choices, the friend answers). Phase 1 recommended for the next minor release."
   },
@@ -7679,6 +7755,14 @@
    "note": "Crash is in the game's NVIDIA weapon debris, with no co-op session running"
   },
   {
+   "id": "vbt3t",
+   "title": "Sim Settlements 2: a friend can't move a plot, their own or the host's (GH 1541)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "vfo2b",
    "title": "0.45.0 crashes during kill moves: the save check hands the game a handle where it takes a pointer (GitHub 1430)",
    "kind": "bug",
@@ -7831,6 +7915,14 @@
    "stage": 7,
    "note": "",
    "pr": 290
+  },
+  {
+   "id": "vxiz7",
+   "title": "Simulated test: a joiner's report made before the server's welcome is kept or made again",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "vxjv",
@@ -8488,7 +8580,7 @@
    "title": "Fusion Vehicles: passenger seats for friends",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 7,
    "note": ""
   },
   {
