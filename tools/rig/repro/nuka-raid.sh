@@ -3,13 +3,13 @@
 # friend there. For plans/nuka-raid.plan, one word a step; what a step needs of the ones before is kept in $PLAN_OUT.
 #   own     both players at the workbench, the settlement made each one's own; its settlers and who runs them are noted
 #   raid    the raid begins in the host's game: its settlers are shielded in the friend's, which still owns the place and runs none
-#   fight   the attack: the gang kills a settler in the host's world. In the friend's they live on, hidden
+#   fight   the attack: the settlers die in the host's world. In the friend's they live on, hidden
 #   over    the raid is won and over: the friend still owns the settlement and the dead are still hidden there
 #   saved   the friend saves in the session and leaves: nothing of ours is left on a settler
 #   alone   after that save is loaded (the plan's load): the settler is there, at the settlement, and can die
 #   rejoin  after it is loaded again: the friend joins: the settler is hidden again
 # By console and the dev channel: both moved there, the ownership (WorkshopScript.SetOwnedByPlayer), the raid's start (storyevent, as
-# Shank's talk sends it), its approval (SetUpRaid), the attack (stage 50) and the flag (105). Real: the gang's fight, the save's load.
+# Shank's talk sends it), its approval (SetUpRaid), the attack (stage 50) and the flag (105). Real: the gang's fight, the host's shots, the save's load.
 # Exit 0: as said above. 1 (YES): the mod's fault. 2 (VOID): the scene could not be made.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
@@ -33,8 +33,9 @@ joined() { dc vm 'net status' | grep -q 'status=joined'; }
 not_joined() { ! joined; }
 ward() { field "$(dc vm 'net status')" "$1"; }
 ward_at_least() { local n; n=$(ward "$1"); is_int "$n" && [ "$n" -ge "$2" ]; }
-dead() { [ "$(field "$(dc "$1" "refinfo $2")" dead)" = true ]; }
-alive() { [ "$(field "$(dc "$1" "refinfo $2")" dead)" = false ]; }
+# By the life state (1 dying, 2 dead): refinfo says dead=true also of a settler who is only down (7) and gets up again
+dead() { [ "$(field "$(dc "$1" "flags $2")" lifeState)" = 2 ]; }
+alive() { local l; l=$(field "$(dc "$1" "flags $2")" lifeState); is_int "$l" && [ "$l" != 1 ] && [ "$l" != 2 ]; }
 settlers() { cat "$KEEP/settlers.txt" 2>/dev/null; }
 fell() { local s; for s in $(settlers); do dead host "$s" && { FELL=$s; return 0; }; done; return 1; }
 
@@ -54,7 +55,8 @@ own)
 raid)
 	rmark vm raid; rmark host raid
 	say "the raid's start: $(dc host "storyevent $KEYWORD $BENCH $GANG")"
-	wait_for 15 running host; sleep 8
+	# The game calls a raid off again after a few seconds that nobody approved (its start-up fail-safe, stage 760): approved as soon as it is set up
+	wait_for 15 eval "done_in host 10 && dc host \"scriptvars $QUEST $RAID bProcessingStartup\" | grep -q \"bProcessingStartup=false\""
 	if done_in host 750; then
 		say "why: $(dc host "scriptvars $QUEST $RAID bEssentialNPCPresent bCompanionPresent bNoGangChosen bLocationRequiresUnlock bTeleporterPresent bWorkshopReserved")"
 		say "quests that run: $(dc host 'quests Min' | tr ';|' '\n\n' | grep -E 'flags=[0-9A-F]*[13579BDF] ' | tr '\n' ';' | cut -c1-600)"
@@ -77,7 +79,18 @@ raid)
 fight)
 	[ -n "$(settlers)" ] || verdict VOID "no settlers from the step before"
 	say "the attack by command (stage 50)"; dc host "console setstage $QUEST 50" >/dev/null
-	wait_for 420 fell || verdict VOID "the gang killed no settler in 7 minutes: $(for s in $(settlers); do dc host "refinfo $s" | grep -oE ' hp=[0-9.-]+'; done | tr '\n' ' ')"
+	# The gang only brings a settler down (protected): the host's player finishes each, by pad
+	wait_for 30 eval 'rsince host raid | grep -q "raids the settlement"'
+	for n in 1F66A DF42E; do dc host "console player.additem $n 300" >/dev/null; done; dc host "console player.equipitem DF42E" >/dev/null; sleep 2; dc host "pad stick l 0 0 200" >/dev/null
+	for t in $(seq 1 40); do
+		for s in $(settlers); do
+			dead host "$s" && continue
+			bash "$RIG/walkto.sh" host "$s" 1 220 12 >/dev/null 2>&1
+			for k in 1 2 3; do dc host "turnto $s 250 aim" >/dev/null; sleep 0.35; dc host "pad trigger r 1 150" >/dev/null; sleep 0.5; done
+		done
+		for s in $(settlers); do dead host "$s" || continue 2; done; break
+	done
+	wait_for 5 fell || verdict VOID "no settler died: $(for s in $(settlers); do dc host "refinfo $s" | grep -oE ' hp=[0-9.-]+'; done | tr '\n' ' ')"
 	say "$FELL died in the host's world"; echo "$FELL" > "$KEEP/fell.txt"
 	wait_for 20 ward_at_least raidHidden 1 || verdict YES "the friend's game hides nobody"
 	alive vm "$FELL" || verdict YES "$FELL is dead in the friend's world too"
@@ -100,6 +113,7 @@ saved)
 	dc vm "console save $SAVE" >/dev/null; sleep 8; ward_at_least raidHidden 1 || verdict YES "after the friend's save $f is no longer hidden"
 	dc vm 'net leave' >/dev/null; wait_for 20 not_joined || verdict VOID "the friend did not leave"
 	sleep 8; [ "$(ward raidHidden)" = 0 ] && [ "$(ward raidGuarded)" = 0 ] || verdict YES "out of the session something of ours is still on a settler"
+	for s in $(settlers); do r=$(dc vm "flags $s"); say "$s out of the session: $(cut -c1-160 <<<"$r")"; [[ $r == *"lifeState=0 "* ]] || verdict YES "$s is not on its feet once the session is over"; done
 	verdict NO "saved as $SAVE, and nothing of ours is on a settler outside the session" ;;
 alone)
 	f=$(cat "$KEEP/fell.txt") || verdict VOID "nobody fell"
@@ -108,8 +122,9 @@ alone)
 	r=$(dc vm "describe $f"); say "$f: $(cut -c1-400 <<<"$r")"
 	grep -q 'disabled=true' <<<"$r" && verdict YES "$f is switched off in the friend's save"
 	say "its place: $(dc vm "wsinfo $f" | cut -c1-300)"
-	say "can it die: killed by command, which this world never saves"; dc vm "console $f.kill" >/dev/null
-	wait_for 10 dead vm "$f" || verdict YES "$f can't die in the friend's own world: the shield went into the save"
+	# Settlers are protected by the game: only a player kills one, anybody else brings it down. So the player's kill is the question.
+	say "can it die: killed by command as the player's, which this world never saves: before $(dc vm "flags $f")"; dc vm "console $f.kill player" >/dev/null
+	wait_for 10 dead vm "$f" || verdict YES "$f can't die in the friend's own world: the shield went into the save: $(dc vm "flags $f")"
 	verdict NO "$f is there in the friend's save, at its settlement and mortal" ;;
 rejoin)
 	f=$(cat "$KEEP/fell.txt") || verdict VOID "nobody fell"
