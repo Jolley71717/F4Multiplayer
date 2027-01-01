@@ -1,0 +1,32 @@
+# settlement-while-away.plan: a settlement both players own stays the host's while the host is far from it, and its settlers are there
+# when everybody is back.
+#
+# FAULT    Each game left a settlement out of the list of its player's own once its area unloaded. The server could then give the host's
+#          Sanctuary to a friend who owns it too, and the host came back to find their own recruits put away for the session.
+# CLAIM    Away from it, neither game tells of a loss, the host's game still runs it, and the recruits stand in both games after.
+# ORDER    Recruits at the host's Sanctuary. The host's map takes them to Tenpines Bluff, then the friend's map takes the friend.
+#          The friend comes back first, then the host.
+# ALSO     A settlement the host comes to own while far from it, never near it in this game: its place is known at once.
+# ELSE     VOID when Sanctuary's area did not unload, as then nothing was tried.
+# SAVES    None, in either game.
+# SET-UP   By console, said so in the output: who owns Sanctuary and Abernathy Farm, three recruits (WorkshopParentScript.CreateActor, what
+#          a recruitment beacon calls), and the two places found on both maps. The travels are the Pip-Boy's own map, by the pad.
+title  A settlement stays yours while you travel, and its settlers with it
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'WorkshopSync: .*(is run by|our player owns|has no place|put away|let go)|server: .*(run by|runs the settlement)'
+
+step away
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true'
+need host wsputaway 'switch=true' -- the host's own settlers would be put away if a friend ran the settlement
+run repro/settlement-while-away.sh
+expect exit 0 -- nobody lost the settlement while away, and the recruits stand in both games
+expect host none 'WorkshopSync: the settlement of workbench 000250FE is run by a friend.s game'
+expect host none 'server: [1-9][0-9]* settlements are run by friends. games'
+expect host none 'our settlement of workbench [0-9A-F]{8} has no place to read yet'
+expect vm none 'our settlement of workbench [0-9A-F]{8} has no place to read yet'
+
+final
+expect host none 'Save: .* written \(' -- no save on the host in the whole run

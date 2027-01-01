@@ -29,6 +29,8 @@
 //   is the host's too: a quest they share gives it to both, and whose game tells of it first is chance (#1548).
 // - The host as a settlement's first runner is no change to any game: nothing is taken out and nobody is told.
 // - Those friends run are kept with the session (SessionFile, layout 64): carried on, they are no first naming.
+// - A settlement stays in a game's list while its player is far from it: the engine takes the cell from a reference in an
+//   unloaded one, so a place can go missing, and the list is never told shorter for that (Reporter).
 // - A runner who left the session, or lost the settlement, stays named until somebody else is to run it: their pieces stand.
 // - With a host's game expected (not a dedicated server), nothing is decided before it has said what its player owns, or
 //   while it is away: a friend would be given what is the host's.
@@ -292,11 +294,39 @@ namespace SettlementRunners
 
 	// A game's: what it told, so only a change is told, and once after each welcome and load even if its player owns none (the
 	// server waits for the host's word).
+	//
+	// A settlement owned whose place can't be read is told where it last stood. It was left out once, which told the server that
+	// its player had lost it each time they travelled away, and a friend who owned it too could be made its runner. One whose
+	// place was never read holds the list back for HOLD at most: a settlement won or lost meanwhile is told that much later, and
+	// then the rest is told without it (Unplaced says which), until its place is read.
 	class Reporter
 	{
 	public:
-		[[nodiscard]] std::optional<Protocol::OwnSettlements> Round(std::vector<Protocol::OwnSettlement> a_owned)
+		static constexpr auto HOLD = std::chrono::seconds(30);
+
+		// a_owned: every settlement its player owns now, one with neither cell nor worldspace if its place can't be read.
+		[[nodiscard]] std::optional<Protocol::OwnSettlements> Round(std::vector<Protocol::OwnSettlement> a_owned, Clock::time_point a_now = {})
 		{
+			unplaced.clear();
+			for (auto& one : a_owned) {
+				if (one.Valid()) {
+					places[one.bench] = one;
+				} else if (const auto last = places.find(one.bench); last != places.end()) {
+					one = last->second;
+				} else if (Protocol::IsShareableRef(one.bench)) {
+					unplaced.push_back(one.bench);
+				}
+			}
+			if (unplaced.empty()) {
+				heldSince.reset();
+			} else {
+				if (!heldSince) {
+					heldSince = a_now;
+				}
+				if (a_now - *heldSince < HOLD) {
+					return std::nullopt;
+				}
+			}
 			std::erase_if(a_owned, [](const auto& a_one) { return !a_one.Valid(); });
 			std::ranges::sort(a_owned, {}, &Protocol::OwnSettlement::bench);
 			const auto twice = std::ranges::unique(a_owned, {}, &Protocol::OwnSettlement::bench);
@@ -315,9 +345,21 @@ namespace SettlementRunners
 			return Protocol::OwnSettlements{ std::move(a_owned) };
 		}
 
-		void Forget() { sent.reset(); }
+		// The workbenches the last round could give no place, this one's or an earlier one's.
+		[[nodiscard]] const std::vector<std::uint32_t>& Unplaced() const { return unplaced; }
+
+		// A load or a welcome: told again. The places stay: a workbench is a plugin's own reference, the plugins are the same until
+		// the game is closed, and none is ever moved.
+		void Forget()
+		{
+			sent.reset();
+			heldSince.reset();
+		}
 
 	private:
-		std::optional<std::vector<std::uint32_t>> sent;
+		std::optional<std::vector<std::uint32_t>>        sent;
+		std::map<std::uint32_t, Protocol::OwnSettlement> places;     // where each owned workbench was last read to stand
+		std::vector<std::uint32_t>                       unplaced;
+		std::optional<Clock::time_point>                 heldSince;  // the list has been held back since then
 	};
 }
