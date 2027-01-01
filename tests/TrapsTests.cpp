@@ -550,3 +550,214 @@ TEST("traps: a mine a friend's report spends leaves the HUD's mine warning, what
 	CHECK((spent.flags & 0x4000) != 0);
 	CHECK(!(spent.timer < TrapRules::MINE_IDLE));  // and not taken for a countdown by the stand-in rule
 }
+
+TEST("traps: a pressure plate is a trap by its own script, and only our player's disarm of it is a state")
+{
+	CHECK(TrapRules::ScriptOf(Kind::kPlate) == "TrapTrigPlate");
+	CHECK(TrapRules::PhaseOf(Kind::kPlate, "") == Phase::kUnknown);  // it has no states
+	const std::optional<std::uint8_t> none;
+	CHECK(TrapRules::Change(Kind::kPlate, Phase::kArmed, Phase::kGone, true, none) == TS::kDisarmed);
+	CHECK(!TrapRules::Change(Kind::kPlate, Phase::kArmed, Phase::kGone, false, none));  // a quest's script took it away
+	CHECK(!TrapRules::Change(Kind::kPlate, Phase::kArmed, Phase::kGone, true, TS::kDisarmed));
+	CHECK(TrapRules::Decide(TS::kDisarmed, Phase::kArmed, true, true) == Action::kDisarm);
+	CHECK(TrapRules::Decide(TS::kDisarmed, Phase::kGone, true, true) == Action::kNothing);
+}
+
+TEST("traps: a pressure plate goes off as the last one steps off it, each time, and is told unless only a friend's were on it")
+{
+	using TrapRules::PlateWatch;
+	using TrapRules::SeePlate;
+	const auto t0 = Clock::now();
+	const TrapRules::Steppers nobody{}, us{ true, false }, them{ false, true };
+	PlateWatch plate;
+	CHECK(!SeePlate(plate, false, nobody, true, t0));
+	CHECK(!SeePlate(plate, true, us, true, t0 + 1s));
+	CHECK(!SeePlate(plate, true, nobody, true, t0 + 20s));  // still stood on: it doesn't go off
+	CHECK(!plate.wentOff);
+	CHECK(SeePlate(plate, false, nobody, true, t0 + 21s));
+	CHECK(!SeePlate(plate, false, nobody, true, t0 + 22s));  // once
+	// Set again: the next step goes off too.
+	CHECK(!SeePlate(plate, true, us, true, t0 + 30s));
+	CHECK(SeePlate(plate, false, nobody, true, t0 + 31s));
+
+	// A friend's stand-in alone: their game tells it. With one of ours on it too, ours does.
+	CHECK(!SeePlate(plate, true, them, true, t0 + 40s));
+	CHECK(!SeePlate(plate, false, nobody, true, t0 + 41s));
+	CHECK(plate.wentOff == t0 + 41s);
+	CHECK(!SeePlate(plate, true, them, true, t0 + 50s));
+	CHECK(!SeePlate(plate, true, us, true, t0 + 51s));
+	CHECK(SeePlate(plate, false, nobody, true, t0 + 52s));
+	// Nobody seen beside it (a thing that rolled off it): told, by every game that saw it.
+	CHECK(!SeePlate(plate, true, nobody, true, t0 + 60s));
+	CHECK(SeePlate(plate, false, nobody, true, t0 + 61s));
+	// Its cell only just loaded: its script finding its feet.
+	CHECK(!SeePlate(plate, true, us, false, t0 + 70s));
+	CHECK(!SeePlate(plate, false, nobody, false, t0 + 71s));
+}
+
+TEST("traps: a step on a pressure plate is put down to who is on it, not to who is beside it")
+{
+	using TrapRules::NearPlate;
+	const auto who = [](std::vector<NearPlate> a_near, float a_heading = 0.0f, float a_scale = 1.0f) { return TrapRules::OnPlate(a_near, a_heading, a_scale); };
+	const auto is = [](const TrapRules::Steppers& a_who, bool a_ours, bool a_theirs, bool a_on) { return a_who.ours == a_ours && a_who.theirs == a_theirs && a_who.on == a_on; };
+	const auto ours = [](float a_x, float a_y, float a_z = 0.0f) { return NearPlate{ a_x, a_y, a_z, false, false }; };
+	const auto theirs = [](float a_x, float a_y, float a_z = 0.0f) { return NearPlate{ a_x, a_y, a_z, false, true }; };
+
+	CHECK(is(who({}), false, false, false));
+	CHECK(is(who({ ours(10, 5) }), true, false, true));
+	// The stand-in on it, our player beside it, however near and in whatever order.
+	CHECK(is(who({ theirs(10, 5), ours(35, 0) }), false, true, true));
+	CHECK(is(who({ ours(35, 0), theirs(10, 5) }), false, true, true));
+	CHECK(is(who({ ours(35, 0), theirs(60, 0) }), true, false, false));  // nobody on it: the nearest
+	CHECK(is(who({ ours(-20, 5), theirs(20, -5) }), true, true, true));  // both on it
+	// Too far for a body on it: 160 units used to do.
+	CHECK(is(who({ ours(100, 0) }), false, false, false));
+	CHECK(is(who({ ours(0, 0, 200), theirs(0, 0, -100) }), false, false, false));  // the floors over and under it
+	// A body lying on it steps on nothing.
+	CHECK(is(who({ NearPlate{ 0, 0, 0, true, false }, theirs(40, 0) }), false, true, false));
+	CHECK(is(who({ NearPlate{ 0, 0, 0, true, true } }), false, false, false));
+	// It is longer than wide, and lies as it is turned.
+	constexpr float QUARTER = 1.5707963f;
+	CHECK(is(who({ ours(25, 0) }), true, false, true));
+	CHECK(is(who({ ours(0, 25) }), true, false, false));
+	CHECK(is(who({ ours(25, 0) }, QUARTER), true, false, false));
+	CHECK(is(who({ ours(0, 25) }, QUARTER), true, false, true));
+	CHECK(is(who({ ours(18, -18) }, QUARTER / 2), true, false, true));  // turned 45 degrees to the right, its long side points right and back
+	CHECK(is(who({ ours(18, 18) }, QUARTER / 2), true, false, false));
+	CHECK(is(who({ ours(50, 0) }, 0.0f, 2.0f), true, false, true));
+
+	// Down since a stand-in stepped on it, our player only beside it as it was first looked at: the friend's step, not told.
+	const auto            t0 = Clock::now();
+	TrapRules::PlateWatch plate;
+	CHECK(!TrapRules::SeePlate(plate, true, who({ ours(35, 0), theirs(60, 0) }), true, t0));
+	CHECK(!TrapRules::SeePlate(plate, true, who({ ours(35, 0), theirs(5, 0) }), true, t0 + 100ms));
+	CHECK(!TrapRules::SeePlate(plate, true, who({ ours(35, 0), theirs(60, 0) }), true, t0 + 200ms));
+	CHECK(!TrapRules::SeePlate(plate, false, {}, true, t0 + 300ms));
+	// Ours on it as well for a moment: told.
+	CHECK(!TrapRules::SeePlate(plate, true, who({ theirs(5, 0) }), true, t0 + 5s));
+	CHECK(!TrapRules::SeePlate(plate, true, who({ ours(5, 0), theirs(5, 0) }), true, t0 + 6s));
+	CHECK(TrapRules::SeePlate(plate, false, {}, true, t0 + 7s));
+}
+
+TEST("traps: one step on a pressure plate sets each game's off once, whichever game sees it first")
+{
+	using TrapRules::PlateAction;
+	using TrapRules::PlateDue;
+	using TrapRules::PlateWatch;
+	using TrapRules::SeePlate;
+	using TrapRules::TellPlate;
+	const auto t0 = Clock::now();
+	const TrapRules::Steppers nobody{}, us{ true, false }, them{ false, true };
+	{
+		// The stand-in's step came first: the report adds nothing.
+		PlateWatch plate;
+		SeePlate(plate, true, them, true, t0);
+		CHECK(!SeePlate(plate, false, nobody, true, t0 + 200ms));
+		TellPlate(plate, t0 + 400ms);
+		CHECK(PlateDue(plate, t0 + 2s) == PlateAction::kNothing);
+	}
+	{
+		// The report first, the stand-in still on its way: waited for, and its step is the answer.
+		PlateWatch plate;
+		TellPlate(plate, t0);
+		CHECK(PlateDue(plate, t0 + 100ms) == PlateAction::kNothing);
+		SeePlate(plate, true, them, true, t0 + 200ms);
+		CHECK(!SeePlate(plate, false, nobody, true, t0 + 400ms));
+		CHECK(PlateDue(plate, t0 + 1s) == PlateAction::kNothing);
+	}
+	{
+		// Ours missed the step: it goes down, comes up and goes off, once.
+		PlateWatch plate;
+		TellPlate(plate, t0);
+		CHECK(PlateDue(plate, t0 + 500ms) == PlateAction::kLower);
+		CHECK(PlateDue(plate, t0 + 600ms) == PlateAction::kNothing);
+		TellPlate(plate, t0 + 700ms);  // another friend's game told the same step
+		CHECK(PlateDue(plate, t0 + 800ms) == PlateAction::kRaise);
+		CHECK(PlateDue(plate, t0 + 3s) == PlateAction::kNothing);
+		// Their next step is news again.
+		TellPlate(plate, t0 + 5s);
+		CHECK(PlateDue(plate, t0 + 5500ms) == PlateAction::kLower);
+	}
+	{
+		// Our player stands on ours: it stays down, what it is linked to goes off, and their own stepping off is a step of its own.
+		PlateWatch plate;
+		SeePlate(plate, true, us, true, t0);
+		TellPlate(plate, t0 + 1s);
+		CHECK(PlateDue(plate, t0 + 1500ms) == PlateAction::kSetOff);
+		CHECK(PlateDue(plate, t0 + 1900ms) == PlateAction::kNothing);
+		CHECK(SeePlate(plate, false, nobody, true, t0 + 9s));
+	}
+	{
+		// Stepped on between the two halves of a friend's step: not raised under them.
+		PlateWatch plate;
+		TellPlate(plate, t0);
+		CHECK(PlateDue(plate, t0 + 500ms) == PlateAction::kLower);
+		SeePlate(plate, true, us, true, t0 + 600ms);
+		CHECK(PlateDue(plate, t0 + 800ms) == PlateAction::kSetOff);
+	}
+	{
+		// Our game stood still since (a load): old news.
+		PlateWatch plate;
+		TellPlate(plate, t0);
+		CHECK(PlateDue(plate, t0 + 10s) == PlateAction::kNothing);
+	}
+}
+
+TEST("traps: a pressure plate going off is passed on each time and kept by no one; its disarming is kept")
+{
+	Fixture f{ Hosted() };
+	JoinAsHost(f, 1);
+	JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, StateAt(1, 1100.0f, 2000.0f));
+	f.fake->Deliver(2, StateAt(1, 90000.0f, 2000.0f));
+	Clear(f, { 1, 2 });
+
+	constexpr std::uint32_t PLATE = 0x001818D5;  // linked to a grenade bouquet
+	f.fake->Deliver(1, Protocol::Encode(Trap(PLATE, TS::kSprung)));
+	f.fake->Deliver(1, Protocol::Encode(Trap(PLATE, TS::kSprung)));
+	auto lists = TrapLists(Received(f, 2));
+	REQUIRE(lists.size() == 2);
+	for (const auto& list : lists) {
+		CHECK(list.live);
+		CHECK(list.traps[0].state == TS::kSprung);
+		CHECK(list.traps[0].playerId != 0);
+	}
+	CHECK(TrapLists(Received(f, 1)).empty());
+	// From across the map: dropped.
+	f.fake->Deliver(2, Protocol::Encode(Trap(PLATE, TS::kSprung)));
+	CHECK(TrapLists(Received(f, 1)).empty());
+
+	// Whoever joins now hears nothing of it.
+	REQUIRE(f.Join(3, Fixture::MakeHello("Carol")));
+	CHECK(TrapLists(Received(f, 3)).empty());
+
+	// Disarmed: kept, told to a joiner, and it goes off no more.
+	f.fake->Deliver(1, Protocol::Encode(Trap(PLATE, TS::kDisarmed)));
+	f.fake->Deliver(1, Protocol::Encode(Trap(PLATE, TS::kSprung)));
+	lists = TrapLists(Received(f, 2));
+	REQUIRE(lists.size() == 1);
+	CHECK(lists[0].traps[0].state == TS::kDisarmed);
+	REQUIRE(f.Join(4, Fixture::MakeHello("Dave")));
+	lists = TrapLists(Received(f, 4));
+	REQUIRE(lists.size() == 1);
+	CHECK(!lists[0].live);
+	REQUIRE(lists[0].traps.size() == 1);
+	CHECK(lists[0].traps[0].state == TS::kDisarmed);
+}
+
+TEST("traps: a plate going off is news alone: refused in a list to catch up on, and never a state to keep")
+{
+	const auto sprung = Trap(TRIPWIRE, TS::kSprung);
+	CHECK(Protocol::DecodeTrapState(Protocol::Encode(sprung)) == sprung);
+	const Protocol::TrapStates live{ true, { sprung } }, caughtUp{ false, { Trap(MINE, TS::kFired), sprung } };
+	CHECK(Protocol::DecodeTrapStates(Protocol::Encode(live)) == live);
+	CHECK(!Protocol::DecodeTrapStates(Protocol::Encode(caughtUp)));
+	for (const std::uint8_t state : { std::uint8_t{ 0 }, std::uint8_t{ 5 }, std::uint8_t{ 255 } }) {
+		CHECK(!Protocol::DecodeTrapState(Protocol::Encode(Trap(TRIPWIRE, state))));
+	}
+	CHECK(!Protocol::TrapSupersedes(TS::kSprung, std::nullopt));
+	CHECK(!Protocol::TrapSupersedes(TS::kSprung, TS::kFired));
+	std::unordered_map<std::uint32_t, TrapRules::Known> book;
+	CHECK(!TrapRules::Take(book, sprung, true, Clock::now()));
+	CHECK(book.empty());
+}

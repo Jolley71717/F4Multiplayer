@@ -131,11 +131,12 @@ All of these already checked the call and stepped aside. Now each chains to what
 | CreatureKills.cpp:259 | InitializeHitData +E36AD0 (ID 2236845) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | Downed.cpp:992 | camera push +102BCC0 (ID 2248443) | ten camera states | 10 | Pick and Joins, each call whole |
 | Downed.cpp (InstallSeatKept) | an actor's ride +4FE6E0 (ID 2200870) | the kill +CA00C0 (ID 2230339) | 1 | |
+| Downed.cpp (InstallGameLine) | HUD message +A37270 (ID 2222440) | the change of life state +C83990 (ID 2230031) | 1 | not called in a down of ours |
 | EffectTasks.cpp:79 | effect refresh +B74950 (ID 2226006) | task queue unpack +C4D320 (ID 2229323) | 1 | |
 | Equipment.cpp:2990 | container menu item move +103D910 (ID 2248607) | transfer, take all, store all junk | 3 | Pick and Joins |
 | Equipment.cpp:3075 | player furniture use +D5D6B0 (ID 2232956) | TESFurniture::Activate +44CA40 (ID 2198054) | 1 | |
 | Equipment.cpp:3080 | HUD message +A37270 (ID 2222440) | player furniture enter +D69B80 (ID 2233039) | 1 | |
-| EventTap.cpp:243 | BSTEventSource Notify +546930 (ID 2202308) | the two hit event sends +52CF80, +52D0B0 | 2 | Common |
+| EventTap.cpp:265 | BSTEventSource Notify +546930 (ID 2202308) | the two hit event sends +52CF80, +52D0B0 | 2 | Common |
 | ExitAnimation.cpp (Install) | queue a send-out +C4CC60 (ID 2229314) | furniture that goes +55F7B0 (ID 2202575) | 1 | |
 | ExitInventory.cpp:77 | remove all agents +3486A0 (ID 2194033) | list destructor +34D730 (ID 2194154) | 1 | |
 | Face.cpp:161 | UsesPreprocessedHead +6DF3A0 (ID 2209308) | six head builds | 6 | Common |
@@ -196,6 +197,7 @@ INFO line when the slot already held another plugin's hook.
 | WeaponFire.cpp:486, 870 | the player's and NPCs' animation event sink ProcessEvent | chained |
 | Downed.cpp (InstallLook) | the bleed-out camera state's Update +101FB70 (ID 2248253), slot 0x0B | chained |
 | Downed.cpp (InstallInput) | the player's input +DDBE50 (ID 2234814), PlayerControls slot 0 | chained, to ActivateWatch's hook too (dev channel) |
+| Downed.cpp (InstallNotices) | whether the HUD's notices are shown +9BC7D0 (ID 2220249), HUDMessages slot 7 | chained |
 | Downed.cpp | the IsEssential condition +5A3090 (ID 2203930), its entry in the script function table | chained |
 | CreatureKills.cpp | the ShouldAttackKill condition +5AA0B0 (ID 2204092), its entry in the script function table; KillActorHandler's call +DFDA90 (ID 2235293) and KillMoveEndHandler's +DFEB20 (ID 2235327), slot 1 of each | chained |
 | Achievements.cpp | Game.AddAchievement's native, through a copy of its vtable (MarshallAndDispatch, slot 0x16) | chained to the slot as read. Now it calls the shared vtable's slot as it is at each call, so a plugin that hooks that slot later still runs for this native too. |

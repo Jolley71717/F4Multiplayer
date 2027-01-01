@@ -1,0 +1,16 @@
+Everyone in a session needs 0.48.x, so update together. A 0.47 game and a 0.48 game can't join each other, and a dedicated server needs 0.48.x too.
+With shared storage on, weapons and armor in those containers are there for everybody too, with their mods, name and condition. The host can turn that part off in Session options.
+You decide who may use a shared container of yours, in the F1 menu.
+A friend's settlement shows its real numbers and its settlers' jobs to everybody, and what the friend had scrapped there no longer stands in the way.
+Nuka-World's jobs to steal or defend a supply cache are played together, and each of you gets paid.
+Pressure plates go off for everyone, and one that somebody disarms is gone for all of you.
+Big waves of enemies from other mods should no longer be partly invisible to a friend.
+Your shots still count as yours after you load a save in a session.
+You see the notices while you're down, and the camera no longer looks up from under the ground on a slope.
+Somebody waiting to join shows up in the host's menu while it's open.
+Wires a friend strings in your settlement are as thin as your own.
+A talk with a settlement's doctor plays to its end for a friend.
+Two friends can no longer talk to the same recruited settler at once.
+Vault 88's quests go by what the host built, also in a friend's game.
+A quest creature killed while your connection was down stays dead for a friend who joins later.
+If the game drops you out of the world, you're taken back to your last good spot.

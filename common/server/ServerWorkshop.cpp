@@ -690,20 +690,69 @@ namespace ServerParts
 
 	// The host's game says what its settlements' workshop bars show (src/game/WorkshopNumbers.h; protocol 74): those that
 	// changed, once a second at most, and all of them again now and then. Kept per workbench, and the others told what
-	// differs from what is kept (a telling-again of the same is told to nobody). From the host's game alone, and only
-	// while the host shares its settlements (SessionRules::sharedWorkshop): a friend's game has no say in them.
+	// differs from what is kept (a telling-again of the same is told to nobody). From the game that runs the settlement alone
+	// (the host's, or the friend's named its runner), and only while the host shares its settlements
+	// (SessionRules::sharedWorkshop). "Forget them all" is about the sender's own.
 	void ServerRun::handleBenchNumbers(Player& a_player, std::span<const std::uint8_t> a_data)
 	{
-		if (!allowEvent(a_player) || !a_player.local || !options.rules.sharedWorkshop) {
+		if (!allowEvent(a_player) || !options.rules.sharedWorkshop) {
 			return;
 		}
-		const auto report = Protocol::DecodeBenchNumbers(a_data);
+		auto report = Protocol::DecodeBenchNumbers(a_data);
 		if (!report) {
+			return;
+		}
+		if (report->benches.empty()) {
+			forgetNumbers(toldBy(a_player), a_player.key);
+			return;
+		}
+		std::erase_if(report->benches, [&](const auto& a_entry) { return !speaksFor(a_player, a_entry.bench); });
+		if (report->benches.empty()) {
 			return;
 		}
 		if (const auto changed = benchNumbers.Take(*report)) {
 			broadcast(Protocol::Encode(*changed, Protocol::MessageType::kBenchNumbers), true, a_player.key);
 		}
+	}
+
+	// Whether the player's word on a settlement (its figures, its settlers' jobs, which pieces have one) counts: whoever runs it, or
+	// with nobody named the host's own game. Asked as each report is read: one sent while they ran it and read after is dropped.
+	bool ServerRun::speaksFor(const Player& a_player, std::uint32_t a_bench) const
+	{
+		return SettlementRunners::Speaks(settlementRunners.Of(a_bench), a_player.id, a_player.local);
+	}
+
+	ServerRun::Which ServerRun::toldBy(const Player& a_player) const
+	{
+		return [this, id = a_player.id, local = a_player.local](std::uint32_t a_bench) { return SettlementRunners::Speaks(settlementRunners.Of(a_bench), id, local); };
+	}
+
+	void ServerRun::forgetNumbers(const Which& a_which, ConnectionKey a_except)
+	{
+		for (const auto& word : benchNumbers.Drop(a_which)) {
+			broadcast(Protocol::Encode(word, Protocol::MessageType::kBenchNumbers), true, a_except);
+		}
+	}
+
+	void ServerRun::forgetJobs(const Which& a_which, ConnectionKey a_except)
+	{
+		for (const auto& word : settlerJobs.Drop(a_which)) {
+			broadcast(Protocol::Encode(word, Protocol::MessageType::kSettlerJobs), true, a_except);
+		}
+	}
+
+	void ServerRun::forgetTaken(const Which& a_which, ConnectionKey a_except)
+	{
+		for (const auto& word : takenPieces.Drop(a_which)) {
+			broadcast(Protocol::Encode(word, Protocol::MessageType::kTakenPieces), true, a_except);
+		}
+	}
+
+	void ServerRun::forgetTold(const Which& a_which, ConnectionKey a_except)
+	{
+		forgetNumbers(a_which, a_except);
+		forgetJobs(a_which, a_except);
+		forgetTaken(a_which, a_except);
 	}
 
 	// The host's game names the settlers it has loaded at one of its settlements (common/SettlerRoster.h; protocol 76), when
@@ -731,11 +780,16 @@ namespace ServerParts
 	// own game alone, under the rule and outside the event budget, as those it has loaded are.
 	void ServerRun::handleSettlerJobs(Player& a_player, std::span<const std::uint8_t> a_data)
 	{
-		if (!a_player.welcomed || !a_player.local || !options.rules.sharedWorkshop) {
+		if (!a_player.welcomed || !options.rules.sharedWorkshop || (!a_player.local && !allowEvent(a_player))) {
 			return;
 		}
 		const auto report = Protocol::DecodeSettlerJobs(a_data);
-		if (report && settlerJobs.Take(*report)) {
+		if (!report) {
+			return;
+		}
+		if (report->bench == 0) {
+			forgetJobs(toldBy(a_player), a_player.key);
+		} else if (speaksFor(a_player, report->bench) && settlerJobs.Take(*report)) {
 			broadcast(Protocol::Encode(*report, Protocol::MessageType::kSettlerJobs), true, a_player.key);
 		}
 	}
@@ -744,11 +798,16 @@ namespace ServerParts
 	// game alone, under the rule and outside the event budget, as its settlers are.
 	void ServerRun::handleTakenPieces(Player& a_player, std::span<const std::uint8_t> a_data)
 	{
-		if (!a_player.welcomed || !a_player.local || !options.rules.sharedWorkshop) {
+		if (!a_player.welcomed || !options.rules.sharedWorkshop || (!a_player.local && !allowEvent(a_player))) {
 			return;
 		}
 		const auto report = Protocol::DecodeTakenPieces(a_data);
-		if (report && takenPieces.Take(*report)) {
+		if (!report) {
+			return;
+		}
+		if (report->bench == 0) {
+			forgetTaken(toldBy(a_player), a_player.key);
+		} else if (speaksFor(a_player, report->bench) && takenPieces.Take(*report)) {
 			broadcast(Protocol::Encode(*report, Protocol::MessageType::kTakenPieces), true, a_player.key);
 		}
 	}
@@ -831,6 +890,8 @@ namespace ServerParts
 			}
 			clearedPieces.ForgetAt(change.bench);  // the former runner's world is no longer what stands there
 			if (settlementRunners.TakesOut(change)) {
+				// Before the new runner is named: each game still takes them as the former's, and the new one tells its own after.
+				forgetTold([&](std::uint32_t a_bench) { return a_bench == change.bench; }, 0);
 				takeOutPieces(change.to, change.bench);
 			}
 		}

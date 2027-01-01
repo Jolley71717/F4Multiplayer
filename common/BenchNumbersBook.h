@@ -65,6 +65,29 @@ namespace BenchNumbersBook
 			return had;
 		}
 
+		// The settlements a_which names are forgotten (whoever told of them left, or no longer runs them). The words that say so to
+		// a game that holds the same; none: nothing was kept of them.
+		template <class Which>
+		std::vector<Protocol::BenchNumbers> Drop(Which&& a_which)
+		{
+			std::vector<Protocol::BenchNumbers> out;
+			for (auto it = figures.begin(); it != figures.end();) {
+				if (!a_which(it->first)) {
+					++it;
+					continue;
+				}
+				if (out.empty() || out.back().benches.size() >= Protocol::MAX_BENCH_NUMBERS) {
+					out.emplace_back();
+				}
+				out.back().benches.push_back(Protocol::BenchFigures{ .bench = it->first });
+				it = figures.erase(it);
+			}
+			if (!out.empty() && figures.empty()) {
+				return { Protocol::BenchNumbers{} };  // all there were: said in one
+			}
+			return out;
+		}
+
 		// All of them, for a joiner: in messages of at most Protocol::MAX_BENCH_NUMBERS entries, by workbench.
 		[[nodiscard]] std::vector<Protocol::BenchNumbers> All() const
 		{

@@ -1004,6 +1004,10 @@ namespace SharedWorkshop
 		kPlaced,
 	};
 
+	// Whose a piece the plugins placed is at a settlement another player's game runs: that friend's (SettlementRunners.h), or with
+	// none named the host's. A wire to it, or its id among their pieces, is never taken for the host's at a friend's.
+	[[nodiscard]] constexpr std::uint32_t OwnerOfPlaced(std::uint32_t a_runner, std::uint32_t a_host) { return a_runner != 0 ? a_runner : a_host; }
+
 	// a_sameBuilder: both ends one builder's (the host's: a placed piece at the host's settlement counts as the host's).
 	[[nodiscard]] constexpr WireKind KindOfWire(WireEnd a_from, WireEnd a_to, bool a_sameBuilder)
 	{
@@ -1624,6 +1628,18 @@ namespace SharedWorkshop
 			}
 		}
 		return gathered;
+	}
+
+	// How thick a wire is drawn. The engine's own wiring makes each at 1.5 (+384013 as a wire is loaded between its ends, +392ACB as
+	// one is taken in hand). The workshop's shaping (+38DB50) names no thickness, and a wire with no spline data yet then keeps what
+	// its constructor gives it, 10 (ExtraBendableSplineParams, +2B0F40, ID 2191391): a thick bar (GitHub #1521).
+	inline constexpr float WIRE_THICKNESS = 1.5f;
+	inline constexpr float UNSET_WIRE_THICKNESS = 10.0f;
+
+	// How thick to draw a wire that says a_thickness: one nobody gave a thickness, as a friend's wire had before #1521, as any other.
+	[[nodiscard]] constexpr float WireThickness(float a_thickness)
+	{
+		return a_thickness == UNSET_WIRE_THICKNESS ? WIRE_THICKNESS : a_thickness;
 	}
 
 	// Whether an order gives the wire its shape as the engine's own wiring does: once, after its ends are known (the spline)
