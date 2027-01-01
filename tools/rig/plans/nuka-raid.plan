@@ -4,7 +4,7 @@
 # SCENE    Tenpines Bluff with its own two settlers, in a fresh world. Made by console and the dev channel: repro/nuka-raid.sh says what.
 # SAVES    The friend's game saves once (nukaraid1). The host's never does.
 # ORDER    Each step needs the ones before.
-pr     1
+pr     1547
 title  A Nuka-World raid of the host, seen by a friend who owns the settlement too
 cell   SanctuaryExt
 restore latest
