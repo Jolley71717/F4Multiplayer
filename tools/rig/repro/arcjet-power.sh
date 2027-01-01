@@ -56,10 +56,10 @@ live)
 	done_in vm $ARCJET 85 && verdict YES "the friend's stage was set from outside, where its timer waits for what isn't loaded"
 	verdict NO "the power is on for the host, and the friend can come in" ;;
 ride)
-	# The button opens both doors, and a load elevator takes who walks in: to the front of the doors, the button, and through.
+	# The button opens both doors, and a load elevator takes who walks in: to the front of the doors, the button, and on to the back wall (the walk ends as it loads).
 	say "$(bash "$RIG/walkto.sh" vm -67870 23330 0.6 30 20 2>&1 | tail -1)"
 	dc vm "console $PANEL.activate player" >/dev/null; sleep 4
-	say "$(bash "$RIG/walkto.sh" vm -67851 23600 0.6 20 15 2>&1 | tail -1)"
+	say "$(bash "$RIG/walkto.sh" vm -67851 23800 0.6 20 15 2>&1 | tail -1)"
 	wait_for 60 eval "dc vm status | grep -q cell=00080465" || verdict YES "the elevator doesn't take the friend in: $(dc vm status | cut -c1-200)"
 	wait_ingame vm 60; verdict NO "the friend rode in" ;;
 power)
