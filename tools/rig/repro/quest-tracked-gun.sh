@@ -79,11 +79,19 @@ WANT=$(like "$H"); grep -q 'mods=none' <<<"$WANT" && verdict VOID "the gun was m
 
 # ---- the drop and the looks
 OLD=" $(drop_ids vm | paste -sd' ' -) "; rmark host gun; rmark vm gun
-pad host "button b 120"; wait_for 6 menu_open host PipboyMenu || verdict VOID "the host's Pip-Boy did not open by the pad's B"
-sleep 1.5; to_gun host || { R=$(pip_rows host | cut -c1-300); close_pip host; verdict VOID "no row of the gun in the host's Pip-Boy (it draws '$R')"; }
-say "the row: '$(row_now host)'"; pad host "button x 120"
-if wait_for 5 eval '[ "$(have host)" = 0 ]'; then say "look gone: dropped by the pad's X"; else close_pip host; verdict VOID "X did not drop it ($(have host) held)"; fi
-close_pip host || verdict VOID "the host's Pip-Boy did not close"; dc host "pad unplug" >/dev/null
+dc host focus >/dev/null; dc host "pad" >/dev/null; sleep 1
+for n in 1 2 3; do pad host "button b 120"; wait_for 5 menu_open host PipboyMenu && break; done   # the first press may only switch the game over to the pad
+sleep 1.5
+if menu_open host PipboyMenu && to_gun host; then
+	say "the row: '$(row_now host)'"; pad host "button x 120"
+	if wait_for 5 eval '[ "$(have host)" = 0 ]'; then say "look gone: dropped by the pad's X"; else close_pip host; verdict VOID "X did not drop it ($(have host) held)"; fi
+	close_pip host || verdict VOID "the host's Pip-Boy did not close"
+else
+	say "the Pip-Boy by the pad: $(menu_open host PipboyMenu && echo "open, no row of the gun: $(pip_rows host | cut -c1-300)" || echo "didn't open")"; close_pip host
+	dc host "dropitem $(gun host)" >/dev/null; wait_for 5 eval '[ "$(have host)" = 0 ]' || verdict VOID "the dev drop did not drop it ($(have host) held)"
+	say "look gone: dropped by the dev drop, which the mod takes as the Pip-Boy's"
+fi
+dc host "pad unplug" >/dev/null
 ID=""; COPY=""; DRAWN=""
 for n in $(seq 1 15); do
 	for i in $(drop_ids vm); do [[ $OLD == *" $i "* ]] || ID=$i; done
