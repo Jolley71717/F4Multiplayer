@@ -125,6 +125,7 @@ namespace ServerParts
 		});
 		// (The settlements they run stay named theirs, and their pieces stand, until somebody else is to run them.)
 		step("the settlements of a player who left", [&] { settlementRunners.Left(a_player.id); });
+		step("the raids of a player who left", [&] { sayRaids(a_player, {}); });  // who died in them stays known
 		// Their loans end: a frame lent to them, and one of theirs lent out (its spawn went with releaseAll).
 		step("the frames of a player who left", [&] {
 			endLoans([&](const Protocol::FrameLending& a_loan) { return a_loan.borrowerId == a_player.id || a_loan.ownerId == a_player.id; });
@@ -543,8 +544,11 @@ namespace ServerParts
 				true);
 		}
 		// Whose game runs the friends' settlements, ahead of what is built there: their own pieces there make room for it.
+		// And the raids underway, before their game hears of any death: it guards its own settlers from them.
+		if (options.rules.sharedWorkshop || !raidBook.Raids().empty()) {
+			send(a_player.key, Protocol::Encode(runnersAndRaids()), true);
+		}
 		if (options.rules.sharedWorkshop) {
-			send(a_player.key, Protocol::Encode(settlementRunners.Message()), true);
 			for (const auto& cleared : clearedPieces.Messages()) {
 				send(a_player.key, Protocol::Encode(cleared, Protocol::MessageType::kClearedPieces), true);
 			}

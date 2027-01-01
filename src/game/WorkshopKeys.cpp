@@ -1,5 +1,6 @@
 #include "game/WorkshopShared.h"
 
+#include "game/RaidSettlements.h"
 #include "game/WorkshopSync.h"
 
 // WorkshopSync's part for a friend's workshop mode: what its keys do on the host's pieces, our pieces that become copies of
@@ -403,14 +404,12 @@ namespace WorkshopSync
 			notOwnedBenches.erase(a_bench);
 		}
 
-		// A settlement the host's game owns: the way a settlement becomes the player's (WorkshopScript.SetOwnedByPlayer) makes the
-		// player's NPC the workbench's owner, and losing it clears that; PlayerFaction counts too (Storage.cpp's OwnBench).
+		// A settlement our player owns, one they are raiding themselves included (RaidHold.h).
 		// RadiantRules::StartsOwned is another question on purpose (a job script's own test, GetActorOwner, which gives no
 		// faction): neither is to be made like the other.
 		bool OwnBench(RE::TESObjectREFR* a_bench)
 		{
-			const auto owner = a_bench ? a_bench->GetOwner() : nullptr;
-			return owner && (owner->GetFormID() == 0x00000007 || owner->GetFormID() == 0x0001C21C);
+			return RaidSettlements::Owns(a_bench);
 		}
 
 		void PushShared(std::vector<std::uint8_t> a_packet)

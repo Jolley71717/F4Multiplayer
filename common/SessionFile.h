@@ -142,7 +142,11 @@ namespace SessionFile
 	// 64 adds the settlements friends' games run (Snapshot::settlementRunners, a count and each workbench and player, ascending;
 	// common/SettlementRunners.h). A session with none is written as before (62 or older); a file before 64 reads as one with
 	// none: each gets its first runner anew, and what others had built there goes from the session with that.
-	inline constexpr std::uint16_t FORMAT = 64;
+	// 65 adds who died in players' raids on settlements (Snapshot::raidDead, a count and each settler with whose raids, ascending;
+	// common/RaidBook.h). A session with none is written as before (64 or older); a file before 65 reads as one with none: its dead
+	// are everybody's, as they were.
+	inline constexpr std::uint16_t FORMAT = 65;
+	inline constexpr std::uint16_t RAID_DEAD = 65;
 	inline constexpr std::uint16_t SETTLEMENT_RUNNERS = 64;
 	inline constexpr std::uint16_t FRAME_USES = 63;
 	inline constexpr std::uint16_t GEAR = 62;
@@ -161,7 +165,7 @@ namespace SessionFile
 	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those,
 	// 55 the bound accounts, 56 the chosen builders, 57 trades, 58 what waits for the host, 59 both of those, 60 the locks' marks, 61 the shares of the one pile,
 	// 62 the gear table, the gifts in the pile and who may use a container, 63 the placed power armor frames used,
-	// 64 the settlements friends' games run. The next free one is 65.
+	// 64 the settlements friends' games run, 65 the dead of players' raids. The next free one is 66.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -185,7 +189,7 @@ namespace SessionFile
 
 	// The header values of the layout before 29: the protocol versions it was written under before it
 	// had its own, 23 to 28 (test builds of protocol 27 wrote 27, and the shared-quest test builds of
-	// protocol 28 wrote 28), and 26 once it had. The next layout takes 65 (35 was the destructibles' test builds', 37 shared storage's).
+	// protocol 28 wrote 28), and 26 once it had. The next layout takes 66 (35 was the destructibles' test builds', 37 shared storage's).
 	[[nodiscard]] constexpr bool Legacy(std::uint16_t a_format)
 	{
 		return a_format >= 23 && a_format <= 28;
@@ -220,6 +224,7 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasFrameUses(std::uint16_t a_format) { return a_format >= FRAME_USES; }
 	[[nodiscard]] constexpr bool HasGear(std::uint16_t a_format) { return a_format >= GEAR; }
 	[[nodiscard]] constexpr bool HasSettlementRunners(std::uint16_t a_format) { return a_format >= SETTLEMENT_RUNNERS; }
+	[[nodiscard]] constexpr bool HasRaidDead(std::uint16_t a_format) { return a_format >= RAID_DEAD; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
 	// (a_questAliasDeaths), a storage container given back
@@ -234,9 +239,10 @@ namespace SessionFile
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
 		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false, bool a_lockMarks = false, bool a_pile = false,
-		bool a_gear = false, bool a_frameUses = false, bool a_settlementRunners = false)
+		bool a_gear = false, bool a_frameUses = false, bool a_settlementRunners = false, bool a_raidDead = false)
 	{
-		return a_settlementRunners ? SETTLEMENT_RUNNERS :
+		return a_raidDead         ? RAID_DEAD :
+		       a_settlementRunners ? SETTLEMENT_RUNNERS :
 		       a_frameUses        ? FRAME_USES :
 		       a_gear             ? GEAR :
 		       a_pile             ? PILE :
@@ -379,6 +385,8 @@ namespace SessionFile
 
 		// The settlements friends' games run, by workbench (SettlementRunners::Book::Message). Layout 64.
 		std::vector<Protocol::SettlementRunner>             settlementRunners;
+		// Who died in players' raids on settlements, and in whose, by settler (RaidBook::Book::AllDead). Layout 65.
+		std::vector<Protocol::RaidDead>                     raidDead;
 		[[nodiscard]] bool HasGear() const { return !gear.empty() || !giftMarks.empty() || !access.empty(); }
 		// Each leveled NPC's roll the session keeps (the first runner's report, Server's npcIdentities), plugin references
 		// only (a spawn ends with the run), and the session's NPC level (common/SessionLevel.h; 0 none). Layout 41.
@@ -404,7 +412,7 @@ namespace SessionFile
 		[[nodiscard]] bool Empty() const
 		{
 			return deadActors.empty() && containerChanges.empty() && pickedUp.empty() && refStates.empty() && questStages.empty() && !worldTime && markers.empty() && workshopItems.empty() && drops.empty() && traps.empty() &&
-			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && !HasGear() && frameUses.empty() && framesLeft.empty() && settlementRunners.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
+			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && !HasGear() && frameUses.empty() && framesLeft.empty() && settlementRunners.empty() && raidDead.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
 			       rollLives.empty() && builtContents.empty() && questAliasDeaths.empty() && storyPicks.empty() && storyPrints.empty() && storyAside.empty();
 		}
 	};
@@ -444,7 +452,7 @@ namespace SessionFile
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }),
 			a_snapshot.waitingNumber != 0 || !a_snapshot.waiting.empty() || !a_snapshot.waitingOwed.empty(),
 			a_snapshot.wentBack != 0 || std::ranges::any_of(a_snapshot.refStates, [](const Protocol::RefState& a_state) { return a_state.mark != Protocol::RefState::kPlain; }),
-			a_snapshot.HasPile(), a_snapshot.HasGear(), !a_snapshot.frameUses.empty() || !a_snapshot.framesLeft.empty(), !a_snapshot.settlementRunners.empty());
+			a_snapshot.HasPile(), a_snapshot.HasGear(), !a_snapshot.frameUses.empty() || !a_snapshot.framesLeft.empty(), !a_snapshot.settlementRunners.empty(), !a_snapshot.raidDead.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -542,6 +550,19 @@ namespace SessionFile
 			for (std::size_t i = 0; i < count; ++i) {
 				put(a_snapshot.settlementRunners[i].bench);
 				put(a_snapshot.settlementRunners[i].player);
+			}
+		}
+		if (HasRaidDead(layout)) {
+			const auto count = (std::min)(a_snapshot.raidDead.size(), Protocol::MAX_WORLD_STATE_ACTORS);
+			put(static_cast<std::uint32_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& one = a_snapshot.raidDead[i];
+				const auto  raiders = (std::min)(one.raiders.size(), Protocol::MAX_RAIDERS);
+				put(one.settler);
+				put(static_cast<std::uint8_t>(raiders));
+				for (std::size_t k = 0; k < raiders; ++k) {
+					put(one.raiders[k]);
+				}
 			}
 		}
 
@@ -936,6 +957,28 @@ namespace SessionFile
 					return std::nullopt;  // none such is written: a damaged file's
 				}
 				snapshot.settlementRunners.push_back(run);
+			}
+		}
+		if (HasRaidDead(version)) {
+			std::uint32_t count = 0;
+			if (!take(count) || count > Protocol::MAX_WORLD_STATE_ACTORS) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < count; ++i) {
+				Protocol::RaidDead one;
+				std::uint8_t       raiders = 0;
+				if (!take(one.settler) || !take(raiders) || !Protocol::IsShareableRef(one.settler) || raiders == 0 || raiders > Protocol::MAX_RAIDERS ||
+					(i > 0 && one.settler <= snapshot.raidDead.back().settler)) {
+					return std::nullopt;  // none such is written: a damaged file's
+				}
+				for (std::uint8_t k = 0; k < raiders; ++k) {
+					std::uint32_t raider = 0;
+					if (!take(raider) || raider <= (one.raiders.empty() ? 0 : one.raiders.back())) {
+						return std::nullopt;
+					}
+					one.raiders.push_back(raider);
+				}
+				snapshot.raidDead.push_back(std::move(one));
 			}
 		}
 		while (offset < a_data.size()) {

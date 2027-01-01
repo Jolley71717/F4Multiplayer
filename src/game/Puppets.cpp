@@ -3091,6 +3091,42 @@ namespace Puppets
 		}
 	}
 
+	std::uint8_t GuardEssential(RE::Actor* a_actor)
+	{
+		auto before = EssentialOverrideOf(a_actor);
+		{
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_actor); entry && entry->npcOverride) {
+				before = std::exchange(*entry->npcOverride, std::uint8_t{ 1 });
+			}
+		}
+		MakeEssential(a_actor);
+		return before;
+	}
+
+	void UnguardEssential(RE::Actor* a_actor, std::uint8_t a_before)
+	{
+		{
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_actor); entry && entry->npcOverride) {
+				entry->npcOverride = a_before;  // it lies down for its runner's: essential until it is up, then as it was
+				return;
+			}
+		}
+		// Down, or at no health, it would be dead the moment it is essential no more, and in the save made next: on its feet first.
+		KeepHealthy(a_actor);
+		if (DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_actor).lifeState))) {
+			a_actor->boolFlags.reset(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery);
+			a_actor->SetLifeState(RE::ACTOR_LIFE_STATE::kAlive);
+		}
+		PutEssentialBack(a_actor, a_before);
+	}
+
+	bool GuardedEssential(RE::Actor* a_actor)
+	{
+		return OverriddenEssential(a_actor);
+	}
+
 	void ReleaseNpc(RE::Actor* a_actor)
 	{
 		if (!a_actor || a_actor->IsDeleted()) {

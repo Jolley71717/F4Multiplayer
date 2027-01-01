@@ -103,7 +103,7 @@ namespace ServerParts
 		// cell reset there): the reporter's game is told again (remindDead). An attacker of 0 is one the reporter's
 		// game can't name on the wire (a plugin the session's table lacks): passed on, the victim judges it by the
 		// reporter's distance.
-		if (!hit->byPlayer && deadActors.contains(hit->attacker)) {
+		if (!hit->byPlayer && isDead(hit->attacker)) {
 			++deadHitsDropped;
 			const auto now = Clock::now();
 			if (now - deadHitLogged >= DROPPED_DEATH_LOG_INTERVAL) {
@@ -207,7 +207,7 @@ namespace ServerParts
 			return;
 		}
 		const auto move = Protocol::DecodeKillMove(a_data);
-		if (!move || deadActors.contains(move->victim)) {
+		if (!move || isDead(move->victim)) {
 			return;
 		}
 		if (move->attacker != 0) {
@@ -415,7 +415,7 @@ namespace ServerParts
 		}
 		std::erase_if(msg->npcs, [&](const Protocol::SneakSight& a_npc) {
 			const auto owner = actorOwners.find(a_npc.refId);
-			return owner == actorOwners.end() || owner->second.playerId != a_player.id || deadActors.contains(a_npc.refId) || !a_player.sneakSights.Take(now);
+			return owner == actorOwners.end() || owner->second.playerId != a_player.id || isDead(a_npc.refId) || !a_player.sneakSights.Take(now);
 		});
 		if (!msg->npcs.empty()) {
 			msg->playerId = a_player.id;
@@ -431,7 +431,7 @@ namespace ServerParts
 		}
 		const auto msg = Protocol::DecodeBossShield(a_data);
 		const auto owner = msg ? actorOwners.find(msg->refId) : actorOwners.end();
-		if (owner == actorOwners.end() || owner->second.playerId != a_player.id || deadActors.contains(msg->refId)) {
+		if (owner == actorOwners.end() || owner->second.playerId != a_player.id || isDead(msg->refId)) {
 			return;
 		}
 		broadcast(Protocol::Encode(*msg), true, a_player.key);

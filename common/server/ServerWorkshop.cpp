@@ -833,13 +833,39 @@ namespace ServerParts
 	// that changes. Under the rule, and outside the event budget, as the host's settlements are.
 	void ServerRun::handleOwnSettlements(Player& a_player, std::span<const std::uint8_t> a_data)
 	{
-		if (!a_player.welcomed || !options.rules.sharedWorkshop) {
+		if (!a_player.welcomed) {
 			return;
 		}
-		if (const auto report = Protocol::DecodeOwnSettlements(a_data)) {
+		const auto report = Protocol::DecodeOwnSettlements(a_data);
+		if (!report) {
+			return;
+		}
+		if (report->tellsRaids) {
+			sayRaids(a_player, report->raids);  // whatever the session shares: a raid must empty nobody else's settlement (RaidBook.h)
+		}
+		if (report->tellsOwned && options.rules.sharedWorkshop) {
 			settlementRunners.Report(a_player.id, report->owned, Clock::now());
 			decideRunners();
 		}
+	}
+
+	Protocol::SettlementRunners ServerRun::runnersAndRaids() const
+	{
+		auto msg = options.rules.sharedWorkshop ? settlementRunners.Message() : Protocol::SettlementRunners{};
+		msg.raids = raidBook.Raids();
+		return msg;
+	}
+
+	// The raids in a player's world, as their game tells them (none: they left). Everyone hears of a change in those underway at once,
+	// ahead of any death in them.
+	void ServerRun::sayRaids(const Player& a_player, const std::vector<Protocol::SettlementRaid>& a_raids)
+	{
+		if (!raidBook.Report(a_player.id, a_raids)) {
+			return;
+		}
+		log(std::format("server: player {} has {} raids on settlements underway, the session {}", a_player.id,
+			std::ranges::count(raidBook.Raids(), a_player.id, &Protocol::SettlementRaid::raider), raidBook.Raids().size()));
+		broadcast(Protocol::Encode(runnersAndRaids()), true, 0);
 	}
 
 	// What the runner of a settlement had scrapped there of the settlement's own things, before the session: from their game alone.
@@ -897,7 +923,7 @@ namespace ServerParts
 		}
 		if (const auto now = settlementRunners.Message(); now != before) {
 			log(std::format("server: {} settlements are run by friends' games", now.runners.size()));
-			broadcast(Protocol::Encode(now), true, 0);
+			broadcast(Protocol::Encode(runnersAndRaids()), true, 0);
 			touched();
 		}
 	}

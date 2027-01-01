@@ -10215,6 +10215,60 @@ before it once another player's game runs the place (`RobotsBefore` first looks 
 
 Rig: `friends-settlement-saved` (the host's save) and `friends-settlement` (the host's frame time with and without the settlement is among its looks).
 
+### A settlement under a raid (src/game/RaidHold.h, RaidSettlements.cpp)
+
+A player who joined Nuka-World's raiders can raid a settlement they own. The raid's stage 20 takes the settlement from them (the
+workbench has no owner any more), and only an outpost gives it back, at the end. Told as it is, that was a settlement lost: a friend
+who owns the same place became its runner as soon as nobody stood there, the raider's pieces left the session, and the shared
+storage closed. So the raider's game goes on naming the settlement as theirs from stage 20 until the raid is over (stage 1000, or
+its quest stopped), in all it tells the session: settlements, figures, jobs, settlers, pieces, shared storage, attacks. The game itself is left alone:
+its player still can't open workshop mode there meanwhile.
+
+A raid is known by the script all raids extend, not by a list of quests, and read from its quest four times a second, for every thread
+that asks: whether it runs, its two stages, the workbench in its alias, and the script's own word on whether the settlement was the player's when the raid was
+agreed. One that wasn't theirs isn't held, or a raid would take it from a friend who owns it. Nothing is kept, so a save loaded in the
+middle says the same, and one from before or after the raid says what holds there. The stage is marked done before its script clears
+the owner, and a settlement that was the player's at the last reading, with the raid agreed, and has no owner now is held too: the
+raid began since. A load forgets the reading. So there is no moment between.
+
+- *An outpost:* the player owns it again before the raid is over, so the session hears of no change at all.
+- *A vassal, or a raid that failed or was called off:* the settlement is nobody's in the raider's world, and from then on it is one the player lost, as any
+  other: the storage is given back, each player's own again; a friend who owns the place becomes its runner once nobody stands
+  there; with no such friend everything stays as it stood. Nothing is removed from the raider's world by it. What friends put in the shared
+  storage lies in the host's workbench, as after any loss of a settlement.
+
+It is the same in a friend's game for the settlements they own and raid.
+
+### A raid's dead (common/RaidBook.h, src/game/RaidDeaths.h, RaidGuard.h, RaidWard.cpp)
+
+A settler killed in a player's raid is dead in that player's world and in no other. Everybody else keeps theirs, the host too: the
+rule goes by whose raid it is, not by who hosts, so it is the same on a dedicated server.
+
+*The raider's game* reads the settlers of each raid of its player's from the workbench and the quest's aliases, a plugin's references alone.
+One who dies while the raid goes on, or within ten seconds of its end, is written down, in a session or out of one, and saved with the
+game (record `RAID`). It tells the server its raids (`OwnSettlements::raids`) before any death in one: those underway, and those over
+with their dead. Every such death it reports carries the mark `ofRaid`. A settler who stands in its world again comes off the record.
+
+*The server* takes the mark only from a player whose own list names the settler; any other death is an ordinary one, said once in the
+log. A raid's dead are a list of their own (`WorldState::raidDead`, in the session's file from layout 65), each with the raiders it is
+dead for, and never among `deadActors`: no join, load or reminder tells them as a kill. Raids over are kept for judging marks alone and
+protect nobody. The lists can only protect: a game that lies in one can keep a settler alive in the others' worlds, up to the limits, and take
+nothing. Of a settlement in the host's world the server knows what the host's game told it; of one in a friend's it knows nothing, so
+the settlers named aren't checked beyond being a plugin's. Nobody can run one of a raid's dead but a raider whose game has it alive
+again, well after a load and the death (a save from before): then it is off that raider's dead, and alive for all once no raider is left.
+
+*Everybody else's game* shields the settlers of a raid underway (essential by an override of its own, and never offered to the session; one it
+runs as the raid begins is let go, and the raider's game hands none of them on, so that game runs them all and its gang can win) and hides one who died in it: alive, enabled and in its job, but not drawn, silent, held where it stood and
+touching nothing. It is not disabled, as that leaves a mark in the save. Both the taking of a death and the kill itself refuse such a
+settler (`RaidWard::Refuses`), whichever comes first, the raid or the death. All of it comes off before a save or a load and as the
+session is left. One our player talks to, and our own companion, is shielded and not hidden.
+
+A player who raids there themselves has their own dead: with two raids at once and a settler on both lists, it dies for both raiders and
+lives for the third. After the raid a raider's world is the judge of its own dead, so an older save of theirs keeps the settler.
+
+Not covered: the body isn't seen in the others' games, the settler is just gone; a friend's older dead from raids fought before the
+session aren't told, as only the hosting game looks for what its save has dead.
+
 ### Our own pieces at the host's settlements are put away for the session (src/game/PutAway.h, WorkshopPutAway.cpp)
 
 A friend and the host who both own Sanctuary each have their own version of it. Under the shared workshop everyone sees the host's

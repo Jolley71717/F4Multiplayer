@@ -299,6 +299,10 @@ namespace Protocol
 	// kReportTrap and a live kTraps alone). No new message ids, no welcome bytes, no session layout change.
 	//
 	// 0.48.0: the rules carry a byte more, last (SessionRules::storageGear and gearKept).
+	//
+	// After 0.48.0 (the release that takes it is a new minor version): raids on settlements (common/RaidBook.h). kReportOwnSettlements begins with which lists it holds and may hold the raids in
+	// the sender's world, kSettlementRunners ends with the raids underway, a death (kReportDeath, kActorDied) with whether its reporter's
+	// raid it was and in whose raids it died, a world state with the raids' dead. No new message id, no welcome bytes; session layout 65, only once somebody died in a raid.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -509,7 +513,7 @@ namespace Protocol
 	//   294, 295  the host's settlers and their jobs (kReportSettlerJobs, kSettlerJobs)
 	//   296       the placed power armor frames a player used (kFrameUsed)
 	//   297       what an NPC in the host's game took out of shared storage (kReportOthersTook)
-	//   298, 299  the settlements each player owns, and those a friend's game runs (kReportOwnSettlements, kSettlementRunners)
+	//   298, 299  the settlements each player owns, and those a friend's game runs, each with the raids (kReportOwnSettlements, kSettlementRunners)
 	//   300, 301  what the runner of a friend's settlement had scrapped there (kReportClearedPieces, kClearedPieces)
 	//   304       the built piece an alias of a quest mod's story holds in the host's game (kAliasPiece, the same number both ways)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
@@ -736,8 +740,8 @@ namespace Protocol
 		kReportSettlerJobs = 294,  // the host's game: the settlers of one of its settlements, loaded or not, with their jobs, when they change (SettlerJobs; workbench 0: forget them all)
 		kSettlerJobs = 295,       // the same, as the host's game said (SettlerJobs; a joiner gets them all)
 		kReportOthersTook = 297,  // the host's game: an NPC took something out of a container it keeps (OthersTook)
-		kReportOwnSettlements = 298,  // (client -> server) every settlement the sender's player owns, when that changes (OwnSettlements)
-		kSettlementRunners = 299,     // the settlements a friend's game runs, and whose: all of them, when that changes (SettlementRunners; a joiner gets them)
+		kReportOwnSettlements = 298,  // (client -> server) every settlement the sender's player owns, and every raid in their world, when that changes (OwnSettlements)
+		kSettlementRunners = 299,     // the settlements a friend's game runs, and whose, and the raids underway: all of them, when that changes (SettlementRunners; a joiner gets them)
 		kReportClearedPieces = 300,   // (client -> server) what the sender's world has scrapped, or has standing after all, of a settlement's own things where their game runs it (ClearedPieces)
 		kClearedPieces = 301,         // the same, as that game said (ClearedPieces; a joiner gets all of it, after kSettlementRunners)
 		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
@@ -1391,9 +1395,16 @@ namespace Protocol
 		// it on only when that player was fighting the NPC (Server's friendsKill); the kill feed and the corpse's push
 		// name them (KillerOf). Never with killed or foundDead.
 		std::uint32_t killerId = 0;
+		// (client -> server) It died in a raid of the reporter's own on a settlement (common/RaidBook.h), now or long ago. Counts
+		// only for a settler on one of the raids their game told (OwnSettlements::raids).
+		bool ofRaid = false;
+		// In whose raids it died (the server fills it): only in those players' worlds is it dead. None: an ordinary death.
+		std::vector<std::uint32_t> raiders;  // at most MAX_RAIDERS, ascending, each once
 
 		bool operator==(const ActorDeath&) const = default;
 	};
+
+	inline constexpr std::size_t MAX_RAIDERS = 32;  // named for one death
 
 	// The player whose kill a death was: its reporter's, or the one its reporter's game names; 0 for nobody's.
 	[[nodiscard]] constexpr std::uint32_t KillerOf(const ActorDeath& a_death)
@@ -4572,6 +4583,16 @@ namespace Protocol
 
 	// Everything that happened this session, sent on join and after loading a save. Large states
 	// are split over several packets; each is applied on top of the previous ones.
+	// A settler who died in raids, and whose (common/RaidBook.h): dead in those players' worlds, never told to them again, and in
+	// everybody else's alive and out of sight for the session.
+	struct RaidDead
+	{
+		std::uint32_t              settler = 0;
+		std::vector<std::uint32_t> raiders;  // 1 to MAX_RAIDERS, ascending, each once
+
+		bool operator==(const RaidDead&) const = default;
+	};
+
 	struct WorldState
 	{
 		std::vector<std::uint32_t>    deadActors;
@@ -4583,6 +4604,8 @@ namespace Protocol
 		// The player who picked up each of pickedUp (same order; 0: not known), in the server's session file alone
 		// (EncodeKeptWorldState), never on the wire: empty in every WorldState a game gets.
 		std::vector<std::uint32_t>    pickers;
+		// Who died in raids: on the wire alone, the session file has a list of its own (layout 65). Never among deadActors.
+		std::vector<RaidDead>         raidDead;
 	};
 
 	inline constexpr std::size_t MAX_WORLD_STATE_ACTORS = 60000;
@@ -5863,6 +5886,35 @@ namespace Protocol
 		return msg;
 	}
 
+	namespace detail
+	{
+		inline void WriteRaiders(Writer& a_writer, const std::vector<std::uint32_t>& a_raiders)
+		{
+			const auto count = (std::min)(a_raiders.size(), MAX_RAIDERS);
+			a_writer.U8(static_cast<std::uint8_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				a_writer.U32(a_raiders[i]);
+			}
+		}
+
+		// False for too many, a nobody, or not each once in ascending order.
+		inline bool ReadRaiders(Reader& a_reader, std::vector<std::uint32_t>& a_out)
+		{
+			const auto count = a_reader.U8();
+			if (!a_reader.Ok() || count > MAX_RAIDERS) {
+				return false;
+			}
+			for (std::uint8_t i = 0; i < count; ++i) {
+				const auto raider = a_reader.U32();
+				if (!a_reader.Ok() || raider <= (a_out.empty() ? 0 : a_out.back())) {
+					return false;
+				}
+				a_out.push_back(raider);
+			}
+			return true;
+		}
+	}
+
 	inline std::vector<std::uint8_t> Encode(const ActorDeath& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
@@ -5874,6 +5926,8 @@ namespace Protocol
 		w.F32(a_msg.z);
 		w.U8(a_msg.foundDead ? 1 : 0);
 		w.U32(a_msg.killerId);
+		w.U8(a_msg.ofRaid ? 1 : 0);
+		detail::WriteRaiders(w, a_msg.raiders);
 		return w.Data();
 	}
 
@@ -5890,6 +5944,10 @@ namespace Protocol
 		msg.z = r.F32();
 		msg.foundDead = r.U8() != 0;
 		msg.killerId = r.U32();
+		msg.ofRaid = r.U8() != 0;
+		if (!detail::ReadRaiders(r, msg.raiders)) {
+			return std::nullopt;
+		}
 		if (!r.Ok() || !r.AtEnd() || !InWorld(msg.x) || !InWorld(msg.y) || !InWorld(msg.z)) {
 			return std::nullopt;
 		}
@@ -9772,53 +9830,160 @@ namespace Protocol
 		bool operator==(const OwnSettlement&) const = default;
 	};
 
+	// A raid of Nuka-World's on a settlement, in one player's world (common/RaidBook.h).
+	struct SettlementRaid
+	{
+		std::uint32_t              bench = 0;   // the raided workbench
+		std::uint32_t              raider = 0;  // whose raid it is (server -> client; a game's own report has none)
+		std::vector<std::uint32_t> settlers;    // at most MAX_RAID_SETTLERS plugins' references, ascending, each once
+		// (client -> server) It is over, and settlers are those who died in it: told so that the server can judge its player's word on
+		// a death of that raid, whenever that comes. It protects nobody.
+		bool over = false;
+
+		bool operator==(const SettlementRaid&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_RAIDS_EACH = 8;       // underway, of one player
+	inline constexpr std::size_t MAX_PAST_RAIDS = 64;      // over, of one player: a workbench each
+	inline constexpr std::size_t MAX_RAIDS = 32;           // underway, in the session
+	inline constexpr std::size_t MAX_RAID_SETTLERS = 512;  // of one raid
+
 	struct OwnSettlements
 	{
 		std::vector<OwnSettlement> owned;  // at most MAX_HOST_SETTLEMENTS, each once, ascending; none: the player owns none
+		// All raids in the player's world, those underway (at most MAX_RAIDS_EACH) and those over (MAX_PAST_RAIDS), ascending by
+		// workbench, one over behind one underway.
+		std::vector<SettlementRaid> raids;
+		// Which of the two lists the message holds, at least one: a game tells its raids whatever the session shares, and before it
+		// has looked at what its player owns.
+		bool tellsOwned = true;
+		bool tellsRaids = false;
 
 		bool operator==(const OwnSettlements&) const = default;
 	};
 
+	namespace detail
+	{
+		inline void WriteRaid(Writer& a_writer, const SettlementRaid& a_raid, bool a_report)
+		{
+			a_writer.U32(a_raid.bench);
+			if (a_report) {
+				a_writer.U8(a_raid.over ? 1 : 0);
+			} else {
+				a_writer.U32(a_raid.raider);
+			}
+			const auto count = (std::min)(a_raid.settlers.size(), MAX_RAID_SETTLERS);
+			a_writer.U16(static_cast<std::uint16_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				a_writer.U32(a_raid.settlers[i]);
+			}
+		}
+
+		inline std::optional<SettlementRaid> ReadRaid(Reader& a_reader, bool a_report)
+		{
+			SettlementRaid raid;
+			raid.bench = a_reader.U32();
+			if (a_report) {
+				const auto over = a_reader.U8();
+				if (over > 1) {
+					return std::nullopt;
+				}
+				raid.over = over == 1;
+			} else {
+				raid.raider = a_reader.U32();
+			}
+			const auto count = a_reader.U16();
+			if (!a_reader.Ok() || !IsShareableRef(raid.bench) || (!a_report && raid.raider == 0) || count > MAX_RAID_SETTLERS) {
+				return std::nullopt;
+			}
+			raid.settlers.reserve(count);
+			for (std::uint16_t i = 0; i < count; ++i) {
+				const auto settler = a_reader.U32();
+				if (!a_reader.Ok() || !IsShareableRef(settler) || (!raid.settlers.empty() && settler <= raid.settlers.back())) {
+					return std::nullopt;
+				}
+				raid.settlers.push_back(settler);
+			}
+			return raid;
+		}
+	}
+
 	inline std::vector<std::uint8_t> Encode(const OwnSettlements& a_msg, MessageType a_type = MessageType::kReportOwnSettlements)
 	{
-		Writer     w{ a_type };
-		const auto count = (std::min)(a_msg.owned.size(), MAX_HOST_SETTLEMENTS);
-		w.U16(static_cast<std::uint16_t>(count));
-		for (std::size_t i = 0; i < count; ++i) {
-			const auto& one = a_msg.owned[i];
-			w.U32(one.bench);
-			w.U32(one.cell);
-			w.U32(one.worldspace);
-			w.F32(one.x);
-			w.F32(one.y);
-			w.F32(one.z);
+		Writer w{ a_type };
+		w.U8(static_cast<std::uint8_t>((a_msg.tellsOwned ? 1 : 0) | (a_msg.tellsRaids ? 2 : 0)));
+		if (a_msg.tellsOwned) {
+			const auto count = (std::min)(a_msg.owned.size(), MAX_HOST_SETTLEMENTS);
+			w.U16(static_cast<std::uint16_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& one = a_msg.owned[i];
+				w.U32(one.bench);
+				w.U32(one.cell);
+				w.U32(one.worldspace);
+				w.F32(one.x);
+				w.F32(one.y);
+				w.F32(one.z);
+			}
+		}
+		if (a_msg.tellsRaids) {
+			const auto count = (std::min)(a_msg.raids.size(), MAX_RAIDS_EACH + MAX_PAST_RAIDS);
+			w.U16(static_cast<std::uint16_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				detail::WriteRaid(w, a_msg.raids[i], true);
+			}
 		}
 		return w.Data();
 	}
 
-	// None if one is no settlement's (OwnSettlement::Valid), or they are not each once in ascending order.
+	// None if one is no settlement's (OwnSettlement::Valid), there are too many raids, or they are not each once in ascending order.
 	inline std::optional<OwnSettlements> DecodeOwnSettlements(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
 		r.Type();
 		OwnSettlements msg;
-		const auto     count = r.U16();
-		if (!r.Ok() || count > MAX_HOST_SETTLEMENTS) {
+		const auto     lists = r.U8();
+		if (!r.Ok() || lists == 0 || lists > 3) {
 			return std::nullopt;
 		}
-		msg.owned.reserve(count);
-		for (std::uint16_t i = 0; i < count; ++i) {
-			OwnSettlement one;
-			one.bench = r.U32();
-			one.cell = r.U32();
-			one.worldspace = r.U32();
-			one.x = r.F32();
-			one.y = r.F32();
-			one.z = r.F32();
-			if (!r.Ok() || !one.Valid() || (!msg.owned.empty() && one.bench <= msg.owned.back().bench)) {
+		msg.tellsOwned = (lists & 1) != 0;
+		msg.tellsRaids = (lists & 2) != 0;
+		if (msg.tellsOwned) {
+			const auto count = r.U16();
+			if (!r.Ok() || count > MAX_HOST_SETTLEMENTS) {
 				return std::nullopt;
 			}
-			msg.owned.push_back(one);
+			msg.owned.reserve(count);
+			for (std::uint16_t i = 0; i < count; ++i) {
+				OwnSettlement one;
+				one.bench = r.U32();
+				one.cell = r.U32();
+				one.worldspace = r.U32();
+				one.x = r.F32();
+				one.y = r.F32();
+				one.z = r.F32();
+				if (!r.Ok() || !one.Valid() || (!msg.owned.empty() && one.bench <= msg.owned.back().bench)) {
+					return std::nullopt;
+				}
+				msg.owned.push_back(one);
+			}
+		}
+		if (msg.tellsRaids) {
+			const auto  count = r.U16();
+			std::size_t over = 0;
+			if (!r.Ok() || count > MAX_RAIDS_EACH + MAX_PAST_RAIDS) {
+				return std::nullopt;
+			}
+			for (std::uint16_t i = 0; i < count; ++i) {
+				auto raid = detail::ReadRaid(r, true);
+				if (!raid || (!msg.raids.empty() && std::pair{ raid->bench, raid->over } <= std::pair{ msg.raids.back().bench, msg.raids.back().over })) {
+					return std::nullopt;
+				}
+				over += raid->over;
+				msg.raids.push_back(std::move(*raid));
+			}
+			if (over > MAX_PAST_RAIDS || msg.raids.size() - over > MAX_RAIDS_EACH) {
+				return std::nullopt;
+			}
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;
@@ -9839,6 +10004,7 @@ namespace Protocol
 	struct SettlementRunners
 	{
 		std::vector<SettlementRunner> runners;  // at most MAX_SETTLEMENT_RUNNERS, each workbench once, ascending
+		std::vector<SettlementRaid>   raids;    // underway, in anybody's world: at most MAX_RAIDS, ascending by workbench, then raider
 
 		bool operator==(const SettlementRunners&) const = default;
 	};
@@ -9852,10 +10018,15 @@ namespace Protocol
 			w.U32(a_msg.runners[i].bench);
 			w.U32(a_msg.runners[i].player);
 		}
+		const auto raids = (std::min)(a_msg.raids.size(), MAX_RAIDS);
+		w.U8(static_cast<std::uint8_t>(raids));
+		for (std::size_t i = 0; i < raids; ++i) {
+			detail::WriteRaid(w, a_msg.raids[i], false);
+		}
 		return w.Data();
 	}
 
-	// None if a workbench is no plugin's reference, one has no player, or they are not each once in ascending order.
+	// None if a workbench or a settler is no plugin's reference, one has no player, or they are not each once in ascending order.
 	inline std::optional<SettlementRunners> DecodeSettlementRunners(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -9873,6 +10044,17 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.runners.push_back({ bench, player });
+		}
+		const auto raids = r.U8();
+		if (!r.Ok() || raids > MAX_RAIDS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < raids; ++i) {
+			auto raid = detail::ReadRaid(r, false);
+			if (!raid || (!msg.raids.empty() && std::pair{ raid->bench, raid->raider } <= std::pair{ msg.raids.back().bench, msg.raids.back().raider })) {
+				return std::nullopt;
+			}
+			msg.raids.push_back(std::move(*raid));
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;
@@ -11832,33 +12014,33 @@ namespace Protocol
 		// then each one's index among the stages, ascending, and its globals as a QuestStage's), then, with a_pickers,
 		// who picked up each of pickedUp (a count, 0 or one for each, then the IDs). The wire's has the globals and no
 		// pickers; the session file's has what its layout says (SessionFile: pickers since 43, globals since 45).
-		inline std::vector<std::uint8_t> EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks);
-		inline std::optional<WorldState> DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks);
+		inline std::vector<std::uint8_t> EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks, bool a_raids);
+		inline std::optional<WorldState> DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks, bool a_raids);
 	}
 
 	inline std::vector<std::uint8_t> Encode(const WorldState& a_msg)
 	{
-		return detail::EncodeWorldState(a_msg, true, false, true);
+		return detail::EncodeWorldState(a_msg, true, false, true, true);
 	}
 
 	// The server's session file's: with the pickers' tail since its layout 43 (SessionFile::PICKERS) and the stages' globals
 	// since 45 (SessionFile::STAGE_GLOBALS), and the locks' marks since 60 (SessionFile::LOCK_MARKS). A packet without the pickers' tail reads as one naming none.
 	inline std::vector<std::uint8_t> EncodeKeptWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks)
 	{
-		return detail::EncodeWorldState(a_msg, a_globals, a_pickers, a_marks);
+		return detail::EncodeWorldState(a_msg, a_globals, a_pickers, a_marks, false);
 	}
 
 	inline std::optional<WorldState> DecodeWorldState(std::span<const std::uint8_t> a_data)
 	{
-		return detail::DecodeWorldState(a_data, true, false, true);
+		return detail::DecodeWorldState(a_data, true, false, true, true);
 	}
 
 	inline std::optional<WorldState> DecodeKeptWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks)
 	{
-		return detail::DecodeWorldState(a_data, a_globals, a_pickers, a_marks);
+		return detail::DecodeWorldState(a_data, a_globals, a_pickers, a_marks, false);
 	}
 
-	inline std::vector<std::uint8_t> detail::EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks)
+	inline std::vector<std::uint8_t> detail::EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks, bool a_raids)
 	{
 		Writer w{ MessageType::kWorldState };
 		const auto writeIds = [&](const std::vector<std::uint32_t>& a_ids) {
@@ -11933,10 +12115,18 @@ namespace Protocol
 				w.U32(i < a_msg.pickers.size() ? a_msg.pickers[i] : 0);
 			}
 		}
+		if (a_raids) {
+			const auto dead = (std::min)(a_msg.raidDead.size(), MAX_WORLD_STATE_ACTORS);
+			w.U32(static_cast<std::uint32_t>(dead));
+			for (std::size_t i = 0; i < dead; ++i) {
+				w.U32(a_msg.raidDead[i].settler);
+				WriteRaiders(w, a_msg.raidDead[i].raiders);
+			}
+		}
 		return w.Data();
 	}
 
-	inline std::optional<WorldState> detail::DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks)
+	inline std::optional<WorldState> detail::DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks, bool a_raids)
 	{
 		Reader r{ a_data };
 		r.Type();
@@ -12044,6 +12234,19 @@ namespace Protocol
 			msg.pickers.reserve(pickers);
 			for (std::uint32_t i = 0; i < pickers && r.Ok(); ++i) {
 				msg.pickers.push_back(r.U32());
+			}
+		}
+		if (a_raids) {
+			const auto dead = r.U32();
+			if (!r.Ok() || dead > MAX_WORLD_STATE_ACTORS) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < dead; ++i) {
+				RaidDead one{ .settler = r.U32(), .raiders = {} };
+				if (!ReadRaiders(r, one.raiders) || !IsShareableRef(one.settler) || one.raiders.empty()) {
+					return std::nullopt;
+				}
+				msg.raidDead.push_back(std::move(one));
 			}
 		}
 		if (!r.Ok() || !r.AtEnd()) {

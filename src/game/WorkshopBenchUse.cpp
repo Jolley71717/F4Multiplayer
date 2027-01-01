@@ -1,5 +1,7 @@
 #include "game/WorkshopShared.h"
 
+#include "game/RaidSettlements.h"
+
 // WorkshopSync's part for using the host's workbench in a friend's game: opening it, the workshop key, crafting at a copy of a
 // station, and the console's ScrapAll.
 // What it shares with the rest is in WorkshopParts.h and WorkshopShared.h.
@@ -111,7 +113,7 @@ namespace WorkshopSync
 				use.taughtNotOwned = notOwnedBenches.contains(id);
 			}
 			use.activationBlocked = ActivationBlocked(a_ref);
-			use.ownedHere = OwnBench(a_ref);
+			use.ownedHere = RaidSettlements::OwnerIsPlayer(a_ref);
 			use.inWorkshopMode = OpenMenus::Open(OpenMenus::Menu::kWorkshop);
 			return use;
 		}

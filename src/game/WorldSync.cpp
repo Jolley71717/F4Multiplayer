@@ -68,6 +68,8 @@
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/RackDisplays.h"
+#include "game/RaidSettlements.h"
+#include "game/RaidWard.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
 #include "game/RiderStrikes.h"
@@ -473,8 +475,38 @@ namespace WorldSync
 			outgoing.push_back(std::move(a_packet));
 		}
 
+		// Our player's raids, as the server was last told them in this session. None: we don't know what it was told (a load took what
+		// waited), so they are told again, also when there are none.
+		std::optional<std::vector<Protocol::SettlementRaid>> raidsTold;
+		constexpr auto                                       RAIDS_EVERY = std::chrono::milliseconds(250);
+		Clock::time_point                                    nextRaidsLook{};
+
+		std::vector<std::uint8_t> RaidsPacket(const std::vector<Protocol::SettlementRaid>& a_raids)
+		{
+			return Protocol::Encode(Protocol::OwnSettlements{ .raids = a_raids, .tellsOwned = false, .tellsRaids = true });
+		}
+
+		// Every raid of our player's with its settlers, when that changed: ahead of any death, in the same queue, so the server knows
+		// whose a death in one is.
+		void TellRaids()
+		{
+			if (NpcSync::LocalPlayer() == 0) {
+				return;
+			}
+			auto now = RaidSettlements::Told();
+			if (now == raidsTold) {
+				return;
+			}
+			Queue(RaidsPacket(now));
+			raidsTold = std::move(now);
+		}
+
 		void ReportDead(Protocol::ActorDeath a_death)
 		{
+			if (IsShareableRef(a_death.refId) && RaidSettlements::DiedInOurs(a_death.refId)) {
+				a_death.ofRaid = true;  // dead in our world alone (common/RaidBook.h)
+				TellRaids();
+			}
 			// Where the corpse lies, when the engine hands us no finite number for it, is told as unknown (all zero): the
 			// server refuses a death with such a spot, and the death is what matters.
 			if (!Protocol::InWorld(a_death.x) || !Protocol::InWorld(a_death.y) || !Protocol::InWorld(a_death.z)) {
@@ -873,6 +905,14 @@ namespace WorldSync
 			if (!a_inWorld) {
 				return false;
 			}
+			// A settler of another player's raid (RaidWard): never for one that died in it, not now for one told as an ordinary death.
+			if (RaidWard::Refuses(a_refId)) {
+				if (!RaidWard::Hides(a_refId)) {
+					return false;
+				}
+				dead.Forget(a_refId);
+				return true;
+			}
 			const auto form = RE::TESForm::GetFormByID(a_refId);
 			if (form && !form->As<RE::Actor>()) {
 				return true;  // not an actor: nothing to kill
@@ -1027,6 +1067,11 @@ namespace WorldSync
 				killsLanding.Forget(a_refId);
 				return;
 			}
+			if (RaidWard::Refuses(a_refId)) {
+				killsLanding.Forget(a_refId);
+				killsLandingFor.erase(report);
+				return;
+			}
 			const auto actor = SaveGuard::LookUp<RE::Actor>(a_refId);
 			const bool there = actor && !actor->IsDeleted();
 			const bool essential = there && IsEssential(actor);
@@ -1101,7 +1146,7 @@ namespace WorldSync
 
 		void TakeDeath(std::uint32_t a_refId, const DeathReports::Report& a_death, bool a_inWorld)
 		{
-			if (!IsShareableRef(a_refId)) {
+			if (!IsShareableRef(a_refId) || RaidWard::Refuses(a_refId)) {
 				return;
 			}
 			const auto now = Clock::now();
@@ -1168,6 +1213,9 @@ namespace WorldSync
 				}
 				// The dying event, as the fall begins: one our game runs may be reported dead now (ReportFalling), with the
 				// killer this event names. Its death event follows at the end of the fall.
+				if (actor && IsShareableRef(id) && !ref->IsPlayerRef()) {
+					RaidSettlements::NoteDeath(id);  // as it falls, and again as it lies: its script takes it off the workbench at once
+				}
 				if (!a_event.dead) {
 					if (actor && IsShareableRef(id)) {
 						std::scoped_lock l{ inboxLock };
@@ -1444,6 +1492,9 @@ namespace WorldSync
 				REX::INFO("WorldSync: {:08X} lives after all: our report of its death was not taken (player {} still runs it); its death is forgotten here", id, NpcSync::Owner(id));
 			}
 			for (const auto& [id, heardAt] : NpcSync::HeardDead()) {
+				if (RaidSettlements::DiedInOurs(id)) {
+					continue;  // killed in a raid of our player's: alive in every other world, and dead in ours
+				}
 				const auto body = LoadedActor(id);
 				const auto ashed = body ? nullptr : AshedCopy(id);
 				const auto actor = body ? body : ashed;
@@ -2283,7 +2334,8 @@ namespace WorldSync
 			facts.workshopItem = WorkshopSync::IsWorkbenchAnchor(a_ref) || WorkshopSync::WorkbenchOf(*a_ref) != nullptr;
 			if (!facts.playerOwned && !facts.workshopItem) {
 				const auto bench = RE::Workshop::FindNearestValidWorkshop(*a_ref);
-				facts.inOwnedSettlement = bench && OwnedByPlayer(bench->GetOwner()) && RE::Workshop::IsLocationWithinBuildableArea(*bench, a_ref->data.location);
+				// Ours through a raid of our player's on it too: what stands there stays the settlement's storage.
+				facts.inOwnedSettlement = bench && RaidSettlements::Owns(bench) && RE::Workshop::IsLocationWithinBuildableArea(*bench, a_ref->data.location);
 			}
 			return LootScope::IsStorage(facts);
 		}
@@ -4723,6 +4775,13 @@ namespace WorldSync
 		EventTap::OnWelcome();  // our hit sink is first again if a plugin moved it, and the other sinks on the sources are listed once
 		reports.Host(a_hostId);     // with a shared story, the host's game speaks for the story (DeathReports::Book::Live)
 		dead.Expect(Clock::now());  // the session's world state follows the welcome
+		// This server knows none of our raids yet: told ahead of all that waits, or a death in one from the last moments of a broken
+		// link would come before its raid, and be everybody's.
+		raidsTold = RaidSettlements::Told();
+		if (!raidsTold->empty()) {
+			std::scoped_lock l{ outgoingLock };
+			outgoing.insert(outgoing.begin(), RaidsPacket(*raidsTold));
+		}
 		lairBook.OnWelcome();       // this session's server may lack what we said before it
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
 	}
@@ -4941,6 +5000,12 @@ namespace WorldSync
 
 	void ApplyRemoteDeath(const Protocol::ActorDeath& a_death)
 	{
+		// One that died in another player's raid lives on in our world (RaidWard), but for a copy placed for one our game has no
+		// reference of (below), which is in no save.
+		const bool ours = Protocol::IsSpawnRef(a_death.refId) || RaidWard::Died(a_death.refId, a_death.raiders);
+		if (!ours && !Spawns::IsAbsent(a_death.refId)) {
+			return;
+		}
 		NpcSync::OnRemoteDeath(a_death.refId);  // what our copy was given goes with its life (RolledGear::Given)
 		if (Protocol::IsSpawnRef(a_death.refId)) {
 			spawnHealths.Forget(a_death.refId);  // a health still waiting is the dead one's, never a later spawn's under its id
@@ -4952,6 +5017,9 @@ namespace WorldSync
 		if (Spawns::IsAbsent(a_death.refId)) {
 			spawnHealths.Forget(a_death.refId);
 			Spawns::ApplyDeath(a_death);
+		}
+		if (!ours) {
+			return;
 		}
 		// The same death again from the player we heard it from: where the corpse came to rest in their game
 		// (Protocol::CORPSE_REST_WINDOW). A report still held kills it there; one done moves our corpse.
@@ -5054,6 +5122,9 @@ namespace WorldSync
 	{
 		MainThread::Assert("WorldSync::ApplyWorldState");
 		const bool inWorld = CanApply();
+		for (const auto& one : a_state.raidDead) {
+			(void)RaidWard::Died(one.settler, one.raiders);  // never killed for it: hidden, or, in a raid of ours, as our world has it
+		}
 		for (const auto id : a_state.deadActors) {
 			TakeDeath(id, DeathReports::Book::Replayed(Clock::now()), inWorld);
 		}
@@ -5083,8 +5154,8 @@ namespace WorldSync
 		}
 		// Now, not as the link comes up: what a game tells before the server's welcome is lost.
 		scriptDoors.ReportOwned();
-		REX::INFO("WorldSync: session state: {} dead, {} container changes from #{}, {} pickups, {} doors, {} quest stages",
-			a_state.deadActors.size(), a_state.containerChanges.size(), a_state.containerFirstIndex, a_state.pickedUp.size(),
+		REX::INFO("WorldSync: session state: {} dead, {} in raids, {} container changes from #{}, {} pickups, {} doors, {} quest stages",
+			a_state.deadActors.size(), a_state.raidDead.size(), a_state.containerChanges.size(), a_state.containerFirstIndex, a_state.pickedUp.size(),
 			a_state.refStates.size(), std::ranges::count_if(a_state.questStages, [](const Protocol::QuestStage& a_stage) { return !QuestTally::IsMarkNumber(a_stage.stage); }));
 		NoticeHistory();
 	}
@@ -5481,6 +5552,10 @@ namespace WorldSync
 	{
 		MainThread::Assert("WorldSync::Frame");
 		PutBackLandedProtections(Clock::now());  // first: a kill the last frame's task queue landed
+		if (const auto at = Clock::now(); at >= nextRaidsLook) {
+			nextRaidsLook = at + RAIDS_EVERY;
+			TellRaids();
+		}
 		Lifts::Frame();
 		CopyWatch::Frame();
 		std::vector<std::uint32_t> newDeaths;
@@ -6037,6 +6112,7 @@ namespace WorldSync
 		scriptedMoves.Clear();
 		std::scoped_lock o{ outgoingLock };
 		outgoing.clear();
+		raidsTold.reset();
 	}
 
 	std::pair<std::vector<std::uint8_t>, std::uint32_t> SaveResyncPoint()

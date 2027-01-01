@@ -46,8 +46,6 @@ namespace VehicleModels
 		//   2212061: lock +1873020, ID 2277691; unlock +1873040, ID 2277692; both on the pointer at bhkWorld +60), and so do we.
 		//   Two bodies of one group don't touch (+1887D50, ID 2278061), and one of group 0 touches everything.
 		// - Actor::GetCurrentCollisionGroup (+C811E0, ID 2229993) says 0 without a character controller.
-		constexpr REL::ID WORLD_LOCK{ 2277691 };
-		constexpr REL::ID WORLD_UNLOCK{ 2277692 };
 		// A stand-in while we have a vehicle of our own, read in 1.11.240: the character controller hangs on no node, so SetCollisionGroup
 		// doesn't reach it. The engine sets a controller's group by +18955E0 (its filter's high 16 bits, and those of a list of filters
 		// it holds). For the player it does so on three things under the world's write lock (+D5B770): the controller, a second body
@@ -267,33 +265,7 @@ namespace VehicleModels
 			return { all, added };
 		}
 
-		// The world's write lock, held over a SetCollisionGroup. AddObjects and RemoveObjects take it themselves: never within.
-		class WorldLock
-		{
-		public:
-			explicit WorldLock(RE::bhkWorld& a_world) :
-				world(a_world.GetWorld())
-			{
-				static REL::Relocation<void (*)(RE::hknpBSWorld*)> lock{ WORLD_LOCK };
-				if (world) {
-					lock(world);
-				}
-			}
-			~WorldLock()
-			{
-				static REL::Relocation<void (*)(RE::hknpBSWorld*)> unlock{ WORLD_UNLOCK };
-				if (world) {
-					unlock(world);
-				}
-			}
-			WorldLock(const WorldLock&) = delete;
-			WorldLock& operator=(const WorldLock&) = delete;
-
-			explicit operator bool() const { return world != nullptr; }
-
-		private:
-			RE::hknpBSWorld* world;
-		};
+		using Collisions::WorldLock;
 
 		void SetGroup(Vehicle& a_vehicle, std::uint32_t a_group)
 		{

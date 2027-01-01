@@ -9,6 +9,7 @@
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
 #include "game/SuitBook.h"
+#include "game/RaidSettlements.h"
 #include "game/RetryBudget.h"
 #include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
@@ -111,13 +112,11 @@ namespace ParkedSuits
 			}
 		}
 
-		// In the build area of a settlement our player owns, as WorldSync's IsStorage asks it of a container.
+		// In the build area of a settlement our player owns or raids, as WorldSync's IsStorage asks it of a container.
 		bool InOwnSettlement(RE::TESObjectREFR* a_frame)
 		{
 			const auto bench = RE::Workshop::FindNearestValidWorkshop(*a_frame);
-			const auto owner = bench ? bench->GetOwner() : nullptr;
-			const bool ours = owner && (owner->GetFormID() == 0x00000007 || owner->GetFormID() == 0x0001C21C);  // the player's NPC, PlayerFaction
-			return ours && RE::Workshop::IsLocationWithinBuildableArea(*bench, a_frame->data.location);
+			return bench && RaidSettlements::Owns(bench) && RE::Workshop::IsLocationWithinBuildableArea(*bench, a_frame->data.location);
 		}
 
 		// Our player got into a suit or out of it, or put a piece on it: theirs, from now. For one a plugin placed the server

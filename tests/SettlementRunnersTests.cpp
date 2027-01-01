@@ -415,6 +415,34 @@ TEST("server runners: a host who becomes the owner runs it once everyone has lef
 	CHECK(pieces == 1);
 }
 
+TEST("server runners: a host who lost the settlement leaves it to the friend who owns it, and only the host's world keeps the host's pieces")
+{
+	// The end of a raid that made no outpost (src/game/RaidHold.h), with a third player who owns nothing.
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	JoinAs(f, 1, "Host", HOST);
+	JoinAs(f, 2, "Bob", 0x22);
+	JoinAs(f, 3, "Carol", 0x33);
+	At(f, 1, 1000.0f);
+	At(f, 2, 500000.0f);
+	At(f, 3, 500000.0f);
+	Owns(f, 1, { SANCTUARYS });
+	Owns(f, 2, { SANCTUARYS });
+	Owns(f, 3, {});
+	Builds(f, 1, PIECE, SANCTUARY);
+	Builds(f, 1, PIECE + 1, RED_ROCKET);
+	Clear(f, { 1, 2, 3 });
+
+	Owns(f, 1, {});
+	CHECK(Tables(Received(f, 3)).empty());  // the host stands there still
+	At(f, 1, 500000.0f);
+	std::vector<std::vector<std::uint8_t>> got;
+	REQUIRE(Await(f, 3, MT::kSettlementRunners, got));
+	CHECK((Scrapped(got) == std::vector<std::uint32_t>{ PIECE }));  // not what stands elsewhere
+	CHECK((Scrapped(Received(f, 2)) == std::vector<std::uint32_t>{ PIECE }));
+	CHECK(Scrapped(Received(f, 1)).empty());
+}
+
 TEST("server runners: with the rule off nobody runs anything")
 {
 	Fixture f{ Hosted(false) };

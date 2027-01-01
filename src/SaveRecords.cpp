@@ -14,6 +14,8 @@
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/RadiantSync.h"
+#include "game/RaidDeaths.h"
+#include "game/RaidSettlements.h"
 #include "game/RemotePlayers.h"
 #include "game/ResourceMirror.h"
 #include "game/ResyncRecord.h"
@@ -199,6 +201,11 @@ namespace SaveRecords
 				.save = &Of<&Storage::SaveGear>,
 				.load = [](std::uint32_t a_version, const Bytes& a_bytes, const ToOurs& a_toOurs) { Storage::LoadGear(a_version, a_bytes, a_toOurs); },
 				.revert = &Storage::RevertRecord },
+			// Our raids on settlements underway, and who died in one (RaidDeaths): their deaths are never told as anybody else's.
+			Row{ .tag = 'RAID', .name = "our raids' dead", .oldest = RaidDeaths::VERSION, .newest = RaidDeaths::VERSION, .longest = RaidDeaths::MAX_LENGTH, .kept = true,
+				.save = &Of<&RaidSettlements::SaveRecord>,
+				.load = [](std::uint32_t, const Bytes& a_bytes, const ToOurs& a_toOurs) { RaidSettlements::LoadRecord(a_bytes, a_toOurs); },
+				.revert = &RaidSettlements::RevertRecord },
 		};
 
 		static_assert(SaveTable::Whole(ROWS));

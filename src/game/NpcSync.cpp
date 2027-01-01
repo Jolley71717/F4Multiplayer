@@ -58,6 +58,7 @@
 #include "game/QuestPutBack.h"
 #include "game/QuestStageLayout.h"
 #include "game/QuestSync.h"
+#include "game/RaidWard.h"
 #include "game/RealTime.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -813,7 +814,7 @@ namespace NpcSync
 		std::uint32_t ShouldHandOff(RE::Actor* a_actor, std::uint32_t a_id, Clock::time_point a_now)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			if (handOffBook.Lately(a_id, a_now)) {
+			if (RaidWard::Ours(a_id) || handOffBook.Lately(a_id, a_now)) {  // nobody else takes a settler of our raid
 				return 0;
 			}
 			if (a_id == talkingTo || Dialogue::Holds(a_actor) || PlacedScenes::Holds(a_id) || IsOurCompanion(a_actor) || a_actor->currentCombatTarget.get().get() == player ||
@@ -883,7 +884,7 @@ namespace NpcSync
 			const bool anyNear = std::ranges::any_of(a_friends, [&](const FriendNear& a_friend) {
 				return RemoteEdits::Within(RemoteEdits::Distance(at, a_friend.facts.at), FriendlyHandOff::FRIEND_WITHIN);
 			});
-			if (!anyNear || RemoteEdits::Within(RemoteEdits::Distance(at, us), FriendlyHandOff::RUNNER_FROM)) {
+			if (!anyNear || RaidWard::Ours(a_id) || RemoteEdits::Within(RemoteEdits::Distance(at, us), FriendlyHandOff::RUNNER_FROM)) {
 				friendly.Forget(a_id);
 				return 0;
 			}
@@ -1250,6 +1251,7 @@ namespace NpcSync
 			WeaponFire::SetOurCompanions(std::move(companions));
 			const auto waited = QuestSync::WaitedNpcs();
 			const auto placed = PlacedNpcs();
+			std::vector<std::uint32_t> raidOff;  // ours, settlers of another player's raid (RaidWard::Spares)
 			std::vector<std::uint32_t> placedOff;  // ours, moved to their marker by our own script (QuestPutBack::LetsGo)
 			questHold.Keep([&](std::uint32_t a_id) { return waited.contains(a_id); });
 			if (lists) {
@@ -1311,14 +1313,20 @@ namespace NpcSync
 					}
 					if (owner == localId) {
 						NoteOwnedAi(actor, id, fightingStandIns);
-						if (LeftAtMarker(placed, id)) {
+						// A settler of another player's raid, which our game ran as the raid began: let go, for the raider's game to run.
+						// Shielded here, it would never fall, and the raid would not end. Not one our player talks to or commands.
+						const bool kept = id == talkingTo || IsOurCompanion(actor) || std::ranges::contains(holding, id) ||
+						                  std::ranges::any_of(commanding, [&](const SettlerCommand::Judged& a_settler) { return a_settler.id == id; });
+						if (!kept && RaidWard::Spares(id)) {
+							raidOff.push_back(id);
+						} else if (LeftAtMarker(placed, id)) {
 							placedOff.push_back(id);
 						} else if (const auto nearer = ShouldHandOff(actor, id, a_now)) {
 							friendly.Forget(id);
 							handOff.push_back({ id, nearer });
 						} else if (const auto beside = ShouldHandToFriend(actor, id, friendsNear, a_now)) {
 							friendlyOff.push_back({ id, beside });
-						} else if (!offers && PauseHandOff::Decide(stoppedFor, PauseFactsOf(actor, id, a_now), friends) == PauseHandOff::Why::kRelease) {
+						} else if (!offers && !RaidWard::Ours(id) && PauseHandOff::Decide(stoppedFor, PauseFactsOf(actor, id, a_now), friends) == PauseHandOff::Why::kRelease) {
 							pausedOff.push_back(id);
 						} else if (offers) {
 							// Our companion now, run here already for another reason (talked to before the recruit): claimed again
@@ -1348,6 +1356,10 @@ namespace NpcSync
 					// the host's game the claim undoes one an older build saved by mistake (Dogmeat, taken for dead as he went down).
 					const bool essential = WorldSync::IsEssential(actor);
 					const bool companion = IsOurCompanion(actor);
+					// A settler of another player's raid is theirs to run, or nobody's; one that died in it is nobody's (RaidWard).
+					if (!companion && RaidWard::Spares(id)) {
+						continue;
+					}
 					// Our companion another game runs is not taken from it while a friend talks to it (their status names it,
 					// TalkOwner): the conversation is theirs, and the server refuses that takeover too (Server.cpp's handleClaims).
 					// Our claim goes once it is over.
@@ -1402,6 +1414,10 @@ namespace NpcSync
 						left->marker, left->markerCell);
 				}
 			};
+			for (const auto id : raidOff) {
+				handOver(id, HandOffClaim::Kind::kNearer, 0);
+				REX::INFO("NpcSync: letting {:08X} go: it is a settler of another player's raid, whose game runs it", id);
+			}
 			for (const auto id : placedOff) {
 				saidPlaced(id);
 				handOver(id, HandOffClaim::Kind::kNearer, 0);
@@ -4163,6 +4179,10 @@ namespace NpcSync
 			if (absentFought.size() < 1024 && absentFought.insert(a_refId).second) {
 				REX::INFO("NpcSync: {:08X} is player {}'s, and our game has no reference of it: it stays theirs to run (what we hit is our copy of it); our hits reach it there as damage", a_refId, owner);
 			}
+			return;
+		}
+		// A settler of another player's raid stays the raider's to run: our hits reach it there as damage (RaidWard).
+		if (owner != localId && RaidWard::Spares(a_refId)) {
 			return;
 		}
 		const auto claim = claimBook.OnHit(a_refId, owner, localId, now);

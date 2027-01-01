@@ -44,6 +44,7 @@
 #include "NpcSeats.h"
 #include "SessionLevel.h"
 #include "ClearedJunk.h"
+#include "RaidBook.h"
 #include "SettlementRunners.h"
 #include "SettlerJobs.h"
 #include "AliasPieces.h"

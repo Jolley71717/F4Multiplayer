@@ -43,6 +43,7 @@ namespace ServerParts
 				}
 				frameUses.Restore(saved->frameUses, saved->framesLeft);
 				deadActors.insert(saved->deadActors.begin(), saved->deadActors.end());
+				raidBook.Restore(saved->raidDead);
 				for (const auto id : saved->healable) {
 					if (deadActors.contains(id)) {
 						healable.insert(id);
@@ -371,6 +372,7 @@ namespace ServerParts
 		}
 		snapshot.access = storageAccess.All();
 		snapshot.settlementRunners = settlementRunners.Message().runners;
+		snapshot.raidDead = raidBook.AllDead();
 		for (const auto& [id, destruction] : destructions) {
 			snapshot.destructions.push_back(destruction);
 		}
@@ -574,6 +576,7 @@ namespace ServerParts
 		settlementRunners.Clear();
 		clearedPieces.Clear();
 		clearedFullLogged = false;
+		raidBook.Clear();
 		storageShutDue = true;
 		pileDone = 0;
 		pileWaiting.clear();

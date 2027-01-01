@@ -9,6 +9,35 @@
 // The physics bodies under a reference's 3D, walked as MovedObjects and RackDisplays walk them.
 namespace Collisions
 {
+	// The physics world's write lock (+1873020, ID 2277691; unlock +1873040, ID 2277692), held over a change of a body's filter or
+	// group (VehicleModels.cpp has the reading). Adding and removing bodies take it themselves: never within.
+	class WorldLock
+	{
+	public:
+		explicit WorldLock(RE::bhkWorld& a_world) :
+			world(a_world.GetWorld())
+		{
+			static REL::Relocation<void (*)(RE::hknpBSWorld*)> lock{ REL::ID(2277691) };
+			if (world) {
+				lock(world);
+			}
+		}
+		~WorldLock()
+		{
+			static REL::Relocation<void (*)(RE::hknpBSWorld*)> unlock{ REL::ID(2277692) };
+			if (world) {
+				unlock(world);
+			}
+		}
+		WorldLock(const WorldLock&) = delete;
+		WorldLock& operator=(const WorldLock&) = delete;
+
+		explicit operator bool() const { return world != nullptr; }
+
+	private:
+		RE::hknpBSWorld* world;
+	};
+
 	// Every collision object under a_root (a walk of at most HavokNan::NODE_LIMIT nodes), depth first. a_each may return
 	// false to stop the walk. a_stack is the walk's own (emptied first): a caller that walks every frame keeps one, so the
 	// walk allocates nothing once it has grown.

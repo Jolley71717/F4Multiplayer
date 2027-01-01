@@ -76,6 +76,13 @@ namespace ServerParts
 				dead.push_back(ref);
 			}
 		}
+		// Not those of the receiver's own raids: their world has each one dead, or, from before the raid, alive, and is right.
+		std::vector<Protocol::RaidDead> raidDead;
+		for (auto& one : raidBook.AllDead()) {
+			if (!RaidBook::RealFor(one.raiders, receiverId)) {
+				raidDead.push_back(std::move(one));
+			}
+		}
 		// Not the receiver's own pickups: their game has those already, in an inventory or dropped again where they lie now
 		// (as the same reference, for a plugin's persistent item), and would take a dropped one away as a friend's pickup.
 		// A save from before they picked one up has it lying where it was placed: theirs to pick up again.
@@ -133,11 +140,12 @@ namespace ServerParts
 				send(a_to, Protocol::Encode(Protocol::PileMarks{ std::move(marks) }), true);
 			}
 		}
-		const auto longest = (std::max)({ dead.size(), containerChanges.size() - containerFrom, picked.size(), states.size(), questStages.size() });
+		const auto longest = (std::max)({ dead.size(), raidDead.size(), containerChanges.size() - containerFrom, picked.size(), states.size(), questStages.size() });
 		std::size_t offset = 0;
 		do {
 			Protocol::WorldState world;
 			world.deadActors = slice(dead, offset);
+			world.raidDead = slice(raidDead, offset);
 			world.containerFirstIndex = static_cast<std::uint32_t>((std::min)(containerChanges.size(), containerFrom + offset));
 			world.containerChanges = slice(containerChanges, offset, containerFrom);
 			if (receiver != players.end()) {
@@ -208,7 +216,7 @@ namespace ServerParts
 		std::size_t healths = 0;
 		npcHealths.ForEach([&](std::uint32_t a_ref, float a_fraction, float a_maximum) {
 			const auto owner = actorOwners.find(a_ref);
-			if (owner == actorOwners.end() || owner->second.playerId == receiverId || deadActors.contains(a_ref)) {
+			if (owner == actorOwners.end() || owner->second.playerId == receiverId || isDead(a_ref)) {
 				return;
 			}
 			send(a_to, Protocol::Encode(Protocol::ActorHealth{ a_ref, a_fraction, 0, 0, a_maximum }, Protocol::MessageType::kActorHealth), true);

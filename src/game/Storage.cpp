@@ -13,6 +13,7 @@
 #include "game/LootScope.h"
 #include "game/LootSync.h"
 #include "game/OpenMenus.h"
+#include "game/RaidSettlements.h"
 #include "game/SaveGuard.h"
 #include "game/StashWorld.h"
 #include "game/StorageDev.h"
@@ -909,14 +910,11 @@ namespace Storage
 		}
 
 		// A settlement's workbench the host's game lists: only one of a settlement the host owns (a workbench whose
-		// settlement is a friend's in their save, not the host's, stays theirs). WorkshopScript.SetOwnedByPlayer(true), the
-		// way a settlement becomes the player's, makes the player's NPC the workbench's owner (SetActorOwner), and losing it
-		// clears that (SetActorOwner(none)). On a save from normal play the workbenches' owner matched the script's own
-		// OwnedByPlayer on all 23 (the rig, 2026-11-04). PlayerFaction counts too, as for the other storage the player owns.
+		// settlement is a friend's in their save, not the host's, stays theirs), one they are raiding themselves included
+		// (RaidHold.h).
 		bool OwnBench(RE::TESObjectREFR* a_ref)
 		{
-			const auto owner = a_ref ? a_ref->GetOwner() : nullptr;
-			return owner && (owner->GetFormID() == 0x00000007 || owner->GetFormID() == 0x0001C21C);  // the player's NPC, PlayerFaction
+			return RaidSettlements::Owns(a_ref);
 		}
 
 		// Our listing of a container, the workbench among them (SharedBench says it is storage while it is made). Our player's
