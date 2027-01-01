@@ -1,7 +1,7 @@
 {
  "release": "0.48.0",
  "known_issues": [],
- "updated": "2027-01-01T08:51:02+00:00",
+ "updated": "2027-01-01T09:58:02+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1222,7 +1222,7 @@
    "title": "Friend isn't made a Minuteman when the host says yes to Preston before Sturges's talk",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
+   "stage": 5,
    "note": ""
   },
   {
@@ -4159,15 +4159,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "gt5t3",
-   "title": "Engine ids test fails for 1.10.980 and 1.10.984 when every version's address file is there",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Out in 0.46.0",
-   "pr": 1445
   },
   {
    "id": "gve2",
