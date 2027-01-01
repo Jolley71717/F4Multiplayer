@@ -157,6 +157,48 @@ TEST("settlement runners: a change waits while anybody stands there")
 	CHECK((book.Decide(true, 1, NOBODY, ALONE) == Changes{ { SANCTUARY, 1, 2 } }));
 }
 
+TEST("settlement runners: one won by both during the session is the host's, whoever's game tells of it first")
+{
+	using namespace std::chrono_literals;
+	const SettlementRunners::Clock::time_point start{};
+	SettlementRunners::Book                    book;
+	book.Report(1, {}, start);
+	book.Report(2, { RED_ROCKETS }, start);
+	CHECK((book.Decide(true, 1, SOMEBODY, ALONE, start) == Changes{ { RED_ROCKET, 0, 2 } }));  // what they came with waits for nothing
+	book.Report(2, { SANCTUARYS, RED_ROCKETS }, start + 100s);
+	CHECK(book.Decide(true, 1, SOMEBODY, ALONE, start + 100s).empty());
+	book.Report(1, { SANCTUARYS }, start + 104s);
+	CHECK((book.Decide(true, 1, SOMEBODY, ALONE, start + 104s) == Changes{ { SANCTUARY, 0, 1 } }));
+	CHECK((book.Message().runners == Runners{ { RED_ROCKET, 2 } }));
+}
+
+TEST("settlement runners: one a friend alone wins during the session is theirs once the host's game had time to say")
+{
+	using namespace std::chrono_literals;
+	const SettlementRunners::Clock::time_point start{};
+	SettlementRunners::Book                    book;
+	book.Report(1, {}, start);
+	book.Report(2, {}, start);
+	book.Report(2, { SANCTUARYS }, start + 100s);
+	CHECK(book.Decide(true, 1, SOMEBODY, ALONE, start + 119s).empty());
+	book.Report(2, { SANCTUARYS }, start + 119s);  // told again (a load): no new wait
+	CHECK((book.Decide(true, 1, SOMEBODY, ALONE, start + 120s) == Changes{ { SANCTUARY, 0, 2 } }));
+
+	// Lost and won again is won anew.
+	SettlementRunners::Book again;
+	again.Report(1, {}, start);
+	again.Report(2, { SANCTUARYS }, start);
+	again.Report(2, {}, start + 10s);
+	again.Report(2, { SANCTUARYS }, start + 50s);
+	CHECK(again.Decide(true, 1, SOMEBODY, ALONE, start + 60s).empty());
+
+	// A dedicated server has no host's game to wait for.
+	SettlementRunners::Book dedicated;
+	dedicated.Report(2, {}, start);
+	dedicated.Report(2, { SANCTUARYS }, start + 1s);
+	CHECK(dedicated.Decide(false, 0, SOMEBODY, ALONE, start + 1s).size() == 1);
+}
+
 TEST("settlement runners: one who left or lost the settlement stays named until somebody else is to run it")
 {
 	SettlementRunners::Book book;
@@ -382,6 +424,32 @@ TEST("server runners: with the rule off nobody runs anything")
 	Owns(f, 1, {});
 	Owns(f, 2, { SANCTUARYS });
 	CHECK(Tables(Received(f, 1)).empty());
+}
+
+TEST("server runners: a settlement host and friend win together is the host's though the friend's game tells first")
+{
+	using namespace std::chrono_literals;
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	JoinAs(f, 1, "Host", HOST);
+	const auto bob = JoinAs(f, 2, "Bob", 0x22);
+	At(f, 1, 1500.0f);
+	At(f, 2, 1000.0f);
+	Owns(f, 1, {});
+	Owns(f, 2, {});
+	Clear(f, { 1, 2 });
+	Owns(f, 2, { SANCTUARYS });
+	f.Advance(4s);
+	Owns(f, 1, { SANCTUARYS });
+	f.Advance(60s);
+	Sync(f, 1);
+	CHECK(Tables(Received(f, 1)).empty());  // the host's: no friend is ever named
+	Owns(f, 2, { SANCTUARYS, RED_ROCKETS });  // one the host doesn't get
+	CHECK(Tables(Received(f, 2)).empty());
+	f.Advance(21s);
+	std::vector<std::vector<std::uint8_t>> got;
+	REQUIRE(Await(f, 2, MT::kSettlementRunners, got));
+	CHECK((Tables(got) == std::vector<Runners>{ { { RED_ROCKET, bob } } }));
 }
 
 TEST("settlement runners: a settler is the word of whoever runs the settlement, and the host's with nobody named")

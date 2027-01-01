@@ -837,7 +837,7 @@ namespace ServerParts
 			return;
 		}
 		if (const auto report = Protocol::DecodeOwnSettlements(a_data)) {
-			settlementRunners.Report(a_player.id, report->owned);
+			settlementRunners.Report(a_player.id, report->owned, Clock::now());
 			decideRunners();
 		}
 	}
@@ -880,7 +880,7 @@ namespace ServerParts
 		};
 		const auto before = settlementRunners.Message();
 		const auto changes = settlementRunners.Decide(options.hostIdentity != 0, host ? host->id : 0, stands,
-			[&](std::uint32_t a_bench, std::uint32_t a_player) { return workshop.OthersBuiltAt(a_player, a_bench); });
+			[&](std::uint32_t a_bench, std::uint32_t a_player) { return workshop.OthersBuiltAt(a_player, a_bench); }, Clock::now());
 		if (changes.empty()) {
 			return;
 		}
