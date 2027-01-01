@@ -21,7 +21,7 @@ namespace ItemCopies
 	// an explosion, a hazard, an activator, a container, furniture).
 	[[nodiscard]] LootScope::Item KindOf(const RE::TESForm* a_form);
 
-	// A bobblehead or a magazine (the FeaturedItem keyword): each player collects their own.
+	// The FeaturedItem keyword: bobbleheads and magazines, and a few guns (DropBook::Collected).
 	[[nodiscard]] bool Featured(const RE::TESForm* a_form);
 
 	// Our game's form of that ID, only if it is an item an inventory holds (KindOf). Whatever another game names as an

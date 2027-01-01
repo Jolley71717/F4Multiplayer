@@ -36,6 +36,22 @@ TEST("drop book: weapons, armor, ammo, aid and junk are given; keys, notes, book
 	CHECK(DropBook::Judge(Facts(Item::kOther)) == Givable::kNotItem);
 }
 
+TEST("drop book: a gun or armor with the featured keyword is given and taken as any other, a bobblehead is not")
+{
+	// The Broadsider, the Deliverer, the Silver Shroud's costume and the Tesla cannon of its Creation all have it.
+	for (const auto kind : { Item::kWeapon, Item::kArmor }) {
+		auto unique = Facts(kind);
+		unique.featured = true;
+		CHECK(DropBook::Judge(unique) == Givable::kGive);
+		CHECK(DropBook::Receivable(kind, true));
+		unique.questItem = true;  // a quest may still hold on to it
+		CHECK(DropBook::Judge(unique) == Givable::kQuest);
+	}
+	for (const auto kind : { Item::kMisc, Item::kAid, Item::kBook, Item::kKey }) {
+		CHECK(!DropBook::Receivable(kind, true));
+	}
+}
+
 TEST("drop book: a quest item, or one whose base or a mod exists in our game only, stays ours")
 {
 	auto quest = Facts(Item::kWeapon);

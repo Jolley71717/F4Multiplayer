@@ -4653,7 +4653,8 @@ So players give each other items by dropping them, and the server decides who ha
   code), so the drops act only in a frame where one of them is (`DropBook::MoveStarting`). Each drop that makes way so
   logs which trigger it was: a move, a loading screen, or its cell going.
 - Not given, staying on the giver's ground in their game only (said once a session): keys, notes,
-  holotapes, books, bobbleheads, magazines (everyone collects their own), quest items (below), an item whose base
+  holotapes, books, bobbleheads, magazines (everyone collects their own; a gun or armor that only has their `FeaturedItem`
+  keyword, as the Broadsider and the Tesla cannon do, is given: `DropBook::Collected`), quest items (below), an item whose base
   or a mod was made at runtime (no other game has it: `DropBook::Judge`), more than one reference holds.
   Caps can't be dropped in Fallout 4: they still go through a container (shared as before).
   A quest item is what the game won't let its player drop: an item in a quest alias with the quest-object flag

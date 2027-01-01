@@ -31,7 +31,7 @@ namespace DropBook
 	struct ItemFacts
 	{
 		LootScope::Item kind = LootScope::Item::kOther;
-		bool            featured = false;     // a bobblehead or a magazine
+		bool            featured = false;     // the FeaturedItem keyword (Collected)
 		bool            questItem = false;    // a quest holds on to it (QuestHolds)
 		bool            runtimeBase = false;  // its base form was made at runtime (FF......): no other game has it
 		bool            runtimeMod = false;   // one of its mods was (a mod made at runtime, which ModsOn leaves out)
@@ -66,13 +66,20 @@ namespace DropBook
 		kTooMany,      // more than one dropped reference holds
 	};
 
+	// Whether each player collects their own: a bobblehead or a magazine. Their keyword only makes the game show the item up
+	// close, so a gun or a piece of armor can have it too (the Tesla cannon of its Creation), and that is given as any other.
+	constexpr bool Collected(LootScope::Item a_kind, bool a_featured)
+	{
+		return a_featured && a_kind != LootScope::Item::kWeapon && a_kind != LootScope::Item::kArmor;
+	}
+
 	constexpr Givable Judge(const ItemFacts& a_item)
 	{
 		using LootScope::Item;
 		if (!LootScope::IsInventory(a_item.kind)) {
 			return Givable::kNotItem;
 		}
-		if (a_item.kind == Item::kKey || a_item.kind == Item::kNote || a_item.kind == Item::kBook || a_item.featured) {
+		if (a_item.kind == Item::kKey || a_item.kind == Item::kNote || a_item.kind == Item::kBook || Collected(a_item.kind, a_item.featured)) {
 			return Givable::kPersonal;
 		}
 		if (a_item.questItem) {
