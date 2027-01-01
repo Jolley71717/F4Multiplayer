@@ -45,6 +45,7 @@
 #include "SessionLevel.h"
 #include "ClearedJunk.h"
 #include "RaidBook.h"
+#include "RaidGoals.h"
 #include "SettlementRunners.h"
 #include "SettlerJobs.h"
 #include "AliasPieces.h"

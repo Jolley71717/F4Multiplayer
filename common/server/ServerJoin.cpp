@@ -548,6 +548,9 @@ namespace ServerParts
 		if (options.rules.sharedWorkshop || !raidBook.Raids().empty()) {
 			send(a_player.key, Protocol::Encode(runnersAndRaids()), true);
 		}
+		for (const auto& goals : raidGoals.All()) {
+			send(a_player.key, Protocol::Encode(goals), true);
+		}
 		if (options.rules.sharedWorkshop) {
 			for (const auto& cleared : clearedPieces.Messages()) {
 				send(a_player.key, Protocol::Encode(cleared, Protocol::MessageType::kClearedPieces), true);

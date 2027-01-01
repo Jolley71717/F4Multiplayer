@@ -577,6 +577,8 @@ namespace ServerParts
 		clearedPieces.Clear();
 		clearedFullLogged = false;
 		raidBook.Clear();
+		raidGoals.Clear();
+		raidGoalsRefusedLogged = false;
 		storageShutDue = true;
 		pileDone = 0;
 		pileWaiting.clear();

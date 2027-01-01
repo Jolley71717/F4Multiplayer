@@ -243,6 +243,8 @@ namespace ServerParts
 		ClearedJunk::Book                                     clearedPieces;      // what those friends had scrapped there before the session (not saved: their games say again)
 		bool                                                  clearedFullLogged = false;
 		RaidBook::Book                                        raidBook;  // the players' raids on settlements, and who died in them (dead for the raiders alone; saved)
+		RaidGoals::Book                                       raidGoals;  // what those raids ask of their raiders (not saved: their games say again)
+		bool                                                  raidGoalsRefusedLogged = false;
 		SettlerTransfers::Heard                               hostSettlements;  // the host's settlements and Local Leader rank, as its game said (the same)
 		RadioBook::PipBoys                                    pipBoys;        // whose Pip-Boy radio is on, and where (not saved)
 		RadioBook::Tapes                                      tapes;          // who plays a holotape, and what of it (not saved)
@@ -862,6 +864,7 @@ namespace ServerParts
 		void  forgetTold(const Which& a_which, ConnectionKey a_except);  // all three
 		void handleHostSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleOwnSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleRaidGoals(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleClearedPieces(Player& a_player, std::span<const std::uint8_t> a_data);
 		void decideRunners();
 		[[nodiscard]] Protocol::SettlementRunners runnersAndRaids() const;

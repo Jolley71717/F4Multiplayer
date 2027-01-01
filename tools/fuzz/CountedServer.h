@@ -59,6 +59,7 @@
 #include "GroupBook.h"
 #include "NpcNames.h"
 #include "NpcSeats.h"
+#include "RaidGoals.h"
 #include "SettlementRunners.h"
 #include "SettlerJobs.h"
 #include "StorageAccess.h"

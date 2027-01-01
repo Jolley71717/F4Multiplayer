@@ -866,6 +866,35 @@ namespace ServerParts
 		log(std::format("server: player {} has {} raids on settlements underway, the session {}", a_player.id,
 			std::ranges::count(raidBook.Raids(), a_player.id, &Protocol::SettlementRaid::raider), raidBook.Raids().size()));
 		broadcast(Protocol::Encode(runnersAndRaids()), true, 0);
+		for (const auto& gone : raidGoals.Gone(raidBook.Raids())) {
+			broadcast(Protocol::Encode(gone), true, a_player.key);  // (one told how it ended is no longer there)
+		}
+	}
+
+	// What a raid asks of its raider now, or how it ended, for the others' notices (common/RaidGoals.h). Whatever the session shares, as
+	// the raids themselves are.
+	void ServerRun::handleRaidGoals(Player& a_player, std::span<const std::uint8_t> a_data)
+	{
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto goals = Protocol::DecodeRaidGoals(a_data);
+		if (!goals || goals->quest == 0) {
+			return;
+		}
+		goals->raider = a_player.id;
+		switch (raidGoals.Take(*goals, raidBook.Raids())) {
+		case RaidGoals::Took::kNews:
+			broadcast(Protocol::Encode(*goals), true, a_player.key);
+			break;
+		case RaidGoals::Took::kSame:
+			break;
+		case RaidGoals::Took::kRefused:
+			if (!std::exchange(raidGoalsRefusedLogged, true)) {
+				log(std::format("server: player {} told of a raid of quest {:08X} that is not underway; not passed on", a_player.id, goals->quest));
+			}
+			break;
+		}
 	}
 
 	// What the runner of a settlement had scrapped there of the settlement's own things, before the session: from their game alone.
