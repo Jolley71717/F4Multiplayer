@@ -86,6 +86,7 @@
 #include "game/Storage.h"
 #include "game/StorageGuard.h"
 #include "game/Story.h"
+#include "game/TellGate.h"
 #include "game/Traps.h"
 #include "game/WeaponFire.h"
 #include "game/UnrunBlows.h"
@@ -332,6 +333,7 @@ namespace WorldSync
 		Clock::time_point                                     nextWentBackLook{};
 		std::uint32_t                                         wentBackLocked = 0;
 		DoorShare::Book                                        refBook;      // what the session last said of each door: a world state's repeats aren't applied again
+		TellGate::Gate                                         tellGate;     // no door's state is said, nor noted as said, before the welcome and the session's word
 		DoorShare::Refused                                     refusedStates;  // friends' live reports refused as they came, offered again (Frame)
 		std::uint32_t                                          refStatesRetaken = 0;  // ... taken later, their stand-in near by then
 		struct DoorShares
@@ -3629,6 +3631,12 @@ namespace WorldSync
 			return std::nullopt;
 		}
 
+		// Whether a door's state found here may be said now, and so noted as said (TellGate).
+		bool MaySay(Clock::time_point a_now)
+		{
+			return tellGate.MaySay(a_now);
+		}
+
 		bool SessionHasUnlocked(std::uint32_t a_id)
 		{
 			const auto known = refBook.Known(a_id);
@@ -3689,6 +3697,7 @@ namespace WorldSync
 				look.seen = look.changed = !known || known->open != Protocol::RefState::kYes;
 			}
 			look.paced = !a_entry.pace.May(a_now);
+			look = TellGate::Held(look, MaySay(a_now));
 			const auto said = DoorShare::OnLook(look);
 			if (DoorShare::OursSupersedes(said)) {
 				refusedStates.Settled(a_id);  // a friend's older report refused before isn't offered over ours
@@ -4473,7 +4482,7 @@ namespace WorldSync
 				look.open = state && state->open == Protocol::RefState::kYes;
 				look.passed = std::ranges::any_of(row.opened, [&](std::uint16_t a_stage) { return QuestStageLayout::IsStageDone(quest, a_stage); });
 				look.sessionUnlocked = SessionHasUnlocked(id);
-				switch (storyDoors[i].See(look, a_now)) {
+				switch (TellGate::Held(storyDoors[i].See(look, a_now), MaySay(a_now))) {
 				case ScriptDoors::StoryDoor::Do::kTell: {
 					Protocol::RefState told = *state;
 					told.locked = Protocol::RefState::kNo;
@@ -4813,13 +4822,17 @@ namespace WorldSync
 		ResolveLairDoors();
 	}
 
-	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId)
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId, bool a_sameSession)
 	{
 		friendlyFire = a_friendlyFire;
 		lootRule.OnWelcome(a_perPlayerLoot);
 		EventTap::OnWelcome();  // our hit sink is first again if a plugin moved it, and the other sinks on the sources are listed once
 		reports.Host(a_hostId);     // with a shared story, the host's game speaks for the story (DeathReports::Book::Live)
 		dead.Expect(Clock::now());  // the session's world state follows the welcome
+		if (tellGate.Welcome(a_sameSession, Clock::now())) {
+			watched.clear();  // what waits to be said is of a world of our own, or another session's
+			refBook.Clear();
+		}
 		lairBook.OnWelcome();       // this session's server may lack what we said before it
 		for (auto& elevator : elevators) {
 			elevator.OnWelcome();  // nor what elevators work here
@@ -5165,6 +5178,7 @@ namespace WorldSync
 			TakeDeath(id, DeathReports::Book::Replayed(Clock::now()), inWorld);
 		}
 		dead.Settle();
+		tellGate.StateTaken();
 		// The server sends the changes our world doesn't have: those made since our save. Our own
 		// are skipped (see ContainerLedger::Receiver).
 		engine.inWorld = inWorld;
@@ -6048,7 +6062,7 @@ namespace WorldSync
 		return std::exchange(storyBodyLeft, false);
 	}
 
-	void Reset()
+	void Reset(bool a_loaded)
 	{
 		Lifts::Reset();
 		EventTap::OnSessionEnd();  // the sinks on the sources are listed again in the next session
@@ -6095,11 +6109,16 @@ namespace WorldSync
 		unrunBlows.Clear();
 		handOverWords.Clear();
 		recentActivations.clear();
-		watched.clear();
+		if (a_loaded) {
+			tellGate.Loaded(Clock::now());
+		}
+		if (a_loaded || tellGate.Lost(Clock::now())) {
+			watched.clear();
+			refBook.Clear();
+		}
 		pendingRefStates.clear();
 		wentBackLocks.Clear();
 		nextWentBackLook = {};
-		refBook.Clear();
 		refusedStates.Clear();
 		opensShared.clear();
 		opensUnlogged.clear();

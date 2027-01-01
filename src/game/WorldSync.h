@@ -33,7 +33,7 @@ namespace WorldSync
 
 	// The server welcomed us (the session's side of it goes through SessionSteps). a_perPlayerLoot: the host's
 	// bPerPlayerLoot (Protocol::SessionRules::perPlayerLoot), which our game plays by whatever our own ini says.
-	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId);
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId, bool a_sameSession);
 	// The host changed the session's per-player loot rule as it runs (kSessionRules): played by from the next move.
 	void OnRules(bool a_perPlayerLoot);
 	// Our game left the session (Session's SwitchServer: we left, stopped hosting, or join another host), not a moment
@@ -230,7 +230,8 @@ namespace WorldSync
 
 	// Forget what we know about the world (on disconnect and after loading a save). The record of
 	// which container changes the world contains is kept: that belongs to the world, not the connection.
-	void Reset();
+	// a_loaded: a save was loaded. Else the link failed, or an attempt to make it again did.
+	void Reset(bool a_loaded);
 
 	// Save-game record (F4SE co-save, SaveRecords.cpp): which session container changes this save contains. No bytes: none.
 	[[nodiscard]] std::pair<std::vector<std::uint8_t>, std::uint32_t> SaveResyncPoint();  // and their version

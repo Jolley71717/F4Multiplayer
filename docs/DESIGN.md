@@ -4380,6 +4380,12 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   stays locked is said to nobody (`DoorShare::StaysLocked`, `pressesUnsaid=`): it locked the door again for a friend it
   was open for. So the session may hold a thing as unlocked that has locked again in every game since: the server passes an
   unlock on even when it is what it holds (`handleRefState`), as its reporter's word, which is always news to the others. A lock that is put on while we watch it is a change and is said, near the door as any other;
+  What is found while nobody can hear it waits (src/game/TellGate.h): between a failed link and the next welcome, and
+  from the welcome until the session's world state is applied (15 s without one at most), no door's state is said, nor
+  noted as said. Back in the same session it goes once, where the session's word hasn't settled it. A welcome into
+  another session, or after 5 minutes down (`LinkOutbox`'s limit: playing alone by then), forgets it, and so does a
+  load; the doors said whenever they are found open are then told afresh. Known limit: a door's state sent in the up to
+  20 s before our game notices a dead link is lost, and isn't sent again unless the door is one of those;
 - a door only a quest stage opens (Vault 114's and Vault 118's gear doors): the stage is shared (ScriptDoors).
 - the invisible wall in a doorway that a script takes down with the door (src/game/BlockerShare.h): a plugin's
   CollisionMarker (base 00000021) that a friend's game disabled is disabled here too, one way only (a wall put back up
