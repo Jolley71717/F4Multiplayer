@@ -6012,6 +6012,13 @@ quest is past the lock (or when it loads there, a save's too), from any distance
 session has the door open (`ScriptDoors::STORY_LOCKS`, `StoryDoor`). Vault 81's and Vault 114's rows need none: no script of
 theirs locks a door, and a gear door has no open state a press could tell.
 
+ArcJet's main power is the fourth row (DN017's 85; 2027-01-01, a Nexus report of a friend left without the elevators). DN017 is
+repeatable, so QuestSync shares none of its stages, while Call to Arms (BoS101) goes on for both. Its 85 is set here once the control
+room's door is loaded and this game's own Call to Arms is past the generators (`ScriptDoors::STORY_GATES`: before that the terminal
+must stay usable). The stage before it, 80, isn't shared: it starts the synths' attack, so only the lights it switches on are. A
+friend outside is let in by the elevator on the surface, switched on by itself (`ScriptDoors::Lift`). The row is told by whoever has
+the power once the server has let them in, the host or a joiner (`Door::owned`), so a game left without it before this is mended too.
+
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 
 Stages are reported only once the player has started the quest, which the game shows by the first objective. What the
@@ -10131,6 +10138,11 @@ and tells everyone the settlements run by friends (`kSettlementRunners` 299; the
 what is built). It decides nothing before the host's game has told its own, nor while that game is away; a dedicated server
 has nobody to wait for. All of it only under `bSharedWorkshop`. What each player owns is not saved, the games say it again; the
 settlements friends run are (session layout 64: workbench and player), so an evening later nothing changes hands by itself.
+
+**One that is won during the session waits 20 s for the host's game** (`HOST_SAYS`, where a host's game is expected). A shared quest
+gives it to everybody, and each game looks at what it owns every 5 s, so whose told first was chance: after Taking Independence the
+friend's game told of the Castle 4 s before the host's and ran it from then on, with no building, wires or power in common (#1548).
+What a player's game tells first after joining is what they came with, and waits for nothing.
 
 **A runner never changes while anybody stands at the settlement** (within 16384 units of the workbench in the same worldspace, or in
 its interior cell; a player whose place isn't known yet counts as there), since pieces would go from under them. A host who becomes

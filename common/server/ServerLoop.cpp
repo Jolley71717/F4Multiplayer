@@ -685,7 +685,7 @@ namespace ServerParts
 				together.Tick(now, words);
 				sayTogether(words, 0);
 			});
-			step("whose settlement it is", [&] { decideRunners(); });  // (a change may have waited for someone to walk away)
+			step("whose settlement it is", [&] { decideRunners(); });  // (a change may have waited for someone to walk away, or for the host's word)
 			step("starting the group again", [&] { startGroupAgain(now); });
 			if (now >= waitingNext) {
 				step("builds waiting for the host", [&] {
