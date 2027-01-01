@@ -8,8 +8,8 @@
 #             the main page and on Host controls, and Let in lets that one in.
 #   doctor    set-up: a settler of the host's as the beacon's recruit is made, given a first aid station.
 #   refused   the friend talks to that doctor (a real E); the host's press on the same doctor is refused, with the name.
-#   notices   the host's screen still shows a message (their own player list) after that refusal.
-#   alone     the friend talks to that doctor with nobody else in it and leaves by the talk's own answer.
+#   notices   the host's screen still shows messages (their own player list) after that refusal, but for the game's idle camera.
+#   alone     the friend opens a talk with that doctor and answers it with the pad alone, nobody else in it.
 #   treated   after the refusal the friend picks "Cure me" and "Cure Health" in that talk: caps paid, health back, the talk over.
 # Said as set-up: the stairs (console PlaceAtMe, in the friend's game alone), the down (console damageav), caps and wounds (console), the
 # station (wsreport place, wsfinish), the job (the workshop's own AssignActorToObjectPUBLIC), the time of day, and where the host
@@ -191,7 +191,7 @@ answer() {
 		w=$(wheel); one=$(grep -iE "^[A-Za-z]+ ($1)$" <<<"$w" | head -1)
 		[ -n "$one" ] || { say "'$1' is not among: $(paste -sd'|' - <<<"$w")"; sleep 1.5; continue; }
 		case $one in Positive*) b=a; k=$VK_DOWN ;; Negative*) b=b; k=$VK_RIGHT ;; Neutral*) b=x; k=$VK_LEFT ;; *) b=y; k=$VK_UP ;; esac
-		if [ $i -le 2 ]; then
+		if [ $i -le 2 ] || [ -n "$PAD_ONLY" ]; then
 			dc vm 'pad stick l 0 0 300' >/dev/null; sleep 1.5   # the press a pad starts with is lost
 			dc vm "pad button $b 120" >/dev/null; now="the pad's $b"
 		else dc vm 'pad unplug' >/dev/null; sleep 1.5; rkey vm "$k" 100; now="the keyboard's arrow ($KEY_SAID)"; fi
@@ -204,11 +204,18 @@ answer() {
 talk_over() { dc vm dialogue | grep -q 'dialogueMenu=false.*playerScene=00000000'; }
 # the friend talks to the doctor with nobody else near, and leaves the talk by its own answer
 alone() {
-	local c; c=$(get copy); [ -n "$c" ] || void "no doctor was made"
+	local c i; c=$(get copy); [ -n "$c" ] || void "no doctor was made"
 	dc vm "god off" | grep -q 'god=true' && dc vm 'god off' >/dev/null
 	dc vm "console player.damageav health 40" >/dev/null; sleep 1
-	start_talk vm "$c" || void "the friend's talk did not open"
-	ok "an answer is taken with no other player in it" "$(answer 'not interested' >&2 && echo yes || echo no)"
+	# as a player with a controller: the talk is opened and answered with the pad alone
+	rwalk vm "$c" 130; dc vm 'pad stick l 0 0 300' >/dev/null; sleep 1.5
+	for i in 1 2 3 4; do
+		dc vm "turnto $c 250 aim" >/dev/null; sleep 0.9; say "the friend's crosshair names '$(rrollover vm)'; the pad's A"
+		dc vm 'pad button a 150' >/dev/null; wait_for 6 in_talk vm && break
+	done
+	in_talk vm || void "the pad's A did not open the talk"
+	ok "a talk opened with the pad: 'Cure me' is taken with the pad's A" "$(PAD_ONLY=1 answer 'cure me' >&2 && echo yes || echo no)"
+	ok "a talk opened with the pad: the next answer is taken with the pad's B" "$(PAD_ONLY=1 answer 'never mind|nothing|not interested' >&2 && echo yes || echo no)"
 	wait_for 30 talk_over; ok "that talk ended" "$(talk_over && echo yes || echo no)"
 	dc vm 'pad unplug' >/dev/null; sleep 2
 	end
@@ -238,14 +245,22 @@ shows() {   # shows <who>: that player's own list (what the player list key does
 	for i in 1 2 3 4; do h=$(rhud "$1"); [ -n "$h" ] && return 0; done
 	return 1
 }
+camera() { field "$(dc "$1" controls)" camera; }   # 1: the game's idle camera, which hides the HUD (two minutes without input)
+nudge() { dc "$1" 'pad stick r 0.2 0 100' >/dev/null; sleep 1; dc "$1" 'pad unplug' >/dev/null; sleep 1.5; }
 notices() {
-	say "the host: menus $(menus host | cut -c1-120), $(dc host dialogue | cut -c1-200)"
-	say "the host: $(dc host controls | cut -c1-300)"
-	ok "a message shows on the host's screen after the refused talk" "$(shows host && echo yes || echo no)"
-	if [ $WRONG = 1 ]; then
-		dc host "gfx HUDMenu root 2" >/dev/null; sleep 1; say "the host's screen: $(rlog host 200 | grep -E 'gfx: root\.[A-Za-z_]+ ' | grep -oE 'root\.[^ ]+ |visible=[a-z]+ alpha=[0-9.]+' | paste -sd' ' - | cut -c1-900)"
-		sleep 20; say "20 s later a message shows: $(shows host && echo yes || echo no)"
-	fi
+	local t0 cam got odd=0 idle=0 hud
+	say "the host, left alone since the refusal: camera $(camera host), a message shows: $(shows host && echo yes || echo no)"
+	nudge host; cam=$(camera host); ok "the view moved a little (camera $cam): a message shows on the host's screen after the refused talk" "$(shows host && echo yes || echo no)"
+	t0=$SECONDS
+	while [ $((SECONDS - t0)) -lt 150 ]; do
+		cam=$(camera host); hud=$(dc host 'net status' | grep -oE 'hud: .*hold=[a-z ]+' | cut -c1-120); got=$(shows host && echo yes || echo no)
+		[ "$cam" = "$(camera host)" ] || continue
+		say "$((SECONDS - t0)) s without input: camera $cam, a message shows: $got ($hud)"
+		if [ "$cam" = 1 ]; then idle=$((idle + 1)); [ "$got" = no ] || odd=$((odd + 1)); else [ "$got" = yes ] || odd=$((odd + 1)); fi
+		[ $idle -ge 2 ] && break; sleep 8
+	done
+	ok "messages are missing in the game's idle camera and only there" "$([ $odd = 0 ] && [ $idle -ge 1 ] && echo yes || echo "$odd odd, $idle idle")"
+	nudge host; ok "and show again after a little move of the view" "$(shows host && echo yes || echo no)"
 	end
 }
 treated() {
