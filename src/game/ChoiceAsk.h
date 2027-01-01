@@ -46,6 +46,9 @@ namespace ChoiceAsk
 	// Set by a timer, not by something the player does: they aren't told it was refused.
 	[[nodiscard]] constexpr bool ByTimer(std::uint32_t a_quest, std::uint16_t a_stage) { return a_quest == StoryChoices::CABOT_HOUSE && a_stage == 1270; }
 
+	// Nobody can try it again in a game loaded from a save that lacks it: made as the save comes, not left for the answer.
+	[[nodiscard]] constexpr bool LostBySave(std::uint32_t a_quest, std::uint16_t a_stage) { return OnlyOnce(a_quest, a_stage) || ByTimer(a_quest, a_stage); }
+
 	// With nobody to ask for so long, without a break, what was refused is our player's to have after all: the friend who was first
 	// left without doing it, and no game is there to say that the choice is open. A link that fails comes back sooner.
 	inline constexpr auto ALONE_FOR = std::chrono::seconds(10);
@@ -180,11 +183,12 @@ namespace ChoiceAsk
 			}
 			if (!row.ask || row.ask->number != a_answer.number) {
 				// For an ask taken back, or one we went ahead without. That one's yes is what we acted on; its no means a friend has it.
-				if (row.ahead == a_answer.number) {
-					row.ahead = 0;
-					if (row.mine && a_answer.side != row.mine->side) {
-						row.mine.reset();
-						row.due = false;
+				if (row.ahead && row.ahead->number == a_answer.number) {
+					if (const auto ours = std::exchange(row.ahead, std::nullopt)->side; a_answer.side != ours) {
+						if (row.mine) {  // not done yet
+							row.mine.reset();
+							row.due = false;
+						}
 						a_out.log.push_back(std::format("story choice {}: player {} had chosen before we went ahead: both stand", a_answer.choice, a_answer.playerId));
 					}
 				}
@@ -213,11 +217,11 @@ namespace ChoiceAsk
 						Yes(c, a_now, a_out);
 					} else if (facts.alone) {
 						a_out.log.push_back(std::format("story choice {}: the last friend left, so it is made without an answer", c));
-						row.ahead = row.ask->number;
+						row.ahead = Ahead{ row.ask->number, row.ask->side };
 						Yes(c, a_now, a_out);
 					} else if (a_now - row.ask->at >= ANSWER_WAIT) {
 						a_out.log.push_back(std::format("story choice {}: no answer in {} s, so it is made without one", c, std::chrono::seconds(ANSWER_WAIT).count()));
-						row.ahead = row.ask->number;
+						row.ahead = Ahead{ row.ask->number, row.ask->side };
 						Yes(c, a_now, a_out);
 					}
 				}
@@ -271,7 +275,7 @@ namespace ChoiceAsk
 					row.again.reset();
 				}
 				row.mine.reset();
-				row.ahead = 0;
+				row.ahead.reset();
 				row.due = true;
 			}
 		}
@@ -290,7 +294,9 @@ namespace ChoiceAsk
 
 		// No script that waits goes into a save. One that waits for its stage is told it was set, and the ask goes on without it.
 		// One whose box was pressed is told the other button, and what was asked is given back: the player can use it again.
-		void BeforeSave(Out& a_out)
+		// A stage that a game loaded from this save could never reach again (LostBySave) is made now instead, so the save has it:
+		// the choice is made as with no answer. Only where a call may be made (a_calls, the main thread).
+		void BeforeSave(bool a_calls, Clock::time_point a_now, Out& a_out)
 		{
 			for (std::uint8_t c = 0; c < rows.size(); ++c) {
 				auto& row = rows[c];
@@ -298,7 +304,7 @@ namespace ChoiceAsk
 					continue;
 				}
 				std::vector<Waits> left;
-				bool               box = false;
+				bool               box = false, made = false;
 				for (auto who : row.ask->waits) {
 					if (who.what == Waits::What::kBox) {
 						box = true;
@@ -306,6 +312,14 @@ namespace ChoiceAsk
 						continue;
 					}
 					if (who.what == Waits::What::kScript) {
+						if (LostBySave(who.quest, who.stage)) {
+							if (a_calls) {
+								made = true;
+								a_out.acts.push_back({ Act::Do::kGo, who });
+								continue;
+							}
+							a_out.log.push_back(std::format("story choice {}: stage {} can't be made for the save off the main thread, so the save lacks it", c, who.stage));
+						}
 						a_out.acts.push_back({ Act::Do::kLeave, who });
 						who.what = Waits::What::kOurs;
 						who.id = 0;
@@ -315,6 +329,12 @@ namespace ChoiceAsk
 					}
 				}
 				row.ask->waits = std::move(left);
+				if (made) {
+					a_out.log.push_back(std::format("story choice {}: a save comes, so it is made without an answer", c));
+					row.ahead = Ahead{ row.ask->number, row.ask->side };
+					Yes(c, a_now, a_out);
+					continue;
+				}
 				if (box && row.ask->waits.empty()) {
 					row.ask.reset();
 					GiveBack(c, a_out);
@@ -358,13 +378,20 @@ namespace ChoiceAsk
 			bool              aboard = false;
 		};
 
+		// The ask we went ahead without an answer to.
+		struct Ahead
+		{
+			std::uint16_t number = 0;
+			std::uint8_t  side = 0;
+		};
+
 		struct Row
 		{
 			std::optional<Pending>                         ask;
 			std::optional<Mine>                            mine;
 			std::optional<std::pair<std::uint8_t, Waits>>  again;  // refused, and nothing in the game tries it again (OnlyOnce): the side, and the stage
 			std::array<Clock::time_point, 2>               friends{};  // a friend's stage of that side is being set here, until then
-			std::uint16_t                                  ahead = 0;  // the ask we went ahead without an answer to
+			std::optional<Ahead>                           ahead;
 			bool                                           due = true;  // what has no script to ask for it may be asked now
 			bool                                           aboard = false;
 			std::optional<Clock::time_point>               aloneSince;

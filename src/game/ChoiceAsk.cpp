@@ -336,8 +336,19 @@ namespace ChoiceAsk
 			(*theirs)(1);
 		}
 		Out out;
-		asker.BeforeSave(out);
+		asker.BeforeSave(MainThread::IsMain(), Clock::now(), out);
 		Carry(out);
+		// The game marks the stage done within the call (TESQuest::SetStage +66B550, ID 2207743, by +683340, ID 2208063).
+		for (const auto& act : out.acts) {
+			if (act.what == Act::Do::kGo && act.who.what == Waits::What::kScript) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(act.who.quest);
+				if (quest && QuestStageLayout::IsStageDone(quest, act.who.stage)) {
+					REX::INFO("ChoiceAsk: {:08X} stage {} is done as the save comes", act.who.quest, act.who.stage);
+				} else {
+					REX::WARN("ChoiceAsk: {:08X} stage {} isn't done as the save comes: the save lacks it", act.who.quest, act.who.stage);
+				}
+			}
+		}
 	}
 
 	void Loading()

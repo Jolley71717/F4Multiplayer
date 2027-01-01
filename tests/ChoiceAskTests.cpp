@@ -39,7 +39,7 @@ namespace
 	struct Game
 	{
 		Asker                                asker;
-		std::set<Stage>                      done;
+		std::set<Stage>                      done, saved;
 		bool                                 asks = true, seated = false, inWorld = true;
 		ChoiceAsk::Clock::time_point         now{ 1h };
 		std::map<std::uint32_t, Stage>       asleep;
@@ -169,11 +169,13 @@ namespace
 			Take(std::move(out));
 		}
 
-		void Save()
+		// a_main: the work before the save runs on the main thread, not on the save's own.
+		void Save(bool a_main = true)
 		{
 			Out out;
-			asker.BeforeSave(out);
+			asker.BeforeSave(a_main, now, out);
 			Take(std::move(out));
+			saved = done;  // the game writes its stages now
 			CHECK(asleep.empty());
 			CHECK(boxes.empty());
 		}
@@ -505,6 +507,72 @@ TEST("choice ask: no script that waits is in a save, and the ask goes on without
 	CHECK(k.woken.size() == 1);
 	k.Board();
 	CHECK(k.sent.back() == (Ask{ 2, kMassFusion, BROTHERHOOD }));
+}
+
+TEST("choice ask: a stage that can't be tried again is made as a save comes, and the save has it")
+{
+	for (const auto& [stage, side] : { std::pair{ KILL, KILLED }, std::pair{ TIMER, FREED } }) {
+		const std::uint8_t other = side == KILLED ? FREED : KILLED;
+		for (const bool refused : { false, true }) {
+			Game       g;
+			const auto stack = g.Call(stage);
+			CHECK(g.done.empty());
+			g.Save();
+			CHECK(g.saved.contains(stage));
+			CHECK(g.woken[stack] == "set");
+			CHECK(g.asker.Waiting() == 0);
+			// The answer comes later: nothing is undone, and nothing made again.
+			g.Frame();
+			const auto done = g.done;
+			const auto said = g.log.size();
+			g.Answer({ 1, kCabotHouse, refused ? other : side, refused ? BOB : ANN });
+			CHECK(g.log.size() == said + (refused ? 1 : 0));  // that both stand
+			g.Frame(1h);
+			g.Answer({ 0, kCabotHouse, NO_SIDE, 0 });
+			g.Frame();
+			CHECK(g.done == done);
+			CHECK(g.setByUs.empty());
+			CHECK(g.sent.size() == 1);
+			CHECK(g.told.empty());
+		}
+	}
+}
+
+TEST("choice ask: on the save's own thread no call is made, and the log says what the save lacks")
+{
+	for (const auto& stage : { KILL, TIMER }) {
+		Game       g;
+		const auto stack = g.Call(stage);
+		g.Save(false);
+		CHECK(g.saved.empty());
+		CHECK(g.woken[stack] == "true");
+		CHECK(g.log.size() == 1);
+		const std::uint8_t side = stage == KILL ? KILLED : FREED;
+		g.Answer({ 1, kCabotHouse, side, ANN });  // and our game goes on with it as before
+		CHECK(g.setByUs == std::vector{ stage });
+	}
+}
+
+TEST("choice ask: a stage that the player can try again is not made for a save, on its own or beside one that is")
+{
+	for (const auto& stage : { RELAY, FREE, DOOR }) {
+		Game       g;
+		const auto stack = g.Call(stage);
+		g.Save();
+		CHECK(g.saved.empty());
+		CHECK(g.woken[stack] == "true");
+		CHECK(g.asker.Waiting() == 1);
+		CHECK(g.log.empty());
+	}
+	// The door and the timer at once, one side and one ask: the timer's is made, which makes the choice, and the door's is set by us.
+	Game       g;
+	const auto door = g.Call(DOOR), timer = g.Call(TIMER);
+	g.Save();
+	CHECK(g.woken[door] == "true");
+	CHECK(g.woken[timer] == "set");
+	CHECK(g.setByUs == std::vector{ DOOR });
+	CHECK(g.saved.contains(TIMER));
+	CHECK(g.asker.Waiting() == 0);
 }
 
 TEST("choice ask: a load drops what waits, and nothing is called for it")
