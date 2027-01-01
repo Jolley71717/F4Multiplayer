@@ -435,7 +435,9 @@ namespace StoryRuns
 
 		void Tidy(Clock::time_point a_now)
 		{
-			std::erase_if(open, [](const auto& o) { return o.second.scripts == 0; });  // main thread: no stage is being set
+			// A script sets stages on its own thread (Quest.SetCurrentStageID, +11862C0, ID 2254380, calls SetStage there), so this may
+			// come between an entry's end and its beginning. Without that end the beginning would count a script that never ends.
+			std::erase_if(open, [&](const auto& o) { return o.second.scripts == 0 && (!o.second.ended || a_now - *o.second.ended > ONE_RUN); });
 			std::erase_if(passed, [&](const auto& s) { return a_now >= s.second.until; });
 			std::erase_if(mine, [&](const auto& s) { return a_now >= s.second; });
 			std::erase_if(touched, [&](const auto& t) { return a_now >= t.second.setOff && a_now >= t.second.moves; });
