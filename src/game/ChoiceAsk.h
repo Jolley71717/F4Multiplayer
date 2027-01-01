@@ -46,9 +46,14 @@ namespace ChoiceAsk
 	// Set by a timer, not by something the player does: they aren't told it was refused.
 	[[nodiscard]] constexpr bool ByTimer(std::uint32_t a_quest, std::uint16_t a_stage) { return a_quest == StoryChoices::CABOT_HOUSE && a_stage == 1270; }
 
+	// With nobody to ask for so long, without a break, what was refused is our player's to have after all: the friend who was first
+	// left without doing it, and no game is there to say that the choice is open. A link that fails comes back sooner.
+	inline constexpr auto ALONE_FOR = std::chrono::seconds(10);
+
 	// A choice as this game has it now.
 	struct Facts
 	{
+		bool                alone = false;  // in the world, and nobody to ask. Neither this nor asks: a loading screen
 		bool                asks = false;  // in a session that shares the story and the choice's quests, with a friend there, in the world
 		std::array<bool, 2> done{};        // a stage of that side is done here
 		bool                aboard = false;  // what a side held until given back (Holds::kUntilGiven) is for is under way here
@@ -206,6 +211,10 @@ namespace ChoiceAsk
 						No(c, 0, a_out);
 					} else if (Taken(row, row.ask->side, facts, a_now)) {
 						Yes(c, a_now, a_out);
+					} else if (facts.alone) {
+						a_out.log.push_back(std::format("story choice {}: the last friend left, so it is made without an answer", c));
+						row.ahead = row.ask->number;
+						Yes(c, a_now, a_out);
 					} else if (a_now - row.ask->at >= ANSWER_WAIT) {
 						a_out.log.push_back(std::format("story choice {}: no answer in {} s, so it is made without one", c, std::chrono::seconds(ANSWER_WAIT).count()));
 						row.ahead = row.ask->number;
@@ -214,6 +223,16 @@ namespace ChoiceAsk
 				}
 				if (facts.done[0] || facts.done[1]) {  // the stage settles it, with the server too
 					row.mine.reset();
+					row.again.reset();
+				}
+				if (!facts.alone) {
+					row.aloneSince.reset();
+				} else if (!row.aloneSince) {
+					row.aloneSince = a_now;
+				}
+				if (row.again && !row.ask && row.aloneSince && a_now - *row.aloneSince >= ALONE_FOR) {
+					a_out.log.push_back(std::format("story choice {}: nobody is left to ask, so what was refused is done after all", c));
+					a_out.acts.push_back({ Act::Do::kGo, row.again->second });
 					row.again.reset();
 				}
 				Keep(c, facts, a_now, a_out);
@@ -257,11 +276,16 @@ namespace ChoiceAsk
 			}
 		}
 
-		// Another session's answers, and what was refused there, are none of the next one's.
+		// Another session's holds and stages are none of the next one's. What was refused is still undone in this world: kept until
+		// a side is done, it is asked for in the next session or done alone.
 		void SessionOver(Out& a_out)
 		{
 			LinkLost(a_out);
-			Loading();
+			for (auto& row : rows) {
+				auto again = std::move(row.again);
+				row = {};
+				row.again = std::move(again);
+			}
 		}
 
 		// No script that waits goes into a save. One that waits for its stage is told it was set, and the ask goes on without it.
@@ -302,6 +326,12 @@ namespace ChoiceAsk
 		// own request for the world.
 		void Loading() { rows = {}; }
 
+		// Something that was refused is kept to be asked for or done (Frame), in a session or not.
+		[[nodiscard]] bool Keeps() const
+		{
+			return std::ranges::any_of(rows, [](const Row& a_row) { return a_row.again.has_value(); });
+		}
+
 		[[nodiscard]] std::size_t Waiting() const
 		{
 			std::size_t count = 0;
@@ -337,6 +367,7 @@ namespace ChoiceAsk
 			std::uint16_t                                  ahead = 0;  // the ask we went ahead without an answer to
 			bool                                           due = true;  // what has no script to ask for it may be asked now
 			bool                                           aboard = false;
+			std::optional<Clock::time_point>               aloneSince;
 		};
 
 		[[nodiscard]] static constexpr std::uint8_t Other(std::uint8_t a_side) { return a_side == 0 ? 1 : 0; }
@@ -385,6 +416,12 @@ namespace ChoiceAsk
 				row.ask->waits.push_back(a_who);
 				row.ask->quiet = false;
 				return Gate::kWaits;
+			}
+			if (row.mine) {
+				// The other side is ours and our player thinks again. Given back ahead of the ask: after it, the server would let go of
+				// what the ask brought.
+				row.mine.reset();
+				GiveBack(a_choice, a_out);
 			}
 			Ask(a_choice, a_side, { a_who }, false, a_now, a_out);
 			return Gate::kAsked;

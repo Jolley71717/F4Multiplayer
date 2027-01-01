@@ -5,6 +5,7 @@
 
 #include "StoryChoices.h"
 #include "game/ChoiceAsk.h"
+#include "game/HandOver.h"
 
 #include <deque>
 #include <map>
@@ -39,7 +40,7 @@ namespace
 	{
 		Asker                                asker;
 		std::set<Stage>                      done;
-		bool                                 asks = true, seated = false;
+		bool                                 asks = true, seated = false, inWorld = true;
 		ChoiceAsk::Clock::time_point         now{ 1h };
 		std::map<std::uint32_t, Stage>       asleep;
 		std::map<std::uint32_t, std::string> woken;  // what each script was told
@@ -54,7 +55,8 @@ namespace
 		{
 			ChoiceAsk::AllFacts all;
 			for (std::uint8_t c = 0; c < all.size(); ++c) {
-				all[c].asks = asks;
+				all[c].asks = asks && inWorld;
+				all[c].alone = !asks && inWorld;
 				for (std::uint8_t s = 0; s < 2; ++s) {
 					all[c].done[s] = StoryChoices::SideDone(c, s, [&](std::uint32_t q, std::uint16_t n) { return done.contains({ q, n }); });
 				}
@@ -400,6 +402,51 @@ TEST("choice ask: no answer in 5 s, or the link gone: the choice is made, and wh
 	CHECK(h.asker.Waiting() == 0);
 }
 
+TEST("choice ask: the last friend leaves, or the session ends: what waits goes ahead at once")
+{
+	Game g;
+	const auto button = g.Call(KILL);
+	g.asks = false;
+	g.Frame();
+	CHECK(g.woken[button] == "set");
+	CHECK(g.asleep.empty());
+
+	Game box;
+	const auto pressed = box.Board();
+	box.asks = false;
+	box.Frame();
+	CHECK(box.woken[pressed] == "button 0");
+
+	// A loading screen: somebody may still be there. The wait has its end all the same.
+	Game door;
+	const auto between = door.Call(KILL);
+	door.inWorld = false;
+	door.Frame();
+	CHECK(door.woken.empty());
+	door.Frame(ChoiceAsk::ANSWER_WAIT);
+	CHECK(door.woken[between] == "set");
+
+	Game over;
+	const auto last = over.Call(KILL);
+	Out        out;
+	over.asker.SessionOver(out);
+	over.Take(std::move(out));
+	CHECK(over.woken[last] == "set");
+	CHECK(over.asker.Waiting() == 0);
+}
+
+TEST("choice ask: a mod story's plan that ends, with the starts held for it, leaves what waits for an answer alone")
+{
+	Game           g;
+	HandOver::Book plan;
+	const auto     button = g.Call(KILL);
+	plan.Clear();
+	CHECK(g.asker.Waiting() == 1);
+	CHECK(g.asleep.contains(button));
+	g.Answer({ 1, kCabotHouse, KILLED, ANN });
+	CHECK(g.woken[button] == "set");
+}
+
 TEST("choice ask: an answer for a choice never asked, or an older ask of it, is nothing")
 {
 	Game g;
@@ -514,6 +561,84 @@ TEST("choice ask: a refused last button is asked for again when the choice is op
 	t.Settle();
 	CHECK(t.stages == (std::set{ DOOR, FREE }));
 	CHECK(!t[ANN].done.contains(KILL));
+}
+
+TEST("choice ask: a refused last button is done after all once nobody has been there to ask for a while")
+{
+	const auto refused = [] {
+		Game g;
+		g.Call(KILL);
+		g.Answer({ 1, kCabotHouse, FREED, BOB });
+		g.Frame();
+		g.asks = false;  // Bob leaves without having opened the door
+		g.Frame();
+		return g;
+	};
+	Game g = refused();
+	g.Frame(ChoiceAsk::ALONE_FOR - 1ms);
+	CHECK(g.setByUs.empty());
+	g.Frame(1ms);
+	CHECK(g.setByUs == std::vector{ KILL });
+	g.Frame(1h);
+	CHECK(g.setByUs.size() == 1);
+
+	// A link that comes back in time: asked for, and not done by itself.
+	Game back = refused();
+	back.LinkLost();
+	back.Frame(ChoiceAsk::ALONE_FOR - 1s);
+	back.asks = true;
+	back.Frame();
+	CHECK(back.setByUs.empty());
+	CHECK(back.sent.back() == (Ask{ 2, kCabotHouse, KILLED }));
+	back.Answer({ 2, kCabotHouse, FREED, BOB });
+	back.asks = false;
+	back.Frame();
+	back.Frame(ChoiceAsk::ALONE_FOR - 1ms);  // counted anew
+	CHECK(back.setByUs.empty());
+
+	// A loading screen is no time alone, leaving the session keeps it, and a load drops it.
+	Game left = refused();
+	Out  out;
+	left.asker.SessionOver(out);
+	left.Take(std::move(out));
+	CHECK(left.asker.Keeps());
+	left.inWorld = false;
+	left.Frame(1h);
+	left.inWorld = true;
+	left.Frame();
+	CHECK(left.setByUs.empty());
+	left.Frame(ChoiceAsk::ALONE_FOR);
+	CHECK(left.setByUs == std::vector{ KILL });
+	Game loaded = refused();
+	loaded.Load();
+	loaded.Frame(1h);
+	loaded.Frame(1h);
+	CHECK(loaded.setByUs.empty());
+
+	// His side came meanwhile.
+	Game freed = refused();
+	freed.Set(TIMER);
+	freed.Frame(1h);
+	CHECK(freed.setByUs.empty());
+}
+
+TEST("choice ask: our player thinks again: the yes they had is given back before the other side is asked for")
+{
+	Session s{ { ANN, BOB } };
+	s[ANN].Board();
+	s.Serve(ANN);
+	s.Deliver(ANN);
+	s[ANN].Frame();
+	s[ANN].Call(RELAY);  // never got in
+	CHECK(s[ANN].sent == (std::vector{ Ask{ 0, kMassFusion, NO_SIDE }, Ask{ 2, kMassFusion, INSTITUTE } }));
+	s.Serve(ANN);
+	s[ANN].Frame(ChoiceAsk::ABOARD_WAIT);
+	s.Serve(ANN);
+	// The new side is hers with the server.
+	s[BOB].Board();
+	s.Serve(BOB);
+	s.Deliver(BOB);
+	CHECK(s[BOB].told == (std::vector{ Told{ kMassFusion, INSTITUTE, ANN } }));
 }
 
 TEST("choice ask: the timer's stage refused is no line for the player")
