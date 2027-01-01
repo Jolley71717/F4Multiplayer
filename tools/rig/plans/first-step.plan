@@ -114,7 +114,9 @@ walkto vm 00057B0E 0.8 100 60 -- the friend last: raiders gather round somebody 
 aim vm 00057B0E 9
 press vm 00057B0E pad button a 250
 wait 12
-fight host 3000 300 soft -- nobody fast travels with enemies near
+walk host -38300 35040 0.9 200 40 soft -- down the street: the game refuses fast travel near the raiders on the roofs
+walk vm -38300 35040 0.9 200 40 soft
+fight host 3000 300 soft
 fight vm 3000 120 soft
 run maptravel.sh host 0009B1B1 Tenpines
 expect exit 0 -- the host is back at Tenpines Bluff
