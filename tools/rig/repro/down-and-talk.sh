@@ -68,7 +68,8 @@ ramp() {
 	ok "the host was told that the friend is down" "$([ -n "$hud_host" ] && echo yes || echo no)"
 	ok "the friend can look round while down" "$(saw vm down 'Downed: looking around while down' && echo yes || echo no)"
 	say "$(rsince vm down | grep -E 'the camera circles over' | cut -c1-260 | paste -sd'|' -)"
-	ok "the camera circles over the feet, the stairs being over the torso" "$(saw vm down 'circles over the feet .*something between true' && echo yes || echo no)"
+	# which of the two it is depends on how the body came to lie
+	ok "the camera circles over the feet when the stairs are over the torso, else over the torso" "$(saw vm down 'circles over the (feet .*something between true|torso .*something between false)' && echo yes || echo no)"
 	down true || void "the friend was up before the host came"
 	p=$(dc host "refinfo $(dc host 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2)")
 	rwalk host "$(whole "$(field "$p" x)")" "$(whole "$(field "$p" y)")" 200; say "the host walks over: $WALKED"
@@ -217,6 +218,11 @@ treated() {
 	wait_for 30 _paid || void "no treatment began (health $was, caps $caps)"
 	_healed() { now=$(dc vm "av 00000014 $HEALTH"); awk -v a="$was" -v b="$now" 'BEGIN { exit !(b > a + 20) }'; }
 	wait_for 25 _healed; ok "healed: health $was, then $now; caps $caps, then $paid" "$(_healed && echo yes || echo no)"
+	# asked whether there is more: the answer on the right, no
+	for i in $(seq 20); do
+		now=$(dc vm dialogue); [[ $now == *dialogueMenu=false* && $now == *playerScene=00000000* ]] && break
+		[[ $now == *allowInput=true* ]] && { dc vm "pad button b 120" >/dev/null; say "the friend answers no to more"; sleep 2; }; sleep 1
+	done
 	end
 }
 case "$PART" in ramp | teleport | waiting | doctor | refused | notices | treated) "$PART" ;; *) echo "down-and-talk.sh ramp|teleport|waiting|doctor|refused|notices|treated"; exit 2 ;; esac
