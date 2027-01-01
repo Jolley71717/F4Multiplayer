@@ -1,0 +1,48 @@
+# vault88-owner.plan: Vault 88's workbench and a build area, each opened by one player's control board, belong to both players.
+#
+# FAULT    The press that puts a control board in makes the vault the player's own, or opens the area, and only then sets the quest's stage. The
+#          stage was shared, the rest was not: a friend's own save had the quest done and a vault that asked for a control board.
+# CLAIM    Each side puts one board in. Both games then have the vault and that area, the host runs the vault, and the one who put no
+#          board in opens build mode there. The friend's save, loaded alone, still has both.
+# NEEDS    Vault-Tec Workshop on both games (the AMD PC has it). A world where the vault is neither player's.
+# ALONE    Each step runs by itself: its script makes what it needs when no step before it did.
+# SAVES    Only the friend's game (the VM) saves, one quick save, in the alone step. The host never does.
+# SET-UP   By console and the dev channel, said so in the output (repro/vault88-owner.sh names all of it): both players in the vault, the two
+#          quests begun, one control board for each player. The boards are put in by a real press.
+# LOOKS    The vault's big door and a piece of rubble that a friend scraps: written down as they stand in both games, no pass or fail.
+# First run: the walk to the build area's panel is not proven. A miss there is VOID and names where it stood.
+title  Vault 88 belongs to both players, whoever puts the control board in
+cell   SanctuaryExt
+restore latest
+hostini bShareModQuests true
+newsession
+timeline both 'VaultShare: |WorkshopSync: .*(is run by|our player owns)|server: .*(run by|runs the settlement)'
+
+step bench
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true'
+run repro/vault88-owner.sh bench
+expect exit 0 -- the friend puts the board in, the vault is the host's too, and the host runs it
+expect host has 'VaultShare: .*the vault.s workbench .* given, as the press'
+expect vm none 'VaultShare: .*the vault.s workbench .* given'
+expect both none 'VaultShare: .*can.t be read'
+
+step area
+need vm 'net status' 'status=joined' rejoin
+run repro/vault88-owner.sh area
+expect exit 0 -- the host opens a build area, and the friend builds from its panel with no board
+expect vm has 'VaultShare: .*the vault.s build area .* given, as the press'
+expect both none 'VaultShare: .*\([23] of 3\)'
+
+step alone
+need vm 'net status' 'status=joined' rejoin
+run repro/vault88-owner.sh alone
+expect exit 0 -- the friend's save, loaded alone, has the vault and the area
+
+step looks
+need vm 'net status' 'status=joined' rejoin
+run repro/vault88-owner.sh looks
+expect exit 0 -- what the big door and the rubble do is written down
+
+final
+expect host none 'Save: .* written \(' -- no save on the host in the whole run
