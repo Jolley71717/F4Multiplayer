@@ -369,6 +369,8 @@ namespace SharedMove
 		bool stacked = false;       // something stands on it (a stack child linked to it)
 		std::size_t stackChildren = 0;  // every piece standing on it, and on those (carried along)
 		bool childrenRefused = false;  // one of them the host could not move itself (Target, in use, its new spot in a cell that isn't loaded)
+		std::uint32_t refusedChild = 0;  // the first such piece (0: none, or the move tilts), and why. Said in the log, refuses nothing
+		const char* refusedWhy = "";
 		bool inArea = false;        // the destination is inside the workbench's build area
 		bool inReach = false;       // ...and within the workbench's reach
 		bool cellReady = false;     // ...and the cell there can take the piece (CellReady)

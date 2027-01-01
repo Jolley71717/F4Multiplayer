@@ -966,16 +966,34 @@ namespace WorkshopSync
 		// engine would itself let a player move (the target tests, no furniture in use), no copy, no wire, nothing snapped
 		// to it for power, its 3D in, not held, and the cell it ends up in is loaded. a_from and a_to: where the moved piece stood and
 		// is asked to stand.
-		bool CanCarry(RE::TESObjectREFR& a_child, const RE::TESObjectREFR* a_bench, const SharedMove::Transform& a_from, const SharedMove::Transform& a_to)
+		// Null: it can. Else why not, for the log.
+		const char* WhyNotCarried(RE::TESObjectREFR& a_child, const RE::TESObjectREFR* a_bench, const SharedMove::Transform& a_from, const SharedMove::Transform& a_to)
 		{
-			if (!a_bench || a_child.IsDeleted() || a_child.IsDisabled() || !a_child.Get3D() || InHostsHands(a_child) || IsCopy(&a_child) || IsWire(a_child.GetObjectReference()) ||
-				BenchOf(a_child) != a_bench || HasSnappedPower(a_child)) {
-				return false;
+			if (!a_bench || a_child.IsDeleted() || a_child.IsDisabled()) {
+				return "deleted or disabled";
+			}
+			if (!a_child.Get3D()) {
+				return "no 3D";
+			}
+			if (InHostsHands(a_child)) {
+				return "in the host's hands";
+			}
+			if (IsCopy(&a_child)) {
+				return "a friend's piece";
+			}
+			if (IsWire(a_child.GetObjectReference())) {
+				return "a wire";
+			}
+			if (BenchOf(a_child) != a_bench) {
+				return "not linked to the workbench";
+			}
+			if (HasSnappedPower(a_child)) {
+				return "snapped for power";
 			}
 			if (SharedMove::JudgeTarget(TargetOf(a_child)) != SharedMove::TargetRule::kMovable) {
-				return false;
+				return "not movable";
 			}
-			return CellReadyFor(a_child, SharedMove::Carried(TransformOf(a_child), a_from, a_to));
+			return CellReadyFor(a_child, SharedMove::Carried(TransformOf(a_child), a_from, a_to)) ? nullptr : "its new cell isn't ready";
 		}
 
 		// Whether what our player holds in workshop mode hangs on this piece: a held piece one wire away, or a wire being strung to
@@ -1032,7 +1050,14 @@ namespace WorkshopSync
 					for (const auto& child : below) {
 						facts.childHeld = facts.childHeld || InHostsHands(*child);
 						facts.tiedToHeld = facts.tiedToHeld || TiedToHeld(*child);
-						facts.childrenRefused = facts.childrenRefused || !CanCarry(*child, bench, here, there);
+						if (facts.childrenRefused) {
+							continue;
+						}
+						if (const auto why = WhyNotCarried(*child, bench, here, there)) {
+							facts.childrenRefused = true;
+							facts.refusedChild = child->GetFormID();
+							facts.refusedWhy = why;
+						}
 					}
 				}
 				facts.cellReady = CellReadyFor(*target, SharedMove::Asked(a_request, 1.0f));
@@ -1169,7 +1194,7 @@ namespace WorkshopSync
 		// Moves a piece of ours there with the engine's steps (SharedMove::MOVE_STEPS and its power variants); what ran. The moved
 		// event among them runs our own MovedSink, which reports the piece to every game as it does a move of the host's own. Every
 		// piece standing on it goes with it and stays standing on it (SharedMove::Carried), each with the same steps: the engine's
-		// own grab carries a stack along, which the refusal checked could be done for all (CanCarry).
+		// own grab carries a stack along, which the refusal checked could be done for all (WhyNotCarried).
 		std::string MovePiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench, const SharedMove::Transform& a_to)
 		{
 			const auto from = TransformOf(a_ref);
@@ -1193,6 +1218,12 @@ namespace WorkshopSync
 			REX::INFO("WorkshopSync: the move of our {:08X} for player {}'s request {} refused (hostHolds={} tied={} picked={} actor={} power={} stacked={} inArea={} inReach={} cellReady={} {})",
 				a_request.target, a_request.playerId, a_request.seq, a_move.hostHolds, a_move.tiedToHeld, a_move.targetPicked, a_move.actor, a_move.power, a_move.stacked, a_move.inArea, a_move.inReach,
 				a_move.cellReady, TargetText(a_move.target));
+			if (a_move.childrenRefused || a_move.stackChildren > SharedMove::MAX_CARRIED) {
+				const auto child = a_move.refusedChild != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(a_move.refusedChild) : nullptr;
+				const auto base = child ? child->GetObjectReference() : nullptr;
+				REX::INFO("WorkshopSync: ...{} piece(s) stand on {:08X}; the first that can't go along: {:08X} (base {:08X}): {}; {}", a_move.stackChildren, a_request.target,
+					a_move.refusedChild, base ? base->GetFormID() : 0, child ? a_move.refusedWhy : a_move.childrenRefused ? "the move tilts the piece" : "too many", child ? TargetText(TargetOf(*child)) : std::string{});
+			}
 		}
 
 		// A friend's move of one of our pieces: checked again now (the piece may have gone, or be in the host's hands, or wired

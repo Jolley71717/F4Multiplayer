@@ -10038,7 +10038,7 @@ standing on it, and on those (`StackDescendants`, linked children under the stac
 (`SharedMove::CARRIED_STEPS`: no stack link cleared, because it keeps standing on the piece that carries it), to the place it
 keeps relative to the moved piece (`SharedMove::Carried`: the child's offset turned by the heading's change). Refused, as a
 whole and before anything moves, when more than `MAX_CARRIED` (64) stand on it, when the move would tilt the piece (only the
-heading turns the stack), or when one of them is a piece the host would not move itself (`CanCarry`: the same target tests as
+heading turns the stack), or when one of them is a piece the host would not move itself (`WhyNotCarried`: the same target tests as
 the piece, its 3D in, not held, not in use, not a copy or a wire, nothing snapped to it for power, and its new spot in a loaded cell):
 `kPieceStacked`. A friend's copy carries no stack link (the protocol has none), so the friend's grab never needed a refusal for
 it; the copies of the carried pieces follow through the host's moved reports as any moved piece's copy does.
