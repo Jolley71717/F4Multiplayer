@@ -21,6 +21,12 @@ namespace PassengerSeat
 	// Our chair, or 0: no vehicle of a mod that our player drives, and no furniture a friend's game could find.
 	[[nodiscard]] std::uint32_t Chair();
 
+	// Where a passenger's hips are over their seat in a vehicle of that kind, in their own axes, or none while that isn't known: the last
+	// driver's were over theirs (VehicleSeats::HipsOver).
+	[[nodiscard]] std::optional<VehicleRide::Vec> HipsIn(std::uint32_t a_base);
+	// Somebody drives one of that kind and told of their hips. a_vehicle: it, from where they are; a_hips: from there too, as they face.
+	void DriverSits(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle, const VehicleRide::Vec& a_hips);
+
 	// What our state says of the ride, or none while they sit in none.
 	[[nodiscard]] std::optional<VehicleRide::Sender::Said> SayRide();
 
@@ -33,6 +39,6 @@ namespace PassengerSeat
 	// The session ends: they get out.
 	void Release();
 
-	// Dev (seat): "take", "leave", or nothing for what there is.
+	// Dev (vehicleseat): "take", "leave", or nothing for what there is.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

@@ -6930,7 +6930,7 @@ namespace DevCommands
 			Entry{ "placing", PlacingCommand },
 			Entry{ "vehicles", [](std::string_view) { return VehicleModels::Describe(); } },
 			Entry{ "vehiclebody", [](std::string_view) { return VehicleModels::DescribeOurs(); } },
-			Entry{ "seat", [](std::string_view a_args) { return PassengerSeat::Command(a_args); } },
+			Entry{ "vehicleseat", [](std::string_view a_args) { return PassengerSeat::Command(a_args); } },
 			Entry{ "friendmap", FriendMapCommand },
 			Entry{ "input", Input },
 			Entry{ "controls", Controls },

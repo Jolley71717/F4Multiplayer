@@ -49,6 +49,22 @@ TEST("vehicle seats: the mod's list gives the passengers' seats, without the dri
 	CHECK(seats[0].facing == 0.0f);
 	CHECK(Near(seats[1].facing, -std::numbers::pi_v<float> / 2.0f));
 	CHECK(Near(seats[2].facing, std::numbers::pi_v<float>));
+	CHECK(Near(kinds[0].driver[0], -0.5f * UNITS));
+	CHECK(Near(kinds[0].driver[2], 0.25f * UNITS));
+}
+
+TEST("vehicle seats: a passenger's hips belong over their seat as the driver's are over theirs, however the vehicle stands")
+{
+	const Vec seat{ -35.0f, -4.0f, 18.0f };
+	const Vec hips{ 1.0f, 12.0f, 30.0f };
+	for (const float heading : { 0.0f, 1.0f, -2.5f }) {
+		// The driver is put 6 ahead of their seat, and the vehicle is told from where they are.
+		const auto way = VehicleRules::Turned({ 35.0f, -2.0f, -18.0f }, heading);
+		const auto over = HipsOver({ way, { 0.0f, 0.0f, heading } }, hips, seat);
+		CHECK(Near(over[0], 1.0f));
+		CHECK(Near(over[1], 18.0f));
+		CHECK(Near(over[2], 30.0f));
+	}
 }
 
 TEST("vehicle seats: the driver's seat is the marked one wherever it is in the list")
@@ -57,6 +73,7 @@ TEST("vehicle seats: the driver's seat is the marked one wherever it is in the l
 	REQUIRE(kinds.size() == 1u);
 	REQUIRE(kinds[0].seats.size() == 1u);
 	CHECK(kinds[0].seats[0].index == 0u);
+	CHECK(kinds[0].driver == Vec{});
 }
 
 TEST("vehicle seats: text that isn't such a file gives none")

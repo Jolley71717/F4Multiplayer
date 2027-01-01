@@ -1,6 +1,5 @@
 #include "game/PassengerSeat.h"
 
-
 #include "Text.h"
 #include "game/ActivateWatch.h"
 #include "game/AutoSave.h"
@@ -40,6 +39,8 @@ namespace PassengerSeat
 		constexpr float         CELL = 4096.0f;
 		constexpr float         DROP = 8.0f;                   // units over the vehicle's underside they are let go of
 		constexpr std::uintmax_t BIGGEST_FILE = 4u << 20;
+		// Where the hips of who sits in the chair are from where they are put (the game's Chair\Neutral\PoseA, measured in 1.11.240).
+		constexpr VehicleSeats::Vec CHAIR_HIPS{ 0.0f, 0.0f, 34.0f };
 
 		// What they are in.
 		struct Seated
@@ -51,6 +52,7 @@ namespace PassengerSeat
 			float                heading = 0.0f;
 			bool                 sent = false;  // to the chair
 			std::uint32_t        handed = 0;
+			VehicleRules::Shift  shift;  // the chair's from the seat, so that our hips are where a passenger's belong
 			float                apart = 0.0f;  // the most they were from the seat as a frame began
 		};
 
@@ -64,7 +66,8 @@ namespace PassengerSeat
 		};
 
 		ButtonFn*                                                 original = nullptr;
-		std::map<std::uint32_t, std::vector<VehicleSeats::Seat>>  kinds;  // by base
+		std::map<std::uint32_t, VehicleSeats::Kind>               kinds;  // by base
+		std::map<std::uint32_t, VehicleSeats::Vec>                hips;   // by base: a driver's over their seat
 		bool                                                      read = false;
 		std::map<std::uint32_t, Seen>                             seen;   // by driver
 		Ride                                                      ride;
@@ -98,7 +101,7 @@ namespace PassengerSeat
 				++files;
 				for (auto& kind : VehicleSeats::Read(text.view())) {
 					if (const auto base = handler->LookupFormID(kind.form, kind.plugin)) {
-						kinds[base] = std::move(kind.seats);
+						kinds[base] = std::move(kind);
 					}
 				}
 			}
@@ -111,7 +114,7 @@ namespace PassengerSeat
 		{
 			ReadLists();
 			const auto it = kinds.find(a_base);
-			return it != kinds.end() ? &it->second : nullptr;
+			return it != kinds.end() ? &it->second.seats : nullptr;
 		}
 
 		VehicleSeats::Vec PlaceOf(const RE::TESObjectREFR& a_ref)
@@ -120,7 +123,8 @@ namespace PassengerSeat
 			return { at.x, at.y, at.z };
 		}
 
-		// Where those are who may have a seat of it: the friends who told so, and whoever of the game's is that near one.
+		// Where those are who may have a seat of it: the friends who told so, and whoever of the game's is that near one. Not the friends'
+		// stand-ins: who drives sits nearer to a motorcycle's second seat than a companion in it may be.
 		std::vector<VehicleSeats::Vec> Taken(std::uint32_t a_driver, const VehicleRules::Pose& a_vehicle)
 		{
 			std::vector<VehicleSeats::Vec> out;
@@ -135,11 +139,19 @@ namespace PassengerSeat
 			}
 			for (const auto& handle : lists->highActorHandles) {
 				const auto actor = handle.get();
-				if (actor && actor.get() != Us() && !actor->IsDead(false) && !actor->IsDeleted() && !actor->IsDisabled()) {
+				if (actor && actor.get() != Us() && !(actor->GetNPC() && RemotePlayers::IsStandInBase(actor->GetNPC()->GetFormID())) && !actor->IsDead(false) && !actor->IsDeleted() && !actor->IsDisabled()) {
 					out.push_back(PlaceOf(*actor));
 				}
 			}
 			return out;
+		}
+
+		// What they look at, when that comes before a seat. Who sits in a friend's vehicle doesn't: seen through its window, the driver took
+		// the button (Give something).
+		bool LooksAtSomething()
+		{
+			const auto target = ActivateWatch::CrosshairTarget().value_or(RE::NiPointer<RE::TESObjectREFR>{});
+			return target && !VehicleModels::SitsInOne(target->GetFormID());
 		}
 
 		struct Choice
@@ -268,7 +280,8 @@ namespace PassengerSeat
 			if (!ref) {
 				return;
 			}
-			const auto at = VehicleRide::At(now.vehicle, now.seat.at);
+			const auto by = VehicleRules::Turned(now.shift.Frame(HipsIn(now.base), CHAIR_HIPS, Clock::now()), now.seat.facing);
+			const auto at = VehicleRide::At(now.vehicle, { now.seat.at[0] + by[0], now.seat.at[1] + by[1], now.seat.at[2] + by[2] });
 			if (now.sent) {
 				now.apart = (std::max)(now.apart, VehicleRide::Apart(PlaceOf(a_us), PlaceOf(*ref)));
 			}
@@ -326,7 +339,7 @@ namespace PassengerSeat
 				pressed = true;
 				return true;
 			}
-			if (!AutoSave::Gated() || Session::LocalId() == 0 || !Free(*us) || ActivateWatch::CrosshairTarget().value_or(RE::NiPointer<RE::TESObjectREFR>{})) {
+			if (!AutoSave::Gated() || Session::LocalId() == 0 || !Free(*us) || LooksAtSomething()) {
 				return false;  // what they look at comes first
 			}
 			const auto choice = Choose(*us);
@@ -466,6 +479,21 @@ namespace PassengerSeat
 		}
 	}
 
+	std::optional<VehicleRide::Vec> HipsIn(std::uint32_t a_base)
+	{
+		const auto it = hips.find(a_base);
+		return it != hips.end() ? std::optional{ it->second } : std::nullopt;
+	}
+
+	void DriverSits(std::uint32_t a_base, const VehicleRules::Pose& a_vehicle, const VehicleRide::Vec& a_hips)
+	{
+		ReadLists();
+		// (One who stands at a helm says nothing of a seat.)
+		if (const auto it = kinds.find(a_base); it != kinds.end() && a_hips[2] <= VehicleRules::Sitting::SITS_BELOW) {
+			hips[a_base] = VehicleSeats::HipsOver(a_vehicle, a_hips, it->second.driver);
+		}
+	}
+
 	std::uint32_t Chair()
 	{
 		const auto ref = chair.get();
@@ -512,11 +540,11 @@ namespace PassengerSeat
 		const auto us = Us();
 		if (a_args == "take") {
 			const auto choice = us && !ride.Busy() && Free(*us) ? Choose(*us) : std::nullopt;
-			return choice && Begin(*choice) ? std::format("seat: taken {}", now.seat.index) : "seat: none to take";
+			return choice && Begin(*choice) ? std::format("vehicleseat: taken {}", now.seat.index) : "vehicleseat: none to take";
 		}
 		if (a_args == "leave") {
 			pressed = ride.Busy();
-			return pressed ? "seat: getting out" : "seat: in none";
+			return pressed ? "vehicleseat: getting out" : "vehicleseat: in none";
 		}
 		const auto  ref = chair.get();
 		const auto  choice = us && !ride.Busy() && Free(*us) ? Choose(*us) : std::nullopt;
@@ -525,7 +553,9 @@ namespace PassengerSeat
 			shown += std::format(" {}:{:.0f}", driver, was.speed);
 		}
 		const auto& p = us->data.location;
-		return std::format("seat: phase={} driver={} seat={} sit={} chair={:08X} apart={:.1f} handed={} holdsSaves={} hooked={} gated={} kinds={} near={} at=({:.0f},{:.0f},{:.0f}) vehicles:{}", static_cast<int>(ride.Now()), now.driver, now.seat.index,
-			static_cast<int>(us->DoGetSitSleepState()), ref ? ref->GetFormID() : 0, now.apart, now.handed, HoldsSaves(), original != nullptr, AutoSave::Gated(), kinds.size(), choice ? static_cast<int>(choice->seat.index) : -1, p.x, p.y, p.z, shown);
+		const auto& by = now.shift.Now();
+		const auto  told = HipsIn(now.base);
+		return std::format("vehicleseat: phase={} driver={} seat={} sit={} chair={:08X} apart={:.1f} handed={} holdsSaves={} hooked={} gated={} kinds={} near={} shift=({:.0f},{:.0f},{:.0f}) hips={} at=({:.0f},{:.0f},{:.0f}) vehicles:{}", static_cast<int>(ride.Now()), now.driver, now.seat.index,
+			static_cast<int>(us->DoGetSitSleepState()), ref ? ref->GetFormID() : 0, now.apart, now.handed, HoldsSaves(), original != nullptr, AutoSave::Gated(), kinds.size(), choice ? static_cast<int>(choice->seat.index) : -1, by[0], by[1], by[2], told ? std::format("({:.0f},{:.0f},{:.0f})", (*told)[0], (*told)[1], (*told)[2]) : "none", p.x, p.y, p.z, shown);
 	}
 }

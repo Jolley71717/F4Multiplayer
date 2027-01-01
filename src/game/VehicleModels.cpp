@@ -56,7 +56,7 @@ namespace VehicleModels
 		// Sitting at a vertibird's controls, in the game's own archives. Played by its file (IdleFile), as the game's own way into a
 		// seat (SnapIntoInteraction) takes furniture in the world, which a copy isn't.
 		constexpr const char* DRIVES_FILE = R"(Actors\Character\Animations\Furniture\Vertibird\Pilot\PoseA_Idle1.hkx)";
-		constexpr const char* RIDES_FILE = R"(Actors\Character\Animations\Furniture\Vertibird\JumpSeat\PoseA_Idle1.hkx)";  // a passenger
+		constexpr const char* RIDES_FILE = R"(Actors\Character\Animations\Furniture\Chair\Neutral\PoseA_Idle1.hkx)";  // a passenger, as the mod seats its own
 
 		constexpr std::size_t MAX_NODES = 512;  // the largest known has 464
 		constexpr std::size_t MAX_KINDS = 32;   // models held at a time: the numbers come from other players' games
@@ -753,7 +753,8 @@ namespace VehicleModels
 		}
 
 		// The driver's stand-in sits in it, or gets up. a_shown: they drive, and their vehicle is drawn here.
-		void Seat(std::uint32_t a_player, const RemotePlayers::Driver& a_driver, bool a_shown, bool a_passenger, Clock::time_point a_now)
+		// a_told: where their hips belong, from their place as they face, when that is known.
+		void Seat(std::uint32_t a_player, const RemotePlayers::Driver& a_driver, bool a_shown, bool a_passenger, const std::optional<std::array<float, 3>>& a_told, Clock::time_point a_now)
 		{
 			const auto it = a_shown ? drivers.try_emplace(a_player).first : drivers.find(a_player);
 			if (it == drivers.end()) {
@@ -782,7 +783,7 @@ namespace VehicleModels
 			const auto  high = rest && root && root->world.scale > 0.0f ? std::optional{ (*rest)[2] / root->world.scale } : std::nullopt;
 			const bool  armed = figure && DrawMatch::StateOf(std::to_underlying(static_cast<const RE::ActorState&>(*figure).weaponState)) != DrawMatch::State::kSheathed;
 			// (Not from hips that show another pose: it would sink or float while that is put right.)
-			it->second.shift.Frame(passenger ? std::nullopt : shown.HipsOf(a_player), high && *high <= VehicleRules::Sitting::SITS_BELOW ? rest : std::nullopt, a_now);
+			it->second.shift.Frame(a_told, high && *high <= VehicleRules::Sitting::SITS_BELOW ? rest : std::nullopt, a_now);
 			const int retakes = sitting.Retakes();
 			switch (sitting.Frame({ .figure = figure ? figure->GetFormID() : 0,
 									  .drives = a_shown,
@@ -958,6 +959,11 @@ namespace VehicleModels
 		return it != drivers.end() && it->second.sitting.Sits();
 	}
 
+	bool SitsInOne(std::uint32_t a_figure)
+	{
+		return a_figure != 0 && std::ranges::any_of(drivers, [&](const auto& a_entry) { return a_entry.second.sitting.Sits() && a_entry.second.through == a_figure; });
+	}
+
 	bool Shows(std::uint32_t a_playerId, std::uint32_t a_base)
 	{
 		const auto it = vehicles.find(a_playerId);
@@ -1023,7 +1029,15 @@ namespace VehicleModels
 			const auto it = shows ? vehicles.find(id) : vehicles.end();
 			const bool drives = shows && view->driving && it != vehicles.end() && it->second.under;
 			const auto passenger = drives ? passengers.end() : std::ranges::find(passengers, id, &RemotePlayers::Passenger::id);
-			Seat(id, driver, drives || (passenger != passengers.end() && passenger->onIt), passenger != passengers.end(), now);
+			auto told = shown.HipsOf(id);
+			if (drives && told && driver.drawn && driver.drawn->vehicle) {
+				PassengerSeat::DriverSits(view->base, { driver.drawn->vehicle->offset, driver.drawn->vehicle->rotation }, *told);
+			}
+			if (passenger != passengers.end()) {
+				const auto in = vehicles.find(passenger->ride.driver);
+				told = in != vehicles.end() ? PassengerSeat::HipsIn(in->second.base) : std::nullopt;
+			}
+			Seat(id, driver, drives || (passenger != passengers.end() && passenger->onIt), passenger != passengers.end(), told, now);
 		}
 		std::erase_if(vehicles, [&](auto& a_entry) {
 			if (seen.contains(a_entry.first)) {

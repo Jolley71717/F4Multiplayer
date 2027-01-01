@@ -41,6 +41,9 @@ namespace VehicleModels
 	// A friend's stand-in sits in a vehicle here, their own or as a passenger of somebody's: it goes where the vehicle goes, turned with it, and plays nothing else.
 	[[nodiscard]] bool Sits(std::uint32_t a_playerId);
 
+	// Whether that is a friend's stand-in which Sits in one.
+	[[nodiscard]] bool SitsInOne(std::uint32_t a_figure);
+
 	// Whether the vehicle of theirs shown here is of that base: the seat their status names is that one then, no furniture of ours.
 	[[nodiscard]] bool Shows(std::uint32_t a_playerId, std::uint32_t a_base);
 

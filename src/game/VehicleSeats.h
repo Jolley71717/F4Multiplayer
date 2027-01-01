@@ -35,7 +35,7 @@ namespace VehicleSeats
 	inline constexpr float       REACH = 220.0f;      // units from a seat, over the ground, one may take it from
 	inline constexpr float       REACH_UP = 260.0f;   // ... and above or below it
 	inline constexpr float       SLOW = 200.0f;       // units a second it may go while one gets in, some 10 km/h
-	inline constexpr float       TAKEN_BY = 45.0f;    // units from a seat somebody who sits in the vehicle has it
+	inline constexpr float       TAKEN_BY = 45.0f;    // units from a seat somebody of the game's own (a companion) has it
 
 	struct Seat
 	{
@@ -50,7 +50,8 @@ namespace VehicleSeats
 	{
 		std::string       plugin;  // as written there
 		std::uint32_t     form = 0;
-		std::vector<Seat> seats;  // the passengers' alone
+		std::vector<Seat> seats;    // the passengers' alone
+		Vec               driver{};  // where the driver sits, as Seat::at
 	};
 
 	// What of JSON these files need: read whole, any depth up to a limit, wrong text gives nothing.
@@ -188,14 +189,22 @@ namespace VehicleSeats
 		}
 	};
 
-	// The passengers' seats of one vehicle's list. The driver's is the one marked so, or the first. Left out: places where one stands.
-	[[nodiscard]] inline std::vector<Seat> SeatsOf(const Json& a_list)
+	// The passengers' seats of one vehicle's list, and where its driver sits. The driver's is the one marked so, or the first. Left out:
+	// places where one stands.
+	[[nodiscard]] inline std::vector<Seat> SeatsOf(const Json& a_list, Vec& a_driver)
 	{
 		std::vector<Seat> out;
 		if (a_list.type != Json::Type::kList || a_list.items.size() > MOST_SEATS) {
 			return out;
 		}
 		const auto number = [](const Json* a_value) { return a_value && a_value->type == Json::Type::kNumber ? static_cast<float>(a_value->number) : 0.0f; };
+		const auto placeOf = [&](const Json& a_offset) {
+			Vec at{};
+			for (std::size_t axis = 0; axis < 3; ++axis) {
+				at[axis] = number(&a_offset.items[axis].second) * UNITS;
+			}
+			return at;
+		};
 		const auto yes = [](const Json* a_value) { return a_value && (a_value->type == Json::Type::kBool || a_value->type == Json::Type::kNumber) && a_value->number != 0.0; };
 		const auto marked = [](const Json& a_seat) {
 			const auto marker = a_seat.Get("marker");
@@ -206,13 +215,17 @@ namespace VehicleSeats
 		for (std::size_t i = 0; i < a_list.items.size(); ++i) {
 			const auto& seat = a_list.items[i].second;
 			const auto  offset = seat.Get("offset");
-			if (i == driverAt || yes(seat.Get("stand")) || !offset || offset->items.size() != 3) {
+			if (!offset || offset->items.size() != 3) {
 				continue;
 			}
-			Seat one{ .index = static_cast<std::uint32_t>(i) };
-			for (std::size_t axis = 0; axis < 3; ++axis) {
-				one.at[axis] = number(&offset->items[axis].second) * UNITS;
+			if (i == driverAt) {
+				a_driver = placeOf(*offset);
+				continue;
 			}
+			if (yes(seat.Get("stand"))) {
+				continue;
+			}
+			Seat one{ .at = placeOf(*offset), .index = static_cast<std::uint32_t>(i) };
 			one.facing = (number(seat.Get("facing_deg")) + (yes(seat.Get("faces_back")) ? 180.0f : 0.0f)) * std::numbers::pi_v<float> / 180.0f;
 			if (Protocol::VehicleRide{ .driver = 1, .at = one.at }.Valid() && std::isfinite(one.facing)) {
 				out.push_back(one);
@@ -239,7 +252,7 @@ namespace VehicleSeats
 			Kind       kind{ .plugin = name.substr(0, bar) };
 			const auto form = std::string_view{ name }.substr(bar + 1);
 			const auto [end, error] = std::from_chars(form.data(), form.data() + form.size(), kind.form, 16);
-			kind.seats = SeatsOf(*seats);
+			kind.seats = SeatsOf(*seats, kind.driver);
 			if (error == std::errc{} && end == form.data() + form.size() && !form.empty() && kind.form <= 0xFFFFFF && !kind.seats.empty()) {
 				out.push_back(std::move(kind));
 			}
@@ -263,6 +276,15 @@ namespace VehicleSeats
 			bestAway = away;
 		}
 		return best;
+	}
+
+	// Where the driver's hips are over their seat, in their own axes. a_vehicle: the vehicle from where they are (Protocol::VehiclePose);
+	// a_hips: as their game told them, from there too; a_seat: their seat (Kind::driver). A passenger's belong in the same place over theirs:
+	// the two seats of a car are alike, and the mod's offset alone says nothing of the pose one sits there in.
+	[[nodiscard]] inline Vec HipsOver(const Pose& a_vehicle, const Vec& a_hips, const Vec& a_seat)
+	{
+		const auto at = VehicleRide::On(a_vehicle, VehicleRules::Turned(a_hips, VehicleRules::HeadingOf(a_vehicle.rotation)));
+		return { at[0] - a_seat[0], at[1] - a_seat[1], at[2] - a_seat[2] };
 	}
 
 	// Which way who sits there faces, in the world: radians, clockwise from north as the game's headings are.
