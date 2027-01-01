@@ -1,7 +1,7 @@
 {
- "release": "0.47.0",
+ "release": "0.48.0",
  "known_issues": [],
- "updated": "2026-12-31T20:29:05+00:00",
+ "updated": "2027-01-01T02:52:37+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -52,9 +52,9 @@
    "title": "Weapons and armor in shared containers work like other items: anyone takes any of them",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
-   "pr": 1477
+   "pr": 1496
   },
   {
    "id": "05u56",
@@ -142,14 +142,6 @@
    "stage": 7,
    "note": "Shipped in 0.47.0",
    "pr": 1473
-  },
-  {
-   "id": "0jc5k",
-   "title": "Nuka-World cache jobs: false WARN on a first look after stage 11, and a lookup on every poll",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "0kj1d",
@@ -390,8 +382,9 @@
    "title": "Enemies from mods' own spawners (War of the Commonwealth, FCOM) shown to only one player, though the other can still damage them",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": "Queued"
+   "stage": 7,
+   "note": "Queued",
+   "pr": 1515
   },
   {
    "id": "1ap3",
@@ -495,14 +488,6 @@
    "stage": 6,
    "note": "",
    "pr": 962
-  },
-  {
-   "id": "1xu91",
-   "title": "A quest creature that dies without being shared comes back for a friend who joins later",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "1yfs9",
@@ -650,8 +635,9 @@
    "title": "Settlements: wires a friend strings at the host's settlement look wrong, the host's own look right",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1526
   },
   {
    "id": "2lfw8",
@@ -1909,14 +1895,6 @@
    "note": ""
   },
   {
-   "id": "7tag3",
-   "title": "Downed: the HUD is hidden while down, so the 'can't save while down' message is never seen",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "7tds",
    "title": "VATS skips friends' stand-ins (option), for groups where a friend stands in front",
    "kind": "feature",
@@ -2038,6 +2016,14 @@
    "pr": 1005
   },
   {
+   "id": "8ixmb",
+   "title": "Settlements: a friend's settler job is refused while the host is away, other edits wait",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "8jxg4",
    "title": "Parked power armor: a friend sees only the suit you left last with its real parts, others look different or are missing",
    "kind": "bug",
@@ -2123,8 +2109,9 @@
    "title": "Players' own hit events stop reaching the mod after a long session (hitEvents=missing), shared-raider takeovers fail",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1529
   },
   {
    "id": "8r6",
@@ -2230,15 +2217,6 @@
    "stage": 7,
    "note": "shipped in 0.21.2",
    "pr": 563
-  },
-  {
-   "id": "93w2p",
-   "title": "Unit test: the quest classifier's installed-game test fails on a PC without every add-on",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 1249
   },
   {
    "id": "978o",
@@ -2648,7 +2626,7 @@
    "title": "Talks: two friends can talk to the same doctor at once when that settler was made at run time",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
+   "stage": 7,
    "note": "",
    "pr": 1513
   },
@@ -2827,14 +2805,6 @@
    "note": ""
   },
   {
-   "id": "bl1qf",
-   "title": "The clinic's doctor scene can start for the host by itself and hold them until the stall guard ends it",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "blbnw",
    "title": "Option to skip a scripted ride to its destination",
    "kind": "feature",
@@ -2858,7 +2828,7 @@
    "title": "Clinic: the friend misses the doctor's closing scene after being healed",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1511
   },
@@ -3052,7 +3022,7 @@
    "title": "Nuka-World cache job: when the host's roll has no enemy faction, the friend's game uses its own roll (here the Brotherhood) and may turn that faction hostile",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
+   "stage": 7,
    "note": "Fix reviewed; rig test next",
    "pr": 915
   },
@@ -3292,14 +3262,6 @@
    "id": "d6lx",
    "title": "Hostile hold follow-ups: hostilityMade set lasts the session (a faction reset to neutral is never held/called again); startquest InstKickOut not checked for success; faction flag bit 3 (player is enemy) unconfirmed for FO4",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "d85dy",
-   "title": "Vim! Pop Factory: KYE's talk with Nick can hang on KYE's first line",
-   "kind": "bug",
    "priority": 3,
    "stage": 0,
    "note": ""
@@ -5158,15 +5120,6 @@
    "pr": 962
   },
   {
-   "id": "km5pw",
-   "title": "Shared storage: a late shortfall after a friend's load takes an item they own (lost)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 1377
-  },
-  {
    "id": "km9t",
    "title": "Check: a friend's own story manager starting an ambient scene on an NPC the host runs may hold the NPC so the friend can't talk to it",
    "kind": "bug",
@@ -5601,6 +5554,14 @@
    "pr": 968
   },
   {
+   "id": "m824t",
+   "title": "Shared storage: a friend's quick list shows the host's box as empty until they open it",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "m9vat",
    "title": "Dev channel returns only the first line of a multi-line answer (e.g. destruct near)",
    "kind": "bug",
@@ -5775,15 +5736,6 @@
    "pr": 1111
   },
   {
-   "id": "mqkm3",
-   "title": "Institute: each game makes its own synths when a scientist dies, so both sets show once they fight",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 1325
-  },
-  {
    "id": "mr658",
    "title": "NPC health could differ between the two games after a fight",
    "kind": "bug",
@@ -5882,6 +5834,14 @@
    "title": "Dedicated server: shared settlements, power, stores and workshop storage (GitHub 1024)",
    "kind": "feature",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "na4x9",
+   "title": "Settlements: a wire a friend strings hangs beside its posts when the first piece is turned",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -7158,8 +7118,9 @@
    "title": "'A friend can help you up' may never show while downed",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1444
   },
   {
    "id": "su1z5",
@@ -7757,7 +7718,7 @@
    "title": "Share Nuka-World's jobs to steal or defend a supply cache",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
+   "stage": 7,
    "note": "Written and waiting for review",
    "pr": 915
   },
@@ -7769,14 +7730,6 @@
    "stage": 7,
    "note": "",
    "pr": 1259
-  },
-  {
-   "id": "vkshm",
-   "title": "A wire to a recruitment beacon doesn't reach the friend's game when it was strung outside workshop mode",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "vkx8x",
@@ -8029,6 +7982,15 @@
    "note": ""
   },
   {
+   "id": "w9xdw",
+   "title": "In a session a player can end up in no cell with the game running (seen once, in the scripted long walk)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "",
+   "pr": 1507
+  },
+  {
    "id": "wa2vt",
    "title": "Fast lane: record the game's exit code in every lane, and F4SE's own crash dumps",
    "kind": "feature",
@@ -8175,8 +8137,9 @@
    "title": "Someone waiting to join doesn't show while the host has the Multiplayer menu open (GitHub 1512)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1516
   },
   {
    "id": "x9d3",
@@ -8353,14 +8316,6 @@
    "note": "Nexus report 2026-12-03; repro on the rig first."
   },
   {
-   "id": "y3ko9",
-   "title": "Downed: no message tells you a friend can help you up",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "y47yi",
    "title": "A companion turns a faction hostile to their owner only (Danse at the Railroad, Nick at Covenant)",
    "kind": "bug",
@@ -8417,15 +8372,6 @@
    "priority": 4,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "yelua",
-   "title": "Settlement pieces: a friend sees the host's staffed stores, crops, beds and posts as unoccupied",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 1357
   },
   {
    "id": "yf7u",
@@ -8529,15 +8475,6 @@
    "stage": 2,
    "note": "repro and engine probes built; rig session next",
    "pr": 664
-  },
-  {
-   "id": "yp2kw",
-   "title": "Robot workbench: every part a player only looks at is sent to friends as a build",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 1333
   },
   {
    "id": "yp3z",
@@ -8664,8 +8601,9 @@
    "title": "Vault 88's story quests (Vault-Tec Workshop) are not shared: they have no quest type",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1509
   },
   {
    "id": "zaf8j",
