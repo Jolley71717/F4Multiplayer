@@ -1,0 +1,17 @@
+# siege-seen.plan: a friend sees the attackers of the Castle's siege.
+#
+# FAULT    Since 0.48.0 a copy of an NPC the friend's game has no reference of was deleted and placed again with every state of it, hundreds of times a second (1571).
+# SCENE    The Castle's siege, begun by console. repro/siege-seen.sh says what is by command.
+# SAVES    Neither game saves.
+title  A friend sees the attackers of the siege at the Castle
+cell   SanctuaryExt
+restore latest
+newsession
+
+step seen
+need vm 'net status' 'status=joined' rejoin
+run repro/siege-seen.sh
+expect exit 0 -- every attacker from a cell the friend has not loaded stands for the friend too
+
+final
+report vm 'which our game has no reference of'
