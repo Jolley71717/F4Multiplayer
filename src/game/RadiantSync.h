@@ -99,6 +99,10 @@ namespace RadiantSync
 	// Whether this radiant's run here is shared with friends now (its friends' stages are set here).
 	[[nodiscard]] bool Shares(std::uint32_t a_quest);
 
+	// Whether a friend's run of this radiant has come and is to start here (TheirRun.h: a stage whose script starts the radiant
+	// waits for it).
+	[[nodiscard]] bool Coming(std::uint32_t a_quest);
+
 	// Whether a friend's run of this radiant, just started here, still waits to have what its stages read written into its
 	// script (RadiantRules::ScriptsOwed): its stages wait with it (QuestSync).
 	[[nodiscard]] bool ScriptOwed(std::uint32_t a_quest);

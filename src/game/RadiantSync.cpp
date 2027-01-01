@@ -4068,6 +4068,12 @@ namespace RadiantSync
 		return Enabled() && book.Shares(a_quest);
 	}
 
+	bool Coming(std::uint32_t a_quest)
+	{
+		return Enabled() && ((starting && starting->quest == a_quest) || book.IsStarting(a_quest) ||
+								std::ranges::any_of(pending, [&](const Protocol::RadiantStart& a_start) { return a_start.quest == a_quest; }));
+	}
+
 	bool HeldAttackAt(std::uint32_t a_workshop)
 	{
 		if (a_workshop == 0) {

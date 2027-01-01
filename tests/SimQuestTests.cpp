@@ -374,6 +374,82 @@ TEST("sim quests: the Prydwen's arrival, a stage that shows no objective, reache
 	}
 }
 
+TEST("sim quests: who says yes to Preston before they have talked to Sturges makes the others Minutemen too, though Sanctuary has shown no objective yet")
+{
+	const auto give = [](Client& a_player) {
+		auto quest = NotStarted({ 20, 100, 220, 225, 230, 250, 1000, 2000 });
+		quest.quiet = { 20, 100, 220, 225, 230, 250, 2000 };  // only 1000 shows one
+		quest.awards = { { 2000, SANCTUARY_ACHIEVEMENT } };
+		a_player.GiveQuest(MIN01, std::move(quest));
+	};
+	// By the friend, then by the host.
+	for (const bool byFriend : { true, false }) {
+		Session s{ SharedStory() };
+		auto&   host = s.Host();
+		auto&   bob = s.Player("Bob");
+		give(host);
+		give(bob);
+		REQUIRE(host.Join());
+		REQUIRE(bob.Join());
+		Settled(s);
+
+		auto& user = byFriend ? bob : host;
+		auto& other = byFriend ? host : bob;
+		for (const std::uint16_t stage : Stages{ 20, 100, 220, 225, 230, 2000 }) {
+			user.Stage(MIN01, stage);
+			s.PlayFor(70s);  // longer than what is kept of a quest not started (StageLog::Unstarted)
+		}
+		CHECK(!user.Quests().Of(MIN01).started);
+		CHECK((Done(other, MIN01) == Stages{ 20, 100, 220, 225, 230, 2000 }));
+		CHECK(other.Quests().Achievements().contains(SANCTUARY_ACHIEVEMENT));
+
+		// Sturges's talk later: nothing is told twice.
+		user.Stage(MIN01, 250);
+		user.Stage(MIN01, 1000);
+		s.PlayFor(10s);
+		CHECK((Order(other, MIN01) == std::vector<std::uint16_t>{ 20, 100, 220, 225, 230, 2000, 250, 1000 }));
+	}
+}
+
+TEST("sim quests: Sanctuary's talk with Sturges starts The First Step, and a friend's game waits for that run before it runs the talk's stage")
+{
+	static constexpr std::uint32_t FIRST_STEP = 0x0011B36E;  // MinRecruit00: each game would pick its own settlement and raiders for it
+	const auto give = [](Client& a_player) {
+		auto talk = NotStarted({ 20, 100, 220, 225, 230 });
+		talk.quiet = { 20, 100, 220, 225, 230 };
+		talk.starts = { { 220, { FIRST_STEP, 50 } } };
+		a_player.GiveQuest(MIN01, std::move(talk));
+		auto job = NotStarted({ 50, 100, 500 });
+		job.running = false;
+		a_player.GiveQuest(FIRST_STEP, std::move(job));
+	};
+	for (const bool comes : { true, false }) {
+		Session s{ SharedStory() };
+		auto&   host = s.Host();
+		auto&   bob = s.Player("Bob");
+		give(host);
+		give(bob);
+		REQUIRE(host.Join());
+		REQUIRE(bob.Join());
+		Settled(s);
+		for (const std::uint16_t stage : Stages{ 20, 100, 220, 230 }) {
+			host.Stage(MIN01, stage);
+		}
+		s.PlayFor(4s);
+		// Waited for, and so is the job's own 50, which would start one of this game's own as well.
+		CHECK((Done(bob, MIN01) == Stages{ 20, 100 }));
+		CHECK(!bob.Quests().Of(FIRST_STEP).running);
+		if (comes) {
+			bob.Quests().StartRun(FIRST_STEP);  // the host's
+			s.PlayFor(3s);
+		} else {
+			s.PlayFor(12s);  // it doesn't: nobody is stuck
+		}
+		CHECK((Done(bob, MIN01) == Stages{ 20, 100, 220, 230 }));
+		CHECK(bob.Quests().Has(FIRST_STEP, 50));
+	}
+}
+
 TEST("sim quests: with each player's own story, a friend finishing Sanctuary moves the side quest on in your game but doesn't make you a Minuteman or end yours")
 {
 	Session s;  // sStory = own

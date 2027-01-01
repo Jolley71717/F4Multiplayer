@@ -6022,6 +6022,21 @@ with the same holds, in order and ahead of the stage that started the quest, and
 started here stays as it was. The friend's game runs each stage's script, so a scene an early stage starts begins there and
 is ended by the stage that ended it, as in any catch-up.
 
+Sanctuary still kept one thing back. Sturges's talk (250) brings its 1000, and a player can say yes to Preston (2000) before it.
+No objective was shown by then, so no friend became a Minuteman with them. It counts as started from its 20 now, the end of the talk in
+Concord (`StageRules::STAGE_STARTS`, as Shadow of Steel does from its 5), and each stage is told as it is done.
+
+### A friend's stage that starts a shared job waits for their run of it (TheirRun)
+
+The end of Sturges's talk (Sanctuary's 220) starts The First Step in its script and hands it out at once. A job like that is shared
+by its run, since each game picks its own places for it. In a friend's game the stage came half a second before the run did, so its
+script started a First Step of that game's own, at another settlement, and the two players did two different jobs (seen in two real
+games). Such a stage now waits, with the rest of its quest, until the other player's run stands here. The script's start then does
+nothing. A First Step that this game merely started (Preston's first scene with the player does, in every game) is not that run: it
+was never given to the player, so it is stopped for the other player's (`RadiantRules::Replaces`) and the stage waits all the same
+(`TheirRun::Stands`). What a stage starts is read from `StageTargets`, so this holds for every job shared by its run. If no run comes within
+10 s, or one that came doesn't start within 60 s, the stage is set as before, and nothing waits for that job again until it has run.
+
 ### A step done moments after a friend's (StageLog::QuickSteps)
 
 A stage seen done here within 3 s of a friend's stage of the same quest being set here is most often that stage's script
@@ -9288,7 +9303,7 @@ were short of, and events let go for want of room). The rig plan is `tools/rig/p
 reported, and the friend's take of used materials is refused). `tools/fastlane/elevator.lane` is the other way round: the bot
 builds an elevator and our game holds the copy. `wsuse <copy>` lists its buttons by their place from the car (`parts=`).
 
-## Shared workshop (src/game/SharedWorkshop.h, WorkshopSync.cpp)
+## Shared workshop (src/game/SharedWorkshop.h, WorkshopShared.h, WorkshopKeys.cpp, WorkshopMoves.cpp, WorkshopWaiting.cpp, WorkshopWorldPieces.cpp, WorkshopHosting.cpp, WorkshopSync.cpp)
 
 **The ask.** Two players want to build one settlement: a friend's light on the host's generator, a friend's conveyor
 feeding the host's sorter. Settlement power (above) mirrors numbers across games; it can't put two players' pieces on one
@@ -10091,7 +10106,7 @@ for another held piece.
 refusal re-placing the copy from the server's kept report; repair, settler assignment and the host's settlement numbers. **Phase 3.** Items on belts and machine products shared as drops; a friend's pre-session pieces
 adopted; per-workbench owners for dedicated servers.
 
-### A friend's settlement (common/SettlementRunners.h, WorkshopSync.cpp)
+### A friend's settlement (common/SettlementRunners.h, WorkshopSettlers.cpp)
 
 A settlement a friend owns and the host doesn't is that friend's in the session: everybody sees what they built there, before the
 session too, whatever `bShareGuestBuilds` says. Until 0.47.0 the others saw only what was built during it.
@@ -10182,7 +10197,7 @@ before it once another player's game runs the place (`RobotsBefore` first looks 
 
 Rig: `friends-settlement-saved` (the host's save) and `friends-settlement` (the host's frame time with and without the settlement is among its looks).
 
-### Our own pieces at the host's settlements are put away for the session (src/game/PutAway.h, WorkshopSync.cpp)
+### Our own pieces at the host's settlements are put away for the session (src/game/PutAway.h, WorkshopPutAway.cpp)
 
 A friend and the host who both own Sanctuary each have their own version of it. Under the shared workshop everyone sees the host's
 (its pieces are the friend's copies), so the friend's own, built before the session, would stand through them. In a friend's game,
@@ -10212,7 +10227,7 @@ Our own settlers made at run time, robots, turrets and animals are put away as a
 resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); a settlement a
 friend runs is put away for the others in the same way (above).
 
-### Settlers at the host's settlement: a job is a request (src/game/SettlerRequests.h, common/SettlerRoster.h, WorkshopSync.cpp)
+### Settlers at the host's settlement: a job is a request (src/game/SettlerRequests.h, common/SettlerRoster.h, WorkshopSettlers.cpp)
 
 **The rule.** At a settlement the host's game runs, a friend's game assigns nothing and takes over no settler. The friend, in
 workshop mode, selects a settler and gives it a bed, a crop or a guard post as in its own game; the command is kept from the
@@ -10373,7 +10388,7 @@ was, and Codsworth still no settler of the VM's game), the VM's command mode end
 game not having taken Codsworth over, and the VM's save clean when loaded alone. If the real Command key does not put him in the VM's command
 mode the check fails there and goes on with the scripts' own call by console, so the request is still tried.
 
-### The host's pieces that have a settler (common/TakenPieces.h, WorkshopSync.cpp)
+### The host's pieces that have a settler (common/TakenPieces.h, WorkshopSettlers.cpp)
 
 Workshop mode's card warns of a piece that wants a settler and has none: a store, a crop, a bed, a guard post. It asks for the
 piece's owner, an actor (+27FE30, ID 2190215), which the workshop's scripts set in the host's game alone, so to a friend every one
@@ -10394,7 +10409,7 @@ ID 2225003, at +0x1040), whose answer it compares with nothing at all.
 If the call isn't where 1.11.240 has it, nothing is patched and the card warns as before. With 0.42.0 on either side too.
 `takenHook=`, `takenBenches=`, `takenHere=`, `takenYes=` and `takenSent=` in `wsmode`. **Not seen in a game yet.**
 
-### The host's settlers and their jobs (common/SettlerJobs.h, WorkshopSync.cpp)
+### The host's settlers and their jobs (common/SettlerJobs.h, WorkshopSettlers.cpp)
 
 Two things only the scripts of the host's game know, both reported by players. The workshop card called every one of the host's
 settlers "Unassigned" to a friend. And Sheffield, recruited by the host, went on asking the friend to be taken in: the measured
@@ -10490,7 +10505,7 @@ sync off, the VM's barter shows Codsworth's own things and the host's the store'
 faction and its barter (opened before) shows the store's chest; the armor store given in its place, then both scrapped; every kind
 and level in `SWS_VENDOR_STORES`, assigned and unassigned; a store given while the VM is away and found when it has rejoined; and a generic settler the host recruited (a spawn, the VM's copy under another id).
 
-### Settlers the host's game recruited: seen by friends (src/game/SettlerSpawns.h, Spawns.cpp, WorkshopSync.cpp)
+### Settlers the host's game recruited: seen by friends (src/game/SettlerSpawns.h, Spawns.cpp, WorkshopSettlers.cpp)
 
 A settlement's first settlers are a plugin's references, the same in every game, and NpcSync mirrors them. A settler a
 recruitment beacon brought, or one a quest moved in, is a reference the host's game made at run time: no friend's game has it,
@@ -10593,7 +10608,7 @@ takes that link off: it is asked anew at each look. One shared while it was led 
 
 Not run in a game.
 
-### Our own runtime settlers at the host's settlements are put away too (src/game/PutAway.h `Settlers`, WorkshopSync.cpp)
+### Our own runtime settlers at the host's settlements are put away too (src/game/PutAway.h `Settlers`, WorkshopPutAway.cpp)
 
 **What went wrong.** The section above shares the host's runtime settlers, but each friend's game still made its own at the
 same settlement, and those stood beside the host's copies. Two reports, one cause: the Castle's siege held in the friend's game
@@ -10799,7 +10814,7 @@ the VM's `settlersReady=true`):
    stands, the host's copy; the VM's figures at the workbench are the same before and after the copy comes. The VM saves, leaves and
    loads that save alone: its own brahmin stands, and no copy.
 
-### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
+### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSettlers.cpp)
 
 Where a settler lives and which settlements a supply line links are the host's save's (WorkshopNPCScript, WorkshopParentScript,
 the locations' links). A friend's game sending the host's settler anywhere would write it into the friend's save against a
@@ -10881,7 +10896,7 @@ real keys. It asserts the VM heard the host's settlements, its list answered for
 and the caravan menu closed by itself, the host's game served the supply line (a new line from Sanctuary in its game) or, when
 Sanctuary had lines already, refused a second one on a linked route, the VM's game sent nothing itself, and its save is clean.
 
-### A settlement menu our dialogue opens on another player's NPC (src/game/SettlerTransfers.h, WorkshopSync.cpp)
+### A settlement menu our dialogue opens on another player's NPC (src/game/SettlerTransfers.h, WorkshopSettlers.cpp)
 
 A friend's game runs its own dialogue on what it holds of the host's NPCs: our copy of a runtime one, the host's plugin
 settler as our save has it, a friend's companion. A line that sends that NPC to a settlement would make it a settler of the
@@ -10923,7 +10938,7 @@ location and why. Not run in a game; the steps are in the pull request (a friend
 the friend's own save, to live at one of the friend's settlements: the notice shows, the settler stays where the host's game
 has it in both games, and the friend's save holds no new settler).
 
-## Settlement damage and repair (src/game/WorkshopDamage.h, WorkshopDamage.cpp, WorkshopSync.cpp, Destructibles.cpp)
+## Settlement damage and repair (src/game/WorkshopDamage.h, WorkshopDamage.cpp, WorkshopRepairs.cpp, Destructibles.cpp)
 
 **The ask.** Raiders wreck the host's generator. The friend's copy of it should look wrecked too, and only then; and a
 friend who walks up to it in workshop mode and presses Repair should get it repaired, in the host's game, for the

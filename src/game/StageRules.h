@@ -1410,7 +1410,9 @@ namespace StageRules
 	// the player has met the Brotherhood (BoS201QuestScript::FlyoverStuff). Until then its 5 was held as done before the
 	// quest was started, so a friend was told of the arrival late or never (rig, 2026-12-30: ScriptDoors::Flight). What 5's
 	// script does is meant for any progress with the Brotherhood: the terminal is the main story's, and the script asks how
-	// far the player is (BoS200, BoSM01, DN165's 11) before each thing that depends on it. Sorted by file and quest.
+	// far the player is (BoS200, BoSM01, DN165's 11) before each thing that depends on it. Sanctuary's 20 (Min01), the end of
+	// the talk in Concord: only its 1000 shows an objective, and that comes with Sturges's talk (250). A player who said yes to
+	// Preston first had 2000, the Minutemen's general, and no friend was told (rig, 2026-12-31). Sorted by file and quest.
 	struct StageStart
 	{
 		std::uint8_t  file;
@@ -1418,7 +1420,8 @@ namespace StageRules
 		std::uint16_t stage;
 	};
 	inline constexpr StageStart STAGE_STARTS[] = {
-		{ 0, 0x02BF21, 5 },  // BoS201: the Prydwen arrives
+		{ 0, 0x02BF21, 5 },   // BoS201: the Prydwen arrives
+		{ 0, 0x05DEE4, 20 },  // Min01: Preston's people leave for Sanctuary
 	};
 
 	[[nodiscard]] constexpr const StageStart* FindStageStart(File a_file, std::uint32_t a_quest)

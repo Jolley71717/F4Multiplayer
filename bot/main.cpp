@@ -13,6 +13,7 @@
 //           [--status-health PERCENT] [--ping 1] [--xp N]  [--time HOUR --weather HEX [--time-step HOURS]]  (health in the status sent after joining, an "over here", a kill XP report)
 //           [--quest QUESTHEX:STAGE [--quest QUESTHEX:STAGE ...] [--quest-gap SECONDS]]  (reports these quest stages once
 //                               welcomed, in this order, 5 seconds or the gap apart; QuestArgs.h)
+//           [--on-vehicle DRIVER:X:Y:Z]  (rides on that player's vehicle, 0 for whoever drives one first, at that place of it; VehicleRiderArgs.h)
 //           [--quest-done QUESTHEX]  (reports completing this quest once welcomed)
 //           [--downed 1] [--revive PLAYERID]  (status says the bot is down; helps that player up once welcomed)
 //           [--voice-echo 1]  (sends every piece of voice it hears back as its own)
@@ -60,6 +61,7 @@
 #include "OwnPiece.h"
 #include "FrameArgs.h"
 #include "RideArgs.h"
+#include "VehicleRiderArgs.h"
 #include "WalkArgs.h"
 #include "JoinProof.h"
 #include "Net.h"
@@ -159,6 +161,9 @@ int main(int argc, char* argv[])
 	RideArgs::Flight               flight;     // --ride-loops, --ride-height
 	std::optional<std::chrono::steady_clock::time_point> rideFrom;
 	bool rideAboard = false, rideFlying = false;
+	std::optional<VehicleRiderArgs::Rider> onVehicle;  // --on-vehicle
+	VehicleRiderArgs::Seen                 vehicleSeen;
+	bool                                   vehicleTold = false;
 	std::optional<FrameArgs::Frame>                frame;
 	std::optional<std::vector<Protocol::LentItem>> frameKit;
 	std::optional<FrameArgs::LaterKit>             frameKitLater;
@@ -494,6 +499,9 @@ int main(int argc, char* argv[])
 		} else if (key == "--ride") {
 			ride = RideArgs::ParseRide(value);
 			ok = ride.has_value();
+		} else if (key == "--on-vehicle") {
+			onVehicle = VehicleRiderArgs::Parse(value);
+			ok = onVehicle.has_value();
 		} else if (key == "--ride-alias") {
 			rideAlias = RideArgs::ParseAlias(value);
 			ok = rideAlias.has_value();
@@ -928,6 +936,11 @@ int main(int argc, char* argv[])
 								firstHeard = std::chrono::steady_clock::now();
 							}
 							playerStatesHeard += static_cast<std::uint32_t>(msg->players.size());
+							if (onVehicle) {
+								for (const auto& player : msg->players) {
+									vehicleSeen.Hear(player.playerId, player.state, *onVehicle);
+								}
+							}
 						}
 						break;
 					case Protocol::MessageType::kActorStatesRelay:
@@ -1369,6 +1382,11 @@ int main(int argc, char* argv[])
 				state.heading = at.heading;
 				state.speed = at.aboard ? at.speed : 0.0f;
 				state.moveMode = 0;
+			}
+			// --on-vehicle: standing on a friend's vehicle, where their last state has it.
+			if (onVehicle && vehicleSeen.Ride(*onVehicle, state) && !vehicleTold) {
+				vehicleTold = true;
+				std::cout << std::format("on the vehicle of player {}", vehicleSeen.Driver()) << std::endl;
 			}
 			if (ownRef) {
 				// We walk the NPC instead; our own player stays put far away.
