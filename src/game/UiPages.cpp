@@ -108,6 +108,7 @@ namespace UiPages
 		std::string         typedChat;  // kept when the box is closed without sending; never logged
 		std::optional<Together::Choices> togetherAsked;  // the panel opens on the list about this friend, not on the main page
 		bool                inPanel = false;  // the pages go to the panel (MPMenu) rather than to message boxes
+		bool                passwordFromHostControls = false;  // keep the way back when a dialog or the server's answer redraws the page
 		std::string         typedPassword;           // the password page's text so far
 		// A dialog to type in is showing, with the keys going to it: the password, the address to join, or one to allow.
 		enum class Typing
@@ -674,7 +675,7 @@ namespace UiPages
 		// Back to where the password page was opened from.
 		void LeavePasswordPage()
 		{
-			if (Session::GetStatus().hosting) {
+			if (passwordFromHostControls && Session::GetStatus().hosting) {
 				ShowHostControls(0);
 			} else {
 				nextPage.keepRow = true;
@@ -758,6 +759,7 @@ namespace UiPages
 		void ShowHostPassword()
 		{
 			if (inPanel) {
+				passwordFromHostControls = true;
 				ShowPasswordPage();
 				return;
 			}
@@ -1391,6 +1393,7 @@ namespace UiPages
 			} else if (status.link != Session::Status::Link::kNone) {
 				if (status.link == Session::Status::Link::kConnecting && status.rejectReason == "Wrong password") {
 					entries.push_back({ Text::Get("menu.type_password"), [] {
+										   passwordFromHostControls = false;
 										   typedPassword.clear();
 										   ShowPasswordInput();
 									   } });
@@ -1949,7 +1952,11 @@ namespace UiPages
 				entries.push_back({ Text::Get(UiSettingsRows::PageName(group)), [group] { ShowGroup(group, 0); } });
 			}
 			if (inPanel) {
-				entries.push_back({ Text::Get("menu.hc_password_button"), ShowPasswordPage, Text::Get("menu.pw_setting_hint") });
+				entries.push_back({ Text::Get("menu.hc_password_button"), [] {
+									   passwordFromHostControls = false;
+									   ShowPasswordPage();
+								   },
+					Text::Get("menu.pw_setting_hint") });
 			}
 			entries.push_back({ Text::Get("menu.session_options"), [] { ShowSessionOptions(0); }, inPanel ? Text::Get("menu.session_options_what") : std::string{} });
 			ShowPaged(Text::Get("menu.settings_saved"), std::move(entries), a_page, ShowSettings, { Text::Get("menu.back"), ShowMain });
