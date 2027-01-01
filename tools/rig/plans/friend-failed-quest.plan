@@ -7,7 +7,7 @@
 # BREAK    Before this change a line told the friend to load a save, and nothing more.
 # NOT HERE "Keep playing" and several failures at once (tests/WentBackTests.cpp).
 
-title  The friend's own save from before a failed mission
+title  A friend loads their own save from before a failed mission
 cell   SanctuaryExt
 restore latest
 newsession
