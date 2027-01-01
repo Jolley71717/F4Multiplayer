@@ -40,10 +40,10 @@ step offer
 walkto host 0001A4D7 0.8 110 30
 aim host 0001A4D7 9
 press host 0001A4D7 pad button a 250 -- Preston
-talk host pick '^i lived here$' 60
-talk host pick '^200 years ago$' 60
-talk host pick '^not sure$' 60
-talk host pick '^yes$' 60
+until host 'stages 0011B36E' 'stage=50 ' 5 -- his four questions; the first one is sometimes gone before it is read, so whichever is up is answered
+talk host pick '^(i lived here|200 years ago|not sure|unsure|yes)$' 60
+wait 15
+enduntil
 talk host over 90
 need host 'stages 0011B36E' 'stage=50 ' -- the quest is given
 agree 0011B36E 40 -- in both games
@@ -63,10 +63,8 @@ need vm 'markers 0009B1B1' '\[.[2367ABEF]' -- a place to travel to
 run maptravel.sh host 0009B1B1 Tenpines
 expect exit 0 -- the host is at Tenpines Bluff
 set SETTLER host 'aliases 0011B36E' 'SettlementSpokesman [^|]*here=([0-9A-F]{8})'
-until host 'dialogue' 'dialogueMenu=true' 30 -- he speaks as soon as the host is near him, and sometimes walks up himself
-travelto host $SETTLER 200 12 soft
-wait 2
-enduntil
+run greet.sh host $SETTLER 40
+expect exit 0 -- he speaks to whoever comes near; when he does not, the host speaks to him
 talk host pick '^take it easy$' 90
 talk host pick '^minutemen are back$' 60
 talk host pick 'take care of them$' 60

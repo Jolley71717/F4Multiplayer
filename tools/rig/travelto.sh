@@ -6,7 +6,8 @@
 # the same place: to go indoors or into another worldspace, travel to the load door, then use it. Waits for the end and prints
 # it: "arrived ...", "stuck ...", "timed out ..." (exit 0 only for arrived). The plugin log has it as "Travel:" lines.
 # Stuck (an open door's leaf holds it, say) is tried again from a few steps aside, walked with the pad, up to 4 times within
-# the same time. Each side step is named. An arrival the player didn't walk is no arrival: the engine now and then puts an actor
+# the same time. Each side step is named, and one that moved the player less than 60 units (that side is blocked too) is followed
+# by the next at once, not by another trip. An arrival the player didn't walk is no arrival: the engine now and then puts an actor
 # at the end of its travel order at once, so a player that moved 500 units further than it walked is named and exits 1.
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 who=${1:?usage: travelto.sh <host|vm> <refHex> [radius] [timeoutS]}; shift
@@ -39,7 +40,11 @@ while :; do
 	left=$((end - SECONDS))
 	[ $rc = 1 ] && [[ $last == stuck* ]] && [ $n -lt ${#asides[@]} ] && [ $left -ge 20 ] || exit $rc
 	[ -n "$y" ] || exit 1
-	read -r ax ay <<<"${asides[$n]}"; n=$((n + 1))
-	echo "$who: stuck at $x $y, side step $n: $(bash "$(dirname "${BASH_SOURCE[0]}")/walkto.sh" "$who" $((x + ax)) $((y + ay)) 0.8 40 5 2>&1 | tail -1)"
+	while [ $n -lt ${#asides[@]} ]; do
+		read -r ax ay <<<"${asides[$n]}"; n=$((n + 1))
+		echo "$who: stuck at $x $y, side step $n: $(bash "$(dirname "${BASH_SOURCE[0]}")/walkto.sh" "$who" $((x + ax)) $((y + ay)) 0.8 40 5 2>&1 | tail -1)"
+		read -r sx sy <<<"$(place)"
+		[ -n "$sy" ] && [ $(((sx - x) * (sx - x) + (sy - y) * (sy - y))) -lt 3600 ] || break
+	done
 	left=$((end - SECONDS)); [ $left -ge 10 ] || exit 1
 done
