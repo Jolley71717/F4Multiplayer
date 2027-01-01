@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -26,6 +27,8 @@
 // Quest.Start and Quest.SetCurrentStageID are watched for a planned quest whose picks are handed over (StoryHandOver). Both are
 // latent, and each wakes the script with what it returns, at once or once the quest has started. So a start held here is a
 // script that sleeps until LetGo makes the call or answers it.
+//
+// A call of Quest.SetCurrentStageID for a stage that makes a story choice waits for the server's word (ChoiceAsk.h).
 //
 // Quest.Start and Quest.SetCurrentStageID are watched too, for what a script kept off our player starts or sets of another
 // quest is kept off them as well (StoryRuns::Book::Sets).
@@ -79,6 +82,9 @@ namespace StoryNatives
 	};
 	std::optional<Stage> StageCalling(const RE::BSScript::StackFrame& a_frame);
 
+	// The script and function at the bottom of the call's stack ("MS09Script.OnTimerGameTime"), or nothing. Inside a call only.
+	std::string ScriptCalling(const RE::BSScript::StackFrame& a_frame);
+
 	// The form a script object stands for, or 0.
 	std::uint32_t FormOf(const RE::BSScript::Variable& a_var);
 
@@ -95,6 +101,10 @@ namespace StoryNatives
 	// types are linked, and keeps it.
 	void Keep();
 	bool Active();  // a friend's stage's script, set here or come with the save, still runs or may
+
+	// The same natives watched for the calls of Quest.SetCurrentStageID alone (ChoiceAsk.h), with no plan: the game's events of a
+	// stage's script are not heard for it, so Watching stays what it was. False: that call isn't watched now.
+	bool KeepStages();
 
 	// Whether the first four (PlayerCalls::NEEDED) are watched now, and the game's two events of a stage's script heard: only
 	// then can a caught-up stage's calls be left out.

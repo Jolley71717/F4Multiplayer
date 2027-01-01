@@ -831,6 +831,7 @@ namespace ServerParts
 		}
 		++a_player.worldAsked;  // the world state that answers it carries the count either way (Protocol::StorageCaughtUp)
 		if (!gap) {  // a load (or a request that doesn't decode)
+			freeChoicesOf(a_player.id);
 			endTogether(a_player, 0);
 			a_player.storageSettled = !options.rules.KeepsStorage();
 			// The others' games send their radiant runs going again: the loaded game knows none of them now. At most once in

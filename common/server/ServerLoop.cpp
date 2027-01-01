@@ -252,6 +252,9 @@ namespace ServerParts
 		case MessageType::kAliasPiece:
 			handleAliasPiece(a_player, a_data);
 			break;
+		case MessageType::kAskChoice:
+			handleAskChoice(a_player, a_data);
+			break;
 		case MessageType::kReportStoryPicks:
 			handleStoryPicks(a_player, a_data);
 			break;
@@ -659,6 +662,11 @@ namespace ServerParts
 							send(key, Protocol::Encode(Protocol::StoryOffer{}, Protocol::MessageType::kStoryAsk), true);
 						}
 					}
+				}
+			});
+			step("the story choices", [&] {
+				for (const auto& freed : storyChoices.Round(now)) {
+					tellChoiceOpen(freed);
 				}
 			});
 			step("companions", [&] {

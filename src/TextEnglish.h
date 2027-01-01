@@ -332,6 +332,13 @@ namespace Text
 		{ "story.wait_menu", "Your friends' mission moves on: close the menu to join them" },
 		{ "story.wait_doer", "Your friends' mission moves on once {player} does: you go along then" },
 		{ "story.unread", "Quests that could not be read in full: {n}. Their moves and screen effects are left out as you catch up" },
+		// A story choice that shuts another out, and a friend was first (ChoiceAsk.h). {what} is one of the four below.
+		{ "choice.made_by", "{player} chose first: {what}" },
+		{ "choice.made", "This choice was already made: {what}" },
+		{ "choice.fusion_institute", "Mass Fusion with the Institute" },
+		{ "choice.fusion_brotherhood", "Mass Fusion with the Brotherhood" },
+		{ "choice.lorenzo_killed", "Lorenzo Cabot dies" },
+		{ "choice.lorenzo_freed", "Lorenzo Cabot goes free" },
 		{ "story.host_shares", "Stories of quest mods shared with your friends: {n}" },
 		{ "story.shares", "Stories of quest mods you share with the host: {n}" },
 		{ "story.differs", "{mod} differs from the host's. Not shared with you: {quests}" },

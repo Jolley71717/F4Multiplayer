@@ -505,6 +505,8 @@ namespace FormTranslate
 		case MessageType::kTogether:
 		case MessageType::kReportChat:
 		case MessageType::kChat:
+		case MessageType::kAskChoice:
+		case MessageType::kChoiceAnswer:
 		case MessageType::kHeartbeat:
 		case MessageType::kRevive:
 		case MessageType::kVoice:

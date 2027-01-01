@@ -502,6 +502,7 @@ namespace ServerParts
 		// Who did it, stamped whatever the sender said: a stage that moves the player is only followed by a
 		// friend standing with the one who did it. Nobody did an earlier one just now.
 		stage->playerId = earlier ? 0 : a_player.id;
+		settleChoice(a_player, *stage);
 		++budgetOf(a_player).added[kQuestStages];
 		noteFill(kQuestStages, questStages.size());
 		touched();

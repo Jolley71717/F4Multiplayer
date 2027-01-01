@@ -1,7 +1,7 @@
 // Written by F4MPTests with F4MP_WRITE_ENGINE_IDS (docs/HOOKS.md, "Other game versions"), not by hand. Numbers of
 // 1.11.240's only: lengths, fingerprints and places, none of the game's code.
 
-inline constexpr std::array<Row, 952> TABLE{ {
+inline constexpr std::array<Row, 953> TABLE{ {
 	Row{ 5497, Kind::kVtable, 168, 0x3A844193E43FBF0F, 0x1 },
 	Row{ 7077, Kind::kVtable, 24, 0xA2839835380FA15C, 0x1 },
 	Row{ 16994, Kind::kVtable, 96, 0x696D0BA7FAE7AA63, 0x1 },
@@ -23,6 +23,7 @@ inline constexpr std::array<Row, 952> TABLE{ {
 	Row{ 481406, Kind::kVtable, 216, 0x7655E6136C39F402, 0x1 },
 	Row{ 519904, Kind::kVtable, 320, 0x642153FF00BD09FB, 0x1 },
 	Row{ 579181, Kind::kVtable, 64, 0x5E4D57EA35E79670, 0x1 },
+	Row{ 636600, Kind::kVtable, 24, 0x31FAB88B76A96858, 0x1 },
 	Row{ 643428, Kind::kVtable, 216, 0xF5C382A6DACFFC97, 0x1 },
 	Row{ 679349, Kind::kVtable, 8, 0xE665608D27C5271E, 0x1 },
 	Row{ 724321, Kind::kVtable, 80, 0x45C102446807A7C2, 0x1 },

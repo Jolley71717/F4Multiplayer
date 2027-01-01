@@ -14,6 +14,7 @@
 //   ServerNpcs.cpp       Who runs each NPC, its gear, name, seat and rolls, companions, and the power armor frames lent.
 //   ServerItems.cpp      Containers, and items dropped for others.
 //   ServerStorage.cpp    Shared storage: who keeps each container, views of it, and the one pile (StorageBook.h, StoragePile.h).
+//   ServerChoices.cpp    Story choices that shut each other out (StoryChoices.h): the first to ask makes one for the session.
 //   ServerAccess.cpp     Who may use a container of shared storage (StorageAccess.h), and what the others are told and handed.
 //   ServerWorkshop.cpp   Settlements: building, what waits for the host, power, damage, racks, settlers and attacks.
 //   ServerQuests.cpp     Quests: stages, stories, rewards, quest terminals, and the deaths quests count.
@@ -394,6 +395,7 @@ namespace ServerParts
 		std::unordered_set<std::uint64_t>                     countedThisRun;  // Hello::identity of the games sent a world state this run
 		std::vector<Protocol::QuestStage>                     questStages;  // in order, no repeats
 		StoryBook                                             stories;      // the host's plan of quest mods' stories (0.35.0)
+		StoryChoices::Book                                    storyChoices;  // who may make which story choice; not in the session file: its stages settle one
 		AliasPieces::Book                                     aliasPieces;  // the built pieces its quests' aliases hold in the host's game; not in the session file
 		std::set<std::uint32_t>                               storyPicksTold;    // quests whose picks everyone here was told since the plan is whole
 		std::set<std::uint64_t>                               storyStagesTold;  // a plan's stages told as it became whole: once, however often a plan comes
@@ -912,6 +914,11 @@ namespace ServerParts
 		void handleQuestReward(Player& a_player, std::span<const std::uint8_t> a_data);
 		void takeUpStoryStages();
 		void handleAliasPiece(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleAskChoice(Player& a_player, std::span<const std::uint8_t> a_data);
+		std::function<bool(std::uint32_t, std::uint16_t)> sessionHasStage() const;
+		void tellChoiceOpen(const StoryChoices::Freed& a_freed);
+		void freeChoicesOf(std::uint32_t a_player);
+		void settleChoice(const Player& a_player, const Protocol::QuestStage& a_stage);
 		void turnStories();
 		void handleStoryPlan(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleStoryOffer(Player& a_player, std::span<const std::uint8_t> a_data);

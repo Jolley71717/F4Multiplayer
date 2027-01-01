@@ -48,6 +48,13 @@ QuestStage_FixResend.cfg          QuestStage   2   pass
 QuestStage_FixReaction.cfg        QuestStage   1   pass
 QuestStage_FixCarry.cfg           QuestStage   1   pass
 QuestStage_Fixed.cfg              QuestStage   3   pass
+# StoryChoice (README.md, "StoryChoice"): two players choose against each other at the same moment; no rule is in the code
+StoryChoice_Today.cfg             StoryChoice  1   violates SameChoiceAtRest
+StoryChoice_TodayEnds.cfg         StoryChoice  1   violates SameChoiceAtRest
+StoryChoice_Refuse.cfg            StoryChoice  1   violates SameChoiceAtRest
+StoryChoice_TakeBack.cfg          StoryChoice  2   pass
+StoryChoice_TakeBackScripts.cfg   StoryChoice  1   violates OneScriptAtRest
+StoryChoice_Ask.cfg               StoryChoice  2   pass
 KillLoot_Calm.cfg                 KillLoot     1   pass
 KillLoot_LootRace.cfg             KillLoot     1   violates NoDupeAtRest
 KillLoot_LootOffline.cfg          KillLoot     1   violates NoDupeAtRest

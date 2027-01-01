@@ -245,6 +245,7 @@ namespace CountedJoinProof
 #define JoinProof CountedJoinProof
 #include "../../common/Server.cpp"
 #include "../../common/server/ServerAccess.cpp"
+#include "../../common/server/ServerChoices.cpp"
 #include "../../common/server/ServerDeaths.cpp"
 #include "../../common/server/ServerHost.cpp"
 #include "../../common/server/ServerItems.cpp"

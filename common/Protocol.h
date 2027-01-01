@@ -295,6 +295,10 @@ namespace Protocol
 	// The same: which built piece an alias of a shared quest holds in the host's game (kAliasPiece 304, AliasPiece). A new message id only,
 	// no welcome bytes; not in the session file: the host's game says it afresh after a restart.
 	//
+	// The same: a player's game asks before it makes a story choice that shuts another out (kAskChoice 305, ChoiceAsk), and the
+	// server answers whose stands (kChoiceAnswer 306, ChoiceAnswer). New message ids only, no welcome bytes; not in the session
+	// file: the stages are, and they settle it.
+	//
 	// The same: a pressure plate that went off (TrapState::kSprung, in
 	// kReportTrap and a live kTraps alone). No new message ids, no welcome bytes, no session layout change.
 	//
@@ -516,6 +520,7 @@ namespace Protocol
 	//   298, 299  the settlements each player owns, and those a friend's game runs, each with the raids (kReportOwnSettlements, kSettlementRunners)
 	//   300, 301  what the runner of a friend's settlement had scrapped there (kReportClearedPieces, kClearedPieces)
 	//   304       the built piece an alias of a quest mod's story holds in the host's game (kAliasPiece, the same number both ways)
+	//   305, 306  a story choice that shuts another out, asked before it is made (kAskChoice, kChoiceAnswer)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -766,6 +771,8 @@ namespace Protocol
 		kStorageAccess = 293,     // whether the receiver may use a container of shared storage, and what its owner set (StorageAccessRight)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 		kAliasPiece = 304,        // both ways, the host's game's: the built piece an alias of a shared quest holds there, or that it holds none (AliasPiece)
+		kAskChoice = 305,         // (client -> server) may the sender's player make this story choice, or: they don't make it after all (ChoiceAsk)
+		kChoiceAnswer = 306,      // whose choice stands, or that it is open again (ChoiceAnswer)
 		kFrameUsed = 296,         // (client -> server) the placed power armor frames the sender's player used: just now, or as their save remembers them (FrameUses)
 	};
 
