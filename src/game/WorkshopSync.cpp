@@ -260,7 +260,6 @@ namespace WorkshopSync
 		// tells them, a friend's offers Command on them), and what goes when the world does (a_leaving: the session too).
 		void SettlersFrame(Clock::time_point a_now);
 		void SettlersForget(bool a_leaving);
-		void AuditStrays(std::string_view a_when);
 		void SharedBeforeSave();
 		void DropPending(const SharedWorkshop::Pending& a_pending, const char* a_when);  // a piece of ours waiting for an answer goes
 		SharedWorkshop::KeptNow KeptStateOf(std::uint32_t a_piece);  // how a piece kept as ours stands now (defined after KeepOwn)
@@ -1399,35 +1398,16 @@ namespace WorkshopSync
 			return held;
 		}
 
-		// ---- Power: no grid names a copy (see WorkshopPower) ----------------------------------------------
-		//
-		// The game's own functions, found in 1.11.240 (their names from the game's symbols of an earlier version, where
-		// the same code sits 0x1000 lower):
+		// ---- Copies workshop mode can't pick -----------------------------------------------------------------------------
 
 		// The default object WorkshopBlockInteractionKeyword's keyword (a BGSKeyword*): workshop mode won't pick a
 		// reference that has it (Workshop's pick test, 2195179, which the picker 2195312 asks), so it can't be wired,
 		// stored, scrapped or moved there.
 		constexpr REL::ID BLOCK_INTERACTION_KEYWORD{ 0, 0, 4797360 };
-		// Workshop::ExtraData::RemoveItem(TESObjectREFR&): takes the reference off the workbench's power grids (its
-		// links with it), as scrapping it does (Workshop::FinishDestroyItem).
-		constexpr REL::ID REMOVE_GRID_ITEM{ 0, 0, 2194997 };
-		// SplineUtils::DisconnectSpline(TESObjectREFR&): takes the reference out of the power links (ExtraPowerLinks) of
-		// everything it is linked to, and drops its own; for a wire, what scrapping it does.
-		constexpr REL::ID DISCONNECT_SPLINE{ 750682, 2195074, 2195074 };
 
 		bool                     blockCopies = true;  // dev (wspower block off): copies can be picked, to try the repair
 		std::uint32_t            copiesBlocked = 0;
-		WorkshopPower::Counts    untied;              // copies found tied into our power, and what became of them
-		std::uint32_t            wiresUntied = 0;     // wires of ours strung to a copy, removed with it
-		std::uint32_t            audits = 0;
-		std::uint32_t            stuckWarned = 0;
-		RefSet                   retired;            // copies switched off and kept: the game kept them tied in
-		RefSet                   keptTied;           // copies an audit could not take off: the session's audit tries them no more
-		std::uint32_t            auditSkips = 0;     // ... skipped by it since
 		std::set<std::uint32_t>  powerBenches;       // workbenches seen in loaded cells, and ones a copy was linked to
-		std::uint64_t            frameNumber = 0;
-		std::uint64_t            gridNamedFrame = ~0ull;
-		std::unordered_set<std::uint32_t> gridNamed;  // what the benches' grids name, as of gridNamedFrame
 
 		// A friend's own pieces at the host's settlements, put away for the session (PutAway.h), and the ones of ours that were
 		// kept as our own in this session (the host was away): they stand.
@@ -1488,43 +1468,6 @@ namespace WorkshopSync
 			return a_bench && a_bench->extraList ? a_bench->extraList->GetByType<RE::Workshop::ExtraData>() : nullptr;
 		}
 
-		std::vector<WorkshopPower::Grid> GridsOf(const RE::TESObjectREFR* a_bench)
-		{
-			std::vector<WorkshopPower::Grid> grids;
-			const auto                       data = WorkshopDataOf(a_bench);
-			if (!data) {
-				return grids;
-			}
-			for (const auto grid : data->powerGrid) {
-				if (!grid) {
-					continue;
-				}
-				auto& out = grids.emplace_back();
-				for (const auto& node : grid->adjacencyMap) {
-					out.nodes.push_back(node.first);
-					if (node.second) {
-						for (const auto& link : *node.second) {
-							out.edges.push_back({ node.first, link.connection, link.connector });
-						}
-					}
-				}
-				for (const auto id : grid->currentlyPowered) {
-					out.powered.push_back(id);
-				}
-			}
-			return grids;
-		}
-
-		bool GridsName(const RE::TESObjectREFR* a_bench, std::uint32_t a_id)
-		{
-			for (const auto& grid : GridsOf(a_bench)) {
-				if (std::ranges::binary_search(WorkshopPower::Named(grid), a_id)) {
-					return true;
-				}
-			}
-			return false;
-		}
-
 		// The workbenches to look at: those seen, and those our copies are linked to (noted for good: one let go of may
 		// still name it). With workshop data or without: one where workshop mode was never used has none, and lists its pieces all the same.
 		std::vector<RE::TESObjectREFR*> NotedBenches()
@@ -1555,173 +1498,6 @@ namespace WorkshopSync
 			auto benches = NotedBenches();
 			std::erase_if(benches, [](const auto a_bench) { return !WorkshopDataOf(a_bench); });
 			return benches;
-		}
-
-		const std::unordered_set<std::uint32_t>& GridNamed()
-		{
-			if (gridNamedFrame != frameNumber) {
-				gridNamedFrame = frameNumber;
-				gridNamed.clear();
-				for (const auto bench : PowerBenches()) {
-					for (const auto& grid : GridsOf(bench)) {
-						const auto named = WorkshopPower::Named(grid);
-						gridNamed.insert(named.begin(), named.end());
-					}
-				}
-			}
-			return gridNamed;
-		}
-
-		bool HasPowerLinks(const RE::TESObjectREFR& a_ref)
-		{
-			const auto links = a_ref.extraList ? a_ref.extraList->GetByType<RE::ExtraPowerLinks>() : nullptr;
-			return links && !links->powerLinks.empty();
-		}
-
-		// The game, as WorkshopPower asks it about our copies.
-		// The handle of the reference that has this ID now, 0 for none (RefSet).
-		std::uint32_t HandleOf(std::uint32_t a_id)
-		{
-			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
-			return ref ? ref->GetHandle().get_handle() : 0;
-		}
-
-		struct PowerEngine
-		{
-			WorkshopPower::Links LinksOf(std::uint32_t a_id)
-			{
-				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
-				if (!ref) {
-					return {};
-				}
-				return { GridNamed().contains(a_id), HasPowerLinks(*ref), BenchOf(*ref) != nullptr };
-			}
-
-			// Off its grids (the workbench's own removal), its wires (disconnected; ours removed, and reported scrapped
-			// so the friend's copy of the wire goes too), any power link left (a piece snapped on), and its workbench.
-			void Detach(std::uint32_t a_id)
-			{
-				const RE::NiPointer<RE::TESObjectREFR> copy{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
-				if (!copy) {
-					return;
-				}
-				using remove_t = void (*)(RE::Workshop::ExtraData*, RE::TESObjectREFR&);
-				using disconnect_t = void (*)(RE::TESObjectREFR&);
-				static Runtime::Relocation<remove_t>     removeItem{ REMOVE_GRID_ITEM };
-				static Runtime::Relocation<disconnect_t> disconnect{ DISCONNECT_SPLINE };
-				const auto                           bench = BenchOf(*copy);
-				if (bench) {
-					powerBenches.insert(bench->GetFormID());
-				}
-				for (const auto other : PowerBenches()) {
-					if (GridsName(other, a_id)) {
-						removeItem(WorkshopDataOf(other), *copy);
-					}
-				}
-				for (const auto& wire : WiresOf(*copy)) {
-					disconnect(*wire);
-					if (!WorkshopSync::IsCopy(wire.get()) && !wire->IsDeleted()) {
-						const auto wireBench = BenchOf(*wire);
-						ReportRef(wire.get(), wireBench ? wireBench : bench, Protocol::WorkshopOp::kScrapped);
-						// Off every grid that names it, its budget and its workbench before it is buried: buried, its record goes
-						// with it, and its id is handed out again once its form is gone, so a grid still naming it would name a
-						// stranger (what Retire keeps from happening for a copy).
-						Unbuild(*wire, wireBench ? wireBench : bench, true);
-						Bury(*wire);
-						++wiresUntied;
-					}
-				}
-				if (HasPowerLinks(*copy)) {
-					disconnect(*copy);
-				}
-				UnlinkFromBench(*copy);
-				gridNamedFrame = ~0ull;  // the grids changed
-				REX::WARN("WorkshopSync: copy {:08X} was tied into our power (workbench {:08X}): taken off its grid, wires and workbench", a_id, bench ? bench->GetFormID() : 0);
-			}
-
-			void Delete(std::uint32_t a_id)
-			{
-				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id)) {
-					Bury(*ref);
-				}
-			}
-
-			// Switched off and kept, never deleted: the grid that still names it names it, not whatever would be given
-			// its ID next.
-			void Retire(std::uint32_t a_id)
-			{
-				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id)) {
-					ref->Disable();
-				}
-				retired.Add(a_id, HandleOf(a_id));
-				REX::WARN("WorkshopSync: copy {:08X} is still tied into our power after taking it off: switched off and kept, not deleted", a_id);
-			}
-
-			std::vector<WorkshopPower::Grid> Grids()
-			{
-				std::vector<WorkshopPower::Grid> all;
-				for (const auto bench : PowerBenches()) {
-					auto grids = GridsOf(bench);
-					all.insert(all.end(), std::make_move_iterator(grids.begin()), std::make_move_iterator(grids.end()));
-				}
-				return all;
-			}
-
-			// Our copies, and those waiting in the graveyard to be deleted (saved too, if a save comes first).
-			std::vector<std::uint32_t> Copies()
-			{
-				std::vector<std::uint32_t> ids;
-				{
-					std::scoped_lock l{ copyIdsLock };
-					ids = copyIds.Ids();
-				}
-				std::erase_if(ids, [](std::uint32_t a_id) {
-					const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
-					return ref && !WorkshopSync::IsCopy(ref);  // another reference has a lost copy's ID
-				});
-				for (const auto& copy : graveyard) {
-					if (copy.id != 0) {
-						ids.push_back(copy.id);
-					}
-				}
-				return ids;
-			}
-
-			bool IsCopy(std::uint32_t a_id)
-			{
-				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id)) {
-					return WorkshopSync::IsCopy(ref) || InGraveyard(ref);
-				}
-				std::scoped_lock l{ copyIdsLock };
-				return copyIds.Has(a_id);
-			}
-		};
-
-		// Looks for copies tied into our power, and takes them off (see WorkshopPower::Audit).
-		void AuditPower(std::string_view a_when)
-		{
-			++audits;
-			PowerEngine engine;
-			const auto  before = untied.found;
-			// Every 2 s in a session, a copy the game kept tied in before is not taken off again (its grid and wires
-			// re-run each time, to no end); before a save, and by hand, every copy is tried.
-			const bool  session = a_when == "session";
-			const auto  stuck = WorkshopPower::Audit(engine, untied, [&](std::uint32_t a_id) {
-				const auto handle = HandleOf(a_id);
-				const bool skip = session && (keptTied.Has(a_id, handle) || retired.Has(a_id, handle));
-				auditSkips += skip;
-				return skip;
-			});
-			for (const auto id : stuck) {
-				keptTied.Add(id, HandleOf(id));
-			}
-			if (untied.found != before) {
-				REX::WARN("WorkshopSync: {}: {} copies were tied into our power; {} still are", a_when, untied.found - before, stuck.size());
-			}
-			if (!stuck.empty() && stuckWarned++ < 8) {
-				REX::WARN("WorkshopSync: {}: copy {:08X} stays tied into our power; it won't be deleted", a_when, stuck.front());
-			}
-			AuditStrays(a_when);  // the shared workshop's: nothing in-session of ours the host took over stays on a grid
 		}
 
 		WorkshopApply::Kind KindOf(RE::TESObjectREFR* a_ref)
@@ -1791,8 +1567,7 @@ namespace WorkshopSync
 				}
 			}
 			// Taken off our power grid first if it is on one; one the game keeps on it is never deleted.
-			PowerEngine engine;
-			WorkshopPower::Remove(engine, a_ref->GetFormID(), untied);
+			TakeOffPower(a_ref->GetFormID());
 		}
 
 		// Every copy that goes is deleted here (Remove, the graveyard's sweep, a save's copies after a load), so its scripts'
@@ -9068,8 +8843,7 @@ namespace WorkshopSync
 			if (madeHere.Empty()) {
 				return;
 			}
-			PowerEngine engine;
-			const auto  named = SharedWorkshop::Strays(engine.Grids(), madeHere.Ids(HandleOf));  // never a piece built since that has the ID of one gone
+			const auto named = SharedWorkshop::Strays(AllGrids(), madeHere.Ids(HandleOf));  // never a piece built since that has the ID of one gone
 			for (const auto id : named) {
 				++straysFound;
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
@@ -14874,13 +14648,6 @@ namespace WorkshopSync
 		}
 	}
 
-	std::string AuditNow()
-	{
-		const auto before = untied;
-		AuditPower("dev");
-		return std::format("audit: found={} detached={} retired={}", untied.found - before.found, untied.detached - before.detached, untied.retired - before.retired);
-	}
-
 	std::string DescribeCopies()
 	{
 		std::size_t loaded = 0;
@@ -15043,52 +14810,6 @@ namespace WorkshopSync
 			}
 		}
 		return out;
-	}
-
-	std::string DescribeGrids(RE::TESObjectREFR* a_bench)
-	{
-		std::vector<RE::TESObjectREFR*> benches;
-		if (a_bench) {
-			benches.push_back(a_bench);
-		} else {
-			benches = PowerBenches();
-		}
-		PowerEngine engine;
-		std::string out = std::format("{} workbenches", benches.size());
-		std::size_t copiesNamed = 0, gone = 0;
-		for (const auto bench : benches) {
-			const auto grids = GridsOf(bench);
-			if (grids.empty() && !a_bench) {
-				continue;
-			}
-			out += std::format("; {:08X}: {} grids", bench->GetFormID(), grids.size());
-			for (const auto& grid : grids) {
-				const auto named = WorkshopPower::Named(grid);
-				out += std::format(" [nodes={} links={} powered={}", grid.nodes.size(), grid.edges.size(), grid.powered.size());
-				if (a_bench) {  // one workbench asked for: its grids' pieces too (the rig looks for its pieces among them: 2026-11-11, a grid of 22 links
-					// listed its first 8 only, and the pieces the rig looked for were past them)
-					constexpr std::size_t GRID_LISTED = 64;
-					for (std::size_t i = 0; i < grid.nodes.size() && i < GRID_LISTED; ++i) {
-						out += std::format(" n{:08X}", grid.nodes[i]);
-					}
-					for (std::size_t i = 0; i < grid.edges.size() && i < GRID_LISTED; ++i) {
-						out += std::format(" e{:08X}>{:08X}/{:08X}", grid.edges[i].node, grid.edges[i].connection, grid.edges[i].connector);
-					}
-				}
-				for (const auto id : named) {
-					const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
-					if (engine.IsCopy(id) || (ref && Blocked(*ref))) {
-						out += std::format(" COPY {:08X}", id);
-						++copiesNamed;
-					} else if (!ref || ref->IsDeleted()) {
-						out += std::format(" GONE {:08X}", id);
-						++gone;
-					}
-				}
-				out += "]";
-			}
-		}
-		return out + std::format("; copies named={} gone named={}", copiesNamed, gone);
 	}
 
 	std::uint32_t CopiesMade()
