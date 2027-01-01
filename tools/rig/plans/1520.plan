@@ -1,0 +1,99 @@
+# 1520.plan: the rig recipe of the pull request "Quests: a creature killed while the link is down stays dead for a friend who
+# joins later". Run it on the rig:
+#     bash tools/rig/runplan.sh 1520
+# Rotten Landfill's fight (DN119Fight 000BACBC) creates four molerats as it starts (aliases 3, 22, 23 and 24). Here the friend is
+# there alone. The friend's link drops, the first molerat is killed, and the friend's game comes back by itself.
+# Asserted: it died with the link down and the friend's game told it after the welcome; the alias is on the host's list; the
+# host, coming to the landfill afterwards, finds its own new first molerat killed; the second lives in both games.
+# Set-up by console or the dev channel, said so: the friend's combat AI off (tcai) and its player in the molerats' faction
+# (MoleRatFaction 00031B22), and the fight's one defender (alias 0, Scavenger01) disabled in each game, so nobody fights. The
+# quest's stage 40 (doneStage: no respawns). 3000 more health for the other three in the friend's game, and for
+# the second in the host's. The link is dropped by dev net drop, which ends the session in the friend's game; it is back about 2 s later. The game says a creature died about 3 s after the blow
+# (the end of its fall), so the link is dropped once more 2.3 s after the blow. The blow is the console's kill 14. No weapon is
+# fired. Both players come by coc.
+# The times matter (2026-12-31): with one drop before the blow the death came after the rejoin, and was told the usual way. With
+# one drop 2 s after it the server had the death already, as a shared creature's is told at the blow.
+# Not asserted: a death told into a link the server had dropped, the host's own game (which tells nothing late), and when a kept
+# death is dropped. The unit tests hold those (tests/QuestAliasDeathsTests.cpp).
+
+title  Quests: a creature killed while the link is down stays dead for a friend who joins later
+pr     1520
+cell   SanctuaryExt
+restore latest
+timeline both 'quest alias|creature from alias|whose creature died|around the lost link|died unshared|is one the session saw die'
+
+# ---- 0. set-up ----------------------------------------------------------------------------------------------------------------------
+step set-up
+need vm 'net status' 'status=joined' rejoin
+need host 'stages 000BACBC' 'shared' -- the session shares the landfill fight
+dc host god on
+dc vm god on
+dc vm console tcai -- set-up: no fighting in the friend's game
+dc vm console 'player.addtofaction 00031B22 1' -- set-up: the friend's player is one of the molerats' own
+
+# ---- 1. the friend's link drops, and the first molerat dies before it is back --------------------------------------------------------
+step link-down
+coc vm RottenLandfillExt -- set-up by console: the friend to the landfill, the host far away
+until vm 'aliases 000BACBC' 'Ref 24 Molerat04 [^|]*here=0*[1-9A-F]' 10 -- the quest started and made its four molerats
+wait 3
+enduntil
+dc vm console 'setstage 000BACBC 40' -- set-up: no respawns, so each alias keeps its creature
+wait 5
+set V1 vm 'aliases 000BACBC' 'Ref 3 Molerat01 [^|]*here=([0-9A-F]{8})'
+set V2 vm 'aliases 000BACBC' 'Ref 22 Molerat02 [^|]*here=([0-9A-F]{8})'
+set V3 vm 'aliases 000BACBC' 'Ref 23 Molerat03 [^|]*here=([0-9A-F]{8})'
+set V4 vm 'aliases 000BACBC' 'Ref 24 Molerat04 [^|]*here=([0-9A-F]{8})'
+set DV vm 'aliases 000BACBC' 'Ref 0 Scavenger01 [^|]*here=([0-9A-F]{8})'
+dc vm console '$DV.disable' -- set-up: the defender is gone from the friend's game
+dc vm console '$V2.modav health 3000' -- set-up: these live through the run
+dc vm console '$V3.modav health 3000'
+dc vm console '$V4.modav health 3000'
+need vm 'combat $V1' 'dead=false' -- set-up: the first molerat lives
+need vm 'combat $V2' 'dead=false' -- and so does the second
+dc vm net drop
+dc vm console '$V1.kill 14' -- set-up: the blow, with the link down
+wait 2.3 -- back about 1.7 s after the blow
+dc vm net drop -- down again as the fall ends
+until vm 'net status' 'status=joined' 20 -- the friend's game comes back by itself
+wait 2
+enduntil
+waitfor vm 'our quest 000BACBC.s creature from alias 3 died around the lost link: told to the server now' 30
+dc vm 'net status'
+expect reply 'aliasToldLate=1' -- that one death, once
+need vm 'combat $V1' 'dead=true' -- set-up: it died
+expect host count 'server: quest 000BACBC.s creature from alias 3 died unshared in player' == 1 -- the server put it on the list
+expect vm none 'creature from alias 3, died without being shared' -- it was not told the usual way
+expect host none 'server: spawn [0-9A-F]{8}, quest 000BACBC.s creature from alias 3, died' -- nor as its spawn's death: the late report is the server's only source
+expect host none 'server: quest 000BACBC.s creature from alias (22|23|24) died' -- and no other
+expect host has 'Spawns: the session has 1 quest alias' -- the host's game heard the list
+
+# ---- 2. the host comes to the landfill later: its own first molerat dies there, the second lives ------------------------------------
+step host-comes
+coc host RottenLandfillExt -- set-up by console: the host's game makes its own four molerats
+until host 'aliases 000BACBC' 'Ref 22 Molerat02 [^|]*here=0*[1-9A-F]' 60
+wait 1
+enduntil
+set DH host 'aliases 000BACBC' 'Ref 0 Scavenger01 [^|]*here=([0-9A-F]{8})'
+set H2 host 'aliases 000BACBC' 'Ref 22 Molerat02 [^|]*here=([0-9A-F]{8})'
+dc host console '$DH.disable' -- set-up: the defender is gone from the host's game too
+dc host console '$H2.modav health 3000' -- set-up: so only our rule could kill it
+waitfor host 'our quest 000BACBC.s creature from alias 3, is one the session saw die: killed here, not shared' 60
+set H1 host 'aliases 000BACBC' 'Ref 3 Molerat01 [^|]*here=([0-9A-F]{8})'
+wait 5
+dc host 'combat $H1'
+expect reply 'dead=true' -- the host's own first molerat is dead
+dc host 'combat $H2'
+expect reply 'dead=false' -- the second molerat lives in the host's game
+dc vm 'combat $V2'
+expect reply 'dead=false' -- and in the friend's
+wait 15
+expect host none 'our quest 000BACBC.s creature from alias (22|23|24), is one the session saw die' -- the living ones are left alone
+report vm 'aliasDeaths: '
+dc vm console 'player.removefromfaction 00031B22'
+dc vm console tcai -- the friend's combat AI on again
+dc host god off
+dc vm god off
+
+# ---- the whole run --------------------------------------------------------------------------------------------------------------------
+final
+expect both none 'Spawns: [0-9A-F]{8} still stands after [0-9]+ kills' -- no held kill given up on

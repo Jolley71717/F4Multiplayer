@@ -504,6 +504,37 @@ namespace QuestClassifier
 		std::optional<std::string> MovesDirect(const QuestFacts::World& a_world, const Function& f, const Code& a_code) { return PlayerDirect(a_world, f, a_code, false); }
 		std::optional<std::string> TravelsDirect(const QuestFacts::World& a_world, const Function& f, const Code& a_code) { return PlayerDirect(a_world, f, a_code, true); }
 
+		// A call that damages or destroys something read out of a workbench's own list of what was built there.
+		std::optional<std::string> BreaksDirect(const Code& a_code)
+		{
+			std::set<std::string, QuestFacts::CaseLess> lists, pieces;  // the variables that hold such a list, and a piece of one
+			for (const auto* p : a_code) {
+				const auto& i = *p;
+				const auto& a = i.args;
+				if (i.op == Pex::kCallMethod && a.size() > 1 && pieces.contains(a[1]) &&
+					(Is(a[0], "DamageObject") || (Is(a[0], "SetDestroyed") && !(a.size() > 3 && Is(a[3], "False"))))) {
+					return a[0] + " on a workbench's own piece";
+				}
+				const auto* written = Written(i);
+				if (!written) {
+					continue;
+				}
+				const bool copies = (i.op == Pex::kAssign || i.op == Pex::kCast) && a.size() > 1;
+				const bool list = copies ? lists.contains(a[1]) : i.op == Pex::kCallMethod && (Is(a[0], "GetWorkshopResourceObjects") || Is(a[0], "GetWorkshopOwnedObjects"));
+				const bool piece = copies ? pieces.contains(a[1]) : i.op == Pex::kArrayGet && a.size() > 1 && lists.contains(a[1]);
+				const auto name = *written;
+				lists.erase(name);
+				pieces.erase(name);
+				if (list) {
+					lists.insert(name);
+				}
+				if (piece) {
+					pieces.insert(name);
+				}
+			}
+			return std::nullopt;
+		}
+
 		// SafeScan.HostileCalls: each call that makes the player a faction's enemy, in order, with its instruction
 		std::vector<std::pair<std::string, const Instr*>> HostileCalls(const Code& a_code)
 		{
@@ -1962,8 +1993,43 @@ namespace QuestClassifier
 		Walk moves{ *this, [this](const Function& f, const Code& c, const Args& a) { return Moves(f, c, a); }, true };
 		Walk travels{ *this, [this](const Function& f, const Code& c, const Args& a) { return Travels(f, c, a); }, true };
 		Walk ownTravels{ .c = *this, .direct = [this](const Function& f, const Code& c, const Args& a) { return Travels(f, c, a); }, .follow = false };  // a scene's or a line's own: through no stage and no other scene
+		Walk breaks{ .c = *this, .direct = [](const Function&, const Code& c, const Args&) { return BreaksDirect(c); }, .follow = false };
 		Walk hostile{ *this, [](const Function&, const Code& c, const Args&) { return HostileDirect(c); } };
 		Walk hostileInScenes{ *this, [](const Function&, const Code& c, const Args&) { return HostileDirect(c); }, true };  // asked when the first finds none: questscan's follows no scene
+
+		// Verdict::breaks and what goes with it. A walk of its own, after the verdict: what it can't follow says nothing of the
+		// rest, and leaves the stage as one that breaks nothing, as before.
+		void Breaks(const Quest& a_quest, int a_stage, Verdict& a_verdict)
+		{
+			const auto kept = std::exchange(log, {});
+			Begin({});
+			a_verdict.breaks = breaks.Stage(a_quest, a_stage);
+			log = kept;
+			const auto it = a_quest.fragments.find(a_stage);
+			if (!a_verdict.breaks || it == a_quest.fragments.end()) {
+				return;
+			}
+			for (const auto* f : it->second) {
+				const auto& every = Sure(*f, {});
+				for (const auto* i : Reachable(*f, {})) {
+					const auto& a = i->args;
+					if (i->op != Pex::kCallMethod || a.size() < 4 || !Own(a[1])) {
+						continue;
+					}
+					const bool done = Is(a[0], "SetObjectiveCompleted"), shown = Is(a[0], "SetObjectiveDisplayed");
+					if (!done && !shown && !Is(a[0], "SetObjectiveFailed")) {
+						continue;
+					}
+					// an entry of several has conditions of its own, which the facts don't hold
+					const auto objective = Int(a[3]);
+					if ((done || shown) && objective && *objective >= 0 && (a.size() < 5 || Is(a[4], "True")) && every.contains(i) && it->second.size() == 1) {
+						a_verdict.objectives.push_back({ *objective, done });
+					} else {
+						a_verdict.untold.push_back(objective.value_or(-1));
+					}
+				}
+			}
+		}
 
 		// SafeScan.StageHostileAll: every way a stage makes the player a faction's enemy, as deep as the walk goes
 		std::vector<Call> HostileAll(const Quest& a_quest, int a_stage)
@@ -2299,6 +2365,7 @@ namespace QuestClassifier
 		verdict.wait = Tenths(seconds);
 		verdict.hostile = _impl->Hostile(*quest, a_stage, verdict.hostileChain);
 		c.Finish(verdict);
+		c.Breaks(*quest, a_stage, verdict);
 		return verdict;
 	}
 

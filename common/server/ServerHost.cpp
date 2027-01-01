@@ -239,9 +239,13 @@ namespace ServerParts
 	Protocol::HostResult ServerRun::setRules(const Protocol::LiveRules& a_asked, std::string_view a_by)
 	{
 		auto       rules = options.rules.Clamped().WithLive(a_asked.rules);
+		rules.storageGear = rules.storageGear && options.storagePile;
 		const bool on = rules.sharedStorage;
 		rules.sharedStorage = options.rules.sharedStorage;
 		const bool begins = on != rules.sharedStorage && turnStorage(rules, on);
+		if (rules.storageGear && !options.rules.storageGear) {
+			openGear();
+		}
 		const bool fire = std::exchange(options.friendlyFire, a_asked.friendlyFire) != a_asked.friendlyFire;
 		const auto before = std::exchange(options.rules, rules);
 		if (fire || before != rules) {
@@ -355,8 +359,17 @@ namespace ServerParts
 			rules.perPlayerLoot = a_on;
 		} else if (a_rule == "sharedStorage") {
 			begins = rules.sharedStorage != a_on && turnStorage(rules, a_on);
+		} else if (a_rule == "storageGear") {
+			if (!a_on || !options.storagePile) {
+				log("server: dev: storageGear stays as it is (it is only ever turned on, and with the one pile)");
+				return;
+			}
+			if (!rules.storageGear) {
+				openGear();
+			}
+			rules.storageGear = true;
 		} else {
-			log(std::format("server: dev: no rule '{}' to set (perPlayerLoot, sharedStorage)", a_rule));
+			log(std::format("server: dev: no rule '{}' to set (perPlayerLoot, sharedStorage, storageGear)", a_rule));
 			return;
 		}
 		broadcast(Protocol::Encode(Protocol::SessionRulesChanged{ rules.Clamped(), options.friendlyFire }), true, 0);

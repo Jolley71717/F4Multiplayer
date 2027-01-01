@@ -349,8 +349,8 @@ TEST("save table: every record players' saves may hold is still read, and nothin
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto rows = SourceTree::Read(*root / "src" / "SaveRecords.cpp");
-	const std::array tags{ "KEPT", "CONT", "DROP", "CHAR", "RADI", "STOR", "STSH", "LOAN", "SUIT", "SUTM", "LOOK", "RSRC", "WSCP", "GHST", "VNDR", "QRWD", "STRY", "STRW", "BODY", "BACK",
-		"WTHR" };
+	const std::array tags{ "KEPT", "CONT", "DROP", "CHAR", "RADI", "STOR", "STSH", "LOAN", "SUIT", "SUTM", "LOOK", "RSRC", "WSCP", "GHST", "VNDR", "QRWD", "STRY", "STRW", "ALIP", "BODY", "BACK",
+		"WTHR", "SHAR", "STGR" };
 	std::size_t written = 0;
 	for (std::size_t at = rows.find("Row{ .tag = '"); at != std::string::npos; at = rows.find("Row{ .tag = '", at + 1)) {
 		++written;
@@ -361,20 +361,20 @@ TEST("save table: every record players' saves may hold is still read, and nothin
 	}
 	// The items shared between players: a save made without the mod has these put back, or they are had twice.
 	std::size_t keptRows = 0;
-	for (const std::string tag : { "CONT", "DROP", "CHAR", "STOR", "STSH", "QRWD" }) {
+	for (const std::string tag : { "CONT", "DROP", "CHAR", "STOR", "STSH", "QRWD", "SHAR", "STGR" }) {
 		const auto at = rows.find("Row{ .tag = '" + tag + "'");
 		CHECK(at != std::string::npos && rows.find(".kept = true", at) < rows.find('\n', at));
 	}
 	for (std::size_t at = rows.find(".kept = true"); at != std::string::npos; at = rows.find(".kept = true", at + 1)) {
 		++keptRows;
 	}
-	CHECK(keptRows == 6);
+	CHECK(keptRows == 8);
 	// A record whose ids stay the save's own names another form once the load order changes: these hold none that can.
 	std::size_t unresolved = 0;
 	for (std::size_t at = rows.find("const ToOurs&)"); at != std::string::npos; at = rows.find("const ToOurs&)", at + 1)) {
 		++unresolved;
 	}
-	CHECK(unresolved == 5);  // DROP, CHAR, LOOK, QRWD, BACK
+	CHECK(unresolved == 6);  // DROP, CHAR, LOOK, QRWD, BACK, SHAR
 
 	for (const auto& entry : std::filesystem::recursive_directory_iterator(*root / "src")) {
 		const auto name = entry.path().filename().string();

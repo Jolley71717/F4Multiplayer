@@ -223,11 +223,13 @@ TEST("spawns: each game shares so many at once, and the session so many")
 	f.fake->Deliver(1, Report(Raider(0xFF1000FF)));
 	CHECK(HasOwner(Owners(Received(f, 1)), 0xFF1000FF, alice));
 
-	// The session's: four games' full shares.
+	// The session's: two games' full shares.
+	static_assert(SpawnPlaces::LimitOf(SpawnPlaces::Group::kFight).session == 2 * Protocol::MAX_SPAWNS_PER_PLAYER);
 	for (PeerId peer = 3; peer <= 5; ++peer) {
 		JoinAs(f, peer, std::format("Player{}", peer));
 	}
-	for (PeerId peer = 2; peer <= 4; ++peer) {
+	{
+		const PeerId peer = 2;
 		for (std::uint32_t i = 0; i < Protocol::MAX_SPAWNS_PER_PLAYER; ++i) {
 			f.fake->Deliver(peer, Report(Raider(0xFF000000 + (peer << 16) + i + 1)));
 		}

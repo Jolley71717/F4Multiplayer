@@ -127,6 +127,11 @@ namespace RadiantSync
 	// is placed whatever its base (a unique one too, as an encounter's named character is), to be forced into the alias.
 	[[nodiscard]] bool FollowsSpawn(std::uint32_t a_spawn);
 
+	// Whether this radiant's actors are placed by its script and forced into aliases that make nothing
+	// (RadiantRules::Entry::placed: Nuka-World's cache jobs): an actor made at runtime that one of its aliases holds is
+	// the quest's own, as one an alias of it created (Spawns' ForCreators, GatherRunActors). By the quest's runtime form ID.
+	[[nodiscard]] bool PlacesByScript(std::uint32_t a_quest);
+
 	// Forces our reference a_local into the quest's reference alias a_alias (ReferenceAlias.ForceRefTo, run by the script
 	// VM a frame or so later). False when it could not be asked. For a followed run's aliases (here, and EncounterRuns).
 	bool ForceAliasRef(RE::TESQuest* a_quest, std::uint32_t a_alias, std::uint32_t a_local);
@@ -136,6 +141,10 @@ namespace RadiantSync
 	// (Encounters::ForceOpen). False when it was not made. For a companion quest's alias moves (QuestSync); counted with
 	// the engine's forces here.
 	bool ForceAliasRefNow(RE::TESQuest* a_quest, std::uint32_t a_alias, std::uint32_t a_local);
+
+	// Empties the quest's alias at once, through the engine's own function and behind the same guards. False when it was not done:
+	// also for an alias the game can't leave empty.
+	bool ClearAliasNow(RE::TESQuest* a_quest, std::uint32_t a_alias);
 
 	// What one RefillAliases call did, for the caller's counters.
 	struct RefillCount

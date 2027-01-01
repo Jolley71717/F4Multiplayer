@@ -568,6 +568,22 @@ TEST("storage client: the server closing the view hides the menu; what was set a
 	CHECK(engine.sent.size() == 1);  // the server closed it: no close to send
 }
 
+TEST("storage view: a friend is told that a container is shut to them, not that they should try again")
+{
+	Engine engine;
+	StorageView::Client client{ engine };
+	Welcome(client, engine);
+	client.State().Owners(Owned(CHEST, FRIEND));
+	engine.copy = { { WATER, 2 } };
+	client.Open(CHEST, true);
+	client.OnRefused({ CHEST, 0, 0, Protocol::STORAGE_NOT_NUMBERED, Protocol::StorageReason::kNoAccess });
+	CHECK(engine.hides == 1);
+	CHECK(engine.notices == std::vector{ StorageView::Notice::kNoAccess });
+
+	client.MenuClosed();
+	CHECK(engine.copy[WATER] == 2);  // their own things are back as they were
+}
+
 TEST("storage client: a save or a disconnect while viewing puts the copy back as it was, and leaves what is unanswered on its way")
 {
 	Engine engine;

@@ -5,6 +5,9 @@
 #include "game/Drops.h"
 #include "game/EnableParents.h"
 #include "game/Equipment.h"
+#include "game/GearRecord.h"
+#include "game/GearStacks.h"
+#include "game/Gifts.h"
 #include "game/Hud.h"
 #include "game/ItemCopies.h"
 #include "game/LootScope.h"
@@ -12,6 +15,7 @@
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
 #include "game/StashWorld.h"
+#include "game/StorageDev.h"
 #include "game/StorageGuard.h"
 #include "game/StorageRecord.h"
 #include "game/SupplyLines.h"
@@ -27,7 +31,10 @@
 #include <chrono>
 #include <cstring>
 #include <format>
+#include <map>
 #include <mutex>
+#include <set>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -56,6 +63,9 @@ namespace Storage
 			std::uint32_t listFailed = 0;   // the host's listings put off (the ledger still asking)
 			std::uint32_t unsentSeen = 0;   // our reports the session's numbering couldn't carry (Unsent)
 			std::uint32_t released = 0;     // the host's workbenches given back (their settlement no longer our player's)
+			std::uint32_t gearOdd = 0;      // weapons and armor our game made as another kind than asked for
+			std::uint32_t gearTooFull = 0;  // listings that weren't made, as a container holds more kinds than one has room for
+			std::uint32_t gearUnsaid = 0;   // messages and listings that didn't go, as a weapon or armor in them has no number
 		} counts;
 
 		thread_local bool applying = false;
@@ -242,10 +252,89 @@ namespace Storage
 			return RE::PlayerCharacter::GetSingleton();
 		}
 
+		bool                    tooFullSaid = false;  // our player was told once that a container is too full to share (TooManyKinds)
+		std::set<std::uint32_t> gearOdd;  // kinds of weapons and armor our game makes something else of (MakeGear): never asked of it again
+
+		// One of a_entry's class into an inventory. Whether it is there. Our game may make another kind of it (a mod that brings another):
+		// a_exact, it goes again, and false; else it stays, as it is our player's own and there is no other.
+		bool MakeGear(RE::TESObjectREFR* a_ref, std::uint32_t a_number, const GearStacks::Entry& a_entry, bool a_exact)
+		{
+			const auto id = a_ref->GetFormID();
+			const auto before = Gifts::AllStacks(id, a_entry.base).value_or(std::vector<GearStacks::Stack>{});
+			if (!Drops::AddOneTo(a_ref, GearStacks::ItemOf(a_entry))) {
+				return false;
+			}
+			const auto after = Gifts::AllStacks(id, a_entry.base).value_or(std::vector<GearStacks::Stack>{});
+			if (GearStacks::CountOf(after, a_entry) > GearStacks::CountOf(before, a_entry)) {
+				return true;
+			}
+			const auto moved = GearStacks::Compare(before, after, a_entry.base, 1);
+			if (!moved.agrees) {
+				return false;  // nothing came
+			}
+			++counts.gearOdd;
+			if (gearOdd.insert(a_number).second) {
+				REX::WARN("Storage: our game makes another kind of weapon or armor {:08X} than asked for: the session's aren't shown", a_entry.base);
+			}
+			if (!a_exact) {
+				return true;
+			}
+			if (const auto parts = GearStacks::Pick(after, moved.changes.front().entry, 1); !parts.empty()) {
+				RE::TESObjectREFR::RemoveItemData data{ Object(a_entry.base), 1 };
+				data.stackData.push_back(parts.front().stack);
+				a_ref->RemoveItem(data);
+			}
+			return false;
+		}
+
+		// Move's weapons and armor, by inner number: a take is of that very class, a stack at a time (the first one taken may move the
+		// rest), what is worn last. With a_to the pieces go there, as they are.
+		std::int64_t MoveGear(RE::TESObjectREFR* a_ref, std::uint32_t a_number, std::int64_t a_count, bool a_exact, RE::TESObjectREFR* a_to = nullptr)
+		{
+			const auto known = Gear().Find(a_number);
+			const auto entry = known ? *known : GearStacks::Entry{};  // (a copy: reading stacks may name more)
+			const auto object = Object(entry.base);
+			if (!a_ref || !object || a_count == 0) {
+				return 0;
+			}
+			SessionChanges(a_ref->GetFormID());
+			if (a_to) {
+				SessionChanges(a_to->GetFormID());
+			}
+			Guard        guard;
+			std::int64_t done = 0;
+			while (done < a_count && MakeGear(a_ref, a_number, entry, a_exact)) {
+				++done;
+			}
+			while (done > a_count) {
+				const auto stacks = Gifts::AllStacks(a_ref->GetFormID(), entry.base);
+				const auto parts = stacks ? GearStacks::Pick(*stacks, entry, 1) : std::vector<GearStacks::Part>{};
+				if (parts.empty()) {
+					break;
+				}
+				const auto n = static_cast<std::int32_t>((std::min<std::int64_t>)(done - a_count, (*stacks)[parts.front().stack].count));
+				const auto before = CountIn(a_ref, object);
+				RE::TESObjectREFR::RemoveItemData data{ object, n };
+				data.stackData.push_back(parts.front().stack);
+				data.otherContainer = a_to;
+				a_ref->RemoveItem(data);
+				const auto gone = before - CountIn(a_ref, object);
+				if (gone <= 0) {
+					break;
+				}
+				done -= gone;
+			}
+			return done;
+		}
+
 		// Adds to (a_count > 0) or takes out of (< 0) an inventory OwnGear let us change, as one of Storage's own changes
 		// (WorldSync doesn't report it); what was changed (a take takes no more than there is).
-		std::int64_t Move(RE::TESObjectREFR* a_ref, std::uint32_t a_item, std::int64_t a_count)
+		// a_exact: a weapon or armor our game would make otherwise isn't put in.
+		std::int64_t Move(RE::TESObjectREFR* a_ref, std::uint32_t a_item, std::int64_t a_count, bool a_exact = false)
 		{
+			if (Protocol::IsGearNumber(a_item)) {
+				return MoveGear(a_ref, a_item, a_count, a_exact);
+			}
 			const auto object = Object(a_item);
 			if (!a_ref || !object || a_count == 0) {
 				return 0;
@@ -278,14 +367,14 @@ namespace Storage
 		std::vector<std::uint32_t> copiesChanged;
 
 		// Our copy of a container (never our player: OwnGear refuses).
-		std::int64_t ChangeCopy(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count)
+		std::int64_t ChangeCopy(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count, bool a_exact)
 		{
 			const auto ref = Ref(a_container);
 			if (!ref || !Equipment::MayChange(ref, OwnGear::Change::kContainer)) {
 				++counts.refusedOwn;
 				return 0;
 			}
-			const auto done = Move(ref, a_item, a_count);
+			const auto done = Move(ref, a_item, a_count, a_exact);
 			if (done != 0 && ReadByBench(a_container)) {
 				bench.refresh = true;
 			}
@@ -294,6 +383,9 @@ namespace Storage
 			}
 			return done;
 		}
+
+		// ... of our own stash there: whatever our game makes of a weapon of ours is put back.
+		std::int64_t ChangeOwnCopy(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) { return ChangeCopy(a_container, a_item, a_count, false); }
 
 		// Whether our own stash at a container can be changed now: it is in memory. (No 3D is needed: the engine's AddInventoryItem makes
 		// the inventory list itself, as at a workbench far away.)
@@ -332,6 +424,8 @@ namespace Storage
 				return "storage.build_short";
 			case StorageView::Notice::kPileFull:
 				return "storage.pile_full";
+			case StorageView::Notice::kNoAccess:
+				return "storage.no_access";
 			default:
 				return "storage.closed";
 			}
@@ -350,6 +444,10 @@ namespace Storage
 			std::map<std::uint32_t, std::int64_t> SharedIn(std::uint32_t a_container) override { return WorldSync::SharedIn(a_container); }
 
 			std::set<std::uint32_t> Aliased(std::uint32_t a_container) override { return WorldSync::AliasedIn(a_container); }
+
+			std::optional<std::map<std::uint32_t, std::int64_t>> GearIn(std::uint32_t a_container) override { return WorldSync::GearIn(a_container); }
+
+			bool CanMake(std::uint32_t a_item) override { return Storage::CanMake(a_item); }
 
 			bool SharedItem(std::uint32_t a_container, std::uint32_t a_item) override { return WorldSync::Shares(a_container, a_item); }
 
@@ -374,7 +472,7 @@ namespace Storage
 			std::int64_t PutBack(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override
 			{
 				// Into our copy as one of Storage's own changes (the watcher leaves those out), then told as the put it is.
-				const auto done = a_count > 0 ? Storage::ChangeCopy(a_container, a_item, a_count) : 0;
+				const auto done = a_count > 0 ? ChangeOwnCopy(a_container, a_item, a_count) : 0;
 				if (done > 0) {
 					WorldSync::ReportBenchMove(a_container, a_item, static_cast<std::int32_t>(done));
 				}
@@ -384,7 +482,7 @@ namespace Storage
 			std::int64_t TakeOut(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override
 			{
 				// Out of our copy the same way, then told as the take it is.
-				const auto done = a_count > 0 ? -Storage::ChangeCopy(a_container, a_item, -a_count) : 0;
+				const auto done = a_count > 0 ? -ChangeOwnCopy(a_container, a_item, -a_count) : 0;
 				if (done > 0) {
 					WorldSync::ReportBenchMove(a_container, a_item, -static_cast<std::int32_t>(done));
 				}
@@ -393,10 +491,11 @@ namespace Storage
 
 			std::int64_t ChangeCopy(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override
 			{
-				return Storage::ChangeCopy(a_container, a_item, a_count);
+				return Storage::ChangeCopy(a_container, a_item, a_count, true);
 			}
 
 			std::int64_t ChangePlayer(const StorageView::PlayerChange& a_change) override { return Storage::ChangePlayer(a_change); }
+			bool PlayerHere() override { return Storage::PlayerHere(); }
 
 			void FlushLoot() override
 			{
@@ -416,11 +515,18 @@ namespace Storage
 
 			void Unput(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count, bool a_ours) override { mirrored.Unput({ a_container, a_item }, a_count, a_ours); }
 
-			bool Named(std::uint32_t a_item) override { return Session::NamesForm(a_item); }
+			bool Named(std::uint32_t a_item) override
+			{
+				if (!Protocol::IsGearNumber(a_item)) {
+					return Session::NamesForm(a_item);
+				}
+				const auto entry = Gear().Find(a_item);
+				return entry && Session::NamesForm(entry->base) && std::ranges::all_of(entry->mods, [](const auto& a_mod) { return Session::NamesForm(a_mod.mod); });
+			}
 
 			std::int64_t ChangeStash(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override
 			{
-				return stashLater.Change(a_container, a_item, a_count, StashHere(a_container), Storage::ChangeCopy, StashShort);
+				return stashLater.Change(a_container, a_item, a_count, StashHere(a_container), ChangeOwnCopy, StashShort);
 			}
 
 			bool Reported(const Protocol::ContainerChange& a_change) override { return WorldSync::Loot().Unreport(a_change); }
@@ -429,7 +535,7 @@ namespace Storage
 
 			void Notify(StorageView::Notice a_notice) override
 			{
-				const bool atBench = a_notice == StorageView::Notice::kClosed && bench.menu != BenchMenu::kNone;
+				const bool atBench = (a_notice == StorageView::Notice::kClosed || a_notice == StorageView::Notice::kNoAccess) && bench.menu != BenchMenu::kNone;
 				if (atBench && BenchShown()) {
 					return;  // a supply line's workbench's view closed, not the workbench's: it is tried again quietly (OpenSupply)
 				}
@@ -458,8 +564,14 @@ namespace Storage
 		StorageView::Client client{ engine };  // main thread
 		StorageView::Side&  side = client.State();
 		std::atomic<bool>   ruleOn{ false };  // for the menu's entry points, which run on any thread
+		std::atomic<bool>   gearOn{ false };  // weapons and armor in the pile, our half of it (ApplyGear)
+		std::atomic<bool>   gearOpen{ false };
+		StorageGate::GearHalf gearRule;  // what the session's rules ask of our half
+		std::map<std::uint32_t, Protocol::StorageAccessRight> rights;  // what the session said of who may use a container (OnAccess)
 		bool                hosting = false;
 		std::optional<std::uint32_t> menuOn;  // the container our menu is open on (main thread)
+		std::uint32_t                openedLast = 0;  // ... and was open on last, with its name then: the menu's page of who may use it
+		std::string                  openedName;
 		std::uint64_t       live = 0;  // the session we are welcomed into (0: none)
 		Clock::time_point   scannedAt{};
 		std::unordered_map<std::uint32_t, Clock::time_point> notStorage;  // the host's scan: since when
@@ -469,6 +581,7 @@ namespace Storage
 
 		// A save's record, read before the game says it has loaded (OnGameLoaded).
 		StorageRecord::Record loaded;
+		GearRecord::Record    loadedGear;  // of the save that loads, by our numbers of now (JoinGear)
 
 		// ---- the host's workbench ----
 
@@ -601,7 +714,7 @@ namespace Storage
 		void SettleStash()
 		{
 			if (!stashLater.Empty()) {
-				stashLater.Settle([](std::uint32_t a_container) { return !side.Views(a_container) && StashHere(a_container); }, Storage::ChangeCopy, StashShort);
+				stashLater.Settle([](std::uint32_t a_container) { return !side.Views(a_container) && StashHere(a_container); }, ChangeOwnCopy, StashShort);
 			}
 		}
 
@@ -815,6 +928,7 @@ namespace Storage
 			listingNow = a_id;
 			auto listing = WorldSync::StorageListing(a_id);
 			listingNow = 0;
+			StorageGuard::Look(a_id, false);
 			if (listing && !side.SendsListing(a_id, WorldSync::MovedSince(a_id))) {
 				return std::nullopt;
 			}
@@ -1016,6 +1130,25 @@ namespace Storage
 			return value;
 		}
 
+		// Our half of weapons and armor in the pile goes as the rules say (gearRule). On while a container's or a workbench's menu is open
+		// it waits for the menu to close (Frame): what that shows was read without them.
+		void ApplyGear()
+		{
+			if (gearRule.on && !gearOn && (menuOn || bench.menu != BenchMenu::kNone)) {
+				return;
+			}
+			gearOpen = gearRule.open;
+			if (gearOn.exchange(gearRule.on) == gearRule.on) {
+				return;
+			}
+			StorageGuard::SetGear(gearRule.on);
+			if (gearRule.on && hosting) {
+				side.UnlistAll();        // each container is told again, with them
+				StorageGuard::OnLoad();  // and is looked at now, for what an NPC takes before that
+			}
+			REX::INFO("Storage: weapons and armor are {} shared storage{}", gearRule.on ? "in" : "out of", gearRule.on && !gearRule.open ? ", only until friends have theirs back" : "");
+		}
+
 		std::string_view Name(Keeper a_keeper)
 		{
 			switch (a_keeper) {
@@ -1029,8 +1162,11 @@ namespace Storage
 		}
 	}
 
-	void OnWelcome(bool a_rule, bool a_shared, bool a_hosting, std::uint64_t a_session)
+	void OnWelcome(const Protocol::SessionRules& a_rules, bool a_hosting, std::uint64_t a_session)
 	{
+		const bool a_rule = a_rules.KeepsStorage(), a_shared = a_rules.sharedStorage;
+		rights.clear();  // told again after this
+		openedLast = 0;
 		hosting = a_hosting;
 		live = a_session;
 		mirrored.Play(a_session);
@@ -1057,12 +1193,15 @@ namespace Storage
 		scannedAt = {};
 		lostLooks.Clear();
 		lostAt = Clock::now();  // the first look a while after the owner table has come
+		gearRule = StorageGate::GearHalf::Of(a_rules, a_hosting);
+		ApplyGear();
 		REX::INFO("Storage: shared storage {}{} ({} of our moves at a friend's storage still to be answered)", a_shared ? "on" : a_rule ? "off, kept for when it is on again" : "off",
 			a_rule && a_hosting ? " (our game keeps the true copies)" : "", side.InFlight());
 	}
 
-	bool OnRuleChanged(bool a_kept, bool a_shared)
+	bool OnRuleChanged(const Protocol::SessionRules& a_rules)
 	{
+		const bool a_kept = a_rules.KeepsStorage(), a_shared = a_rules.sharedStorage;
 		if (live == 0) {
 			return false;
 		}
@@ -1073,7 +1212,7 @@ namespace Storage
 			REX::INFO("Storage: the session {} keeping storage as it runs: our side as at a rejoin", a_kept ? "starts" : "stops");
 			auto origins = std::pair{ std::move(hostOrigin), std::move(toldOrigin) };  // the server doesn't say them again
 			OnDisconnected();
-			OnWelcome(a_kept, a_shared, host, session);
+			OnWelcome(a_rules, host, session);
 			std::tie(hostOrigin, toldOrigin) = std::move(origins);
 		} else {
 			client.SetShared(a_shared, menuOn, menuOn && KeeperOf(*menuOn) == Keeper::kFriend);
@@ -1084,6 +1223,8 @@ namespace Storage
 				bench.refresh = true;
 			}
 		}
+		gearRule = StorageGate::GearHalf::Of(a_rules, hosting);
+		ApplyGear();
 		if (side.Shared() == was) {
 			return false;
 		}
@@ -1120,6 +1261,9 @@ namespace Storage
 		client.OnOwners(a_owners, menuOn, [](std::uint32_t a_id) { return WorldSync::Loot().Ours(a_id); });
 		for (const auto& owner : a_owners.entries) {
 			StorageGuard::SetKept(owner.container, owner.ownerId != 0);
+			if (hosting && owner.ownerId != 0) {
+				StorageGuard::Look(owner.container, false);  // an NPC may take from it before it is listed
+			}
 			if (owner.ownerId == 0) {
 				// Given back (the host's player owns its settlement no longer): nobody's shared pile, each player's own again.
 				ForgetBench(owner.container);
@@ -1180,6 +1324,7 @@ namespace Storage
 	void OnAccess(const Protocol::StorageAccessRight& a_right)
 	{
 		StorageGuard::OnAccess(a_right);
+		rights.insert_or_assign(a_right.container, a_right);
 		REX::INFO("Storage: {:08X} {}", a_right.container, a_right.owner ? "is ours to share" : a_right.mayUse ? "is ours to use too" : "isn't ours to use");
 	}
 
@@ -1218,6 +1363,17 @@ namespace Storage
 	bool PileBack(std::uint32_t a_index)
 	{
 		return client.PileBack(a_index);
+	}
+
+	bool OwnShare(std::uint32_t a_index)
+	{
+		return client.OwnShare(a_index);
+	}
+
+	bool PlayerHere()
+	{
+		const auto player = Player();
+		return player && WorldSync::InWorld() && Equipment::MayChange(player, OwnGear::Change::kStorageUndo);  // (what ChangePlayer asks)
 	}
 
 	void Rewound(std::uint32_t a_next)
@@ -1261,7 +1417,9 @@ namespace Storage
 
 	std::vector<std::uint8_t> SaveWorldRecord()
 	{
-		const StashWorld::Record record{ playedAs, untouched.All(), stashLater.Waiting(), mirrored.All(), mirrored.Session() };
+		StashWorld::Record record{ playedAs, untouched.All(), stashLater.Waiting(), mirrored.All(), mirrored.Session() };
+		GearRecord::Record gear;  // (SaveGear's)
+		GearRecord::Split(record, gear);
 		return record.Empty() ? std::vector<std::uint8_t>{} : StashWorld::Encode(record);
 	}
 
@@ -1324,6 +1482,8 @@ namespace Storage
 
 	void OnGameLoaded()
 	{
+		StorageGuard::OnLoad();
+		openedLast = 0;
 		// Connected, our world is the session's from here (a save from another adopts it): the save's unanswered moves count
 		// only when they were made in it. Alone, they wait for a welcome into the save's session.
 		if (live != 0) {
@@ -1338,6 +1498,7 @@ namespace Storage
 			record = {};
 		}
 		client.OnLoad(session, record.unanswered, record.lacks, record.lacksFrom, point.sessionId == session ? point.containerFrom : 0, record.gaveBack, pile, same);
+		client.LoadHands(std::exchange(loadedGear, {}).hands);
 		bench = {};  // a load ends workshop mode and the menus
 		SetGather(nullptr, {});
 		reporter.Forget();  // our world's supply lines may differ
@@ -1360,13 +1521,14 @@ namespace Storage
 	void IdleFrame()
 	{
 		SettleStash();
+		client.HandsFrame();
 	}
 
 	void Frame()
 	{
-		StorageGuard::Frame();
 		buildsFromBench.store(!hosting && bench.menu == BenchMenu::kWorkshop && bench.id != 0 && side.Shows(bench.id));
 		DrainUsed();
+		ApplyGear();
 		TellOrigin();
 		SettleStash();
 		client.Frame();
@@ -1392,7 +1554,9 @@ namespace Storage
 
 	SavedRecord SaveRecord()
 	{
-		const auto record = StorageRecord::Of(side, client.Stash());
+		auto               record = StorageRecord::Of(side, client.Stash());
+		GearRecord::Record gear;  // (SaveGear's)
+		GearRecord::Split(record, gear);
 		return record.Empty() ? SavedRecord{} : SavedRecord{ StorageRecord::VersionFor(record), StorageRecord::Encode(record) };
 	}
 
@@ -1409,9 +1573,51 @@ namespace Storage
 		}
 	}
 
+	std::vector<std::uint8_t> SaveGear()
+	{
+		GearRecord::Record record;
+		auto               storage = StorageRecord::Of(side, client.Stash());
+		GearRecord::Split(storage, record);
+		StashWorld::Record world{ .characters = {}, .untouched = {}, .waiting = stashLater.Waiting(), .mirrored = mirrored.All(), .mirroredSession = mirrored.Session() };
+		GearRecord::Split(world, record);
+		record.lootSession = WorldSync::Loot().Point().sessionId;
+		if (record.lootSession != 0) {
+			(void)GearRecord::Split(WorldSync::Loot().Waiting(), &record);
+		}
+		record.hands = client.Hands();
+		return GearRecord::Encode(record, Gear());
+	}
+
+	void LoadGear(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs)
+	{
+		loadedGear = {};
+		auto read = GearRecord::Decode(a_version, a_bytes, a_toOurs, Gear());
+		if (!read) {
+			REX::WARN("Storage: ignoring an unreadable record of the weapons and armor in shared storage ({} bytes)", a_bytes.size());
+			return;
+		}
+		if (read->gone != 0) {
+			REX::INFO("Storage: {} entries of the save's weapons and armor in shared storage name a mod that is gone, or there is no number for them; left out", read->gone);
+		}
+		loadedGear = std::move(read->record);
+	}
+
+	void JoinGear()
+	{
+		if (loadedGear.Empty()) {
+			return;
+		}
+		REX::INFO("Storage: the save's weapons and armor in shared storage: {} moves unanswered, {} on their way in, {} counted, {} changes and {} of our own wait, {} owed to or by our player",
+			loadedGear.unanswered.size(), loadedGear.onWay.size(), loadedGear.balances.size(), loadedGear.waiting.size(), loadedGear.later.size(), loadedGear.hands.size());
+		GearRecord::Join(loadedGear, loaded);
+		GearRecord::Join(loadedGear, stashLater, mirrored);
+		WorldSync::AddWaiting(loadedGear.lootSession, loadedGear.waiting);
+	}
+
 	void RevertRecord()
 	{
 		loaded = {};
+		loadedGear = {};
 		playedAs.clear();
 		untouched.Set({});
 		stashLater.Set({});
@@ -1429,6 +1635,136 @@ namespace Storage
 		}
 	}
 
+	GearWire::Wire& Gear()
+	{
+		static GearWire::Wire wire;
+		return wire;
+	}
+
+	namespace
+	{
+		void SayNoNumber(std::uint32_t a_container, std::string_view a_what)
+		{
+			static std::set<std::uint32_t> logged;
+			++counts.gearUnsaid;
+			if (logged.size() < 256 && logged.insert(a_container).second) {
+				REX::WARN("Storage: {:08X} has a weapon or armor there is no number for ({} kinds came up in this run of the game); not sent: its {}", a_container, Gear().Size(), a_what);
+			}
+		}
+	}
+
+	bool GearOn() { return gearOn; }
+
+	bool GearOpen() { return gearOpen; }
+
+	void GearUnknown(std::uint32_t a_container)
+	{
+		if (hosting) {
+			side.Unlist(a_container);
+		} else {
+			client.CopyShort(a_container);
+		}
+	}
+
+	void ShowGear(const Protocol::ContainerChange& a_change) { client.ShowGear(a_change, gearOpen); }
+
+	std::int64_t GearShown(std::uint32_t a_container, std::uint32_t a_item) { return client.Showing(a_container, a_item); }
+
+	namespace
+	{
+		// A friend's change is in a container of ours (a_done of it): the bench menus our player may have open.
+		void HostChanged(const Protocol::ContainerChange& a_change, std::int64_t a_done)
+		{
+			if (ReadByBench(a_change.container)) {
+				bench.refresh = true;
+			} else if (hosting && a_done != 0 && bench.menu != BenchMenu::kNone && bench.id != 0 && !std::ranges::contains(bench.hostChanged, a_change.container)) {
+				bench.hostChanged.push_back(a_change.container);  // one our supply lines link to the workbench we're at? (BenchFrame)
+			}
+			if (tracing) {
+				REX::INFO("Storage: trace a friend's change at {:08X}: {} of {:08X} (made {})", a_change.container, a_change.count, a_change.item, a_done);
+			}
+		}
+	}
+
+	bool KeepsPile() { return side.Host(); }
+
+	void TooManyKinds(std::uint32_t a_container)
+	{
+		static std::set<std::uint32_t> logged;
+		++counts.gearTooFull;
+		if (logged.size() < 256 && logged.insert(a_container).second) {
+			REX::WARN("Storage: {:08X} holds more than {} kinds of things, weapons or armor among them: not listed, the session keeps what it was last told of it", a_container, Protocol::MAX_STORAGE_STACKS);
+		}
+		if (!std::exchange(tooFullSaid, true)) {
+			Hud::Notify(Text::Get("storage.too_full"));
+		}
+	}
+
+	bool CanMake(std::uint32_t a_item)
+	{
+		const auto entry = Gear().Find(a_item);
+		return entry && !gearOdd.contains(a_item) && Drops::CanPlace(GearStacks::ItemOf(*entry));
+	}
+
+	std::optional<std::int64_t> GearHere(std::uint32_t a_container, std::uint32_t a_item)
+	{
+		const auto entry = Gear().Find(a_item);
+		return entry ? Gifts::OwnCount(a_container, *entry) : std::nullopt;
+	}
+
+	std::int64_t PutGear(const Protocol::ContainerChange& a_change)
+	{
+		MainThread::Assert("Storage::PutGear");
+		const auto done = ChangeCopy(a_change.container, a_change.item, a_change.count, true);
+		StorageGuard::Look(a_change.container, true);
+		HostChanged(a_change, done);
+		return done;
+	}
+
+	std::int64_t TakeGear(const Protocol::ContainerChange& a_change, bool a_toPlayer)
+	{
+		MainThread::Assert("Storage::TakeGear");
+		const auto ref = Ref(a_change.container);
+		const auto player = a_toPlayer ? Player() : nullptr;
+		if (!ref || !Equipment::MayChange(ref, OwnGear::Change::kContainer) || (a_toPlayer && (!player || !Equipment::MayChange(player, OwnGear::Change::kStorageUndo)))) {
+			++counts.refusedOwn;
+			return 0;
+		}
+		const auto done = MoveGear(ref, a_change.item, a_change.count, true, player);
+		StorageGuard::Look(a_change.container, true);
+		if (done != 0 && !std::ranges::contains(copiesChanged, a_change.container)) {
+			copiesChanged.push_back(a_change.container);
+		}
+		HostChanged(a_change, done);
+		return -done;
+	}
+
+	void GearUncounted(std::uint32_t a_container)
+	{
+		SayNoNumber(a_container, "listing: the session keeps what it was last told of it");
+	}
+
+	void GearUnsent(std::span<const std::uint8_t> a_packet)
+	{
+		std::uint32_t container = 0;
+		std::string   what = "message";
+		if (const auto listing = Protocol::DecodeStorageListing(a_packet); listing && Protocol::PeekType(a_packet) == Protocol::MessageType::kReportStorage) {
+			container = listing->container;
+			what = "listing: the session keeps what it was last told of it";
+		} else if (const auto move = Protocol::DecodeContainerChange(a_packet); move && Protocol::PeekType(a_packet) == Protocol::MessageType::kReportContainer) {
+			container = move->container;
+			what = "move";
+		} else if (const auto took = Protocol::DecodeOthersTook(a_packet); took && Protocol::PeekType(a_packet) == Protocol::MessageType::kReportOthersTook) {
+			container = took->container;
+			what = "NPC's take: no friend's share is paid for it";
+		} else if (const auto stash = Protocol::DecodeStashReport(a_packet); stash && Protocol::PeekType(a_packet) == Protocol::MessageType::kReportStash) {
+			container = stash->container;
+			what = "player's own things: they stay theirs";
+			client.OnStashRefused({ .container = stash->container, .reason = Protocol::StashReason::kCantHold, .stacks = stash->stacks });
+		}
+		SayNoNumber(container, what);
+	}
+
 	void OnMenuShown(RE::ObjectRefHandle a_container)
 	{
 		// The container our menu is open on is remembered with the rule off too: it may come on (or the owners arrive) with the menu open.
@@ -1436,11 +1772,39 @@ namespace Storage
 			if (const auto ref = a_container.get()) {
 				const auto id = ref->GetFormID();
 				menuOn = id;
+				openedLast = id;
+				const char* name = ref->GetDisplayFullName();
+				openedName = name ? name : "";
 				if (ruleOn) {
 					client.Open(id, KeeperOf(id) == Keeper::kFriend);
 				}
 			}
 		});
+	}
+
+	std::optional<StorageAccessPage::Page> AccessPage()
+	{
+		if (openedLast == 0 || live == 0) {
+			return std::nullopt;
+		}
+		const auto right = rights.find(openedLast);
+		const auto ref = Ref(openedLast);
+		return StorageAccessPage::Of({ .container = openedLast,
+			.name = openedName,
+			.shared = side.Shared(),
+			.hosting = hosting,
+			.workbench = ref && WorkshopSync::IsWorkbenchAnchor(ref),
+			.keeper = KeeperOf(openedLast),
+			.right = right != rights.end() ? &right->second : nullptr });
+	}
+
+	bool SetAccess(const Protocol::SetStorageAccess& a_set)
+	{
+		if (live == 0) {
+			return false;
+		}
+		engine.Send(Protocol::Encode(a_set));
+		return true;
 	}
 
 	void OnMenuClosed()
@@ -1628,16 +1992,7 @@ namespace Storage
 		if (!WatchesBench(a_change.container)) {
 			return false;
 		}
-		const auto done = Move(Ref(a_change.container), a_change.item, a_change.count);
-		if (ReadByBench(a_change.container)) {
-			bench.refresh = true;
-		} else if (hosting && done != 0 && bench.menu != BenchMenu::kNone && bench.id != 0 &&
-				   std::ranges::find(bench.hostChanged, a_change.container) == bench.hostChanged.end()) {
-			bench.hostChanged.push_back(a_change.container);  // one our supply lines link to the workbench we're at? (BenchFrame)
-		}
-		if (tracing) {
-			REX::INFO("Storage: trace a friend's change at {:08X}: {} of {:08X} (made {})", a_change.container, a_change.count, a_change.item, done);
-		}
+		HostChanged(a_change, Move(Ref(a_change.container), a_change.item, a_change.count));
 		return true;
 	}
 
@@ -1676,6 +2031,11 @@ namespace Storage
 	bool Reporting(const Protocol::ContainerChange& a_change)
 	{
 		return client.Reporting(a_change);
+	}
+
+	std::int32_t OwnTaken(const Protocol::ContainerChange& a_change)
+	{
+		return client.OwnTaken(a_change);
 	}
 
 	void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking)
@@ -1721,7 +2081,7 @@ namespace Storage
 						   "unanswered={} unsent={} overflow={} lacking={} lacksDropped={} settles={} late={} settlingClosed={} corrected={} takenBack={} usedUp={} outAgain={} copyShorts={} "
 						   "givenBack={} closedByHost={} unmatched={} listed={} shorts={} listPutOff={} ownRefused={} bench={}:{:08X} benches={} localKept={} localUnpaid={} stashPaid={} "
 						   "supply={} linkedHeard={} linkedSent={} linkReports={} supplyGathers={} released={} buildsFollowed={} buildsTakenBack={} buildsKept={} "
-						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} mirrored={} related={}",
+						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} mirrored={} related={} gearKinds={} gearNamed={} gearTold={} gearUnnamed={} gearUnknown={} gearUnsent={} gearOdd={} gearTooFull={} handsWait={}/{}",
 			side.Rule() ? "on" : "off", hosting ? "(host)" : "", side.OwnerCount(), side.Viewing() ? std::format("{:08X}", *side.Viewing()) : "-", side.InFlight(),
 			side.Settling() ? 1 : 0, side.Lacks(), c.setAside, s.views, c.shown, s.refusedTakes, s.refusedPuts, s.shortTakes, s.unanswered, s.unsent, s.overflow, s.lacking,
 			s.lacksDropped, s.settles, s.late, s.settlingClosed, s.corrected, c.takenBack, c.usedUp, c.outAgain, c.copyShorts, c.givenBack, s.closedByHost, s.unmatched, s.listed, s.shorts, counts.listFailed,
@@ -1732,7 +2092,8 @@ namespace Storage
 			}(),
 			c.localKept, c.localUnpaid, c.stashPaid, bench.supply.size(), heard.Benches(), reporter.Benches(), reporter.Reports(), gathered.load(), counts.released,
 			c.buildsFollowed, c.buildsTakenBack, c.buildsKept, c.buildsUnsettled, c.stashIn, c.stashBack, c.stashAgain, c.sharesBack, c.owed, stashLater.Waiting().size(), untouched.All().size(), mirrored.All().size(),
-			hosting ? "-" : engine.Related() ? "yes" : "no");
+			hosting ? "-" : engine.Related() ? "yes" : "no", Gear().Size(), Gear().Stats().named, Gear().Stats().told, Gear().Stats().unnamed, Gear().Stats().unknown,
+			counts.gearUnsaid, counts.gearOdd, counts.gearTooFull, client.Hands().size(), c.handsWait);
 	}
 
 	std::string Command(std::string_view a_args)
@@ -1759,6 +2120,22 @@ namespace Storage
 		if (args[0] == "related") {
 			devRelated = args.size() < 2 || args[1] == "auto" ? std::nullopt : std::optional{ args[1] == "on" };
 			return std::format("related={}", engine.Related() ? "yes" : "no");
+		}
+		if (args[0] == "gear") {
+			return gearOn ? gearOpen ? "gear=on" : "gear=going home" : "gear=off";
+		}
+		// Who may use a container. The server decides, as for any player: what it says comes back as our right to it.
+		if (args[0] == "rule" && args.size() > 1) {
+			const auto id = ParseHex(args[1]);
+			if (args.size() > 2) {
+				const auto rule = StorageDev::ReadRule(id, std::span{ args }.subspan(2));
+				if (!rule || !SetAccess(*rule)) {
+					return "error: storage rule <ref> everyone | owner | chosen [+<player id>] [-<player id>], in a session";
+				}
+				return "asked";
+			}
+			const auto right = rights.find(id);
+			return std::format("{:08X} {} keeper={} gear={}", id, StorageDev::Describe(right != rights.end() ? &right->second : nullptr), Name(KeeperOf(id)), gearOn ? "on" : "off");
 		}
 		if (args[0] == "close") {
 			client.MenuClosed();
@@ -1822,7 +2199,7 @@ namespace Storage
 				CountIn(Player(), object));
 		}
 		if (args.size() < 2) {
-			return "error: storage [status | owners | keeper <ref> | view <ref> | close | bench [item] | build <item> <count> | count <ref> <item> | take <ref> <item> <count> | put <ref> <item> <count>]";
+			return "error: storage [status | owners | keeper <ref> | view <ref> | close | bench [item] | build <item> <count> | count <ref> <item> | take <ref> <item> <count> | put <ref> <item> <count> | gear [on] | rule <ref> [everyone | owner | chosen [+id] [-id]]]";
 		}
 		const auto id = ParseHex(args[1]);
 		const auto ref = Ref(id);

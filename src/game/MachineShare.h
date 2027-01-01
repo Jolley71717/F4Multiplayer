@@ -15,7 +15,7 @@
 #include <vector>
 
 // Machines players build (Contraptions Workshop's builders, hoppers, sorters, storage and elevators, and any mod's that
-// work the same way), across games. The game-free half: WorldSync.cpp and WorkshopSync.cpp run it against the engine, and
+// work the same way), across games. The game-free half: WorldSync.cpp and WorkshopBuiltUse.cpp run it against the engine, and
 // tests/MachineShareTests.cpp against stand-ins.
 //
 // One game runs a machine: its builder's (the host's, for what a friend builds at the host's settlement). A copy of it in
@@ -28,7 +28,7 @@
 //   player, and only the player's moves were ever reported. A friend's copy kept showing the used materials, and they could
 //   be taken again: an item had twice. ScriptedMoves sums them and hands them on as the piece's own changes.
 // - The animations its scripts give it: AnimReporter and AnimMirror.
-// - A press on a part its script placed (an elevator's buttons): BuiltWant::kPart (WorkshopSync.cpp).
+// - A press on a part its script placed (an elevator's buttons): BuiltWant::kPart (WorkshopBuiltUse.cpp).
 namespace MachineShare
 {
 	using Clock = std::chrono::steady_clock;

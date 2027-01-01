@@ -137,6 +137,15 @@ public:
 		return it == _quests.end() ? nullptr : &*it;
 	}
 
+	// Whether this form is of a plugin whose own quests the plan has: a quest of it that only runs beside them (Vault-Tec
+	// Workshop's workshop scripts' quest) is in no plan, but its aliases hold what theirs go by.
+	bool HasPluginOf(std::uint32_t a_form) const
+	{
+		// The plugin's place in the load order: a light plugin's is the 12 bits after FE.
+		const auto place = [](std::uint32_t a_id) { return (a_id >> 24) == 0xFE ? a_id >> 12 : a_id >> 24; };
+		return (a_form >> 24) != 0xFF && std::ranges::any_of(_quests, [&](const auto& q) { return (q.flags & Protocol::StoryQuest::kOverRows) == 0 && place(q.quest) == place(a_form); });
+	}
+
 	// A stage a game reports: StageAuthority's judgement, but for a planned quest's.
 	StageAuthority::Refusal Judge(std::uint32_t a_id, const StageAuthority::Quest& a_quest, std::uint16_t a_stage, bool a_fromHost) const
 	{

@@ -52,9 +52,11 @@ namespace Hud
 			RE::SendHUDMessage::ShowHUDMessage(a_clean.c_str(), NOTICE_SOUND, false, false);
 		}
 
-		// The notice to be read (NotifyToRead), and the lock on it.
-		std::mutex       holdLock;
-		NoticeHold::Hold hold;
+		// The notice to be read (NotifyToRead), those withdrawn (Withdraw), those given in turn, and the lock on them.
+		std::mutex            holdLock;
+		NoticeHold::Hold      hold;
+		NoticeHold::Withdrawn withdrawn;
+		NoticeHold::InTurn    inTurn;
 
 		using GValue = Scaleform::GFx::Value;
 
@@ -64,33 +66,111 @@ namespace Hud
 			return a_object.GetMember(a_name, &value) && value.IsBoolean() && value.GetBoolean();
 		}
 
-		// Stops the notice to be read before it fades, and plays it on. HUDMenu.swf's Messages keeps a HUDMessageItem
-		// child for each notice shown: its data.messageText is the text the engine gave it (+9D2730, ID 2220631),
-		// fadeOutStarted is set as it goes to its "FadeOut" part (still at full strength there). A HUD movie of
-		// another make without them leaves the notice as short as any.
+		int Number(const GValue& a_value)
+		{
+			return a_value.GetType() == GValue::ValueType::kInt ? a_value.GetInt() : a_value.GetType() == GValue::ValueType::kUInt ? static_cast<int>(a_value.GetUInt()) : a_value.IsNumber() ? static_cast<int>(a_value.GetNumber()) : 0;
+		}
+
+		// HUDMenu.swf's Messages, the notices' part of the HUD. False when the HUD has none (a movie of another make).
+		bool MessagesOf(RE::IMenu* a_hud, GValue& a_messages)
+		{
+			const auto movie = a_hud->uiMovie.get();
+			return movie && movie->GetVariable(&a_messages, "root.HUDNotificationsGroup_mc.Messages_mc") && a_messages.IsDisplayObject();
+		}
+
+		// Calls a_look(item, text, messages) for each notice on the HUD until it says true. HUDMenu.swf's Messages keeps a HUDMessageItem
+		// child for each notice shown, a new one each time: its data.messageText is the text the engine gave it (+9D2730, ID
+		// 2220631). False when the HUD has no such movie (one of another make).
+		template <class Look>
+		bool EachNotice(RE::IMenu* a_hud, Look&& a_look)
+		{
+			GValue messages;
+			if (!MessagesOf(a_hud, messages)) {
+				return false;
+			}
+			GValue children;
+			if (messages.GetMember("numChildren", &children)) {
+				const int count = Number(children);
+				for (int i = 0; i < count; ++i) {
+					const GValue arg{ static_cast<double>(i) };
+					GValue       item;
+					GValue       data;
+					GValue       text;
+					if (messages.Invoke("getChildAt", &item, &arg, 1) && item.IsDisplayObject() && item.GetMember("data", &data) && data.IsObject() &&
+						data.GetMember("messageText", &text) && text.IsString() && a_look(item, text.GetString(), messages)) {
+						break;
+					}
+				}
+			}
+			return true;
+		}
+
+		// Hides the withdrawn notices, and sends each to its end when it may go there. Every update, as the clip shows itself
+		// when it first draws its text and when it starts to fade in.
+		void HideWithdrawn(RE::IMenu* a_hud)
+		{
+			std::scoped_lock l{ holdLock };
+			if (withdrawn.Any(NoticeHold::Clock::now())) {
+				EachNotice(a_hud, [](GValue& a_item, const char* a_text, const GValue& a_messages) {
+					if (withdrawn.Hides(a_text)) {
+						a_item.SetMember("visible", GValue{ false });
+						GValue frame;
+						GValue shown;
+						a_messages.GetMember("ShownCount", &shown);
+						if (a_item.GetMember("currentFrame", &frame) &&
+							NoticeHold::MayEnd(Flag(a_item, "fadeInStarted"), Flag(a_item, "fadeOutStarted"), Flag(a_messages, "CanAddMessage"), Number(shown), Number(frame))) {
+							const GValue end{ static_cast<double>(NoticeHold::END_FRAME) };
+							const bool   done = a_item.Invoke("gotoAndPlay", nullptr, &end, 1);
+							REX::INFO("Hud: a withdrawn notice's clip is sent from frame {} to its end{}", Number(frame), done ? "" : ", but did not go");
+						}
+					}
+					return false;
+				});
+			}
+		}
+
+		// Gives the HUD the next of the notices shown in turn, when it is due.
+		void GiveNextInTurn(RE::IMenu* a_hud)
+		{
+			std::scoped_lock l{ holdLock };
+			if (inTurn.Idle()) {
+				return;
+			}
+			bool there = false;
+			if (!inTurn.Given().empty()) {
+				EachNotice(a_hud, [&](GValue& a_item, const char* a_text, const GValue&) {
+					there = inTurn.Given() == a_text && !Flag(a_item, "fullyFadedOut");
+					return there;
+				});
+			}
+			GValue     messages;
+			GValue     shown;
+			const bool known = MessagesOf(a_hud, messages) && messages.GetMember("ShownCount", &shown);
+			const bool free = queue.Size() == 0 && (!known || Number(shown) == 0);
+			if (const auto next = inTurn.Next(NoticeHold::Clock::now(), there, free)) {
+				queue.Push(*next, true);
+			}
+		}
+
+		// Stops the notice to be read before it fades, and plays it on. Its clip's fadeOutStarted is set as it goes to its
+		// "FadeOut" part (still at full strength there). A HUD movie of another make without them leaves the notice as short
+		// as any.
 		void HoldNotice(RE::IMenu* a_hud)
 		{
 			std::scoped_lock l{ holdLock };
 			if (hold.Text().empty()) {
 				return;
 			}
-			const auto movie = a_hud->uiMovie.get();
-			GValue     messages;
-			if (!movie || !movie->GetVariable(&messages, "root.HUDNotificationsGroup_mc.Messages_mc") || !messages.IsDisplayObject()) {
-				return;
-			}
-			GValue children;
 			GValue item;
 			bool   there = false;
-			if (messages.GetMember("numChildren", &children)) {
-				const double count = children.GetType() == GValue::ValueType::kInt ? children.GetInt() : children.GetType() == GValue::ValueType::kUInt ? children.GetUInt() : children.IsNumber() ? children.GetNumber() : 0.0;
-				for (int i = 0; i < count && !there; ++i) {
-					const GValue arg{ static_cast<double>(i) };
-					GValue       data;
-					GValue       text;
-					there = messages.Invoke("getChildAt", &item, &arg, 1) && item.IsDisplayObject() && item.GetMember("data", &data) && data.IsObject() &&
-					        data.GetMember("messageText", &text) && text.IsString() && hold.Text() == text.GetString() && !Flag(item, "fullyFadedOut");
-				}
+			if (!EachNotice(a_hud, [&](GValue& a_item, const char* a_text, const GValue&) {
+					there = hold.Text() == a_text && !Flag(a_item, "fullyFadedOut");
+					if (there) {
+						item = a_item;
+					}
+					return there;
+				})) {
+				return;
 			}
 			switch (hold.Update(NoticeHold::Clock::now(), there, there && Flag(item, "fadeOutStarted"))) {
 			case NoticeHold::Step::kStop:
@@ -146,8 +226,12 @@ namespace Hud
 
 	void OnHudAdvance(RE::IMenu* a_hud, bool a_free)
 	{
-		if (a_free && IsSettled()) {
-			HoldNotice(a_hud);
+		if (IsSettled()) {
+			HideWithdrawn(a_hud);
+			if (a_free) {
+				HoldNotice(a_hud);
+			}
+			GiveNextInTurn(a_hud);
 		}
 		ShowNext();
 	}
@@ -156,7 +240,28 @@ namespace Hud
 	{
 		// Not logged at any level: many of these name players (and carry their chat), and players attach the
 		// log to public bug reports. What the log needs is logged by the callers, by player ID.
+		{
+			std::scoped_lock l{ holdLock };
+			withdrawn.Asked(UiHold::Queue::Clean(a_message));
+		}
 		queue.Push(a_message, IsSettled());
+	}
+
+	void NotifyInTurn(const std::string& a_message)
+	{
+		const auto       clean = UiHold::Queue::Clean(a_message);
+		std::scoped_lock l{ holdLock };
+		withdrawn.Asked(clean);
+		inTurn.Push(clean);
+	}
+
+	void Withdraw(const std::string& a_message)
+	{
+		const auto       clean = UiHold::Queue::Clean(a_message);
+		std::scoped_lock l{ holdLock };  // over the queue too, or one given in turn could go in between
+		inTurn.Remove(clean);
+		queue.Remove(clean);
+		withdrawn.Add(clean, NoticeHold::Clock::now());
 	}
 
 	void NotifyToRead(const std::string& a_message)

@@ -29,6 +29,7 @@
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
 #include "game/ParkedSuits.h"
+#include "game/Perf.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/PutAway.h"
@@ -69,6 +70,9 @@ namespace Spawns
 
 		// Copies placed in one frame at most: a fight's worth arriving at once is placed over a few frames.
 		constexpr int           PLACE_PER_FRAME = 2;
+		// Looks for one of our own standing where a copy is to go (OwnMadeNpcAt walks the references there), in one frame at
+		// most: a wave of 80 heard of at once had all its looks in one frame.
+		constexpr int           OURS_LOOKS_PER_FRAME = 4;
 		constexpr std::uint32_t LOGGED = 20;  // lines about single spawns (the counters go on)
 
 		SpawnBook::Ours   ours;
@@ -540,6 +544,29 @@ namespace Spawns
 			return out;
 		}
 
+		// Our runtime NPCs that would be shared but for want of a place (SpawnPlaces::Group::kFight), by their ids here, and
+		// when a scan last saw each wait. Friends' games do not see these meanwhile.
+		constexpr auto                                       PLACE_WAIT_FRESH = std::chrono::seconds(1);  // a scan comes every 250 ms
+		std::unordered_map<std::uint32_t, Clock::time_point> placeWaits;
+		std::uint32_t                                        placeWaitsLogged = 0;
+
+		std::size_t WaitingForPlace(Clock::time_point a_now)
+		{
+			std::erase_if(placeWaits, [&](const auto& a_entry) { return a_now - a_entry.second >= PLACE_WAIT_FRESH; });
+			return placeWaits.size();
+		}
+
+		void NoteWaitsForPlace(std::uint32_t a_local, Clock::time_point a_now)
+		{
+			// Said once each time the places run out, not for each NPC.
+			if (WaitingForPlace(a_now) == 0 && placeWaitsLogged < LOGGED) {
+				++placeWaitsLogged;
+				REX::INFO("Spawns: {:08X} waits for a place, and others may: our game shares {} fighting NPCs already, as many as it may at once; friends' games do not see those waiting (net status: waiting=)",
+					a_local, ours.Count(SpawnPlaces::Group::kFight));
+			}
+			placeWaits.insert_or_assign(a_local, a_now);
+		}
+
 		void NoteBlocked(RE::Actor* a_actor, std::uint32_t a_local, SpawnBook::Block a_block, std::string_view a_why)
 		{
 			if (blockedNoted.size() >= MAX_BLOCKED_NOTED) {
@@ -618,7 +645,7 @@ namespace Spawns
 				far += why == Why::kFarFromUs;
 				owner += why == Why::kOwnerUnheard || why == Why::kOwnerFar;
 			}
-			return std::format(" notShared={} unplaced={}/{}/{}", blocked, base, far, owner);
+			return std::format(" notShared={} waiting={} unplaced={}/{}/{}", blocked, WaitingForPlace(Clock::now()), base, far, owner);
 		}
 
 		// Deaths reported by other games that wait to land on our reference (CopyKill.h): our copy of a friend's spawn, or our
@@ -1141,7 +1168,9 @@ namespace Spawns
 		KilledHereBook                    aliasHeld;  // by ID and handle: a freed ID goes to the next creature made (UsedIds.h)
 		std::unordered_set<std::uint32_t> aliasWaitNoted;
 		std::uint32_t                     aliasHolds = 0, aliasWaits = 0;
-		// Our living creatures not shared, by id and handle (a freed id goes to the next one made): the alias each would be reported dead under (QuestAliasDeaths::ToReport), read
+		// Our creatures' deaths the session may not have heard, around a lost link.
+		QuestAliasDeaths::Kept keptDeaths;
+		// Our living creatures, noted while not shared yet and kept once they are, by id and handle (a freed id goes to the next one made): the alias each would be reported dead under (QuestAliasDeaths::ToReport), read
 		// at each scan. Whether one is an enemy, which a person's key needs (QuestActors::Keyed), is a question for the living.
 		struct Unshared
 		{
@@ -1151,7 +1180,7 @@ namespace Spawns
 		constexpr std::size_t                       MAX_ALIAS_UNSHARED = 512;
 		std::unordered_map<std::uint32_t, Unshared> aliasUnshared;
 		bool                                        sharesHeld = false;  // the dev channel's sharehold (HoldNewShares)
-		std::uint32_t                               aliasTold = 0;
+		std::uint32_t                               aliasTold = 0, aliasToldLate = 0;
 
 		std::vector<QuestAliasDeaths::Held> AliasHeldOf(const HeldKeys& a_keys)
 		{
@@ -1175,6 +1204,7 @@ namespace Spawns
 				aliasUnshared.clear();  // the living ones are noted again at the next scan
 			}
 			aliasUnshared[a_ref.id] = { a_ref.handle, *key };
+			keptDeaths.Lives(*key);
 		}
 
 		// Whether our living creature, not shared yet, is held back for the session's list (Share): one from a single alias,
@@ -1235,6 +1265,11 @@ namespace Spawns
 				}
 				aliasUnshared.erase(it);
 			}
+			// Told by its spawn's own death, maybe into a link the server had dropped; or, with the link down, to nobody. Only one
+			// noted in the session: out of it our game can't tell which quests the session shares.
+			if (key && !a_fallen.held && !a_fallen.killedForReport && !a_fallen.friends && (!a_fallen.inSession || a_fallen.shared || a_fallen.reported)) {
+				keptDeaths.Died(*key, Clock::now());
+			}
 			if (!QuestAliasDeaths::Reports(a_fallen)) {
 				return;
 			}
@@ -1248,8 +1283,33 @@ namespace Spawns
 			}
 			const auto at = a_actor && a_actor->Get3D() ? a_actor->data.location : RE::NiPoint3{};
 			outgoing.push_back(Protocol::Encode(Protocol::QuestAliasDeath{ .key = *key, .spawnId = ours.UnansweredIdOf(a_local), .x = at.x, .y = at.y, .z = at.z }));
+			keptDeaths.Died(*key, Clock::now());
 			if (++aliasTold <= LOGGED) {
 				REX::INFO("Spawns: {:08X}, our quest {:08X}'s creature from alias {}, died without being shared: told to the server", a_local, key->quest, key->alias);
+			}
+		}
+
+		// Whether our game has a living creature in that alias now.
+		bool AliasAlive(const QuestAliasDeaths::Key& a_key)
+		{
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_key.quest);
+			const auto ref = quest ? quest->GetAliasedRef(a_key.alias).get() : nullptr;
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			return actor && !actor->IsDead(false);
+		}
+
+		// Back in the session, its list heard: the deaths it may not have heard go now. With no place, as our player may have
+		// moved on since (the server judges a place by where they are). A live spawn of a friend's stands over each.
+		void TellKeptDeaths()
+		{
+			if (!aliasDeaths.Current()) {
+				return;
+			}
+			for (const auto& key : keptDeaths.Take(Clock::now(), AliasAlive)) {
+				outgoing.push_back(Protocol::Encode(Protocol::QuestAliasDeath{ .key = key }));
+				if (++aliasToldLate <= LOGGED) {
+					REX::INFO("Spawns: our quest {:08X}'s creature from alias {} died around the lost link: told to the server now", key.quest, key.alias);
+				}
 			}
 		}
 
@@ -1355,9 +1415,18 @@ namespace Spawns
 			return Encounters::MarksOf(trigger, markers);
 		}
 
-		// The quests whose own start made our NPC (an alias of theirs that creates its reference holds it), to a_fn(quest
-		// id). An alias the quest's script forced onto it, or that its conditions filled with it, doesn't count: the NPC
-		// is some other quest's, or a settler's, and that quest's stop never deletes it.
+		// Whether an alias of a_quest holding a_ref made it: one that creates its reference, or any alias of a radiant whose
+		// script places its actors (RadiantSync::PlacesByScript: Nuka-World's cache jobs) holding an actor made at runtime.
+		bool MadeByAlias(std::uint16_t a_fillType, std::uint32_t a_quest, std::uint32_t a_ref)
+		{
+			const bool created = a_fillType == QuestActors::FILL_CREATED;
+			return RadiantRules::MadeByQuest(created, !created && RadiantSync::PlacesByScript(a_quest), Protocol::IsSpawnRef(a_ref));
+		}
+
+		// The quests whose own start made our NPC (an alias of theirs that creates its reference holds it, or a radiant's
+		// that places its actors by script: MadeByAlias), to a_fn(quest id). An alias the quest's script forced onto it, or
+		// that its conditions filled with it, doesn't count otherwise: the NPC is some other quest's, or a settler's, and
+		// that quest's stop never deletes it.
 		template <class Fn>
 		void ForCreators(RE::Actor* a_actor, Fn&& a_fn)
 		{
@@ -1367,7 +1436,8 @@ namespace Spawns
 			}
 			const RE::BSAutoReadLock l{ aliases->aliasArrayLock };
 			for (const auto& entry : aliases->aliasArray) {
-				if (entry.quest && entry.alias && entry.alias->owningQuest == entry.quest && static_cast<std::uint16_t>(entry.alias->fillType) == QuestActors::FILL_CREATED) {
+				if (entry.quest && entry.alias && entry.alias->owningQuest == entry.quest &&
+					MadeByAlias(static_cast<std::uint16_t>(entry.alias->fillType), entry.quest->GetFormID(), a_actor->GetFormID())) {
 					a_fn(entry.quest->GetFormID());
 				}
 			}
@@ -1526,8 +1596,9 @@ namespace Spawns
 		void GatherRunActors(std::uint32_t a_quest, std::vector<Removal>& a_out)
 		{
 			if (const auto form = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest)) {
+				const bool byScript = RadiantSync::PlacesByScript(a_quest);
 				for (const auto alias : form->aliases) {
-					if (!alias || alias->fillType != QuestActors::FILL_CREATED) {
+					if (!alias || (alias->fillType != QuestActors::FILL_CREATED && !byScript)) {
 						continue;
 					}
 					const char* type = alias->QType().c_str();
@@ -1535,7 +1606,8 @@ namespace Spawns
 						continue;
 					}
 					const auto ref = form->GetAliasedRef(alias->aliasID).get();
-					if (const auto actor = ref ? ref->As<RE::Actor>() : nullptr) {
+					const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+					if (actor && MadeByAlias(static_cast<std::uint16_t>(alias->fillType), a_quest, actor->GetFormID())) {
 						a_out.push_back({ actor->GetHandle(), a_quest });
 					}
 				}
@@ -1935,6 +2007,7 @@ namespace Spawns
 			if (look.at != Clock::time_point{} && a_now - look.at < PAIR_LOOK) {
 				return look.oursThere && a_copy.local == 0;
 			}
+			PERF_SCOPE("SpawnPairs");  // the look at each friend's spawn once a second, apart: a wave's come in one frame
 			look.at = a_now;
 			const auto candidate = CandidateFor(a_id, a_copy, a_us);
 			look.oursThere = candidate.oursThere;
@@ -2661,6 +2734,18 @@ namespace Spawns
 		}
 	}
 
+	bool Unshared(std::uint32_t a_local)
+	{
+		return Protocol::IsSpawnRef(a_local) && !ours.Shares(a_local) && theirs.IdOf(a_local) == 0;
+	}
+
+	std::size_t FreePlaces()
+	{
+		const auto held = ours.Count(SpawnPlaces::Group::kFight);
+		const auto most = SpawnPlaces::LimitOf(SpawnPlaces::Group::kFight).game;
+		return held < most ? most - held : 0;
+	}
+
 	std::uint32_t Share(RE::Actor* a_actor)
 	{
 		if (!a_actor || a_actor->IsPlayerRef() || Puppets::IsRegistered(a_actor) || Puppets::IsPuppet(a_actor) || a_actor->IsDeleted() || a_actor->IsDisabled() ||
@@ -2776,8 +2861,8 @@ namespace Spawns
 				}
 			}
 		}
-		// A settler of our own world at the host's settlement, waiting to be put away (PutAway::SettlerAwaits): the session has
-		// the host's settlers there. No id, so one shared before it was linked to its workbench is let go (NpcSync releases it).
+		// A settler of our own world at a settlement another player's game runs, waiting to be put away (PutAway::SettlerAwaits):
+		// the session has that player's settlers there. No id, so one shared before it was linked to its workbench is let go (NpcSync releases it).
 		if (WorkshopSync::AwaitsPutAway(*a_actor)) {
 			if (awaitingNoted.Size() >= MAX_BLOCKED_NOTED) {
 				awaitingNoted.Clear();
@@ -2927,6 +3012,12 @@ namespace Spawns
 				ledBy != 0           ? "a creature walking with an NPC our game runs" :
 				madeOne              ? "a companion made at run time" :
 				                       "hostile to our player or fighting");
+			return 0;
+		}
+		// No place left for a fight's: it waits, before its twins are looked for (a walk of every friend's spawn). While more
+		// wait than fit, NpcSync's scan offers them nearest first (WaveOrder.h). One shared already keeps its place.
+		if (settlerBench == 0 && !ours.Shares(local) && !ours.HasRoom(SpawnPlaces::Group::kFight)) {
+			NoteWaitsForPlace(local, now);
 			return 0;
 		}
 		// A quest alias's creature (QuestActors.h): named with its alias. One a friend's game shares already is not
@@ -3190,7 +3281,7 @@ namespace Spawns
 			a_spawn.quest = 0;
 			a_spawn.alias = 0;
 		}
-		// The host's game's settler (SettlerSpawns.h; the server passes the kind on from the host's own game alone) is taken
+		// A settler (SettlerSpawns.h; the server passes the kind on from the game that runs the settlement alone) is taken
 		// as one only when what it names is a settlement's workbench in our game's files: otherwise it is a plain spawn
 		// here, placed as any.
 		if (SettlerSpawns::IsSettler(a_spawn.kind)) {
@@ -3582,6 +3673,7 @@ namespace Spawns
 
 	void Frame()
 	{
+		PERF_SCOPE("Spawns");  // inside NpcSync's part
 		// Our encounters first: runs booked for a stop are stopped here, outside the actor scan that found them, and runs
 		// whose quest no longer runs are over.
 		if (WorldSync::InWorld() && LocalPlayer() != 0) {
@@ -3597,6 +3689,7 @@ namespace Spawns
 			TakeHits();
 			RemoveFollowed();
 			SendFrameKits(Clock::now());
+			TellKeptDeaths();
 		}
 		TryKills();
 		// A friend's frame no longer shared takes its kit with it.
@@ -3614,6 +3707,7 @@ namespace Spawns
 		const auto now = Clock::now();
 		const auto us = SpotOf(player);
 		int        placedNow = 0;
+		int        looksNow = 0;
 		RaiseCopies(now);
 		KeepCompanionCopies(now);
 		unrunEnded += static_cast<std::uint32_t>(theirs.EndGraces(now));  // nobody took them back: over, and their copies go below
@@ -3686,6 +3780,11 @@ namespace Spawns
 			if (copy->local == 0 && !SettlerSpawns::IsSettler(copy->spawn.kind) && theirs.WhyNotPlaced(id, facts, now) == SpawnBook::Theirs::Why::kPlace) {
 				auto& look = oursThereLooked[id];
 				if (look.at == Clock::time_point{} || now - look.at >= OURS_THERE_LOOK) {
+					// None can be placed in this frame any more, or enough were looked for: this one's turn is a later frame.
+					if (placedNow >= PLACE_PER_FRAME || looksNow >= OURS_LOOKS_PER_FRAME) {
+						continue;
+					}
+					++looksNow;
 					look.at = now;
 					const auto roll = NpcSync::RollOf(id);
 					const auto own = OwnMadeNpcAt(copy->spawn.base, roll ? roll->originalBase : 0, copy->at);
@@ -3892,12 +3991,14 @@ namespace Spawns
 		pairLooked.clear();
 		killedHere.Clear();
 		pendingKills.Clear();
+		keptDeaths.Loaded();
 		aliasDeaths.Loaded();  // our world's own deaths went with it; the list comes again with the world state asked for
 		aliasHeld.Clear();
 		aliasWaitNoted.clear();
 		aliasUnshared.clear();
 		raises.Clear();
 		leaving.clear();
+		placeWaits.clear();
 		blockedNoted.clear();  // the loaded world's ids name other NPCs
 		twinsNoted.clear();
 		firstSeen.clear();
@@ -3972,6 +4073,7 @@ namespace Spawns
 		pairLooked.clear();
 		seenAt.clear();
 		unplacedWhy.clear();
+		placeWaits.clear();
 		blockedNoted.clear();
 		twinsNoted.clear();
 		firstSeen.clear();
@@ -3989,6 +4091,7 @@ namespace Spawns
 		keptClear.clear();
 		killedHere.Clear();
 		pendingKills.Clear();
+		keptDeaths.Lost(Clock::now());
 		aliasDeaths.Reset();  // the session's list goes with it; our world's own deaths stay (it goes on)
 		sharesHeld = false;
 		aliasHeld.Clear();
@@ -4034,10 +4137,12 @@ namespace Spawns
 	void OnServerChanged()
 	{
 		encounters.ServerChanged();
+		keptDeaths.Left();
 	}
 
-	void OnWelcome()
+	void OnWelcome(std::uint64_t a_session, std::uint32_t a_wentBack, bool a_hosting)
 	{
+		keptDeaths.Welcomed(a_session, a_wentBack, a_hosting, Clock::now());
 		aliasDeaths.Welcomed();
 	}
 
@@ -4174,9 +4279,9 @@ namespace Spawns
 		       std::format(" kits: kitsSent={} kitsHeard={} kitsFilled={} kitsAlreadyOn={}", kitsSentCount, kitsHeardCount, kitsFilled, kitsAlreadyOn) +
 		       // Quest aliases whose creature died in the session (QuestAliasDeaths.h): the list's size, whether it came since the
 		       // welcome or the load, the aliases whose creature died here, our creatures killed for it, those that waited, and those
-		       // that died unshared and were told to the server.
-		       std::format(" aliasDeaths: aliasDead={} aliasListed={} aliasDiedHere={} aliasHeld={} aliasWaited={} aliasTold={}", aliasDeaths.Size(), aliasDeaths.Current(), aliasDeaths.DiedHereCount(),
-			   aliasHolds, aliasWaits, aliasTold) +
+		       // that died unshared and were told to the server (toldLate: after a lost link).
+		       std::format(" aliasDeaths: aliasDead={} aliasListed={} aliasDiedHere={} aliasHeld={} aliasWaited={} aliasTold={} aliasToldLate={}", aliasDeaths.Size(), aliasDeaths.Current(), aliasDeaths.DiedHereCount(),
+			   aliasHolds, aliasWaits, aliasTold, aliasToldLate) +
 		       Unplaced() + " " + FrameLoans::Describe();
 	}
 }

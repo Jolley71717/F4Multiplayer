@@ -68,6 +68,59 @@ namespace StoryRuns
 		auto          operator<=>(const Stage&) const = default;
 	};
 
+	// The stages of the plan that only the host's game sets and runs (StoryStage::hostsBench): their scripts damage the pieces
+	// of a workbench, which here would be this player's own. A script of this game may set one by itself (a timer that an
+	// earlier stage started here too): that call is answered without being made, and the stage comes from the host as any does.
+	class HostsStages
+	{
+	public:
+		// a_quests: those shared here. a_otherHosts: another player's game hosts. On a dedicated server nobody's does, so
+		// nobody else would set the stage. a_checking: some quests of the plan are not checked yet. The ones known before stay
+		// until they are, beside those found so far: a link that failed is back, with the same plan told again, and a timer may
+		// end meanwhile.
+		void Set(std::span<const Protocol::StoryQuest> a_quests, bool a_otherHosts, bool a_checking = false)
+		{
+			if (!a_otherHosts || !a_checking) {
+				_stages.clear();
+			}
+			if (a_otherHosts) {
+				for (const auto& quest : a_quests) {
+					for (const auto& stage : quest.stages) {
+						if (stage.hostsBench) {
+							_stages.insert({ quest.quest, stage.stage });
+						}
+					}
+				}
+			}
+			std::erase_if(_said, [&](const Stage& s) { return !_stages.contains(s); });
+		}
+		[[nodiscard]] bool Has(const Stage& a_stage) const { return _stages.contains(a_stage); }
+		// The first call of this stage that was left out: the log says it once, though a timer may ask each hour.
+		[[nodiscard]] bool SayIt(const Stage& a_stage) { return _said.insert(a_stage).second; }
+
+	private:
+		std::set<Stage> _stages, _said;
+	};
+
+	// How a timer's event has its timer started again, once a call it made was left out (HostsStages). The script takes its
+	// timer for spent, as the stage was to come of it: were the timer not started again, a player who leaves the session, or
+	// loads a save of it alone, would wait for that stage forever. The event asks its own conditions anew each time.
+	struct TimerAgain
+	{
+		std::string_view function;   // of the script: how long, which timer
+		float            after = 0;  // game hours, or seconds
+	};
+	inline std::optional<TimerAgain> AgainFor(std::string_view a_event)
+	{
+		if (PlayerCalls::Same(a_event, "OnTimerGameTime")) {
+			return TimerAgain{ "StartTimerGameTime", 1.0f };
+		}
+		if (PlayerCalls::Same(a_event, "OnTimer")) {
+			return TimerAgain{ "StartTimer", 60.0f };
+		}
+		return std::nullopt;
+	}
+
 	// One entry of a stage: each has its own conditions and its own script, by the index the game's events give (+15 of the
 	// entry). An entry whose conditions fail is told done and never begun, whatever the stage's others do meanwhile.
 	struct Entry

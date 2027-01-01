@@ -42,7 +42,8 @@ namespace StoryShare
 	void OnMove(const Protocol::StoryMove& a_move);
 	void OnChanged(std::uint16_t a_quests);  // the session's stages of so many quests were another version's, and are dropped
 	void OnPicks(const Protocol::StoryPicks& a_picks);
-	void SetLocalPlayer(std::uint32_t a_player);
+	bool OtherHosts();  // another player's game hosts this session
+	void OnWelcome(std::uint32_t a_ourId, std::uint32_t a_hostId);  // a_hostId: whose game hosts, 0 on a dedicated server
 	void BeforeSave();
 	void BeforeLoad();
 	void OnPlayerLeft(std::uint32_t a_player);
@@ -85,7 +86,8 @@ namespace StoryShare
 	void SayWaits(std::uint32_t a_quest, std::uint16_t a_stage, StoryRules::Hold a_hold);
 
 	void OnGameLoaded();
-	void OnSessionEnded();
+	void OnSessionEnded();   // or the link is down: what only the host's game may run is still left out, as we join again
+	void OnServerChanged();  // the session is left: this player's own game runs all of it again
 
 	// For net status and the lanes: "stories: plan=3 shared=8 pending=0 differs=0 lacks=0 kept=0 ..."
 	[[nodiscard]] std::string Describe();

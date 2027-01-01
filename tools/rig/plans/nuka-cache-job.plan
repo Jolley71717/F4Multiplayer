@@ -1,0 +1,51 @@
+# nuka-cache-job.plan: one of Nuka-World's jobs on a cache, played from the walk to the reward by both players.
+#
+# CLAIM    The host's job is the friend's too: one cache, one fight, a reward each, and it ends in both games. The friend's factions
+#          stay as they were, though the host's enemies are the Railroad's.
+# SCENE    Both players on the raiders' path: the save rig-nukaraider on each PC. The enemy, the start and the job's taking are set by
+#          command; the walk, the fight, the cache and the talk are played.
+# CHECK    The stages in both games, the cache's reference, the factions that hold the friend for an enemy (before, at the assault,
+#          after), and the next run.
+# BACK     Nothing is saved.
+# NOT HERE A friend who isn't a raider, two raiders with a job each, a friend who joins in the middle.
+
+title  A job on a cache for the raiders of Nuka-World, played to its end by two
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'RadiantSync: .*(0401B170|enemy faction)'
+
+step raiders
+load host rig-nukaraider
+load vm rig-nukaraider
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+run repro/nuka-cache-job.sh raiders
+expect exit 0
+
+step job
+run repro/nuka-cache-job.sh job
+expect exit 0 -- check: the friend has the host's job, with the same cache
+
+step walk
+run repro/nuka-cache-job.sh walk
+expect exit 0 -- check: the assault begins in both games, and no faction turns on the friend
+
+step fight
+fight host 4000 240
+run repro/nuka-cache-job.sh fight
+expect exit 0 -- check: done in both games
+
+step turnin
+run repro/nuka-cache-job.sh turnin
+expect exit 0 -- check: the reward and the end in both games, the friend's factions as before
+
+step next
+run repro/nuka-cache-job.sh next
+expect exit 0 -- check: the next run is shared too
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'
+expect vm none 'set after .* s without'

@@ -959,3 +959,52 @@ TEST("mod stories, a dedicated server: one player with another version of a mod 
 		f->fake->Drop(old ? HOST : BOB);
 	}
 }
+
+TEST("mod story players: what an alias holds in the host's game reaches the others and a joiner, and goes with the piece and the host")
+{
+	using Protocol::AliasPiece;
+	constexpr std::uint32_t BIKE = 0xFF004444, WORKSHOPS = 0x01000900;  // the mod's quest beside its story, in no plan
+	const auto              pieces = [](const Packets& a_packets) { return Decoded(a_packets, MT::kAliasPiece, [](auto d) { return Protocol::DecodeAliasPiece(d); }); };
+	auto                    options = WithHost();
+	options.rules.sharedWorkshop = true;
+	Fixture f{ options };
+	f.fake->SetLocal(HOST);
+	const auto host = JoinWithMod(f, HOST, "Host");
+	JoinWithMod(f, BOB, "Bob");
+	const auto tell = [&](PeerId a_from, const AliasPiece& a_piece) { f.fake->Deliver(a_from, Protocol::Encode(a_piece)); };
+
+	tell(HOST, { MAIN, 3, 0, BIKE });  // no plan yet: nobody shares that quest
+	CHECK(pieces(Received(f, BOB)).empty());
+	Plan(f, HOST);
+	tell(HOST, { MAIN, 3, 0, BIKE });
+	tell(HOST, { WORKSHOPS, 8, 0, BIKE });
+	tell(HOST, { 0x0001ABCD, 1, 0, BIKE });  // the game's own quest
+	tell(HOST, { MAIN, 3, 0, BIKE });        // nothing new
+	const std::vector both{ AliasPiece{ MAIN, 3, host, BIKE }, AliasPiece{ WORKSHOPS, 8, host, BIKE } };
+	CHECK(pieces(Received(f, BOB)) == both);
+	tell(BOB, { MAIN, 4, 0, BIKE });  // the host's word alone
+	CHECK(pieces(Received(f, HOST)).empty());
+
+	JoinWithMod(f, CAROL, "Carol");
+	CHECK(pieces(Received(f, CAROL)) == both);
+
+	// The piece is scrapped: out of both, and a joiner hears of neither.
+	Protocol::WorkshopItem bike;
+	bike.refId = BIKE;
+	bike.base = 0x0001F00D;
+	bike.workshop = 0x000250FE;
+	bike.op = Protocol::WorkshopOp::kPlaced;
+	f.fake->Deliver(HOST, Protocol::Encode(bike, MT::kReportWorkshopItem));
+	bike.op = Protocol::WorkshopOp::kScrapped;
+	f.fake->Deliver(HOST, Protocol::Encode(bike, MT::kReportWorkshopItem));
+	const std::vector none{ AliasPiece{ MAIN, 3 }, AliasPiece{ WORKSHOPS, 8 } };
+	CHECK(pieces(Received(f, BOB)) == none);
+
+	tell(HOST, { MAIN, 3, 0, BIKE + 1 });
+	CHECK(pieces(Received(f, BOB)).size() == 1);
+	f.fake->Drop(HOST);
+	const std::vector forget{ AliasPiece{} };
+	CHECK(pieces(Received(f, BOB)) == forget);
+	JoinWithMod(f, CAROL + 1, "Dave");
+	CHECK(pieces(Received(f, CAROL + 1)).empty());  // who joins without the host hears of none
+}

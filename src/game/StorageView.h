@@ -940,6 +940,7 @@ namespace StorageView
 		kShort,        // a take the keeper's container held less of: what it lacked is given back
 		kSettleCut,    // the server could not put our moves right after a load: storage others keep stays closed to us until a later load
 		kPileFull,     // the one pile takes no more (the host's game is told too): stashes stay their players' own
+		kNoAccess,     // the container isn't theirs to use: its owner shut it to them, and the menu closes
 		kBuildShort,   // a build whose components another player used first, and we couldn't pay for: taken back, what it took returned
 		kCount,
 	};
@@ -983,6 +984,11 @@ namespace StorageView
 		virtual std::map<std::uint32_t, std::int64_t> SharedIn(std::uint32_t a_container) = 0;
 		// The shared items our copy of a container holds a stack of that fills a quest alias (LootSync::Aliased).
 		virtual std::set<std::uint32_t> Aliased(std::uint32_t) { return {}; }
+		// The same of weapons and armor, by inner number (GearWire.h): what can't be shared or has none isn't counted. Empty with gear
+		// off. None: it can't be told now.
+		virtual std::optional<std::map<std::uint32_t, std::int64_t>> GearIn(std::uint32_t) { return std::map<std::uint32_t, std::int64_t>{}; }
+		// Whether our game can make one of such a number (it may lack a mod).
+		virtual bool CanMake(std::uint32_t) { return true; }
 		// Whether the session shares an item held in a container (LootScope's kShared, as SharedIn counts it).
 		virtual bool SharedItem(std::uint32_t a_container, std::uint32_t a_item) { return SharedIn(a_container).contains(a_item); }
 		// Whether a refused take at a_container is paid from what we set aside there before our player: a workbench our
@@ -1006,6 +1012,8 @@ namespace StorageView
 		virtual std::int64_t ChangeCopy(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) = 0;
 		// The same for our player's inventory.
 		virtual std::int64_t ChangePlayer(const PlayerChange& a_change) = 0;
+		// Whether it can be changed now.
+		virtual bool PlayerHere() { return true; }
 		// The player's moves since the last frame are reported now (WorldSync::FlushLoot): they come back through
 		// Client::Reporting.
 		virtual void FlushLoot() = 0;
@@ -1050,6 +1058,7 @@ namespace StorageView
 			std::uint32_t shown = 0;      // contents shown in our copy
 			std::uint32_t adjusts = 0;    // stacks our copy was changed by to show them
 			std::uint32_t takenBack = 0;  // refused and short takes: out of our player
+			std::uint32_t handsWait = 0;  // refused moves of weapons and armor that wait for our player's inventory
 			std::int64_t  usedUp = 0;     // of those, items our player no longer had
 			std::int64_t  outAgain = 0;   // items they no longer had as they had put them back: taken out of the container again
 			std::uint32_t copyShorts = 0; // contents asked for again as another's take found our copy short of it
@@ -1155,6 +1164,8 @@ namespace StorageView
 			std::uint32_t a_lacksFrom = 0, std::uint32_t a_next = 0, std::span<const std::uint32_t> a_gaveBack = {}, const PileStash::Kept& a_pile = {}, bool a_pileHere = true)
 		{
 			asides.clear();  // the save's copy holds it
+			showing.clear();
+			hands.clear();  // (LoadHands)
 			ForgetBuilds();
 			stash.Load(a_pile);
 			toldDone.reset();
@@ -1165,6 +1176,31 @@ namespace StorageView
 			UnpooledStash();
 		}
 
+		// The weapons and armor a refused move owes our player (> 0) or takes from them (< 0), once their inventory can be changed.
+		// In and out of a session: they are theirs.
+		void HandsFrame()
+		{
+			const auto now = engine.Now();
+			if (hands.empty() || now < handsNext || !engine.PlayerHere()) {
+				return;
+			}
+			handsNext = now + HANDS_EVERY;
+			for (const auto& [item, count] : std::exchange(hands, {})) {
+				const auto done = engine.ChangePlayer(PlayerChange{ item, count });
+				if (count > 0 && done < count) {
+					hands[item] = count - done;
+				} else if (count < 0) {
+					counts.usedUp += done - count;
+				}
+			}
+		}
+
+		// What a save kept of it (GearRecord.h), after OnLoad.
+		void LoadHands(std::map<std::uint32_t, std::int64_t> a_hands) { hands = std::move(a_hands); }
+
+		// What waits so, by inner number.
+		[[nodiscard]] const std::map<std::uint32_t, std::int64_t>& Hands() const { return hands; }
+
 		// Every frame: moves unanswered too long are counted (they stay on their way: see Side::Expired), and the builds
 		// followed are judged (BuildPlaced).
 		void Frame()
@@ -1172,6 +1208,7 @@ namespace StorageView
 			const auto now = engine.Now();
 			side.Expired(now);
 			side.RelistDue(now);
+			HandsFrame();
 			BuildsFrame(now);
 			if (leaving == Leaving::kWaiting && now >= leaveBy) {
 				leaving = Leaving::kCut;
@@ -1273,6 +1310,7 @@ namespace StorageView
 
 		// The server's own limit, and a little for the way.
 		static constexpr Clock::duration LEAVE_WITHIN = std::chrono::seconds{ 12 };
+		static constexpr Clock::duration HANDS_EVERY = std::chrono::seconds{ 1 };
 		static constexpr Clock::duration TELL_DONE_EVERY = std::chrono::milliseconds{ 250 };
 
 		// Our player wants to leave. True when they may at once; else once Left says so. (With the switch off too: their
@@ -1317,7 +1355,7 @@ namespace StorageView
 					continue;  // of a world we no longer have: this one's stash is as its save has it
 				}
 				if (side.Shows(stack.container)) {
-					engine.ChangeCopy(stack.container, stack.item, -static_cast<std::int64_t>(stack.count));
+					ChangeView(stack.container, stack.item, -static_cast<std::int64_t>(stack.count));
 					if (side.Refresh(stack.container)) {
 						engine.Send(Protocol::Encode(Protocol::StorageView{ stack.container, true }));
 					}
@@ -1369,7 +1407,7 @@ namespace StorageView
 				stash.In(key, stack.count);
 				// The contents we show were made after it was numbered: they had it, and it was on its way on top of them.
 				if (const auto from = side.ViewFrom(stack.container); from && *from != NOT_YET && a_change.index < *from) {
-					engine.ChangeCopy(stack.container, stack.item, -static_cast<std::int64_t>(stack.count));
+					ChangeView(stack.container, stack.item, -static_cast<std::int64_t>(stack.count));
 				}
 				return true;
 			}
@@ -1413,6 +1451,14 @@ namespace StorageView
 
 		// The host's game: whether a change takes a share out of the pile (LootSync::World::PileBack).
 		[[nodiscard]] bool PileBack(std::uint32_t a_index) const { return side.Host() && (a_index == Protocol::NO_CHANGE || stash.IsBack(a_index)); }
+
+		// The host's game: whether that change hands our own player's share back to them, as they may no longer use a friend's container
+		// (LootSync::World::OwnShare). It carries our player's ID, as their own moves do: its mark tells it from the echo of one.
+		[[nodiscard]] bool OwnShare(std::uint32_t a_index) const
+		{
+			const auto whose = side.Host() ? stash.BackOf(a_index) : 0;
+			return whose != 0 && ourId && ourId(whose);
+		}
 
 		// The session's log goes on from a_next without what we have from there on.
 		void Rewound(std::uint32_t a_next) { stash.Rewound(a_next); }
@@ -1553,8 +1599,12 @@ namespace StorageView
 				return;
 			}
 			++counts.shown;
-			for (const auto& adjust : Reconcile(*want, SharedIn(a_contents.container))) {
-				engine.ChangeCopy(a_contents.container, adjust.item, adjust.count);
+			auto have = SharedIn(a_contents.container);
+			LookAgain(a_contents.container);
+			const auto& shown = showing[a_contents.container];
+			have.insert(shown.begin(), shown.end());
+			for (const auto& adjust : Reconcile(*want, have)) {
+				ChangeView(a_contents.container, adjust.item, adjust.count);
 				++counts.adjusts;
 			}
 			PutStashIn(a_contents);
@@ -1578,8 +1628,9 @@ namespace StorageView
 					for (const auto& [item, count] : SharedIn(a_refusal.container)) {
 						engine.ChangeCopy(a_refusal.container, item, -count);
 					}
+					HideGear(a_refusal.container);
 					engine.HideMenu();
-					Notify(Notice::kClosed);
+					Notify(a_refusal.reason == Protocol::StorageReason::kNoAccess ? Notice::kNoAccess : Notice::kClosed);
 				}
 				return;
 			}
@@ -1607,10 +1658,22 @@ namespace StorageView
 
 		// ---- WorldSync's loot ----------------------------------------------------------------------------------
 
+		// How many of a take of our player's at a view are their own: what is beyond the session's in our copy (showing).
+		[[nodiscard]] std::int32_t OwnTaken(const Protocol::ContainerChange& a_change) const
+		{
+			if (a_change.count >= 0 || !Protocol::IsGearNumber(a_change.item) || !side.Shows(a_change.container)) {
+				return 0;
+			}
+			return static_cast<std::int32_t>((std::max)(-static_cast<std::int64_t>(a_change.count) - Showing(a_change.container, a_change.item), std::int64_t{ 0 }));
+		}
+
 		// Our move at a friend's storage, about to be reported: false when it isn't (too many unanswered), and it is undone.
 		bool Reporting(const Protocol::ContainerChange& a_change)
 		{
 			const bool shown = side.Shows(a_change.container);
+			if (shown) {
+				Moved(a_change);
+			}
 			// The engine's take or put at a workbench workshop mode reads: maybe a build's (BuildPlaced): its components out,
 			// and the leftover parts of junk it broke down for them in. Never a move a build taken back made (Refund).
 			const bool bench = shown && engine.BuildsFrom(a_change.container);
@@ -1647,6 +1710,29 @@ namespace StorageView
 			if (const auto move = Answered(a_change.change)) {
 				move->state = BuildMove::State::kNumbered;  // the true copy gave it (a take), or holds it (a put)
 			}
+		}
+
+		// Another player's change of weapons or armor goes into the copy we view.
+		//
+		// a_open false: our half of weapons and armor isn't on (Storage::GearOpen), so nothing of ours tells the session when our player
+		// takes one. Another's put isn't shown then, or their take of it would leave a second one in the container; what goes out still
+		// goes, as far as it was shown.
+		void ShowGear(const Protocol::ContainerChange& a_change, bool a_open)
+		{
+			if (a_change.count > 0 && !a_open) {
+				return;
+			}
+			if (side.Shows(a_change.container)) {
+				ChangeView(a_change.container, a_change.item, a_change.count);
+			}
+		}
+
+		// How many of a kind of weapon or armor in the copy we view are the session's.
+		[[nodiscard]] std::int64_t Showing(std::uint32_t a_container, std::uint32_t a_item) const
+		{
+			const auto it = showing.find(a_container);
+			const auto shown = it != showing.end() ? it->second.find(a_item) : NOTHING.end();
+			return it != showing.end() && shown != it->second.end() ? shown->second : 0;
 		}
 
 		// Another player's take found our copy holding fewer than taken: a take of ours still on its way had them first here, and
@@ -1724,7 +1810,7 @@ namespace StorageView
 					aside->second.erase(held);
 				}
 				stash.Sent({ container, stack.item, stack.count });
-				engine.ChangeCopy(container, stack.item, stack.count);
+				ChangeView(container, stack.item, stack.count);
 				++counts.stashIn;
 			}
 			engine.Send(Protocol::Encode(report));
@@ -1803,7 +1889,7 @@ namespace StorageView
 		// come back as the copy had them before it.
 		void UndoUnflown(const Undo& a_undo)
 		{
-			const auto done = engine.ChangePlayer(PlayerChange{ a_undo.item, a_undo.player });
+			const auto done = ToPlayer(a_undo.item, a_undo.player);
 			if (a_undo.player < 0) {
 				++counts.takenBack;
 				counts.usedUp += done - a_undo.player;
@@ -1817,6 +1903,8 @@ namespace StorageView
 				if (held == 0) {
 					aside.erase(a_undo.item);
 				}
+			} else if (Protocol::IsGearNumber(a_undo.item)) {
+				engine.ChangeStash(a_undo.container, a_undo.item, a_undo.copy);  // (it waits if the container can't take it now)
 			} else {
 				engine.ChangeCopy(a_undo.container, a_undo.item, a_undo.copy);
 			}
@@ -2127,6 +2215,37 @@ namespace StorageView
 			ownScrapAt.reset();
 		}
 
+		// One of our moves put right on our player: ChangePlayer, but a weapon or armor that can't be given back now, or taken now,
+		// waits (HandsFrame): it may be the only one there is. A take is of that very kind; what they no longer have of it both have.
+		// What was changed, with what waits.
+		std::int64_t ToPlayer(std::uint32_t a_item, std::int64_t a_count)
+		{
+			if (!Protocol::IsGearNumber(a_item)) {
+				return engine.ChangePlayer(PlayerChange{ a_item, a_count });
+			}
+			auto want = a_count;
+			if (const auto waits = hands.find(a_item); waits != hands.end()) {
+				want += waits->second;
+				hands.erase(waits);
+			}
+			if (want == 0) {
+				return a_count;
+			}
+			if (!engine.PlayerHere()) {
+				hands[a_item] = want;
+				++counts.handsWait;
+				handsNext = engine.Now() + HANDS_EVERY;
+				return a_count;
+			}
+			const auto done = engine.ChangePlayer(PlayerChange{ a_item, want });
+			if (want > done && want > 0) {
+				hands[a_item] = want - done;
+				++counts.handsWait;
+				handsNext = engine.Now() + HANDS_EVERY;
+			}
+			return want < 0 ? (std::min)(a_count + (done - want), std::int64_t{ 0 }) : a_count;
+		}
+
 		Paid Apply(const Undo& a_undo, std::optional<Notice> a_notice)
 		{
 			Paid paid;
@@ -2135,7 +2254,7 @@ namespace StorageView
 			}
 			if (a_undo.player != 0) {
 				auto player = a_undo.player;
-				if (player < 0 && side.Shows(a_undo.container) && engine.PaysFromStash(a_undo.container)) {
+				if (player < 0 && !Protocol::IsGearNumber(a_undo.item) && side.Shows(a_undo.container) && engine.PaysFromStash(a_undo.container)) {
 					// A build's components the true copy refused: our own stash at the workbench pays first, as our game's
 					// build would have taken them from it. It comes back to the copy as the view ends, less this.
 					auto& aside = asides[a_undo.container];
@@ -2155,7 +2274,7 @@ namespace StorageView
 					// log. Only a refusal or a shortfall takes back, never what a load or a lost connection left wrong (the
 					// true copy is put right for those: Side::Own).
 					if (player < 0) {
-						const auto done = engine.ChangePlayer(PlayerChange{ a_undo.item, player });
+						const auto done = ToPlayer(a_undo.item, player);
 						paid.pockets = -done;
 						paid.lacked = done - player;
 						if (paid.lacked > 0 && a_undo.made) {
@@ -2164,12 +2283,12 @@ namespace StorageView
 						counts.usedUp += paid.lacked;
 					}
 				} else {
-					paid.pockets = engine.ChangePlayer(PlayerChange{ a_undo.item, player });
+					paid.pockets = ToPlayer(a_undo.item, player);
 					++counts.givenBack;
 				}
 			}
 			if (a_undo.copy != 0 && side.Shows(a_undo.container)) {
-				engine.ChangeCopy(a_undo.container, a_undo.item, a_undo.copy);
+				ChangeView(a_undo.container, a_undo.item, a_undo.copy);
 			}
 			if (a_undo.refresh && side.Refresh(a_undo.container)) {
 				engine.Send(Protocol::Encode(Protocol::StorageView{ a_undo.container, true }));
@@ -2204,7 +2323,7 @@ namespace StorageView
 				side.PutTakenOut(a_undo.container, a_undo.item, *a_undo.made, count);
 				// What the take is made of goes in first: our copy may show none (another took it since, or the contents haven't
 				// come). A view still open is shown afresh, less this take (Undo::refresh, Side::Contents).
-				out = engine.TakeOut(a_undo.container, a_undo.item, engine.ChangeCopy(a_undo.container, a_undo.item, count));
+				out = engine.TakeOut(a_undo.container, a_undo.item, ChangeView(a_undo.container, a_undo.item, count));
 				engine.FlushLoot();
 			}
 			if (!viewed) {
@@ -2233,7 +2352,73 @@ namespace StorageView
 					++counts.setAside;
 				}
 			}
+			// Their weapons and armor too, but for what couldn't be made again: that stays where it is, seen among the session's.
+			showing.erase(a_container);
+			for (const auto& [item, count] : engine.GearIn(a_container).value_or(NOTHING)) {
+				const auto moved = engine.CanMake(item) ? -engine.ChangeCopy(a_container, item, -count) : 0;
+				if (moved > 0) {
+					aside[item] += moved;
+					++counts.setAside;
+				}
+			}
 			engine.Send(Protocol::Encode(Protocol::StorageView{ a_container, true }));
+		}
+
+		// ---- weapons and armor in a view ---------------------------------------------------------------------------------
+		//
+		// Our copy may hold guns that aren't the session's while it shows the true copy: one our player put in that we couldn't tell
+		// which it was, one our game couldn't make again and so left there, one a script added. So what a view put in is counted
+		// (showing), and only that ever comes out again.
+
+		// Changes our copy as the session says: what was changed. Of weapons and armor no more goes than the view shows.
+		std::int64_t ChangeView(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count)
+		{
+			if (!Protocol::IsGearNumber(a_item)) {
+				return engine.ChangeCopy(a_container, a_item, a_count);
+			}
+			auto&      shown = showing[a_container];
+			const auto it = shown.find(a_item);
+			const auto wanted = (std::max)(a_count, it != shown.end() ? -it->second : 0);
+			const auto done = wanted != 0 ? engine.ChangeCopy(a_container, a_item, wanted) : 0;
+			Count(shown, a_item, a_count < 0 ? wanted : done);  // (one that was to go and isn't there is gone)
+			return done;
+		}
+
+		// Our player moved one of them themselves (> 0: in).
+		void Moved(const Protocol::ContainerChange& a_change)
+		{
+			if (Protocol::IsGearNumber(a_change.item)) {
+				Count(showing[a_change.container], a_change.item, a_change.count);
+			}
+		}
+
+		// Our copy holds fewer of a kind than the view put in: gone, and not known how.
+		void LookAgain(std::uint32_t a_container)
+		{
+			if (const auto have = engine.GearIn(a_container)) {
+				std::erase_if(showing[a_container], [&](auto& a_entry) {
+					const auto it = have->find(a_entry.first);
+					a_entry.second = (std::min)(a_entry.second, it != have->end() ? it->second : 0);
+					return a_entry.second <= 0;
+				});
+			}
+		}
+
+		void HideGear(std::uint32_t a_container)
+		{
+			if (const auto it = showing.find(a_container); it != showing.end()) {
+				for (const auto& [item, count] : std::exchange(it->second, {})) {
+					engine.ChangeCopy(a_container, item, -count);
+				}
+				showing.erase(a_container);
+			}
+		}
+
+		static void Count(std::map<std::uint32_t, std::int64_t>& a_counts, std::uint32_t a_item, std::int64_t a_change)
+		{
+			if ((a_counts[a_item] += a_change) <= 0) {
+				a_counts.erase(a_item);
+			}
 		}
 
 		// Every view ends, the last opened first.
@@ -2260,9 +2445,14 @@ namespace StorageView
 					}
 				}
 			}
+			HideGear(ended->container);
 			if (const auto it = asides.find(ended->container); it != asides.end()) {
 				for (const auto& [item, count] : it->second) {
-					engine.ChangeCopy(ended->container, item, count);
+					if (Protocol::IsGearNumber(item)) {
+						engine.ChangeStash(ended->container, item, count);  // (what can't be put back now waits: StashWorld::Later)
+					} else {
+						engine.ChangeCopy(ended->container, item, count);
+					}
 				}
 				asides.erase(it);
 			}
@@ -2286,7 +2476,10 @@ namespace StorageView
 		Engine&                                                          engine;
 		Side                                                             side;
 		inline static const std::map<std::uint32_t, std::int64_t>        NOTHING;
+		std::map<std::uint32_t, std::int64_t>                            hands;   // weapons and armor refused moves still owe our player, or take (HandsFrame)
+		Clock::time_point                                                handsNext{};
 		std::map<std::uint32_t, std::map<std::uint32_t, std::int64_t>>   asides;  // container -> our copy's own shared things, while it shows the true copy
+		std::map<std::uint32_t, std::map<std::uint32_t, std::int64_t>>   showing;  // container -> the session's weapons and armor in our copy of it, which we view
 		std::array<std::optional<Clock::time_point>, static_cast<std::size_t>(Notice::kCount)> noticed{};
 		std::vector<Build>                                               builds;      // pieces placed and not yet judged (BuildPlaced)
 		std::vector<BuildMove>                                           looseMoves;  // the engine's takes and puts no piece has claimed yet

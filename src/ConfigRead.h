@@ -235,6 +235,8 @@ namespace Config
 				a_settings.shareGuestBuilds = detail::ParseBool(value);
 			} else if (key == "bSharedStorage") {
 				a_settings.sharedStorage = detail::ParseBool(value);
+			} else if (key == "bSharedStorageGear") {
+				a_settings.sharedStorageGear = detail::ParseBool(value);
 			} else if (key == "bSharedStorageChosen") {
 				a_settings.sharedStorageChosen = detail::ParseBool(value);
 			} else if (key == "bSharedWorkshop") {

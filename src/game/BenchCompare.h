@@ -152,6 +152,24 @@ namespace BenchCompare
 			doubts.erase(a_ref);
 		}
 
+		// Everything we reported at the workbench, however it was built, is out of the session (SettlementRunners): not looked
+		// after any more, or a move of one would tell the others of it again.
+		void ForgetAt(std::uint32_t a_bench)
+		{
+			std::vector<std::uint32_t> there;
+			for (const auto& [id, piece] : known) {
+				if (piece.item.workshop == a_bench) {
+					there.push_back(id);
+				}
+			}
+			for (const auto id : there) {
+				Forget(id);
+			}
+			if (bench == a_bench) {
+				Drop();  // its round holds them still
+			}
+		}
+
 		[[nodiscard]] bool Knows(std::uint32_t a_ref) const { return known.contains(a_ref); }
 
 		// The workbench we reported that very piece at (0: none we know). For a piece that stands though its link to the

@@ -399,3 +399,139 @@ TEST("foreign scene: a talk our player began with a copy of a friend's spawn is 
 	CHECK(talked(ForeignScene::Pressed(COPY, true)) != Verdict::kStop);
 	CHECK(talked(0) == Verdict::kStop);  // one the scene opened by itself is still the other game's
 }
+
+namespace
+{
+	constexpr std::uint32_t DOCTORS = 0x0005F76B;  // the doctors' quest, shared
+	constexpr std::uint32_t TALK = 0x0005FD39;     // its talk
+	constexpr std::uint32_t CLOSING = 0x0005FD41;  // the scene the treatment starts
+	constexpr std::uint32_t DOCTOR = 0xFF00108D;   // a friend's copy of the host's settler
+
+	// One player's game at the clinic, looked at as Dialogue does. The settler stays the host's to run throughout.
+	struct Clinic
+	{
+		ForeignScene::Talk         talk;
+		ForeignScene::Chain        chain;
+		ForeignScene::Watch        watch;
+		ForeignScene::Chain::Facts known{ .speakerIn = true };
+
+		Verdict Look(std::uint32_t a_scene, std::uint32_t a_quest, bool a_menu, bool a_pressed, ForeignScene::Clock::time_point a_now)
+		{
+			ForeignScene::Facts facts{ .scene = a_scene, .menu = a_menu, .shared = true, .foreignNpcs = a_scene != 0, .playerTalk = true };
+			facts.talking = talk.Update(a_menu, a_pressed);
+			chain.Follow(a_scene, a_quest, facts.talking, a_pressed ? DOCTOR : 0, a_now);
+			facts.chained = !facts.talking && a_scene != 0 && chain.Ours(known);
+			return watch.Update(facts, a_now);
+		}
+		// Our player's talk with the doctor, its last look at T0.
+		void Talked()
+		{
+			CHECK(Look(TALK, DOCTORS, true, true, T0 - 20s) == Verdict::kKeep);
+			CHECK(Look(TALK, DOCTORS, true, false, T0) == Verdict::kKeep);
+		}
+		// Whether a scene that began at a_at and plays on is stopped.
+		bool Stopped(std::uint32_t a_scene, std::uint32_t a_quest, ForeignScene::Clock::time_point a_at)
+		{
+			bool stopped = false;
+			for (auto at = a_at; at <= a_at + 8s; at += 100ms) {
+				stopped = Look(a_scene, a_quest, false, false, at) == Verdict::kStop || stopped;
+			}
+			return stopped;
+		}
+	};
+}
+
+TEST("foreign scene chain: the scene our talk with a copy of a spawn leads to stays once the menu has closed (the doctor's closing scene)")
+{
+	Clinic straight;
+	straight.Talked();
+	CHECK(!straight.Stopped(CLOSING, DOCTORS, T0 + 100ms));
+
+	Clinic later;  // out of any scene for a moment first
+	later.Talked();
+	CHECK(later.Look(0, 0, false, false, T0 + 100ms) == Verdict::kKeep);
+	CHECK(!later.Stopped(CLOSING, DOCTORS, T0 + 3s));
+
+	Clinic early;  // it began before the menu had closed
+	early.Talked();
+	CHECK(early.Look(CLOSING, DOCTORS, true, false, T0 + 100ms) == Verdict::kKeep);
+	CHECK(!early.Stopped(CLOSING, DOCTORS, T0 + 200ms));
+
+	Clinic late;  // the settler comes into it a look later
+	late.Talked();
+	late.known.speakerIn = false;
+	CHECK(late.Look(CLOSING, DOCTORS, false, false, T0 + 100ms) == Verdict::kWait);
+	late.known.speakerIn = true;
+	CHECK(!late.Stopped(CLOSING, DOCTORS, T0 + 200ms));
+}
+
+TEST("foreign scene chain: a scene that goes on from the closing one stays too, however long that one took")
+{
+	Clinic clinic;
+	clinic.Talked();
+	CHECK(!clinic.Stopped(CLOSING, DOCTORS, T0 + 100ms));  // 8 s of it
+	CHECK(!clinic.Stopped(OTHER, DOCTORS, T0 + 8200ms));
+	CHECK(clinic.Look(0, 0, false, false, T0 + 17s) == Verdict::kKeep);
+	CHECK(clinic.Stopped(CLOSING, DOCTORS, T0 + 30s));  // long after
+}
+
+TEST("foreign scene chain: a scene too long after our talk, without its speaker, or of another quest is the other game's as before")
+{
+	const auto stopped = [](std::uint32_t a_quest, auto a_after, bool a_speakerIn) {
+		Clinic clinic;
+		clinic.Talked();
+		clinic.Look(0, 0, false, false, T0 + 10ms);
+		clinic.known.speakerIn = a_speakerIn;
+		return clinic.Stopped(CLOSING, a_quest, T0 + a_after);
+	};
+	CHECK(!stopped(DOCTORS, ForeignScene::CHAINED_WITHIN - 1ms, true));
+	CHECK(stopped(DOCTORS, ForeignScene::CHAINED_WITHIN, true));
+	CHECK(stopped(DOCTORS, 1s, false));
+	CHECK(stopped(V81, 1s, true));
+}
+
+TEST("foreign scene chain: a scene another player's talk began is stopped, also with several friends at one doctor")
+{
+	Clinic never;  // our player never talked to the doctor
+	CHECK(never.Stopped(CLOSING, DOCTORS, T0));
+
+	Clinic menu;  // the scene opened a menu here by itself: no talk of ours, so nothing goes on from it
+	CHECK(menu.Look(TALK, DOCTORS, true, false, T0) == Verdict::kWait);
+	CHECK(menu.Stopped(CLOSING, DOCTORS, T0 + 100ms));
+
+	Clinic stage;  // ours is just over, and a friend's stage of the quest was set here
+	stage.Talked();
+	stage.known.friendStage = true;
+	CHECK(stage.Stopped(CLOSING, DOCTORS, T0 + 1s));
+
+	Clinic talks;  // ours is just over, and a friend talks to the doctor now
+	talks.Talked();
+	talks.known.friendTalks = true;
+	CHECK(talks.Stopped(CLOSING, DOCTORS, T0 + 1s));
+
+	Clinic ours;  // a friend whose talk begins while our closing scene plays takes nothing from us
+	ours.Talked();
+	CHECK(ours.Look(CLOSING, DOCTORS, false, false, T0 + 100ms) == Verdict::kKeep);
+	ours.known.friendTalks = ours.known.friendStage = true;
+	CHECK(!ours.Stopped(CLOSING, DOCTORS, T0 + 200ms));
+}
+
+TEST("foreign scene chain: a scene that played before our talk is not ours after it, and a new talk or a load starts afresh")
+{
+	Clinic before;
+	CHECK(before.Look(SEARCH, DOCTORS, false, false, T0 - 30s) == Verdict::kWait);
+	CHECK(before.Look(SEARCH, DOCTORS, true, true, T0) == Verdict::kKeep);
+	CHECK(before.Stopped(SEARCH, DOCTORS, T0 + 100ms));
+
+	Clinic loaded;
+	loaded.Talked();
+	loaded.chain.Clear();
+	CHECK(loaded.chain.Speaker() == 0);
+	CHECK(loaded.Stopped(CLOSING, DOCTORS, T0 + 1s));
+
+	Clinic next;  // a talk in another quest after the doctor's: the doctor's scenes no longer follow
+	next.Talked();
+	next.Look(0, 0, false, false, T0 + 100ms);
+	next.Look(INTERCOM, V81, true, true, T0 + 1s);
+	CHECK(next.Stopped(CLOSING, DOCTORS, T0 + 2s));
+}

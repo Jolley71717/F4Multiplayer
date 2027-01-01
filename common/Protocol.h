@@ -270,7 +270,12 @@ namespace Protocol
 	//
 	// After 0.45.1 too: the numbers that stand for weapons and armor in shared storage
 	// (kNameGear 290, kGearTable 291). New message ids only, no welcome bytes; session layout 62, only once there is
-	// such a number, a gift in the pile or a container for some only. Nothing sends them yet.
+	// such a number, a gift in the pile or a container for some only.
+	//
+	// After 0.46.0 (the release that takes it is a new minor version): the settlements each player owns and those a friend's game runs
+	// (kReportOwnSettlements 298, kSettlementRunners 299). New message ids only, no welcome bytes; session layout 64, only once a friend's game runs one.
+	// What the runner of one had scrapped there before the session (kReportClearedPieces 300, kClearedPieces 301): new message ids only.
+	// Nothing sends them yet.
 	//
 	// The same: who may use a container of shared storage (kSetStorageAccess 292, kStorageAccess 293), and the answer to a move or a
 	// stash of one who may not (StorageReason::kNoAccess, StashReason::kNoAccess).
@@ -280,6 +285,17 @@ namespace Protocol
 	//
 	// The same: what an NPC took out of shared storage (kReportOthersTook 297, OthersTook). A new message id only, no welcome bytes,
 	// no session layout change.
+	//
+	// After 0.47.0 (the release that takes it is a new minor version): a stage of the plan that only the host's game runs, with the objectives the others see (StoryStage::hostsBench). Two
+	// bytes more for each stage of a plan's quest (kStoryPlan 222 and its report), and three for each objective; the session file keeps no stages of one.
+	//
+	// The same: which built piece an alias of a shared quest holds in the host's game (kAliasPiece 304, AliasPiece). A new message id only,
+	// no welcome bytes; not in the session file: the host's game says it afresh after a restart.
+	//
+	// The same: a pressure plate that went off (TrapState::kSprung, in
+	// kReportTrap and a live kTraps alone). No new message ids, no welcome bytes, no session layout change.
+	//
+	// 0.48.0: the rules carry a byte more, last (SessionRules::storageGear and gearKept).
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -419,7 +435,7 @@ namespace Protocol
 	}
 
 	// Spawns one game may share at once (a settlement's attackers are a dozen or two).
-	inline constexpr std::size_t MAX_SPAWNS_PER_PLAYER = 32;
+	inline constexpr std::size_t MAX_SPAWNS_PER_PLAYER = 96;
 	// ...and beside them, the settlers the host's game made at run time and shares calm (SpawnKind::kSettler,
 	// src/game/SettlerSpawns.h): places of their own, so a full settlement takes none of a fight's and a fight none of a
 	// settlement's. A settlement grows well past twenty with its beacon and the player's recruits, and a game can have
@@ -490,6 +506,9 @@ namespace Protocol
 	//   294, 295  the host's settlers and their jobs (kReportSettlerJobs, kSettlerJobs)
 	//   296       the placed power armor frames a player used (kFrameUsed)
 	//   297       what an NPC in the host's game took out of shared storage (kReportOthersTook)
+	//   298, 299  the settlements each player owns, and those a friend's game runs (kReportOwnSettlements, kSettlementRunners)
+	//   300, 301  what the runner of a friend's settlement had scrapped there (kReportClearedPieces, kClearedPieces)
+	//   304       the built piece an alias of a quest mod's story holds in the host's game (kAliasPiece, the same number both ways)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -714,6 +733,10 @@ namespace Protocol
 		kReportSettlerJobs = 294,  // the host's game: the settlers of one of its settlements, loaded or not, with their jobs, when they change (SettlerJobs; workbench 0: forget them all)
 		kSettlerJobs = 295,       // the same, as the host's game said (SettlerJobs; a joiner gets them all)
 		kReportOthersTook = 297,  // the host's game: an NPC took something out of a container it keeps (OthersTook)
+		kReportOwnSettlements = 298,  // (client -> server) every settlement the sender's player owns, when that changes (OwnSettlements)
+		kSettlementRunners = 299,     // the settlements a friend's game runs, and whose: all of them, when that changes (SettlementRunners; a joiner gets them)
+		kReportClearedPieces = 300,   // (client -> server) what the sender's world has scrapped, or has standing after all, of a settlement's own things where their game runs it (ClearedPieces)
+		kClearedPieces = 301,         // the same, as that game said (ClearedPieces; a joiner gets all of it, after kSettlementRunners)
 		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
 		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
 		kReportNpcSeat = 276,     // the furniture an NPC the sender runs sits or lies in now, or that it is in none any more (NpcSeat)
@@ -735,6 +758,7 @@ namespace Protocol
 		kSetStorageAccess = 292,  // (client -> server) who may use a container of shared storage, from its owner alone (SetStorageAccess)
 		kStorageAccess = 293,     // whether the receiver may use a container of shared storage, and what its owner set (StorageAccessRight)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
+		kAliasPiece = 304,        // both ways, the host's game's: the built piece an alias of a shared quest holds there, or that it holds none (AliasPiece)
 		kFrameUsed = 296,         // (client -> server) the placed power armor frames the sender's player used: just now, or as their save remembers them (FrameUses)
 	};
 
@@ -1011,6 +1035,13 @@ namespace Protocol
 		// save loaded after it still finds its moves undone or done again. No setting: only the server sets it.
 		bool storageKept = false;
 		[[nodiscard]] bool KeepsStorage() const { return sharedStorage || storageKept; }
+		// Weapons and armor are in shared storage too, each kind of them under a number (common/GearTable.h; bSharedStorageGear, on
+		// by default there). Nothing without sharedStorage. It may go on as the session runs, never off: turned off, it counts from
+		// the next time the host starts hosting.
+		bool storageGear = false;
+		// With storageGear off: the session has such numbers from when it was on. The host's game goes on counting them in its
+		// containers, and each friend is handed theirs; nobody is shown any, and none go in. The server's word, no setting.
+		bool gearKept = false;
 
 		// Gifts (src/game/GiftBook.h): a weapon or armor a player puts in a container (not a workbench, a vendor's or a
 		// companion's) is given: it lies there in every friend's copy of the container, and the server grants it to whoever
@@ -1114,6 +1145,8 @@ namespace Protocol
 			out.perPlayerLoot = perPlayerLoot;
 			out.containerGifts = containerGifts;
 			out.storageKept = storageKept;  // the server's alone to say
+			out.storageGear = storageGear || a_asked.storageGear;  // on as it runs, off only from the next hosting
+			out.gearKept = gearKept;
 			out.sharedWorkshop = sharedWorkshop;
 			out.whoBuilds = whoBuilds;
 			return out.Clamped();
@@ -2562,7 +2595,8 @@ namespace Protocol
 	// TrapBase traps, a bear trap) that is spent in the sender's game: it went off, a player disarmed it, or a player took it
 	// (a mine picked up, a sprung bear trap carried off). Kept by the server, first come first kept (a take still follows a
 	// disarm), and sent to everyone: live as it happens (each game whose copy is armed sets it off), and in the list a joiner
-	// or a loaded save gets (spent quietly). src/game/TrapRules.h has the rules.
+	// or a loaded save gets (spent quietly). A pressure plate sets itself again: that it went off (kSprung) is passed on as
+	// it happens and never kept, and only its disarming spends it. src/game/TrapRules.h has the rules.
 	struct TrapState
 	{
 		enum State : std::uint8_t
@@ -2570,6 +2604,7 @@ namespace Protocol
 			kFired = 1,     // it went off (stepped on, shot, set off by its trigger)
 			kDisarmed = 2,  // a player disarmed it
 			kTaken = 3,     // a player took it away: it is gone from the world
+			kSprung = 4,    // a pressure plate went off, and is set again: news alone, kept by no one
 		};
 
 		std::uint32_t playerId = 0;  // who reported it (set by the server)
@@ -2596,10 +2631,10 @@ namespace Protocol
 	// Whether a trap's new state replaces the one the session has: none yet, or a take after a spring or a disarm (the trap is
 	// gone from the world now: a sprung bear trap carried off, a disarmed mine picked up). Never the other way: a trap taken
 	// stays taken. A take is believed only from a player standing at the trap (the server's TRAP_REACH), so a report can't
-	// take away every spent trap around its sender.
+	// take away every spent trap around its sender. A plate going off (kSprung) is no state to keep.
 	[[nodiscard]] constexpr bool TrapSupersedes(std::uint8_t a_new, std::optional<std::uint8_t> a_old)
 	{
-		return !a_old || (a_new == TrapState::kTaken && *a_old != TrapState::kTaken);
+		return a_new != TrapState::kSprung && (!a_old || (a_new == TrapState::kTaken && *a_old != TrapState::kTaken));
 	}
 
 	// A power wire's shape. The game makes a wire (a BGSBendableSpline reference) between two things the
@@ -5331,6 +5366,7 @@ namespace Protocol
 		a_w.U8(static_cast<std::uint8_t>(rules.whoBuilds));  // 0.37.0
 		a_w.U8(rules.groupRestart ? 1 : 0);
 		a_w.U8(rules.storageKept ? 1 : 0);  // 0.44.0
+		a_w.U8(static_cast<std::uint8_t>((rules.storageGear ? 1 : 0) | (rules.gearKept ? 2 : 0)));  // 0.48.0
 	}
 
 	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
@@ -5365,6 +5401,9 @@ namespace Protocol
 		rules.whoBuilds = static_cast<BuildRule>(a_r.U8());  // 0.37.0
 		rules.groupRestart = a_r.U8() != 0;
 		rules.storageKept = a_r.U8() != 0;  // 0.44.0
+		const auto gear = a_r.U8();  // 0.48.0
+		rules.storageGear = (gear & 1) != 0;
+		rules.gearKept = (gear & 2) != 0;
 		return rules.Clamped();
 	}
 
@@ -5960,7 +5999,7 @@ namespace Protocol
 			a_trap.x = a_r.F32();
 			a_trap.y = a_r.F32();
 			a_trap.z = a_r.F32();
-			return a_r.Ok() && IsShareableRef(a_trap.refId) && a_trap.state >= TrapState::kFired && a_trap.state <= TrapState::kTaken && InWorld(a_trap.x) &&
+			return a_r.Ok() && IsShareableRef(a_trap.refId) && a_trap.state >= TrapState::kFired && a_trap.state <= TrapState::kSprung && InWorld(a_trap.x) &&
 			       InWorld(a_trap.y) && InWorld(a_trap.z);
 		}
 	}
@@ -5997,7 +6036,8 @@ namespace Protocol
 		return w.Data();
 	}
 
-	// None if any trap in it is bad (see ReadTrap), or a live one isn't one trap alone.
+	// None if any trap in it is bad (see ReadTrap), or a live one isn't one trap alone, or a list to catch up on (the session
+	// file's too) has a plate going off, which is only ever news.
 	inline std::optional<TrapStates> DecodeTrapStates(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -6011,7 +6051,7 @@ namespace Protocol
 		msg.live = live == 1;
 		msg.traps.resize(count);
 		for (auto& trap : msg.traps) {
-			if (!detail::ReadTrap(r, trap)) {
+			if (!detail::ReadTrap(r, trap) || (!msg.live && trap.state == TrapState::kSprung)) {
 				return std::nullopt;
 			}
 		}
@@ -9698,6 +9738,187 @@ namespace Protocol
 		}
 		return msg;
 	}
+
+	// Whose settlement it is (common/SettlementRunners.h). Every game names the settlements its player owns, with the place of
+	// each one's workbench, so the server can tell whether anybody stands there; the server answers everyone with those a friend's
+	// game runs. The host's own are not in that list: they are the host's, as a settlement in no list is.
+	struct OwnSettlement
+	{
+		std::uint32_t bench = 0;       // the workbench (a plugin's reference)
+		std::uint32_t cell = 0;        // its interior cell, or 0 outside
+		std::uint32_t worldspace = 0;  // ...and then its worldspace
+		float         x = 0.0f;
+		float         y = 0.0f;
+		float         z = 0.0f;
+
+		[[nodiscard]] bool Valid() const
+		{
+			return IsShareableRef(bench) && (cell != 0) != (worldspace != 0) && InWorld(x) && InWorld(y) && InWorld(z);
+		}
+
+		bool operator==(const OwnSettlement&) const = default;
+	};
+
+	struct OwnSettlements
+	{
+		std::vector<OwnSettlement> owned;  // at most MAX_HOST_SETTLEMENTS, each once, ascending; none: the player owns none
+
+		bool operator==(const OwnSettlements&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const OwnSettlements& a_msg, MessageType a_type = MessageType::kReportOwnSettlements)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.owned.size(), MAX_HOST_SETTLEMENTS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& one = a_msg.owned[i];
+			w.U32(one.bench);
+			w.U32(one.cell);
+			w.U32(one.worldspace);
+			w.F32(one.x);
+			w.F32(one.y);
+			w.F32(one.z);
+		}
+		return w.Data();
+	}
+
+	// None if one is no settlement's (OwnSettlement::Valid), or they are not each once in ascending order.
+	inline std::optional<OwnSettlements> DecodeOwnSettlements(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		OwnSettlements msg;
+		const auto     count = r.U16();
+		if (!r.Ok() || count > MAX_HOST_SETTLEMENTS) {
+			return std::nullopt;
+		}
+		msg.owned.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			OwnSettlement one;
+			one.bench = r.U32();
+			one.cell = r.U32();
+			one.worldspace = r.U32();
+			one.x = r.F32();
+			one.y = r.F32();
+			one.z = r.F32();
+			if (!r.Ok() || !one.Valid() || (!msg.owned.empty() && one.bench <= msg.owned.back().bench)) {
+				return std::nullopt;
+			}
+			msg.owned.push_back(one);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	struct SettlementRunner
+	{
+		std::uint32_t bench = 0;
+		std::uint32_t player = 0;  // whose game runs it (they may have left: their pieces stand)
+
+		bool operator==(const SettlementRunner&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_SETTLEMENT_RUNNERS = 1024;
+
+	struct SettlementRunners
+	{
+		std::vector<SettlementRunner> runners;  // at most MAX_SETTLEMENT_RUNNERS, each workbench once, ascending
+
+		bool operator==(const SettlementRunners&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const SettlementRunners& a_msg, MessageType a_type = MessageType::kSettlementRunners)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.runners.size(), MAX_SETTLEMENT_RUNNERS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.runners[i].bench);
+			w.U32(a_msg.runners[i].player);
+		}
+		return w.Data();
+	}
+
+	// None if a workbench is no plugin's reference, one has no player, or they are not each once in ascending order.
+	inline std::optional<SettlementRunners> DecodeSettlementRunners(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		SettlementRunners msg;
+		const auto        count = r.U16();
+		if (!r.Ok() || count > MAX_SETTLEMENT_RUNNERS) {
+			return std::nullopt;
+		}
+		msg.runners.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			const auto bench = r.U32();
+			const auto player = r.U32();
+			if (!r.Ok() || !IsShareableRef(bench) || player == 0 || (!msg.runners.empty() && bench <= msg.runners.back().bench)) {
+				return std::nullopt;
+			}
+			msg.runners.push_back({ bench, player });
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+	// What the runner of a settlement had scrapped there of the settlement's own things before the session, or has standing after all
+	// (ClearedJunk.h): only what is news, never the whole list.
+	inline constexpr std::size_t MAX_CLEARED_PIECES = 512;
+
+	struct ClearedPieces
+	{
+		std::uint32_t              bench = 0;
+		bool                       cleared = true;  // false: they stand in the runner's world
+		std::vector<std::uint32_t> pieces;          // plugins' references, 1 to MAX_CLEARED_PIECES, each once, ascending
+
+		bool operator==(const ClearedPieces&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ClearedPieces& a_msg, MessageType a_type = MessageType::kReportClearedPieces)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.pieces.size(), MAX_CLEARED_PIECES);
+		w.U32(a_msg.bench);
+		w.U8(a_msg.cleared ? 1 : 0);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.pieces[i]);
+		}
+		return w.Data();
+	}
+
+	// None if the workbench or a piece is no plugin's reference, a piece is the workbench, there is none, or they don't ascend.
+	inline std::optional<ClearedPieces> DecodeClearedPieces(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		ClearedPieces msg;
+		msg.bench = r.U32();
+		const auto cleared = r.U8();
+		const auto count = r.U16();
+		if (!r.Ok() || !IsShareableRef(msg.bench) || cleared > 1 || count == 0 || count > MAX_CLEARED_PIECES) {
+			return std::nullopt;
+		}
+		msg.cleared = cleared != 0;
+		msg.pieces.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			const auto piece = r.U32();
+			if (!r.Ok() || !IsShareableRef(piece) || piece == msg.bench || (!msg.pieces.empty() && piece <= msg.pieces.back())) {
+				return std::nullopt;
+			}
+			msg.pieces.push_back(piece);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 
 	// VATS and time (src/game/VatsTime.h, common/TimeScaleBook.h). Each game reports whether its player is in VATS (its
 	// menu, or a shot playing out) and the global time multiplier it runs at (kReportTimeScale), on each change and again

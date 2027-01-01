@@ -601,3 +601,57 @@ TEST("slices: work on the main thread is left at a yield once its share of the f
 	}
 	CHECK(threw);
 }
+
+TEST("story runs: a stage that damages the workbench's own pieces is left to the host's game, called here by this game's own script")
+{
+	Protocol::StoryQuest quest{ .quest = QUEST };
+	quest.stages.push_back({ .stage = 500 });
+	quest.stages.push_back({ .stage = 600, .hostsBench = true });
+	Protocol::StoryQuest other{ .quest = OTHER };
+	other.stages.push_back({ .stage = 600 });
+	const std::vector quests{ quest, other };
+
+	HostsStages theirs;
+	theirs.Set(quests, true);
+	CHECK(theirs.Has({ QUEST, 600 }));   // the timer that 500 started here too
+	CHECK(!theirs.Has({ QUEST, 500 }));  // what a script of ours sets otherwise goes on
+	CHECK(!theirs.Has({ OTHER, 600 }));
+	CHECK(theirs.SayIt({ QUEST, 600 }));
+	CHECK(!theirs.SayIt({ QUEST, 600 }));
+	theirs.Set(quests, true);  // the plan told again
+	CHECK(!theirs.SayIt({ QUEST, 600 }));
+
+	HostsStages ours;
+	ours.Set(quests, false);  // we host, or nobody does: no other game would set it
+	CHECK(!ours.Has({ QUEST, 600 }));
+
+	// The link fails and is back: the plan is told again, and until it is checked the stage is still the host's.
+	theirs.Set({}, true, true);
+	CHECK(theirs.Has({ QUEST, 600 }));
+	theirs.Set({}, true);  // checked, and the quest isn't shared any more
+	CHECK(!theirs.Has({ QUEST, 600 }));
+	theirs.Set(quests, true);
+
+	theirs.Set({}, false);  // the session is left: this player's own game sets it as it always did
+	CHECK(!theirs.Has({ QUEST, 600 }));
+
+	// The first join: what is checked already is left out, though other quests of the plan are still to be.
+	theirs.Set(quests, true, true);
+	CHECK(theirs.Has({ QUEST, 600 }));
+	theirs.Set(quests, false, true);  // nobody else hosts
+	CHECK(!theirs.Has({ QUEST, 600 }));
+}
+
+TEST("story runs: the timer whose call was left out runs again, and nothing else is started")
+{
+	const auto hours = AgainFor("OnTimerGameTime"), seconds = AgainFor("ontimer");  // the game's names have no case
+	REQUIRE(hours);
+	REQUIRE(seconds);
+	CHECK(hours->function == "StartTimerGameTime");
+	CHECK(seconds->function == "StartTimer");
+	CHECK(hours->after > 0);
+	CHECK(seconds->after > 0);
+	CHECK(!AgainFor("OnActivate"));
+	CHECK(!AgainFor("Fragment_Stage_0500_Item_00"));
+	CHECK(!AgainFor(""));
+}

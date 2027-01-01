@@ -19,6 +19,12 @@ namespace EventTap
 		constexpr REL::ID     NOTIFY{ 2202308 };        // BSTEventSource<TESHitEvent>::Notify (+546930): (source, const event*)
 		constexpr REL::ID     SEND_PLAIN{ 2201637 };    // the sender with no hit data (+52CF80)
 		constexpr REL::ID     SEND_HITDATA{ 2201638 };  // the sender with a HitData (+52D0B0)
+		// What reads a hit event's target, cause, source form and projectile: each fills its field from the event's HitData the
+		// first time it is asked (+52B390, +52B3E0, +52B510, +52B650).
+		constexpr REL::ID     TARGET_OF{ 2201542 };
+		constexpr REL::ID     CAUSE_OF{ 2201543 };
+		constexpr REL::ID     SOURCE_OF{ 2201545 };
+		constexpr REL::ID     PROJECTILE_OF{ 2201546 };
 		constexpr std::size_t CALL_STUB = 14;           // what a write_call<5> takes of the trampoline (the two calls share it)
 
 		using NotifyFn = void (*)(RE::BSTEventSource<RE::TESHitEvent>*, const RE::TESHitEvent*);
@@ -178,13 +184,14 @@ namespace EventTap
 			const bool following = a_event && track.Begin(a_event);
 			if (following) {
 				tally.Sent();
-				if (const auto cause = a_event->cause.get(); cause && cause->GetFormID() == 0x14) {
-					++sentByPlayer;
-				}
 			}
 			originalNotify(a_source, a_event);
 			if (!following) {
 				return;
+			}
+			Finish(*a_event);
+			if (const auto cause = a_event->cause.get(); cause && cause->GetFormID() == 0x14) {
+				++sentByPlayer;
 			}
 			if (track.End()) {
 				tally.Reached();
@@ -198,6 +205,21 @@ namespace EventTap
 				handler(*a_event);
 			}
 		}
+	}
+
+	void Finish(const RE::TESHitEvent& a_event)
+	{
+		if (!a_event.usesHitData) {
+			return;  // sent with its fields filled (+52CF80)
+		}
+		static REL::Relocation<void* (*)(const RE::TESHitEvent*)>         targetOf{ TARGET_OF };
+		static REL::Relocation<void* (*)(const RE::TESHitEvent*)>         causeOf{ CAUSE_OF };
+		static REL::Relocation<std::uint32_t (*)(const RE::TESHitEvent*)> sourceOf{ SOURCE_OF };
+		static REL::Relocation<std::uint32_t (*)(const RE::TESHitEvent*)> projectileOf{ PROJECTILE_OF };
+		targetOf(&a_event);
+		causeOf(&a_event);
+		sourceOf(&a_event);
+		projectileOf(&a_event);
 	}
 
 	void SetHitHandler(HitHandler a_handler)

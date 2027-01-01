@@ -201,8 +201,11 @@ namespace ServerParts
 				if (auto table = GearTable::Table::From(saved->gear); table && table->Size() != 0) {
 					gear = std::move(*table);
 					gearKept = true;
+					options.rules.gearKept = true;  // the host's game goes on counting them, with the rule off too
 				}
 				storageAccess.Restore(saved->access);
+				const auto hosting = identities.find(options.hostIdentity);
+				settlementRunners.Restore(saved->settlementRunners, options.hostIdentity != 0 && hosting != identities.end() ? hosting->second : 0);
 				storageShutDue = true;
 				for (const auto& destruction : saved->destructions) {
 					destructions[destruction.refId] = destruction;
@@ -367,6 +370,7 @@ namespace ServerParts
 			snapshot.giftMarks.push_back({ id, gift.container, gift.item, gift.index });
 		}
 		snapshot.access = storageAccess.All();
+		snapshot.settlementRunners = settlementRunners.Message().runners;
 		for (const auto& [id, destruction] : destructions) {
 			snapshot.destructions.push_back(destruction);
 		}
@@ -562,11 +566,14 @@ namespace ServerParts
 		pile.Clear();
 		gear = {};
 		gearAdded.clear();
-		gearKept = false;
+		gearKept = options.rules.gearKept = false;
 		giftStaysLogged = false;
 		giftsWait = false;
 		gearFullLogged = false;
 		storageAccess.Clear();
+		settlementRunners.Clear();
+		clearedPieces.Clear();
+		clearedFullLogged = false;
 		storageShutDue = true;
 		pileDone = 0;
 		pileWaiting.clear();

@@ -1,0 +1,54 @@
+# friends-settlement.plan: a settlement the friend built alone, in their own save, that the host doesn't own: everybody sees it.
+#
+# FAULT    The host saw nothing of what the friend had built there before the session.
+# ORDER    By worth: the settlement is seen (and what it costs the host in frames), its settlers, its figures and jobs, what was scrapped there. The change of
+#          owner is last: after it the friend's pieces are gone from the host's game, as they should be. So the host's save, which needs
+#          them there, is a plan of its own: friends-settlement-saved.
+# ALONE    Each step runs by itself: its script makes what it needs when no step before it did (joinplans.sh friends-settlement:<step>).
+# SAVES    None. It runs on either rig.
+# SET-UP   By console and the dev channel, said so in each step's output (repro/friends-settlement.sh names all of it).
+# LOOKS    The host's frame times are "look:" lines, for reading, not checks: alone, with the friend and the pieces, with the pieces alone.
+# It builds 300 pieces first (PIECES), one by one: about an hour in all (an estimate, not timed).
+pr     1495
+title  A settlement the friend built alone stands for everybody
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'WorkshopSync: .*(is run by|our player owns|put away|shown again)|WorkshopCleared: '
+
+step show
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true'
+need host rules 'shareGuestBuilds=false' -- the rule that shares every guest's building is off
+run repro/friends-settlement.sh show
+expect exit 0 -- the host's game shows every piece the friend built, also after the friend leaves
+expect vm has 'WorkshopSync: the settlement of workbench 000250FE is run by our game'
+expect host has 'WorkshopSync: the settlement of workbench 000250FE is run by a friend.s game'
+
+step recruits
+need vm 'net status' 'status=joined' rejoin
+run repro/friends-settlement.sh recruits
+expect exit 0 -- the host's game shows the settlers the friend recruited there, while the friend is in the session
+expect host has 'their settler of workbench 000250FE'
+
+step figures
+need vm 'net status' 'status=joined' rejoin
+run repro/friends-settlement.sh figures
+expect exit 0 -- the host's game holds the figures and the settlers' jobs of the friend's settlement, as the friend's game has them, while the friend is there
+expect host has 'WorkshopSync: the figures of settlements others. games run'
+
+step cleared
+need vm 'net status' 'status=joined' rejoin
+run repro/friends-settlement.sh cleared
+expect exit 0 -- what the friend had scrapped there before the session is hidden in the host's game, and still stands in its world
+expect vm has 'WorkshopCleared: told of [0-9]+ things scrapped before the session'
+expect host has 'WorkshopCleared: [0-9]+ things a friend had scrapped .* are hidden for the session'
+
+step combined
+run repro/friends-settlement.sh combined
+expect exit 0 -- counted: how much at two settlements is in the cell's one mesh, for the look lines
+
+step owner
+need vm 'net status' 'status=joined' rejoin
+run repro/friends-settlement.sh owner
+expect exit 0 -- the host who becomes the owner runs it once everyone has left, and the friend's world keeps all of its own

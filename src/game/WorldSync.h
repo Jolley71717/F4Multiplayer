@@ -16,6 +16,7 @@
 namespace LootSync
 {
 	class Loot;
+	struct Pending;
 }
 
 // Shared world state: things that happen in one player's world are replayed in everyone's.
@@ -53,6 +54,7 @@ namespace WorldSync
 	// order with the loot's.
 	[[nodiscard]] LootScope::HolderFacts                  HolderFactsOf(std::uint32_t a_ref);
 	[[nodiscard]] std::map<std::uint32_t, std::int64_t>   SharedIn(std::uint32_t a_container);
+	[[nodiscard]] std::optional<std::map<std::uint32_t, std::int64_t>> GearIn(std::uint32_t a_container);  // (LootSync::World::Gear)
 	[[nodiscard]] std::set<std::uint32_t>                 AliasedIn(std::uint32_t a_container);
 	// Whether the session shares a_item held in a_container (LootScope's kShared for a take of it, its quest alias aside).
 	[[nodiscard]] bool                                    Shares(std::uint32_t a_container, std::uint32_t a_item);
@@ -189,6 +191,10 @@ namespace WorldSync
 	// the leftover parts it put in). Reported with the frame's other moves. Any thread.
 	void ReportBenchMove(std::uint32_t a_bench, std::uint32_t a_item, std::int32_t a_count);
 
+	// A container our player built was scrapped or stored, and the engine put what it held into a_bench: a friend's move at it
+	// that comes later is made there (LootSync's Scrapped). Main thread.
+	void OwnPieceScrapped(std::uint32_t a_piece, std::uint32_t a_bench);
+
 	// While one lives, what changes in a built container on this thread is our own code's work (a new piece emptied), never
 	// a machine's: nothing of it is reported (MachineShare.h).
 	class OwnContainerWork
@@ -231,6 +237,11 @@ namespace WorldSync
 	void LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
 	void ResyncPointUnread();  // the save has one that can't be read
 	void RevertResyncPoint();
+	// Which of those that wait are our own player's share handed back (ShareRecord.h).
+	[[nodiscard]] std::vector<std::uint8_t> SaveShares();
+	void                                    LoadShares(std::span<const std::uint8_t> a_bytes);
+	void                                    RevertShares();
+	void                                    AddWaiting(std::uint64_t a_session, const std::vector<LootSync::Pending>& a_waiting);  // the weapons and armor among them (Storage::JoinGear)
 
 	// True when remote changes can be applied (in the world, no loading screen).
 	[[nodiscard]] bool InWorld();
