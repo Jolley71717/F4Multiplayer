@@ -125,7 +125,7 @@ one: it is the one called, and its overrides run.
 | DLC01:DLC01_GarageDoorKlaxonScript | 1 (01001C54, the Mechanist's lair) | beside | klaxon lights and sound while the door moves | shared (SIBLINGS) |
 | DLC01:DLC01_MechanistDoorScript | 84 (the Mechanist's lair) | extends | opened in sequence by a door control (DLC01_MechanistDoorControlScript), whose red and green state is each game's, set by DLC01Lair's quest script | shared through the control (`LairDoors`): a door set from outside would disagree with it |
 | DLC01:DLC01_TrackSystemDoor | 24 (the lair's track system) | extends | opened and closed as the track's carts pass, held open while its trigger holds something | not shared: each game's track runs its own |
-| DN017_PrototypeLabDoorScript | 1 (11C90A, Arcjet) | extends | sets DN017 40 and 41, then activates the lab's stinger | not shared: Arcjet's stages are BoS101's (NEVER) |
+| DN017_PrototypeLabDoorScript | 1 (11C90A, Arcjet) | extends | sets DN017 40 and 41, then activates the lab's stinger | not shared: DN017 is repeatable, so QuestSync shares none of its stages, and 40 sets BoS101's 135 and wakes synths |
 | DN103_SetStageOnOpen | 1 (122410, Poseidon Energy) | extends | sets DN103 10, which sets 20: the protectrons wake | not shared: it would move NPCs in the friend's game |
 | DN084_AssaultronDoorScript | 2 (Mass Fusion) | beside | | not shared: NEVER |
 | DLC04:DLC04_GauntletGasDoorScript | 1 (0100C9F8, the Gauntlet) | extends | sets DLC04MQ01Gauntlet 850 | not shared: Nuka-World's story |
@@ -214,6 +214,7 @@ stage below is one-way, done once.
 |---|---|---|
 | 85 quests QuestSync shares | 289 | the friend's game sets the same stage and its fragment opens the same door (MQ203's memories, MS09, RR303, MS17, MQ302, MQ106, MQ102, BoS302B, Creation Club's ccOTMFO4001_Quest, DN121, BoS304...) |
 | DN017 (Arcjet Systems) | 20, 200 | set by BoS101 ("Call to Arms"): 200 unlocks BoS101LoadDoorRef 0807EC |
+| DN017 (Arcjet Systems) | 85 | the engine core's power: both elevators, the control room's door and the lights. Set by a trigger as the player leaves the generator room, so a friend never got it (a report, 2027-01-01; this survey missed it). `ScriptDoors` shares it, with the elevator outside (`ScriptDoors::POWER`) |
 | DN130 (Cambridge Police Station) | 20, 30, 40, 50, 60, 90 | set by BoS100 ("Fire Support"; 20 unlocks the front and roof doors 06EAAA, 06EAFD), BoS101, BoSR01 and BoSR02, BoS201, MQ206, RR303 |
 | BoSEnable, BoSKickOut, BoSDansePostGame, RRKickOut | 4, 1, 1, 1 | set by the Brotherhood's quests (BoS201 to BoS305, BoSM, BoSR), InstMassFusion, RR303 and RR304, BoS302, BoS302B |
 | DN084 (Mass Fusion) | 15, 500 | set by MQ302 750 and BoS303 200 to 220 |

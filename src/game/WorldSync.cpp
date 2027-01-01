@@ -372,6 +372,9 @@ namespace WorldSync
 		// which a stage enables: the stage is shared, and set here once its door is loaded (the Prydwen's at once).
 		ScriptDoors::Book          scriptDoors;
 		ScriptDoors::Flight        flight;              // the Prydwen's arrival, when a friend used the terminal
+		ScriptDoors::Lift          powerLift;           // the elevator outside ArcJet, while its power is on in the session and not here
+		std::array<std::uint32_t, 3> powerRefs{};       // ScriptDoors::POWER's lights on, lights off and panel by this game's IDs
+		std::array<std::uint32_t, ScriptDoors::STORY_GATES.size()> storyGateQuests{};  // ScriptDoors::STORY_GATES' quests by this game's IDs
 		std::uint32_t              arrivalQuest = 0;    // ScriptDoors::ARRIVAL's quest by this game's ID (0: not in this game)
 		std::array<ScriptDoors::StoryDoor, ScriptDoors::STORY_LOCKS.size()> storyDoors;  // the doors a quest's start locks until its scene opens them
 		std::array<std::uint32_t, ScriptDoors::STORY_LOCKS.size()>          storyLockRefs{};    // ... by this game's ID (0: not in this game)
@@ -4326,6 +4329,11 @@ namespace WorldSync
 			}
 			const auto arrival = handler->LookupForm<RE::TESQuest>(ScriptDoors::ARRIVAL.quest, ScriptDoors::ARRIVAL.file);
 			arrivalQuest = arrival ? arrival->GetFormID() : 0;
+			constexpr auto& POWER = ScriptDoors::POWER;
+			powerRefs = { handler->LookupFormID(POWER.lightsOn, POWER.file), handler->LookupFormID(POWER.lightsOff, POWER.file), handler->LookupFormID(POWER.panel, POWER.file) };
+			for (std::size_t i = 0; i < ScriptDoors::STORY_GATES.size(); ++i) {
+				storyGateQuests[i] = handler->LookupFormID(ScriptDoors::STORY_GATES[i].quest, ScriptDoors::STORY_GATES[i].file);
+			}
 			for (std::size_t i = 0; i < ScriptDoors::STORY_LOCKS.size(); ++i) {
 				const auto& row = ScriptDoors::STORY_LOCKS[i];
 				const auto  quest = handler->LookupForm<RE::TESQuest>(row.quest, row.file);
@@ -4419,6 +4427,29 @@ namespace WorldSync
 			}
 		}
 
+		// Whether our own story is where the door's stage may come (ScriptDoors::STORY_GATES); one without a row always is.
+		bool StoryAllows(std::size_t a_door)
+		{
+			const auto gate = ScriptDoors::GateOf(a_door);
+			if (!gate) {
+				return true;
+			}
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(storyGateQuests[static_cast<std::size_t>(gate - ScriptDoors::STORY_GATES.data())]);
+			return quest && std::ranges::any_of(gate->stages, [&](std::uint16_t a_stage) { return QuestStageLayout::IsStageDone(quest, a_stage); });
+		}
+
+		// The elevator outside ArcJet, off in a game whose power isn't on yet: the way to where the power's stage can be set.
+		void LookAtPowerLift(Clock::time_point a_now, bool a_canApply)
+		{
+			const auto panel = SaveGuard::LookUp<RE::TESObjectREFR>(powerRefs[2]);
+			const bool loaded = panel && !panel->IsDeleted() && !panel->IsDisabled() && panel->Get3D() && panel->GetParentCell();
+			const bool wanted = scriptDoors.Pending(ScriptDoors::ARCJET) && StoryAllows(ScriptDoors::ARCJET);
+			if (powerLift.See(wanted, loaded, a_canApply, a_now)) {
+				ConsoleQueue::Run(std::format("{:08X}.cf \"{}\"", powerRefs[2], ScriptDoors::POWER.call));
+				REX::INFO("WorldSync: the elevator outside ArcJet ({:08X}) works here now: the power is on in another player's game", powerRefs[2]);
+			}
+		}
+
 		// Looks at the doors only a quest stage opens, and the Prydwen (ScriptDoors), twice a second: one our player
 		// opened (or our game's flyover moored) is reported (a stage of a quest QuestSync doesn't share), and the
 		// session's are set here once their door is loaded (the Prydwen's at once). The host's game reports those open
@@ -4441,6 +4472,7 @@ namespace WorldSync
 				LookAtStoryLocks(a_now);
 			}
 			LookAtFlight(canApply);
+			LookAtPowerLift(a_now, canApply);
 			for (std::size_t i = 0; i < scriptDoorQuests.size(); ++i) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(scriptDoorQuests[i]);
 				if (!quest) {
@@ -4449,7 +4481,7 @@ namespace WorldSync
 				const auto& door = ScriptDoors::DOORS[i];
 				const auto  ref = SaveGuard::LookUp<RE::TESObjectREFR>(scriptDoorRefs[i]);
 				ScriptDoors::Look look;
-				look.running = (quest->data.flags & StageLog::QUEST_RUNNING) != 0;
+				look.running = (quest->data.flags & StageLog::QUEST_RUNNING) != 0 && StoryAllows(i);
 				look.done = QuestStageLayout::IsStageDone(quest, door.stage);
 				if (door.starts && !look.done && scriptDoors.Pending(i)) {
 					// One just started runs once its scripts are ready (QuestStart::InitPending). Never one that ran before.
@@ -4473,6 +4505,10 @@ namespace WorldSync
 				case ScriptDoors::Act::kSet:
 					// Through the console, as QuestSync sets a friend's stage: the stage's script runs as it did for them.
 					ConsoleQueue::Run(std::format("setstage {:08X} {}", quest->GetFormID(), door.stage));
+					if (i == ScriptDoors::ARCJET) {  // the generator room's lights, which the stage before this one switches
+						ConsoleQueue::Run(std::format("{:08X}.enable", powerRefs[0]));
+						ConsoleQueue::Run(std::format("{:08X}.disable", powerRefs[1]));
+					}
 					++scriptDoorsSet;
 					REX::INFO("WorldSync: {} {} here now (setting {:08X} stage {}, done in another player's game)", door.what, door.state, quest->GetFormID(), door.stage);
 					break;
@@ -5045,6 +5081,8 @@ namespace WorldSync
 				QuestSync::Apply(stage, false);
 			}
 		}
+		// Now, not as the link comes up: what a game tells before the server's welcome is lost.
+		scriptDoors.ReportOwned();
 		REX::INFO("WorldSync: session state: {} dead, {} container changes from #{}, {} pickups, {} doors, {} quest stages",
 			a_state.deadActors.size(), a_state.containerChanges.size(), a_state.containerFirstIndex, a_state.pickedUp.size(),
 			a_state.refStates.size(), std::ranges::count_if(a_state.questStages, [](const Protocol::QuestStage& a_stage) { return !QuestTally::IsMarkNumber(a_stage.stage); }));
@@ -5969,6 +6007,7 @@ namespace WorldSync
 			door.Clear();
 		}
 		scriptDoorsReported = false;
+		powerLift.Clear();
 		nextDoorLook = {};
 		nextDoorPoll = {};  // loadedDoors is kept: the doors still loaded fire no new load event, and the rest are dropped when read
 		doorSweep.clear();

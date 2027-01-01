@@ -37,7 +37,7 @@
 //   - Every other stage that opens a way. docs/script-doors-survey.md read the whole game for them (2026-10-19)
 //     and found none that only opens it: the rest also start scenes, send NPCs out, set objectives or more stages
 //     (DN050, DN102, DN048...), are the story's (DN084, DN136...), are set by a quest QuestSync shares (DN017's
-//     200, DN130's 20), or are set by nothing placed in the world (DN066's 10 and 20; its terminals open the doors).
+//     200, DN130's 20; DN017's 85, ArcJet's power, was missed then and has its row now: POWER), or are set by nothing placed in the world (DN066's 10 and 20; its terminals open the doors).
 //     A door a terminal or a card reader opens is an activator's open state (below), not a stage.
 //   - Any activator's open state (an elevator's doors and car, a call panel: DoorShare), and the open state of the
 //     containers, furniture and markers a player uses (their lids and the like), which WorldSync logs as "opened by
@@ -95,6 +95,7 @@ namespace ScriptDoors
 		bool             loaded = true;  // the stage animates it: set only once it is loaded (an enable needs no 3D)
 		std::uint32_t    effect = 0;     // a reference that is enabled (its 3D loaded, or not yet: the player indoors) means this game's own script is on its way to the stage (the flyover in the air): the session's stage waits for it
 		bool             starts = false;  // the quest isn't in every game from the start: where it never ran it is started for the session's stage
+		bool             owned = false;   // told by whoever has it done as they come into a session, a joiner too (else the host alone): only with a STORY_GATES row
 	};
 
 	// Fallout4.esm's DN142 (Vault 114) 50: Fragment_Stage_0050 calls DN142QuestScript::OpenGearDoor, which plays
@@ -120,6 +121,82 @@ namespace ScriptDoors
 		// and that is each player's own: for a friend who never talked to Pearl it is started here, as hers would. Its first
 		// stage (5) shuts the door behind the front desk and locks it until a scene at the desk opens it (STORY_LOCKS).
 		Door{ "DLCCoast.esm", 0x0003389A, 100, 0x000338E0, "Vault 118's gear door", "open", true, 0, true },
+		// DN017 (ArcJet Systems) 85, the main power of the engine core (ArcjetSystems02), by its control room's door: see POWER.
+		Door{ "Fallout4.esm", 0x00080834, 85, 0x001463ED, "ArcJet's main power", "on", true, 0, false, true },
+	};
+
+	// ArcJet's power (a Nexus report, 2027-01-01: the friend failed the hack, the host did it; the lights, both elevators and the
+	// control room's door came on for the host alone, and with survival on the friend had to climb). Read off Fallout4.esm and
+	// its scripts. The terminal in the generator room (000F9CCE) sets DN017's 80: a timer lights that room
+	// (PowerEnableMarkers[0]), starts the synths' attack (86) and ticks off Call to Arms' goal (BoS101 260). As the player walks
+	// out, a trigger (0011E271, asks for 80) sets 85, whose timer makes both elevators work, opens the control room's door,
+	// wakes the buttons and lights the rest. QuestSync shares BoS101 but not DN017 (repeatable: QuestFilter). So 85 is shared
+	// here. Not 80: its timer would start the attack once more in every game; the lights it switches on are POWER's.
+	// - Only where Call to Arms is past the terminal (STORY_GATES): the terminal's menu is there below DN017's 80 alone, so a
+	//   game given 85 before its own 260 could never start the generators, and its quest would stand still.
+	// - It waits for the door to be loaded: the stage's timer waits for the buttons' 3D, and the cell is reset by DN017's 20
+	//   (Call to Arms 20), which a friend catching up runs first.
+	// - A friend outside can't get to where it loads: BoS101 260 locks the way in from the offices (254) and the other way, the
+	//   elevator on the surface, is off. So that one's panel is switched on by itself once it is loaded (Lift).
+	struct Power
+	{
+		std::string_view             file;
+		std::uint32_t                lightsOn;   // enabled as the stage is set ...
+		std::uint32_t                lightsOff;  // ... and disabled: what the stage before it does besides, in the generator room
+		std::uint32_t                panel;      // the elevator's call button outside (LoadElevatorPanelScript)
+		std::string_view             call;       // the function of its script that switches it on
+	};
+	inline constexpr std::size_t ARCJET = 3;  // its place in DOORS
+	static_assert(DOORS[ARCJET].quest == 0x00080834 && DOORS[ARCJET].owned);
+	inline constexpr Power POWER{ "Fallout4.esm", 0x0011EA6E, 0x0011EA6F, 0x0011D81A, "LoadElevatorPanelScript.MakeElevatorFunctional" };
+
+	// A door's stage that waits until this game's own story is where it may come: any of these stages done.
+	struct StoryGate
+	{
+		std::size_t                  door;  // its place in DOORS
+		std::string_view             file;
+		std::uint32_t                quest;
+		std::array<std::uint16_t, 3> stages;
+	};
+	inline constexpr std::array STORY_GATES{
+		StoryGate{ ARCJET, "Fallout4.esm", 0x0006F5C1, { 260, 455, 555 } },  // BoS101, Call to Arms: the generators started, and its two ends
+	};
+
+	[[nodiscard]] constexpr const StoryGate* GateOf(std::size_t a_door)
+	{
+		for (const auto& gate : STORY_GATES) {
+			if (gate.door == a_door) {
+				return &gate;
+			}
+		}
+		return nullptr;
+	}
+
+	// The elevator outside (POWER's panel): switched on once it has been loaded a moment (its script turns it off as it first
+	// loads), while the power is on in the session and not yet here. Asked once each time it loads.
+	class Lift
+	{
+	public:
+		static constexpr auto SETTLE = std::chrono::seconds(3);
+
+		bool See(bool a_wanted, bool a_loaded, bool a_canApply, Clock::time_point a_now)
+		{
+			if (!a_loaded) {
+				since.reset();
+				asked = false;
+				return false;
+			}
+			if (!since) {
+				since = a_now;
+			}
+			return a_wanted && a_canApply && a_now - *since >= SETTLE && !std::exchange(asked, true);
+		}
+
+		void Clear() { *this = {}; }
+
+	private:
+		std::optional<Clock::time_point> since;
+		bool                             asked = false;
 	};
 
 	// The stage that says the airship is on its way: the terminal enables the effect (DOORS' Prydwen: Door::effect) first,
@@ -194,7 +271,7 @@ namespace ScriptDoors
 	// What the game says of one door at a look.
 	struct Look
 	{
-		bool running = false;     // its quest is in this game and running
+		bool running = false;     // its quest is in this game and running, and its StoryGate (if it has one) is open
 		bool done = false;        // the stage is done here
 		bool doorLoaded = false;  // the door is loaded (has its 3D), so its open animation plays
 		bool canApply = false;    // in the world, out of the opening, no menu pausing scripts
@@ -234,6 +311,14 @@ namespace ScriptDoors
 		{
 			for (auto& door : doors) {
 				door.reportOpen = true;
+			}
+		}
+
+		// A friend's game, let into the session (its world's state came): what it has done of the rows that are everybody's to tell (Door::owned).
+		void ReportOwned()
+		{
+			for (std::size_t i = 0; i < DOORS.size(); ++i) {
+				doors[i].reportOpen = doors[i].reportOpen || DOORS[i].owned;
 			}
 		}
 
