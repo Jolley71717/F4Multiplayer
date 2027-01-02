@@ -55,6 +55,10 @@ namespace Steam
 	// that it refuses messages in an ordinary world (steam/SendQueue.h). What it reads back, or what went wrong.
 	std::string SetSendBuffer(std::optional<std::int32_t> a_kilobytes);
 
+	// A developer command's (`steam rate`): how many KB a second Steam sends to one player, or its own default again (none), so
+	// that what it lets wait stays there long enough to be full.
+	std::string SetSendRate(std::optional<std::int32_t> a_kilobytes);
+
 	// Opens the Steam overlay's invite dialog for the current lobby.
 	bool OpenInviteDialog();
 

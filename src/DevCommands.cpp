@@ -5508,7 +5508,7 @@ namespace DevCommands
 			return Hotkeys::Describe();
 		}
 
-		// steam [invite | join <lobby or Steam ID> | friends | refresh | selftest send|recv | buffer <KB>|default]
+		// steam [invite | join <lobby or Steam ID> | friends | refresh | selftest send|recv | buffer <KB>|default | rate <KB/s>|default]
 		// buffer: what Steam lets wait for one player, set small before anyone joins so that it refuses messages (steam/SendQueue.h).
 		std::string SteamCommand(std::string_view a_args)
 		{
@@ -5534,15 +5534,14 @@ namespace DevCommands
 			if (args[0] == "selftest" && args.size() > 1) {
 				return Steam::SelfTest(args[1] == "send");
 			}
-			if (args[0] == "buffer" && args.size() == 2) {
-				if (args[1] == "default") {
-					return Steam::SetSendBuffer(std::nullopt);
+			if ((args[0] == "buffer" || args[0] == "rate") && args.size() == 2) {
+				std::optional<std::int32_t> kilobytes;
+				if (args[1] != "default") {
+					std::from_chars(args[1].data(), args[1].data() + args[1].size(), kilobytes.emplace(0));
 				}
-				std::int32_t kilobytes = 0;
-				std::from_chars(args[1].data(), args[1].data() + args[1].size(), kilobytes);
-				return Steam::SetSendBuffer(kilobytes);
+				return args[0] == "buffer" ? Steam::SetSendBuffer(kilobytes) : Steam::SetSendRate(kilobytes);
 			}
-			return "error: usage: steam [invite | join <id> | friends | refresh | selftest send|recv | buffer <KB>|default]";
+			return "error: usage: steam [invite | join <id> | friends | refresh | selftest send|recv | buffer <KB>|default | rate <KB/s>|default]";
 		}
 
 		// mpmenu [open | close | panel | box | press <buttonIndex> | type <text> | mouse <x> <y> [click]]: the multiplayer menu, driven without the keyboard. type is for the password page. open is
