@@ -785,6 +785,7 @@ namespace WorkshopSync
 
 		SettlementRunners::Reporter ownSent;           // what the server was told that our player owns
 		Clock::time_point           nextOwnRound{};
+		std::set<std::uint32_t>     unplacedSaid;      // workbenches whose missing place the log has named. The main thread
 		std::mutex                  runnersLock;
 		SettlementRunners::Table    runners;           // under runnersLock
 		bool                        lookAgain = false;  // the attached cells are looked over again for what our player built
@@ -834,6 +835,18 @@ namespace WorkshopSync
 			return Serves() || (RuleOn() && HostRules::InSession() && RunsAny());
 		}
 
+		// Where a workbench stands, loaded or not. The engine takes the parent cell from a reference whose cell unloads, a persistent
+		// one's too (+4E8760, ID 2200617: SetParentCell(null), slot BF, +517350, ID 2201169); the cell it is saved with is still
+		// known then (slot BE, +517320, ID 2201168): for one outside its worldspace's persistent cell, which names the worldspace.
+		Protocol::OwnSettlement PlaceOfBench(const RE::TESObjectREFR& a_bench)
+		{
+			const auto  parent = a_bench.GetParentCell();
+			const auto  cell = parent ? parent : a_bench.GetSaveParentCell();
+			const auto& at = a_bench.data.location;
+			const bool  inside = cell && cell->IsInterior();
+			return { a_bench.GetFormID(), inside ? cell->GetFormID() : 0, !inside && cell && cell->worldSpace ? cell->worldSpace->GetFormID() : 0, at.x, at.y, at.z };
+		}
+
 		void OwnSettlementsRound(Clock::time_point a_now)
 		{
 			if (a_now < nextOwnRound || !RuleOn() || !HostRules::InSession()) {
@@ -843,11 +856,16 @@ namespace WorkshopSync
 			std::vector<Protocol::OwnSettlement> owned;
 			for (const auto& bench : AllBenches()) {
 				if (OwnBench(bench.get())) {
-					const auto at = SpotOfRef(*bench);
-					owned.push_back({ bench->GetFormID(), at.cell, at.worldspace, at.x, at.y, at.z });
+					owned.push_back(PlaceOfBench(*bench));
 				}
 			}
-			if (const auto told = ownSent.Round(std::move(owned))) {
+			const auto told = ownSent.Round(std::move(owned), a_now);
+			for (const auto bench : ownSent.Unplaced()) {
+				if (unplacedSaid.insert(bench).second) {
+					REX::WARN("WorkshopSync: our settlement of workbench {:08X} has no place to read yet: the list of ours waits for it, {} s at most", bench, SettlementRunners::Reporter::HOLD.count());
+				}
+			}
+			if (told) {
 				REX::INFO("WorkshopSync: the settlements our player owns, told to the server: {}", told->owned.size());
 				PushShared(Protocol::Encode(*told));
 			}

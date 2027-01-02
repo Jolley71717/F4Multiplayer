@@ -1,0 +1,29 @@
+# pieces-while-away.plan: what two players built at a settlement both own still stands in both games after everybody left and came back.
+#
+# REPORT   Nexus, 0.49.0, five players, a new game: all leave a settlement, come back, and pieces are gone for some of them.
+# CLAIM    Nothing is gone, for either player, and no friend becomes the one who runs the host's settlement.
+# ORDER    Both own Sanctuary, and build. The host leaves first, then the friend. The friend comes back first, then the host. TRIPS times, as
+#          the server has up to 5 s to hear the friend's list after they left, and where in those it falls is chance.
+# ELSE     VOID when Sanctuary's area did not unload for both, as then nothing was tried.
+# ALSO     A look, no check: whether the friend comes to own the host's Sanctuary in their own game by using its armor workbench
+#          (WorkbenchScript asks WorkshopScript.CheckOwnership), with no console help.
+# REAL     One piece of the host's and the friend's only one: each player's walk to the workbench, and the build menu, all by the controller.
+# SAVES    None, in either game.
+# SET-UP   By console and the dev channel, said so: who owns Sanctuary, three of the host's pieces (made and then finished
+#          with the game's own steps), the use of the bench, and the travels (Game.FastTravel, the map's own travel without the map).
+title  What you built stays when everybody leaves and comes back
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'WorkshopSync: .*(is run by|our player owns|has no place|put away|let go)|server: .*(run by|runs the settlement|out of the session)'
+
+step away
+need vm 'net status' 'status=joined' rejoin
+need host rules 'sharedWorkshop=true'
+run repro/pieces-while-away.sh
+expect exit 0 -- every piece stands in both games after each way out and back
+expect host none 'server: player [0-9]+.s game runs the settlement of workbench 000250FE now'
+expect host none 'server: [0-9]+ pieces of player [0-9]+.s at workbench 000250FE are out of the session'
+
+final
+expect host none 'Save: .* written \(' -- no save on the host in the whole run
