@@ -13,10 +13,10 @@
 (* What each constant turns on is a rule the code has to have; the configs *)
 (* with one of them off show what goes wrong without it.                   *)
 (*                                                                         *)
-(* Not here: what lies on the corpse (KillLoot.tla), movement, and the     *)
-(* maker loading a save (it leaves the world as it leaves the session).    *)
+(* Not here: what lies on the corpse (KillLoot.tla), movement, and a save  *)
+(* at the maker (the game stands still for it, and nobody is told).        *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, TLC
 
 CONSTANTS
   Maker, Friends, Nobody,
@@ -24,9 +24,11 @@ CONSTANTS
   GivesBack,       \* a game told it runs the NPC with no effect of its own on it gives it back
   AsksAgain,       \* a game whose effect is on the NPC asks again when it is back with its maker
   KeepsDeath,      \* the maker's game remembers the death of an NPC that is unloaded there
+  LoadEndsLoan,    \* the maker's game says at a load that its spawns are over, a lent one too
   MaxPress, MaxUnload, MaxLoad, MaxLeave
 
 Players == {Maker} \cup Friends
+Symmetry == Permutations(Friends)
 
 VARIABLES
   up, toS, toC,                    \* who is here; the channels to and from the server
@@ -110,6 +112,18 @@ FriendLoads(f) ==
   /\ Tell(f, Msg("loaded"))
   /\ UNCHANGED <<up, toC, server, here, shared, twice, presses, unloads, leaves>>
 
+\* The maker loads a save: its book is empty, and the NPC stands in the loaded world as it stood before, never lent.
+\* Today its game says so of the NPCs it runs; one that another game runs is not among them.
+MakerLoads ==
+  /\ up[Maker] /\ loads < MaxLoad
+  /\ loads' = loads + 1
+  /\ here' = TRUE /\ shared' = FALSE
+  /\ sees' = [sees EXCEPT ![Maker] = Maker]
+  /\ eff' = [eff EXCEPT ![Maker] = FALSE]
+  /\ dead' = [dead EXCEPT ![Maker] = FALSE]
+  /\ IF shared /\ (LoadEndsLoan \/ sees[Maker] = Maker) THEN Tell(Maker, Msg("over")) ELSE UNCHANGED toS
+  /\ UNCHANGED <<up, toC, server, twice, presses, unloads, leaves>>
+
 -----------------------------------------------------------------------------
 (* The server *)
 
@@ -148,6 +162,8 @@ Serve(p) ==
                IF ~spawn THEN UNCHANGED <<server, toC>>
                ELSE IF runner = Maker THEN Over(toC) /\ UNCHANGED deaths
                ELSE away' = TRUE /\ UNCHANGED <<spawn, runner, deaths, toC>>
+          [] m.t = "over" ->
+               IF spawn THEN Over(toC) /\ UNCHANGED deaths ELSE UNCHANGED <<server, toC>>
           [] m.t = "here" ->
                away' = FALSE /\ UNCHANGED <<spawn, runner, deaths, toC>>
           [] m.t = "share" ->
@@ -211,7 +227,7 @@ Hear(p) ==
 Next ==
   \/ \E p \in Players : Press(p) \/ EffectEnds(p) \/ Dies(p) \/ Serve(p) \/ Leave(p) \/ Hear(p)
   \/ \E f \in Friends : FriendLoads(f)
-  \/ Unload \/ Return \/ Share
+  \/ Unload \/ Return \/ Share \/ MakerLoads
 
 Spec == Init /\ [][Next]_vars
 
