@@ -670,6 +670,7 @@ menu.beta_quest_classifier = [beta] Clasificador de misiones
 menu.beta_quest_classifier_what = experimental: evalúa las misiones de tus otros mods según sus scripts y guarda sus veredictos en el registro; todavía no cambia nada (toma efecto en la próxima carga)
 menu.max_players = Jugadores
 menu.max_players_what = cuántos pueden estar en la sesión, tú incluido (opción del anfitrión, al instante)
+menu.max_players_what_big = cuántos pueden estar en la sesión, tú incluido (opción del anfitrión, al instante); un grupo tan grande necesita que el anfitrión tenga una buena velocidad de subida, unos 10 Mbit/s
 menu.save_session = Conservar la sesión
 menu.save_session_what = el mundo compartido se guarda y continúa la próxima vez que hospedes a este personaje (opción del anfitrión, al instante)
 menu.real_time_vats = VATS en tiempo real
