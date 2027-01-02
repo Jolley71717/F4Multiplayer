@@ -440,3 +440,4 @@ NpcLoan_NoGiveBack.cfg            NpcLoan        5   violates LentForAnEffect
 NpcLoan_NoAskAgain.cfg            NpcLoan        5   violates CalmIsRun
 NpcLoan_NoDeath.cfg               NpcLoan        5   violates DeadAtMaker
 NpcLoan_NoLoadEnd.cfg             NpcLoan        5   violates NoGhost
+NpcLoan_NoGranted.cfg             NpcLoan        10  violates NoGhost

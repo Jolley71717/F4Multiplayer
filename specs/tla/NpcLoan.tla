@@ -25,6 +25,7 @@ CONSTANTS
   AsksAgain,       \* a game whose effect is on the NPC asks again when it is back with its maker
   KeepsDeath,      \* the maker's game remembers the death of an NPC that is unloaded there
   LoadEndsLoan,    \* the maker's game says at a load that its spawns are over, a lent one too
+  GrantedFirst,    \* and takes it for a loan only once its share was granted
   MaxPress, MaxUnload, MaxLoad, MaxLeave
 
 Players == {Maker} \cup Friends
@@ -193,8 +194,15 @@ Leave(p) ==
 
 HearMaker(m) ==
   \* Word of one it does not hold as granted is of a world before (Spawns::ApplyDeath finds no NPC of ours under it).
-  IF (m.t = "died" /\ sees[Maker] = Nobody) \/ (m.t = "state" /\ m.spawn /\ ~shared)
+  IF (m.t = "died" /\ sees[Maker] = Nobody) \/ (m.t = "state" /\ m.spawn /\ ~shared /\ m.runner # Maker)
     THEN UNCHANGED <<sees, eff, dead, here, shared, twice, toS>>
+  \* Granted one it does not hold any more: NpcSync's scan finds nothing loaded under it and releases it.
+  ELSE IF m.t = "state" /\ m.spawn /\ ~shared
+    THEN /\ Tell(Maker, Msg("over")) /\ UNCHANGED <<sees, eff, dead, here, shared, twice>>
+  \* Another runner's name is a loan only for one granted to it before. For one it has just shared it is a refusal, or
+  \* the late word of a loan from before its load.
+  ELSE IF m.t = "state" /\ m.spawn /\ m.runner # Maker /\ sees[Maker] = Nobody /\ GrantedFirst
+    THEN /\ shared' = FALSE /\ UNCHANGED <<sees, eff, dead, here, twice, toS>>
   ELSE IF m.t = "died"
     THEN /\ dead' = [dead EXCEPT ![Maker] = @ \/ here \/ KeepsDeath]
          /\ eff' = [eff EXCEPT ![Maker] = FALSE]
