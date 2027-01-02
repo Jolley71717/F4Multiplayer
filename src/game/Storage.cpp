@@ -1208,7 +1208,8 @@ namespace Storage
 			std::uint32_t shown = 0;
 			if (side.Shared() && !menuOn && bench.menu == BenchMenu::kNone && !OpenMenus::Open(OpenMenus::Menu::kContainer)) {
 				shown = QuickList::Container();
-				if (shown != 0 && (KeeperOf(shown) != Keeper::kFriend || SharedBench(shown))) {
+				const auto ref = shown != 0 ? Ref(shown) : nullptr;
+				if (!ref || !side.MayLook(shown, WorkshopSync::IsWorkbenchAnchor(ref), [](std::uint32_t a_id) { return WorldSync::Loot().Ours(a_id); })) {
 					shown = 0;
 				}
 			}

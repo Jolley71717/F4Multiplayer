@@ -80,7 +80,8 @@ take)
 	say "LOOK: take and away: the friend has $(n_has vm) and $(n_has vm "$AMMO"), the host's box $(n_box host) and $(n_box host "$AMMO")"
 	[ "$t $a" = "2 20" ] && _holds vm 0 && _holds vm 0 "$AMMO" || bad "one too many or too few" ;;
 own)
-	empty; stock 1; away; dc vm "console $BOX.additem $GUN 1" >/dev/null; sleep 2; _holds vm 1 || void "the friend's copy holds $(n_box vm), not their one gun"; l=$(looks)
+	empty; stock 1; away; l=$(looks); look vm; wait_for 4 _viewed && _holds vm 1 && [ "$(looks)" -gt "$l" ] || void "a look at the box without the friend's gun opened no view: nothing would be proven"
+	away; wait_for 3 _unviewed || void "the view is still open"; dc vm "console $BOX.additem $GUN 1" >/dev/null; sleep 2; _holds vm 1 || void "the friend's copy holds $(n_box vm), not their one gun"; l=$(looks)
 	for i in 1 2 3; do look vm; sleep 3; _viewed && bad "look $i opened a view"; _holds vm 1 || bad "look $i: the friend's copy holds $(n_box vm)"; away; done
 	say "LOOK: own: three looks, $(($(looks) - l)) views; the friend's own gun lies there, the host's box holds $(n_box host)"
 	[ "$(looks)" = "$l" ] && _holds host 1 && [ "$(n_has vm)" = 0 ] || bad "something moved"

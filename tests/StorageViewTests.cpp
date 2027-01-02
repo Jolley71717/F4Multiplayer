@@ -820,6 +820,19 @@ TEST("storage view: a container the host's game gave back is nobody's: no owner,
 	CHECK(host.KeepsBench(CHEST));
 }
 
+TEST("storage view: the quick list may view a box a friend keeps, and no workbench, none of ours and none that isn't shared")
+{
+	constexpr std::uint32_t BENCH = 0x000250FE, NOBODYS = 0x0001A2B3;
+	Side side = Friend();  // CHEST is a friend's
+	side.Owners(Owned(BENCH, FRIEND));
+	side.Owners(Owned(BOX, US));
+	CHECK(side.KeepsBench(CHEST));  // it asks the owner table alone: it can't tell a box from a workbench
+	CHECK(side.MayLook(CHEST, false, ours));
+	CHECK(!side.MayLook(BENCH, true, ours));
+	CHECK(!side.MayLook(BOX, false, ours));
+	CHECK(!side.MayLook(NOBODYS, false, ours));
+}
+
 TEST("storage view: a friend's view of a container given back ends as one the server closed, once")
 {
 	Engine engine;

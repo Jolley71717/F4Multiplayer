@@ -394,6 +394,13 @@ namespace StorageView
 			return Keeper::kNone;
 		}
 
+		// Whether the quick list at a container may view it: a friend's game keeps it, and it is no settlement's workbench (a_workbench,
+		// a fact of the reference: the owner table names kept workbenches and boxes alike).
+		[[nodiscard]] bool MayLook(std::uint32_t a_container, bool a_workbench, const std::function<bool(std::uint32_t)>& a_ours) const
+		{
+			return !a_workbench && KeeperOf(a_container, a_ours) == Keeper::kFriend;
+		}
+
 		// Whether a settlement's workbench is shared storage here (LootScope's sharedBench): a game keeps it for the session (the
 		// owner table names it), or ours is the host's and lists it (a_listing: the listing that claims it is being made). Any
 		// other workbench stays each player's own, as with the rule off.
