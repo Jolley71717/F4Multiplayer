@@ -35,12 +35,13 @@ VARIABLES
   spawn, runner, away, deaths,     \* the server's: is it held, who runs it, is it unloaded at its maker, deaths taken
   sees, eff, dead,                 \* each game's: who runs it, is an effect of our player's on it, is it dead here
   here, shared, twice,             \* the maker's: is it loaded, does our book hold it as shared, was it shared a second time beside the first
-  presses, unloads, loads, leaves
+  presses, unloads, loads, leaves,
+  reloaded                         \* the maker loaded: whoever died before may live again, in its world
 
 server  == <<spawn, runner, away, deaths>>
 games   == <<sees, eff, dead, here, shared, twice>>
 budgets == <<presses, unloads, loads, leaves>>
-vars    == <<up, toS, toC, server, games, budgets>>
+vars    == <<up, toS, toC, server, games, budgets, reloaded>>
 
 State(s, r) == [t |-> "state", spawn |-> s, runner |-> r]
 Msg(k)      == [t |-> k, spawn |-> FALSE, runner |-> Nobody]
@@ -51,7 +52,7 @@ Init ==
   /\ spawn = TRUE /\ runner = Maker /\ away = FALSE /\ deaths = 0
   /\ sees = [p \in Players |-> Maker] /\ eff = [p \in Players |-> FALSE] /\ dead = [p \in Players |-> FALSE]
   /\ here = TRUE /\ shared = TRUE /\ twice = FALSE
-  /\ presses = 0 /\ unloads = 0 /\ loads = 0 /\ leaves = 0
+  /\ presses = 0 /\ unloads = 0 /\ loads = 0 /\ leaves = 0 /\ reloaded = FALSE
 
 Tell(p, m) == toS' = [toS EXCEPT ![p] = Append(@, m)]
 \* The NPC stands alive in that player's game.
@@ -116,7 +117,7 @@ FriendLoads(f) ==
 \* Today its game says so of the NPCs it runs; one that another game runs is not among them.
 MakerLoads ==
   /\ up[Maker] /\ loads < MaxLoad
-  /\ loads' = loads + 1
+  /\ loads' = loads + 1 /\ reloaded' = TRUE
   /\ here' = TRUE /\ shared' = FALSE
   /\ sees' = [sees EXCEPT ![Maker] = Maker]
   /\ eff' = [eff EXCEPT ![Maker] = FALSE]
@@ -224,10 +225,12 @@ Hear(p) ==
   /\ IF p = Maker THEN HearMaker(Head(toC[p])) ELSE HearFriend(p, Head(toC[p]))
   /\ UNCHANGED <<up, server, budgets>>
 
-Next ==
+Others ==
   \/ \E p \in Players : Press(p) \/ EffectEnds(p) \/ Dies(p) \/ Serve(p) \/ Leave(p) \/ Hear(p)
   \/ \E f \in Friends : FriendLoads(f)
-  \/ Unload \/ Return \/ Share \/ MakerLoads
+  \/ Unload \/ Return \/ Share
+
+Next == (Others /\ UNCHANGED reloaded) \/ MakerLoads
 
 Spec == Init /\ [][Next]_vars
 
@@ -247,6 +250,6 @@ LentForAnEffect == (AtRest /\ spawn /\ runner # Maker) => eff[runner]
 \* A friend's effect is never on an NPC that its maker's game runs: the maker's would fight on.
 CalmIsRun == (AtRest /\ spawn /\ \E f \in Friends : up[f] /\ eff[f]) => runner # Maker
 \* It dies once, and is dead for its maker.
-DiesOnce == deaths <= 1
-DeadAtMaker == (AtRest /\ up[Maker] /\ deaths > 0) => dead[Maker]
+DiesOnce == ~reloaded => deaths <= 1
+DeadAtMaker == (AtRest /\ up[Maker] /\ ~reloaded /\ deaths > 0) => dead[Maker]
 =============================================================================
