@@ -3754,6 +3754,7 @@ namespace Session
 		{
 			VehicleModels::Frame();
 			PassengerSeat::Frame();
+			PickPast::Frame();
 		}
 
 		void DoAnimations(Clock::time_point)

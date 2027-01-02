@@ -1,9 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <optional>
+#include <span>
+#include <vector>
 
 // The crosshair on a friend who stands in front of something: what is behind them wins. Players who loot together stand in
 // each other's way, and E on the friend opened the window to give them something, where the chest was meant. The engine's
@@ -24,11 +29,66 @@ namespace PickPast
 		bool targeting = false; // ... or in VATS
 	};
 
-	// Whether to look behind them.
-	[[nodiscard]] constexpr bool Looks(const Friend& a_friend)
+	// What is done with the crosshair on them: looked past, or left on them and why.
+	enum class Word : std::uint8_t
 	{
-		return a_friend.standIn && !a_friend.downed && !a_friend.rides && !a_friend.building && !a_friend.targeting;
+		kPast,
+		kNoFriend,
+		kDowned,
+		kRides,
+		kBuilding,
+		kTargeting,
+		kCount
+	};
+
+	[[nodiscard]] constexpr Word WordOn(const Friend& a_friend)
+	{
+		return !a_friend.standIn   ? Word::kNoFriend
+		     : a_friend.downed    ? Word::kDowned
+		     : a_friend.rides     ? Word::kRides
+		     : a_friend.building  ? Word::kBuilding
+		     : a_friend.targeting ? Word::kTargeting
+		                          : Word::kPast;
 	}
+
+	// Whether to look behind them.
+	[[nodiscard]] constexpr bool Looks(const Friend& a_friend) { return WordOn(a_friend) == Word::kPast; }
+
+	// The word on each friend's stand-in, by its form ID. The game picks in a job of its own, on whichever thread takes it,
+	// and what we know of the friends is the main thread's: so that writes the words down once a frame, and the pick reads
+	// them here. One frame old at most. The lock is held for a copy or a search of a few numbers and nothing else.
+	class Words
+	{
+	public:
+		struct Entry
+		{
+			std::uint32_t figure = 0;
+			Word          word = Word::kNoFriend;
+		};
+
+		// In place of all there were.
+		void Set(std::span<const Entry> a_entries)
+		{
+			const std::scoped_lock l{ lock };
+			entries.assign(a_entries.begin(), a_entries.end());
+			any.store(!entries.empty(), std::memory_order_release);
+		}
+
+		// Whether there is any: asked at every pick, without the lock.
+		[[nodiscard]] bool Any() const { return any.load(std::memory_order_acquire); }
+
+		[[nodiscard]] Word On(std::uint32_t a_figure) const
+		{
+			const std::scoped_lock l{ lock };
+			const auto             it = std::ranges::find(entries, a_figure, &Entry::figure);
+			return it != entries.end() ? it->word : Word::kNoFriend;
+		}
+
+	private:
+		mutable std::mutex lock;
+		std::vector<Entry> entries;
+		std::atomic<bool>  any{ false };
+	};
 
 	// What the second pick ended on, as the engine gives it.
 	struct Found

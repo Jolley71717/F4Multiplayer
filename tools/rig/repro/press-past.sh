@@ -48,24 +48,31 @@ press() {
 	say "$1: the prompt '$PROMPT', E opened $OPENED ($(dc host presspast))"; [ "$OPENED" = nothing ] || shut; sleep 1
 }
 is_box() { grep -qi toolbox <<<"$PROMPT"; }
+# places: where the host, the friend's body, the toolbox and the wall ($W) stand in the host's game
+places() { local r; say "places: the host $(dc host pos | cut -c1-120)"; for r in "$B" "$C" ${W:-}; do say "  $(dc host "refinfo $r" | cut -c1-240)"; done; }
 # in_the_way <label>: with the old way the same press must find the friend, or the scene shows nothing
 in_the_way() {
 	dc host "presspast off" >/dev/null; dc host "turnto $C 300 aim" >/dev/null; sleep 1; rcross host; say "$1: with presspast off the prompt is '$CROSS_NAME'"
-	dc host "presspast on" >/dev/null; [ -n "$CROSS_NAME" ] && ! grep -qi toolbox <<<"$CROSS_NAME" || verdict VOID "$BAD $1: the friend isn't between the host and the toolbox"
+	places; dc host "presspast on" >/dev/null; [ -n "$CROSS_NAME" ] && ! grep -qi toolbox <<<"$CROSS_NAME"
 }
 
-in_the_way "a chest behind the friend"; press "a chest behind the friend"
+in_the_way "a chest behind the friend" || verdict VOID "the friend isn't between the host and the toolbox"
+press "a chest behind the friend"
 is_box || bad "the prompt named '$PROMPT', not the toolbox behind the friend"; [ "$OPENED" = box ] || bad "E opened $OPENED, not the toolbox behind the friend"
 
-WALLSAID="the wall's part was not run (no WALL given)"
+WALLSAID="the wall's part was not run (no WALL given)"; NOWALL=""; W=""
 if [ -n "$WALL" ]; then
 	S0=$(dc host "refs 36 400" | grep -oE 'FF[0-9A-F]{6}' | sort -u); dc host "console player.placeatme $WALL" >/dev/null; sleep 2
 	W=$(comm -13 <(echo "$S0") <(dc host "refs 36 400" | grep -oE 'FF[0-9A-F]{6}' | sort -u) | head -1); [ -n "$W" ] || verdict VOID "$BAD the wall $WALL was not made"; MADE="$MADE $W"
 	# shellcheck disable=SC2046
 	move host $(on_line "$WALL_AT") "$HZ" "$W"; dc host "console $W.setangle z $YAW" >/dev/null; sleep 1
-	in_the_way "a wall between"; press "a wall between"
-	is_box && bad "the prompt named the toolbox through a wall"; [ "$OPENED" = give ] || bad "with a wall behind the friend E opened $OPENED, not the window to give"
-	gone "$W"; WALLSAID="a wall keeps the chest behind it"
+	if in_the_way "a wall between"; then
+		press "a wall between"; WALLSAID="a wall keeps the chest behind it"
+		is_box && bad "the prompt named the toolbox through a wall"; [ "$OPENED" = give ] || bad "with a wall behind the friend E opened $OPENED, not the window to give"
+	else
+		NOWALL=1; WALLSAID="the wall's part was not reached: the wall or a step aside kept the crosshair off the friend (see places)"
+	fi
+	gone "$W"
 fi
 
 # Nothing behind: the toolbox is taken away, the look goes to the friend
@@ -73,6 +80,7 @@ dc host "console $C.disable" >/dev/null; sleep 1; dc host "turnto $B 300 aim" >/
 rmark host press; rkey host "$VK_E" 100
 if wait_for 5 in_menu; then rsince host press | grep -q 'Trades: the window asked for' && OPENED=give || OPENED=another; shut; else OPENED=nothing; fi
 say "nothing behind the friend: the prompt '$PROMPT', E opened $OPENED"; [ "$OPENED" = give ] || bad "with nothing behind the friend E opened $OPENED, not the window to give"
-say "perf: $(dc host 'perf Pick past a friend' | cut -c1-200)"
-[ -z "$BAD" ] || verdict YES "$BAD"
+say "the picker: $(dc host presspast)"
+[ -z "$BAD" ] || verdict YES "$BAD ($WALLSAID)"
+[ -z "$NOWALL" ] || verdict VOID "the chest behind a friend and the friend alone went as said, but $WALLSAID"
 verdict NO "the chest behind a friend opens and the prompt names it; with nothing there the give window opens; $WALLSAID"

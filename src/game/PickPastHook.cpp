@@ -3,20 +3,21 @@
 #include "MainThread.h"
 #include "game/HookChain.h"
 #include "game/OpenMenus.h"
-#include "game/Perf.h"
 #include "game/PickPast.h"
-#include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/Rides.h"
 #include "game/VehicleModels.h"
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <format>
+#include <vector>
 
-// How the picker goes about it (+994B80), read in 1.11.240: the player's update calls it once a frame with the camera's place
-// and direction. It casts as far as the game lets a press reach, sorts what was met by distance and goes through it. An
+// How the picker goes about it (+994B80), read in 1.11.240: the player's update (+D70BE0) calls it once a frame with the
+// camera's place and direction. That update is a job of the frame's job list ("AutoAim_PickRef", +BD5980), so it runs on
+// whichever thread takes it and mostly not on the main one: the hooks here read nothing of ours but Words. It casts as far as the game lets a press reach, sorts what was met by distance and goes through it. An
 // actor is asked about first (+997330), and one that doesn't count is passed over as if it weren't there, for the fuzzy look
 // around the crosshair too. The reach is set anew on each run and the result goes out at one place (+994570), so a second
 // run changes nothing but that result.
@@ -49,23 +50,36 @@ namespace PickPast
 		std::atomic<bool>          told{ false };    // the session's first look past a friend is logged
 		std::atomic<std::uint32_t> looks{ 0 };       // second runs
 		std::atomic<std::uint32_t> wentPast{ 0 };    // ...whose result took the friend's place
+		std::atomic<std::uint32_t> slowest{ 0 };     // ...and the longest of them, in microseconds
 
-		// Whether a_actor is a friend's stand-in to look past now. Main thread.
-		bool LooksPast(RE::Actor* a_actor)
+		Words words;
+
+		// Why there was no second run, for the dev channel: picks with friends about, those on another thread than the main
+		// one, those that ended on nothing and on no actor, and the words on the actors they ended on.
+		std::atomic<std::uint32_t>                                                  picks{ 0 };
+		std::atomic<std::uint32_t>                                                  onOtherThreads{ 0 };
+		std::atomic<std::uint32_t>                                                  onNothing{ 0 };
+		std::atomic<std::uint32_t>                                                  onNoActor{ 0 };
+		std::array<std::atomic<std::uint32_t>, static_cast<std::size_t>(Word::kCount)> said{};
+
+		void Count(std::atomic<std::uint32_t>& a_count) { a_count.fetch_add(1, std::memory_order_relaxed); }
+
+		[[nodiscard]] std::uint32_t Said(Word a_word) { return said[static_cast<std::size_t>(a_word)].load(std::memory_order_relaxed); }
+
+		// Whether the pick, which ended on a_first, is run again. Any thread.
+		bool LooksPast(const RE::TESObjectREFR* a_first)
 		{
-			if (!a_actor || !Puppets::IsPuppet(a_actor)) {
+			if (!a_first) {
+				Count(onNothing);
 				return false;
 			}
-			const auto id = a_actor->GetFormID();
-			const auto friendId = RemotePlayers::PlayerIdFor(id);
-			const auto vats = RE::VATS::GetSingleton();
-			return Looks(Friend{
-				.standIn = friendId != 0,
-				.downed = !RemotePlayers::Up(friendId),
-				.rides = Rides::FriendRides(friendId) || Rides::WeRide() || VehicleModels::SitsInOne(id),
-				.building = OpenMenus::Open(OpenMenus::Menu::kWorkshop),
-				.targeting = OpenMenus::Open(OpenMenus::Menu::kVats) || (vats && vats->mode.any(RE::VATS::VATS_MODE_ENUM::kPlayback)),
-			});
+			if (!a_first->Is(RE::ENUM_FORM_ID::kACHR)) {
+				Count(onNoActor);
+				return false;
+			}
+			const auto word = words.On(a_first->GetFormID());
+			Count(said[static_cast<std::size_t>(word)]);
+			return word == Word::kPast;
 		}
 
 		RE::NiPointer<RE::TESObjectREFR> PickedOf(const Result& a_result)
@@ -130,35 +144,42 @@ namespace PickPast
 
 		bool CountsHook(void* a_caster, RE::Actor* a_actor)
 		{
-			return !(looking && looking->LooksBehind() && LooksPast(a_actor)) && originalCounts(a_caster, a_actor);
+			return !(looking && looking->LooksBehind() && a_actor && words.On(a_actor->GetFormID()) == Word::kPast) && originalCounts(a_caster, a_actor);
 		}
 
 		void PickHook(void* a_caster, void* a_world, const float* a_from, const float* a_direction, std::uint32_t a_group)
 		{
-			if (!on.load(std::memory_order_relaxed) || !MainThread::IsMain() || !RemotePlayers::Any()) {
+			if (!on.load(std::memory_order_relaxed) || !words.Any()) {
 				originalPick(a_caster, a_world, a_from, a_direction, a_group);
 				return;
+			}
+			Count(picks);
+			if (!MainThread::IsMain()) {
+				Count(onOtherThreads);
 			}
 			Look<Result> look;
 			looking = &look;
 			originalPick(a_caster, a_world, a_from, a_direction, a_group);
 			bool       wins = false;
 			const auto first = look.Front() ? PickedOf(*look.Front()) : nullptr;
-			const auto inFront = first ? first->As<RE::Actor>() : nullptr;
-			if (LooksPast(inFront)) {
-				static const Perf::Part part = Perf::Named("Pick past a friend");
-				const Perf::Scope       timed{ part };
+			if (LooksPast(first.get())) {
+				const auto start = std::chrono::steady_clock::now();
 				look.LookBehind();
 				originalPick(a_caster, a_world, a_from, a_direction, a_group);
-				looks.fetch_add(1, std::memory_order_relaxed);
+				Count(looks);
 				const auto behind = look.Behind() ? PickedOf(*look.Behind()) : nullptr;
 				wins = Wins(FoundIn(behind.get()));
 				if (wins) {
-					wentPast.fetch_add(1, std::memory_order_relaxed);
+					Count(wentPast);
 					if (!told.exchange(true)) {
-						REX::INFO("PickPast: the crosshair goes past friend's stand-in {:08X} to {:08X} behind it (the first time in this session)", inFront->GetFormID(),
+						REX::INFO("PickPast: the crosshair goes past friend's stand-in {:08X} to {:08X} behind it (the first time in this session)", first->GetFormID(),
 							behind->GetFormID());
 					}
+				}
+				// (One pick at a time: the game has one such job a frame.)
+				const auto took = static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+				if (took > slowest.load(std::memory_order_relaxed)) {
+					slowest.store(took, std::memory_order_relaxed);
 				}
 			}
 			looking = nullptr;
@@ -215,9 +236,37 @@ namespace PickPast
 		return true;
 	}
 
+	void Frame()
+	{
+		MainThread::Assert("PickPast: the words on the friends");
+		if (!installed) {
+			return;
+		}
+		static std::vector<Words::Entry> entries;
+		entries.clear();
+		if (RemotePlayers::Any()) {
+			const auto vats = RE::VATS::GetSingleton();
+			const bool weRide = Rides::WeRide();
+			const bool building = OpenMenus::Open(OpenMenus::Menu::kWorkshop);
+			const bool targeting = OpenMenus::Open(OpenMenus::Menu::kVats) || (vats && vats->mode.any(RE::VATS::VATS_MODE_ENUM::kPlayback));
+			RemotePlayers::EachStandIn([&](std::uint32_t a_id, RE::Actor& a_actor) {
+				const auto figure = a_actor.GetFormID();
+				entries.push_back({ figure, WordOn(Friend{
+											   .standIn = true,
+											   .downed = !RemotePlayers::Up(a_id),
+											   .rides = weRide || Rides::FriendRides(a_id) || VehicleModels::SitsInOne(figure),
+											   .building = building,
+											   .targeting = targeting,
+										   }) });
+			});
+		}
+		words.Set(entries);
+	}
+
 	void Reset()
 	{
 		told = false;
+		words.Set({});
 	}
 
 	void SetOn(bool a_on)
@@ -227,6 +276,8 @@ namespace PickPast
 
 	std::string Describe()
 	{
-		return std::format("pickPast={} pickLooks={} pickWentPast={}", !installed ? "none" : on ? "on" : "off", looks.load(), wentPast.load());
+		return std::format("pickPast={} pickLooks={} pickWentPast={} (picks={} offMain={} onNothing={} onNoActor={} noFriend={} downed={} rides={} building={} vats={} slowest={}us)",
+			!installed ? "none" : on ? "on" : "off", looks.load(), wentPast.load(), picks.load(), onOtherThreads.load(), onNothing.load(), onNoActor.load(), Said(Word::kNoFriend),
+			Said(Word::kDowned), Said(Word::kRides), Said(Word::kBuilding), Said(Word::kTargeting), slowest.load());
 	}
 }

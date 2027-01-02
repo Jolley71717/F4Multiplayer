@@ -2,7 +2,10 @@
 
 #include "game/PickPast.h"
 
+#include <array>
+#include <atomic>
 #include <optional>
+#include <thread>
 #include <vector>
 
 // The crosshair on a friend in front of something (src/game/PickPast.h): when to look behind them, and what wins there.
@@ -13,6 +16,9 @@ namespace
 	using PickPast::Look;
 	using PickPast::Looks;
 	using PickPast::Wins;
+	using PickPast::Word;
+	using PickPast::WordOn;
+	using PickPast::Words;
 }
 
 TEST("pick past: a friend on their feet is looked past")
@@ -139,4 +145,61 @@ TEST("pick past: a second run that ends early leaves the first one's result")
 	CHECK(look.Choose(false) == std::optional{ 1 });  // or nothing it met
 	CHECK(look.Front() == std::optional{ 1 });
 	CHECK(!Look<int>{}.Choose(false).has_value());  // a picker that stored nothing: nothing of ours goes out
+}
+
+TEST("pick past: the word on a friend says what kept the crosshair on them")
+{
+	CHECK(WordOn(Friend{}) == Word::kNoFriend);
+	CHECK(WordOn(Friend{ .standIn = true }) == Word::kPast);
+	CHECK(WordOn(Friend{ .standIn = true, .downed = true, .rides = true }) == Word::kDowned);
+	CHECK(WordOn(Friend{ .standIn = true, .rides = true }) == Word::kRides);
+	CHECK(WordOn(Friend{ .standIn = true, .building = true }) == Word::kBuilding);
+	CHECK(WordOn(Friend{ .standIn = true, .targeting = true }) == Word::kTargeting);
+}
+
+TEST("pick past: the picker finds each stand-in's own word, and none for anybody else")
+{
+	Words words;
+	CHECK(!words.Any());
+	CHECK(words.On(0xFF001079) == Word::kNoFriend);
+	words.Set(std::array{ Words::Entry{ 0xFF001079, Word::kPast }, Words::Entry{ 0xFF001080, Word::kDowned } });
+	CHECK(words.Any());
+	CHECK(words.On(0xFF001079) == Word::kPast);
+	CHECK(words.On(0xFF001080) == Word::kDowned);
+	CHECK(words.On(0xFF001081) == Word::kNoFriend);
+}
+
+TEST("pick past: a frame's words take the place of the last one's, and the end of a session leaves none")
+{
+	Words words;
+	words.Set(std::array{ Words::Entry{ 0xFF001079, Word::kPast } });
+	words.Set(std::array{ Words::Entry{ 0xFF001080, Word::kPast } });
+	CHECK(words.On(0xFF001079) == Word::kNoFriend);
+	CHECK(words.On(0xFF001080) == Word::kPast);
+	words.Set({});
+	CHECK(!words.Any());
+	CHECK(words.On(0xFF001080) == Word::kNoFriend);
+}
+
+TEST("pick past: the picker reads on another thread while the main one writes")
+{
+	// Each frame writes both words alike, so a reader never finds the first without the second.
+	Words             words;
+	std::atomic<bool> stop{ false };
+	std::atomic<int>  wrong{ 0 };
+	const std::array  both{ Words::Entry{ 1, Word::kPast }, Words::Entry{ 2, Word::kRides } };
+	words.Set(both);
+	std::thread reader([&] {
+		while (!stop) {
+			if (words.On(1) != Word::kPast || words.On(2) != Word::kRides || !words.Any()) {
+				++wrong;
+			}
+		}
+	});
+	for (int i = 0; i < 20000; ++i) {
+		words.Set(both);
+	}
+	stop = true;
+	reader.join();
+	CHECK(wrong == 0);
 }
