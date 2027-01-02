@@ -9235,6 +9235,13 @@ recompute (+C4C280, ID 2229304), and the grid powers or cuts what hangs off the 
   player pressed is left as the press made it for 3 s, the builder's answer's time, and after that shows what the builder's
   game says, so a press refused there is undone here. A copy whose own script keeps setting it back is set four times for
   one want and then let be.
+- A switch's lever is moved by its animation graph, not by sequences of its 3D as most doors are. The game tells the graph
+  ("Open" or "Close", else "TurnOff" or "TurnOn", +306640) only for a piece linked to a workbench, so a copy had its state
+  right and its lever always on. `SwitchLook::Mirror` (src/game/SwitchLook.h) tells a copy's graph the same events by the
+  copy's own state, whoever set it, and again when the graph is made anew (the copy placed, its cell or a save loaded). A new
+  graph is shown its power first, for up to 3 s. One that refuses "off" is asked 8 times, and again when its power changes. A
+  machine whose animations come from its builder's game (below) is left to them. `wsuse` says `lever=` of a copy, and
+  `builtUse:` counts the events taken and the copies given up on.
 - A press from far away is refused (1500 units, as for world activators), and so is one on a piece the builder's game
   doesn't find to be its own built piece at a workbench.
 
@@ -9811,7 +9818,12 @@ dark in both games. `MakeReferenceStatic` runs the call as each piece is placed,
 but not one placed after the pylon was on a grid. The check now builds that case on purpose (bulb A, the pylon, bulb B) for a
 friend's wire and for the host's. The wire is reported again with its shape
 once drawn (the moved-wire check), and comes back to the friend as a copy drawn from its `WireShape`, unconnected, as wire copies
-are today.
+are today. A wire whose 3D is there and shows nothing (its redraw ran before the 3D came) is asked to be drawn again 3 times, 2 s
+apart (`WireAgain::Redraws`, src/game/WireAgain.h).
+
+A wire of ours with no shape yet (an end wasn't in memory as it loaded, +383CB0) is not told to the others. The host's game finds
+it again in the workbench's list every 15 s (`BenchCompare`). A friend's game at a settlement it runs has no such look, so it
+looks at the wire itself every 15 s, 20 times, and tells of it once it has a shape (`WireAgain::Unshaped`).
 
 The workshop's wire shaping (+38DB50, ID 2195071) names no thickness, and a new wire's spline data starts at 10 (+2B0F40, ID 2191391),
 where the engine's own wiring gives 1.5 (+384013, +392ACB): a friend's wire was a thick bar (GitHub #1521). So `ShapeBetweenEnds` sets

@@ -489,7 +489,7 @@ namespace WorkshopSync
 		       std::format(" savedScraps={} (walked={} disabled={} deleted={} benches={} waiting={} queued={})", walk.Reported(), walk.SeenCounts().refs, walk.SeenCounts().disabled,
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
 		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} scripts(atCreate={} atFinish={} copiesWithout={}) copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, scriptsAtCreate, scriptsAtFinish, copiesWithoutScripts, graveyard.size()) +
-		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} ownLinked={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.ownLinked, counts.olderForgotten, settledAgain, putBack) +
+		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} ownLinked={} olderForgotten={} settledAgain={} putBack={} unshaped={} (told={} givenUp={})", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.ownLinked, counts.olderForgotten, settledAgain, putBack, unshapedWires.Size(), unshapedTold, unshapedWires.GivenUp()) +
 		       std::format(" scriptBuilt(found={} gone={} moved={} known={} rounds={} unread={} braked={})", compare.Found(), compare.Gone(), compare.MovedPieces(), compare.KnownPieces(),
 				   compare.Rounds(), compare.Unread(), compare.BrakedBenches()) +
 		       DescribeRacks() +

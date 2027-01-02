@@ -1376,7 +1376,8 @@ namespace WorkshopSync
 		// The host's wires made for friends, counted in the budget once their spline is drawn (WIRE_SETTLE after they were
 		// made, as the moved-wire check waits). Counted only when the budget's AddObject added something (its walk counts the
 		// 3D's drawn geometry: a spline not built yet adds 0), else tried again each frame until WIRE_COUNT_GIVE_UP, then let
-		// be with a warning that says what the 3D held (wiresUncounted).
+		// be with a warning that says what the 3D held (wiresUncounted). One that shows nothing meanwhile is asked to be drawn
+		// again, a few times (WireAgain::Redraws).
 		void CountWiresLater(Clock::time_point a_now)
 		{
 			if (wiresToCount.empty()) {
@@ -1386,7 +1387,7 @@ namespace WorkshopSync
 			static REL::Relocation<ref_t>          budget{ BUDGET_ADD_OBJECT };
 			static REL::Relocation<std::uint32_t*> triangles{ BUDGET_TRIANGLES };
 			static REL::Relocation<std::uint32_t*> draws{ BUDGET_DRAWS };
-			std::erase_if(wiresToCount, [&](const WireToCount& a_wire) {
+			std::erase_if(wiresToCount, [&](WireToCount& a_wire) {
 				if (a_now - a_wire.since < WIRE_SETTLE) {
 					return false;
 				}
@@ -1417,15 +1418,19 @@ namespace WorkshopSync
 				if (addedTriangles == 0 && addedDraws == 0) {
 					if (giveUp) {
 						++wiresUncounted;
-						REX::WARN("WorkshopSync: our wire {:08X} for a friend added nothing to workbench {:08X}'s budget in {} s (the budget's walk found no drawn geometry): {}",
-							wire->GetFormID(), a_wire.bench, std::chrono::duration_cast<std::chrono::seconds>(WIRE_COUNT_GIVE_UP).count(), Describe3D(root));
+						REX::WARN("WorkshopSync: our wire {:08X} for a friend added nothing to workbench {:08X}'s budget in {} s, drawn again {} times (the budget's walk found no drawn geometry): {}",
+							wire->GetFormID(), a_wire.bench, std::chrono::duration_cast<std::chrono::seconds>(WIRE_COUNT_GIVE_UP).count(), a_wire.redraws.Asked(), Describe3D(root));
+					} else if (const auto tasks = RE::TaskQueueInterface::GetSingleton(); tasks && a_wire.redraws.Due(a_wire.since, a_now)) {
+						tasks->QueueRebuildBendableSpline(*wire, false, nullptr);
+						REX::INFO("WorkshopSync: our wire {:08X} for a friend has its 3D and shows nothing: asked to be drawn again ({} of {})", wire->GetFormID(), a_wire.redraws.Asked(),
+							WireAgain::MAX_REDRAWS);
 					}
 					return giveUp;
 				}
 				RecountBench(*bench);  // the power rating once more with the wire drawn (the rig saw the light powered late)
 				++wiresCounted;
-				REX::INFO("WorkshopSync: our wire {:08X} for a friend counted in workbench {:08X}'s budget after {} ms: triangles {:+}, draws {:+} ({})", wire->GetFormID(), a_wire.bench,
-					std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_wire.since).count(), addedTriangles, addedDraws, Describe3D(root));
+				REX::INFO("WorkshopSync: our wire {:08X} for a friend counted in workbench {:08X}'s budget after {} ms, drawn again {} times: triangles {:+}, draws {:+} ({})", wire->GetFormID(), a_wire.bench,
+					std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_wire.since).count(), a_wire.redraws.Asked(), addedTriangles, addedDraws, Describe3D(root));
 				return true;
 			});
 		}

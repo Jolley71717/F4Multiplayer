@@ -582,6 +582,7 @@ namespace WorkshopSync
 			RE::ObjectRefHandle wire;
 			std::uint32_t       bench;
 			Clock::time_point   since;
+			WireAgain::Redraws  redraws{};
 		};
 		inline constexpr auto           WIRE_COUNT_GIVE_UP = std::chrono::seconds(10);
 		// Workshop mode's placement item and its state (PLACEMENT_ITEM): what the crosshair highlights, a new piece's ghost, or
@@ -1192,6 +1193,8 @@ namespace WorkshopSync
 		extern std::uint32_t reportedUnheard;  // ever: past the cap (under reportedLock)
 		extern PieceRefusals::Gate refusals;  // under refusalsLock
 		extern std::uint32_t settledAgain;
+		extern WireAgain::Unshaped unshapedWires;
+		extern std::uint32_t unshapedTold;
 		extern std::uint32_t putBack;  // pieces drawn where they stand again (WorkshopSettle::PutBack)
 		extern std::atomic<std::uint32_t> eventsPosted;  // workshop events that came off the main thread, their work posted
 		extern std::atomic<std::uint32_t> eventsDropped;
