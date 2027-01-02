@@ -1,7 +1,7 @@
 {
- "release": "0.49.1",
+ "release": "0.49.2",
  "known_issues": [],
- "updated": "2027-01-02T04:14:48+00:00",
+ "updated": "2027-01-02T11:04:23+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -827,7 +827,7 @@
    "title": "A friend can't see attackers a quest brings from an unloaded cell, such as the Castle siege's (GH 1571, since 0.48.0)",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1582
   },
@@ -958,15 +958,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "3ygc3",
-   "title": "Chat list says who left and when (Graham, PR 1562)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 5,
-   "note": "",
-   "pr": 1562
   },
   {
    "id": "3ylo",
@@ -1365,6 +1356,14 @@
    "pr": 302
   },
   {
+   "id": "5elcq",
+   "title": "Settlement switches always look switched on for a friend, right for the owner",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "5f7d7",
    "title": "Weather not shared: both joiners show a radiation storm while the host has a clear dusk at the same spot",
    "kind": "bug",
@@ -1629,6 +1628,14 @@
    "note": ""
   },
   {
+   "id": "6j0u3",
+   "title": "Settlement Ambush Kit (Creation): share its mission and its attacks",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "6j9ue",
    "title": "With friendly fire off, a friend's heavy melee swing may still stagger our player",
    "kind": "bug",
@@ -1677,15 +1684,6 @@
    "priority": 2,
    "stage": 7,
    "note": "Shipped in 0.29.12"
-  },
-  {
-   "id": "6nk8r",
-   "title": "Text chat: what was written can't be read after the other player has left",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 1558
   },
   {
    "id": "6oa1",
@@ -2669,6 +2667,14 @@
    "note": ""
   },
   {
+   "id": "asa7j",
+   "title": "Crawling while down is on by default",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "atg2",
    "title": "Camera stuck underground after being downed and revived (client); Pip-Boy won't open; reload needed",
    "kind": "bug",
@@ -3000,7 +3006,7 @@
    "title": "The notice that a friend's job isn't shared cuts the job's name short (GitHub 1575)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1578
   },
@@ -3500,6 +3506,14 @@
    "note": ""
   },
   {
+   "id": "dv16w",
+   "title": "A player in a menu can't be hurt while friends fight on (menus pause only their own game)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "dvnd5",
    "title": "Settlements shared at most 32 recruited settlers with friends",
    "kind": "bug",
@@ -3757,15 +3771,6 @@
    "priority": 2,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "ekeoh",
-   "title": "Crawling while downed has no animation",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 1517
   },
   {
    "id": "eldm",
@@ -5036,14 +5041,6 @@
    "desc": "A player reported that enemies' death animations played late on the client's screen. The next release reports an enemy as dead as soon as it starts to fall, so friends see the death without a three second wait. On two real games a kill was counted once and the corpses ended up in the same place."
   },
   {
-   "id": "jsi92",
-   "title": "Shared storage: a container the host has never looked into can't be listed, so friends can't use it",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "jtgy",
    "title": "Shared workshop assign (PR 418): a friend is offered Command only on a settler its own game holds as a workshop NPC",
    "kind": "bug",
@@ -5687,15 +5684,6 @@
    "stage": 3,
    "note": "Moved to 2.0; the shadow mode in the mod stays",
    "pr": 968
-  },
-  {
-   "id": "m824t",
-   "title": "Shared storage: a friend's quick list shows the host's box as empty until they open it",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 5,
-   "note": "",
-   "pr": 1583
   },
   {
    "id": "m9vat",
@@ -6816,14 +6804,6 @@
    "kind": "bug",
    "priority": 3,
    "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "qzjqo",
-   "title": "Three players on one car: in a passenger's game the other passenger is drawn up to 100 units from their place while it moves",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
    "note": ""
   },
   {
@@ -8043,14 +8023,6 @@
    "pr": 290
   },
   {
-   "id": "vxiz7",
-   "title": "Simulated test: a joiner's report made before the server's welcome is kept or made again",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "vxjv",
    "title": "A friend's shots look aimed at you",
    "kind": "bug",
@@ -8780,7 +8752,7 @@
    "title": "Engine ids check refuses a good zip: a function address in .pdata equals an ID by chance",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1586
   },
