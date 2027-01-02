@@ -1,0 +1,17 @@
+# job-name.plan: the notice that a friend's job isn't shared has the job's whole name.
+#
+# FAULT    The name's tag was left out, so it read "Clearing the Way for is not shared with you" (1575).
+# SCENE    Both players have Clearing the Way, each for another settlement, and the friend joins. repro/job-name.sh says what is by command.
+# SAVES    Neither game saves.
+title  The notice of a job that is not shared names the place
+cell   SanctuaryExt
+restore latest
+newsession
+
+step name
+need vm 'net status' 'status=joined' rejoin
+run repro/job-name.sh
+expect exit 0 -- the friend reads Clearing the Way for Tenpines Bluff
+
+final
+report both 'RadiantSync: .*0015F03F'

@@ -1,0 +1,43 @@
+#!/bin/bash
+# job-name.sh: the notice that a friend's job isn't shared names the job whole, with the friend's place (issue 1575).
+#   1. Out of the session, each player gets Clearing the Way (MinRecruit05, 0015F03F) for a settlement of their own: the host for
+#      Tenpines Bluff, the friend for Finch Farm (by command: the reset, dev `radiantstart`, and its 50, which shows the objective).
+#   2. The friend joins. Their HUD is read once a second for $LOOK s.
+# REPRO: NO when the notice reads "Clearing the Way for Tenpines Bluff is not shared with you ...", YES when it lacks that place.
+# VOID when the jobs did not start, or no notice came.
+cd "$(dirname "$0")" || exit 2
+. ./lib.sh
+. "$RIG/rigops.sh" 2>/dev/null
+REPRO_YES_EXIT=1
+JOB=0015F03F; HOSTS=0009B1AC; FRIENDS=0009B19D; PLACE="Tenpines Bluff"; LOOK=${LOOK:-90}
+run_cap 600
+need_session
+joined() { dc vm 'net status' | grep -q 'status=joined'; }
+not_joined() { ! joined; }
+has_goal() { dc "$1" "stages $JOB" | grep -qE 'done\([0-9]+\)=([0-9]+,)*50(,| )'; }
+
+dc vm 'net leave' >/dev/null; wait_for 20 not_joined || verdict VOID "the friend did not leave"
+sleep 5; wait_ingame vm 30 || verdict VOID "the friend's game is not in play"
+for w in host vm; do
+	[ $w = host ] && b=$HOSTS || b=$FRIENDS
+	dc $w "console resetquest $JOB" >/dev/null; sleep 2
+	say "$w: radiantstart for $b: $(dc $w "radiantstart $JOB $b - 9=$b")"; sleep 3
+	dc $w "console setstage $JOB 50" >/dev/null
+	wait_for 10 has_goal $w || verdict VOID "the job did not start in the $w's game ($(dc $w "stages $JOB" | cut -c1-200))"
+	say "$w: $(dc $w "aliases $JOB" | tr '|' '\n' | grep -E ' ActualLocation | Workshop ' | paste -sd'|' - | cut -c1-240)"
+done
+rmark vm named; rmark host named
+ops_vm_join >/dev/null || verdict VOID "the friend did not join"
+wait_ingame vm 30
+seen=""; end=$((SECONDS + LOOK))
+while [ $SECONDS -lt $end ]; do
+	t=$(rhud vm); h=$(rhud host)
+	[ -n "$t" ] && say "the friend's HUD: $t"
+	[ -n "$h" ] && say "the host's HUD: $h"
+	case "$t" in *"is not shared with you"*) seen=$t; break ;; esac
+	sleep 1
+done
+rsince vm named | grep "$JOB" | cut -c1-260 | head -12
+[ -n "$seen" ] || verdict VOID "no such notice came in $LOOK s"
+case "$seen" in *"Clearing the Way for $PLACE is not shared with you"*) verdict NO "the notice has the whole name: $seen" ;; esac
+verdict YES "the notice lacks the friend's place: $seen"
