@@ -2320,6 +2320,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   (`KillerFits`): its script would lay the death at that killer's door. A run that is over, or that its owner has a newer
   run of the same quest for (`RadiantRules::Replaced`), is started no more, waiting, in line or behind a stop of ours. A job
   that runs here with other targets is told to the player, the game's own as well as a mod's; a settlement attack isn't.
+  The notice has the friend's place in the job's name, from their fills (`RadiantWaits::PlainName`, GitHub #1575).
 - *Radiants whose actors are made at runtime (src/game/RadiantRules.h `Entry::spawned`, RadiantSync).* The Railroad's
   Variable Removal, To the Mattresses, Lost Soul and A Clean Equation (RRR07 to RRR10) pick their place by conditions
   and make their courser, boss, captive or patrol there as the quest starts, so no game has another's: they were each
