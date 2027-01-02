@@ -99,7 +99,7 @@ Return ==
 Share ==
   /\ up[Maker] /\ here /\ ~dead[Maker] /\ ~shared
   /\ shared' = TRUE
-  /\ sees' = [sees EXCEPT ![Maker] = Maker]
+  /\ sees' = [sees EXCEPT ![Maker] = Nobody]   \* not granted yet: SpawnBook::Ours::LocalOf gives none till then
   /\ Tell(Maker, Msg("share"))
   /\ UNCHANGED <<up, toC, server, eff, dead, here, twice, budgets>>
 
@@ -119,10 +119,10 @@ MakerLoads ==
   /\ up[Maker] /\ loads < MaxLoad
   /\ loads' = loads + 1 /\ reloaded' \in {"with", "without"}
   /\ here' = (reloaded' = "with") /\ shared' = FALSE
-  /\ sees' = [sees EXCEPT ![Maker] = Maker]
+  /\ sees' = [sees EXCEPT ![Maker] = Nobody]
   /\ eff' = [eff EXCEPT ![Maker] = FALSE]
   /\ dead' = [dead EXCEPT ![Maker] = FALSE]
-  /\ IF shared /\ (LoadEndsLoan \/ sees[Maker] = Maker) THEN Tell(Maker, Msg("over")) ELSE UNCHANGED toS
+  /\ IF shared /\ (LoadEndsLoan \/ sees[Maker] \notin Friends) THEN Tell(Maker, Msg("over")) ELSE UNCHANGED toS
   /\ UNCHANGED <<up, toC, server, twice, presses, unloads, leaves>>
 
 -----------------------------------------------------------------------------
@@ -192,12 +192,15 @@ Leave(p) ==
 (* What a game does with the server's word *)
 
 HearMaker(m) ==
-  IF m.t = "died"
+  \* Word of one it does not hold as granted is of a world before (Spawns::ApplyDeath finds no NPC of ours under it).
+  IF (m.t = "died" /\ sees[Maker] = Nobody) \/ (m.t = "state" /\ m.spawn /\ ~shared)
+    THEN UNCHANGED <<sees, eff, dead, here, shared, twice, toS>>
+  ELSE IF m.t = "died"
     THEN /\ dead' = [dead EXCEPT ![Maker] = @ \/ here \/ KeepsDeath]
          /\ eff' = [eff EXCEPT ![Maker] = FALSE]
          /\ UNCHANGED <<sees, here, shared, twice, toS>>
   ELSE IF ~m.spawn
-    THEN /\ shared' = FALSE /\ sees' = [sees EXCEPT ![Maker] = Maker]
+    THEN /\ shared' = FALSE /\ sees' = [sees EXCEPT ![Maker] = Nobody]
          /\ UNCHANGED <<eff, dead, here, twice, toS>>
   ELSE IF m.runner # Maker /\ ~MakerKnowsLoan
     \* SpawnBook::Ours::Answered: another player's name is a refusal, and the NPC is offered again under another id.
