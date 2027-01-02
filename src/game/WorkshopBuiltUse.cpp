@@ -5,6 +5,7 @@
 #include "game/Papyrus.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
+#include "game/SwitchLook.h"
 #include "game/WorkshopSync.h"
 #include "MainThread.h"
 #include "Runtime.h"
@@ -47,8 +48,9 @@ namespace WorkshopSync
 
 		BuiltUse::Reporter usedReporter;  // our switches and built doors, their open state sent
 		BuiltUse::Mirror   usedMirror;    // friends' ones, their copies set as their games have them
+		SwitchLook::Mirror lookMirror;    // ... and their levers shown so
 
-		void ForgetStatesOf(const Key& a_key) { WorkshopApply::ForgetStates(a_key, mirror, damageMirror, animMirror, usedMirror); }
+		void ForgetStatesOf(const Key& a_key) { WorkshopApply::ForgetStates(a_key, mirror, damageMirror, animMirror, usedMirror, lookMirror); }
 
 		void ForgetPlayed(std::uint32_t a_id) { animReporter.Forget(a_id); }
 		std::mutex                 pressLock;
@@ -413,7 +415,8 @@ namespace WorkshopSync
 				return ref ? OpenOf(*ref) : std::nullopt;
 			}
 
-			// Plays its animation and sets its flag, and sends no event: no grid moves (+305A90, ID 2192798).
+			// Plays its 3D's Open or Close sequence if it has them and sets its flag, and sends no event: no grid moves (+305A90,
+			// ID 2192798). A copy's graph is told nothing by it: LookMirrorEngine does that.
 			bool SetOpen(const BuiltUse::Key& a_key, bool a_open)
 			{
 				const auto ref = CopyOf(a_key);
@@ -422,6 +425,37 @@ namespace WorkshopSync
 				}
 				RE::BGSOpenCloseForm::SetOpenState(ref.get(), a_open, false);
 				return true;
+			}
+		};
+
+		struct LookMirrorEngine
+		{
+			// None for a machine whose own animations come from its builder's game (animMirror: a switch that turns itself on and
+			// off is shown by them), nor for a piece linked to a workbench, which the game tells itself.
+			std::uintptr_t Graph(const BuiltUse::Key& a_key)
+			{
+				const auto ref = UsedMirrorEngine{}.CopyOf(a_key);
+				return ref && animMirror.WantOf(a_key).empty() && LinkedTargets::IdUnder(*ref, WORKSHOP_ITEM_KEYWORD) == 0 ? LoadedGraph(*ref) : 0;
+			}
+
+			std::optional<bool> Open(const BuiltUse::Key& a_key) { return UsedMirrorEngine{}.Open(a_key); }
+
+			bool PowerAwaited(const BuiltUse::Key& a_key) { return mirror.Wanted(a_key).has_value(); }
+
+			WorkshopPower::Told Power(const BuiltUse::Key& a_key, std::uintptr_t a_graph)
+			{
+				const auto ref = UsedMirrorEngine{}.CopyOf(a_key);
+				return ref ? graphsTold.Of(ref->GetFormID(), a_graph) : WorkshopPower::Told::kNothing;
+			}
+
+			bool Tell(const BuiltUse::Key& a_key, std::string_view a_event)
+			{
+				const auto ref = UsedMirrorEngine{}.CopyOf(a_key);
+				const bool took = ref && ref->NotifyAnimationGraphImpl(RE::BSFixedString{ a_event.data() });  // a literal (SwitchLook::EventsFor)
+				if (UseLogDue()) {
+					REX::INFO("WorkshopSync: friend's switch or door {:08X}/{:08X} given \"{}\" here: {}", a_key.first, a_key.second, a_event, took ? "took" : "not taken");
+				}
+				return took;
 			}
 		};
 
@@ -585,6 +619,8 @@ namespace WorkshopSync
 			}
 			UsedMirrorEngine mirrorEngine;
 			usedMirror.Refresh(mirrorEngine, a_now);
+			LookMirrorEngine lookEngine;
+			lookMirror.Refresh(lookEngine, a_now);
 		}
 	}
 
@@ -714,6 +750,7 @@ namespace WorkshopSync
 	{
 		for (const auto& entry : a_states.entries) {
 			usedMirror.Set(a_states.playerId, entry);
+			lookMirror.Track({ a_states.playerId, entry.refId });
 		}
 		usedStatesReceived += static_cast<std::uint32_t>(a_states.entries.size());
 	}
@@ -721,9 +758,9 @@ namespace WorkshopSync
 	std::string DescribeBuiltUse()
 	{
 		return std::format("builtUse: presses sent={} local={} unread={} | friends' presses pressed={} set={} radios={} already={} refused={} | states tracked={} sent={} received={} "
-						   "mirrored={} set={} dropped={}",
+						   "mirrored={} set={} dropped={} levers={} refused={}",
 			pressesSent, pressesLocal, pressesUnread, replaysPressed, replaysToggled, radiosSet, replaysAlready, replaysRefused, usedReporter.Size(), usedStatesSent, usedStatesReceived,
-			usedMirror.Size(), usedMirror.SetTotal(), usedMirror.Dropped()) +
+			usedMirror.Size(), usedMirror.SetTotal(), usedMirror.Dropped(), lookMirror.Told(), lookMirror.Refused()) +
 		       std::format(" | machines: anims tracked={} sent={} received={} mirrored={} played={} refused={} parts sent={} pressed={} copies' placed={} gone={}", animReporter.Size(), animsSent, animsReceived,
 				   animMirror.Size(), animMirror.Played(), animMirror.Refused(), partsSent, partsPressed, copyPartsGiven, copyPartsGone);
 	}
@@ -743,6 +780,8 @@ namespace WorkshopSync
 			out += std::format(" copy of {:08X}'s {:08X} wantOpen={} wantPowered={}", key->first, key->second, want ? (*want ? "yes" : "no") : "none",
 				power ? (*power ? "yes" : "no") : "none");
 			out += std::format(" anim=\"{}\"", animMirror.WantOf(*key));
+			const auto shows = lookMirror.Shows(*key);
+			out += std::format(" lever={}", !shows ? "untold" : *shows ? "shown" : "refused");
 			CopyPartsEngine engine;
 			out += " parts=[";
 			for (const auto& part : engine.Of(*a_ref)) {

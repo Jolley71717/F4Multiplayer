@@ -47,9 +47,32 @@
     server v1") before the welcome or the wait, and a joiner that answered a challenge, or whose player typed a
     password for that address, leaves a server that doesn't prove the password back. It answers three challenges on
     a connection at most (`JoinProof::Joiner`).
-  - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
+  - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (keepalive/goodbye, known by the first byte) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence
     for 20 s closes it.
+    Steam lets 512 KB wait for one player and refuses what comes on top (`k_EResultLimitExceeded`), reliable messages
+    too. A very built-up session's world is more than that: 11,500 built pieces are 529 KB in one go. So a refused
+    reliable message and all reliable ones after it, goodbyes too, wait on our side and are offered again in order
+    (`src/steam/SendQueue.h`): every 10 ms at most while Steam is full, at most 64 at a time. Unreliable ones are left out
+    meanwhile. Over 8 MB waiting, a message over Steam's 512 KB, or any other refusal ends that connection with a line in
+    the log: a message left out would be a hole nobody sees. The player joins again by itself with an empty queue; for the
+    8 MB the goodbye's second byte says so and they read it. A connection we end is closed once its goodbye is out, 15 s
+    at the latest. ENet keeps its own queue with no such limit, and takes nothing only once the connection is down.
+    When Steam gives a connection up, what was queued or not acknowledged is gone, and a send with
+    `k_nSteamNetworkingSend_AutoRestartBrokenSession` starts a new one without a word. So:
+    - Steam holds a silent connection for 25 s (`TimeoutConnected`, 10 s by itself), longer than our 20 s: after a short
+      break the same connection goes on and Steam sends again what is missing.
+    - Only a friend's keepalives until the host's first answer, and that answer, may start a broken one again. Any other
+      message is refused then, and ours ends with it.
+    - Only the side that lost something is refused, and the other side's new connection coming in clears even that. So each
+      side compares the number Steam gives the connection before every reliable message it sends and for every one it takes
+      (`src/steam/SameLine.h`): another number ends ours.
+    - A keepalive of a friend says whether they are still joining, and has a number for each time they join. So one who comes
+      back is let in at once, whatever we still hold of the connection before, and one who thinks they are in and isn't is
+      told. An older version says neither: after a break it is told once, and is in with its next try.
+    - Data is read before control, so a goodbye comes after what was sent before it. When a goodbye was lost and the friend
+      is back on the same Steam connection, what they sent after they began anew is taken after it, by Steam's message
+      numbers: their hello is the new connection's.
 - **Steam:** the flat API is resolved at runtime from the game's own `steam_api64.dll` (no SDK files
   in the repo, nothing extra shipped). The host keeps a friends-only lobby and sets rich presence
   `connect`, so friends get "Invite to Game" / "Join Game". Accepting either fires
@@ -4354,7 +4377,19 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   camera) passes through, within the engine's reach of our eye (`PressPast::DoorAlong`), activated by our player as
   their own E would (`ActivateRef`: its lock, its scripts and its teleport are the engine's). Every door, load or
   plain, whoever stands in front. The dev channel's `presspast [on|off]` switches it and counts presses on stand-ins
-  and those that went on to a door. With no door meant, the press is for the friend ("Giving an item directly");
+  and those that went on to a door. With no door meant, the press is for the friend ("Giving an item directly").
+  A container, a loose item, a workbench, a body or a door the pick itself can reach is found before any press
+  (`src/game/PickPast.h`, `PickPastHook.cpp`). The crosshair's picker (+994B80, ID 2219554, called once a frame by the
+  player's update, which is a job of the game's own and mostly not on the main thread) asks of each actor its cast met whether it counts (+997330, ID 2219556) and passes over one that doesn't.
+  So when it ends on a friend's stand-in it is run once more with the stand-ins not counting. Which friends are looked past
+  is written down on the main thread each frame (`PickPast::Words`), and the picker reads only that. What that run finds takes the
+  friend's place if it is on that closed list. The game stores one result a frame (+994570, ID 2219550, held back until both
+  runs are done), so the prompt, the quick container and the press all follow it, and reach, walls and a container's own
+  rules stay the game's. A living person, a seat or a button behind a friend leaves the friend there, and so does nothing at
+  all. Not looked past: a downed friend, one in a vehicle or a vertibird, anybody while our player builds or is in VATS. What
+  finds a friend by the look itself (a ping, the hug key, the names over their heads) has a ray of its own (`Party::LookNow`)
+  and isn't touched, and helping a friend up goes by how near they are. `presspast off` switches this off too, and
+  `pickLooks=`, `pickWentPast=` count it, with why there was no second run beside them;
 - a plain door an NPC our game runs opens near our player (TESActivateEvent names the NPC; `NpcSync::RunsLocally`,
   not a load door, within 1200 of our player, else the friend refuses the report): watched for 30 s, so the
   friend's door opens and closes as their copy of the NPC, whose AI is off, walks through. `npcDoors=` counts them;
@@ -4879,7 +4914,7 @@ record, the characters, and the one case where both have it (its giver loads a s
 
 Our game's half: the rules are game-free (`src/game/TradeBook.h`), the engine's part is `src/game/Trades.cpp`.
 
-- **The window.** Our player's E on a friend's stand-in, when no door is meant behind it (`PressPast::DoorAlong`), opens the
+- **The window.** Our player's E on a friend's stand-in, when nothing to use is behind it (`PickPast::Wins`, `PressPast::DoorAlong`), opens the
   game's own container menu (+103E540, ID 2248608) on a container of ours. The prompt under the friend's name says so while
   it would. The container is made for the window alone, 1500 units below our player in their cell, owned by our player and
   named after the friend. Its base is the plain, empty, script-free, never refilling container with the lowest ID in the
@@ -9200,6 +9235,13 @@ recompute (+C4C280, ID 2229304), and the grid powers or cuts what hangs off the 
   player pressed is left as the press made it for 3 s, the builder's answer's time, and after that shows what the builder's
   game says, so a press refused there is undone here. A copy whose own script keeps setting it back is set four times for
   one want and then let be.
+- A switch's lever is moved by its animation graph, not by sequences of its 3D as most doors are. The game tells the graph
+  ("Open" or "Close", else "TurnOff" or "TurnOn", +306640) only for a piece linked to a workbench, so a copy had its state
+  right and its lever always on. `SwitchLook::Mirror` (src/game/SwitchLook.h) tells a copy's graph the same events by the
+  copy's own state, whoever set it, and again when the graph is made anew (the copy placed, its cell or a save loaded). A new
+  graph is shown its power first, for up to 3 s. One that refuses "off" is asked 8 times, and again when its power changes. A
+  machine whose animations come from its builder's game (below) is left to them. `wsuse` says `lever=` of a copy, and
+  `builtUse:` counts the events taken and the copies given up on.
 - A press from far away is refused (1500 units, as for world activators), and so is one on a piece the builder's game
   doesn't find to be its own built piece at a workbench.
 
@@ -9776,7 +9818,12 @@ dark in both games. `MakeReferenceStatic` runs the call as each piece is placed,
 but not one placed after the pylon was on a grid. The check now builds that case on purpose (bulb A, the pylon, bulb B) for a
 friend's wire and for the host's. The wire is reported again with its shape
 once drawn (the moved-wire check), and comes back to the friend as a copy drawn from its `WireShape`, unconnected, as wire copies
-are today.
+are today. A wire whose 3D is there and shows nothing (its redraw ran before the 3D came) is asked to be drawn again 3 times, 2 s
+apart (`WireAgain::Redraws`, src/game/WireAgain.h).
+
+A wire of ours with no shape yet (an end wasn't in memory as it loaded, +383CB0) is not told to the others. The host's game finds
+it again in the workbench's list every 15 s (`BenchCompare`). A friend's game at a settlement it runs has no such look, so it
+looks at the wire itself every 15 s, 20 times, and tells of it once it has a shape (`WireAgain::Unshaped`).
 
 The workshop's wire shaping (+38DB50, ID 2195071) names no thickness, and a new wire's spline data starts at 10 (+2B0F40, ID 2191391),
 where the engine's own wiring gives 1.5 (+384013, +392ACB): a friend's wire was a thick bar (GitHub #1521). So `ShapeBetweenEnds` sets

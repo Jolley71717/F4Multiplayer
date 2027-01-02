@@ -25,6 +25,7 @@ session.file_other_save = マルチプレイ：保存されたCo-opセッショ�
 session.file_rename_failed = マルチプレイ：保存されたCo-opセッションのファイル名を変更できませんでした（理由はログを参照）
 session.banned = マルチプレイ：ホストによりセッションから追放されました
 session.disconnected = マルチプレイ：切断されました
+session.too_slow = マルチプレイ：接続が遅く、送るデータが多すぎたため切断しました。もう一度参加します。
 session.leaving = 共有コンテナの自分の持ち物を戻してから退出します（もう一度押すとすぐに退出）
 session.stopping = 共有コンテナのフレンドの持ち物を返してから終了します（もう一度押すとすぐに終了）
 session.hosting_cant_join = マルチプレイ：ホスト中のため、フレンドに参加できません。先に{key}メニューで「ホストを停止」を選んでください

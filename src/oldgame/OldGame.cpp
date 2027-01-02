@@ -632,6 +632,9 @@ namespace OldGame
 				REX::WARN("Old game: the connection to the server is lost{}", removed ? ", and it is not tried again this run" : "; trying again every few seconds");
 				REX::INFO("Old game: {}", Drop3D::Describe());
 				Notify("session.disconnected");
+				if (a_failure == Failure::kBehind) {
+					Notify("session.too_slow");
+				}
 			} else if (a_failure == Failure::kResolve && !std::exchange(failureTold, true)) {
 				Notify("session.bad_name");
 			} else if (a_failure == Failure::kNoAnswer && !std::exchange(failureTold, true)) {

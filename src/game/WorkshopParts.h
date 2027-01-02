@@ -27,6 +27,8 @@
 #include "game/SendPacer.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedWorkshop.h"
+#include "game/SwitchLook.h"
+#include "game/WireAgain.h"
 #include "game/WorkshopApply.h"
 #include "game/WorkshopDamage.h"
 #include "game/WorkshopGraveyard.h"
@@ -210,6 +212,7 @@ namespace WorkshopSync
 		extern MachineShare::AnimReporter animReporter;
 		extern BuiltUse::Reporter         usedReporter;
 		extern BuiltUse::Mirror           usedMirror;
+		extern SwitchLook::Mirror         lookMirror;
 		extern std::mutex                 pressLock;
 		extern std::vector<std::uint32_t> pressInbox;  // under pressLock
 

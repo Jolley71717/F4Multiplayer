@@ -25,6 +25,7 @@
 #include "game/MotionDrive.h"
 #include "game/MoveSync.h"
 #include "game/PackageRelease.h"
+#include "game/PickPastHook.h"
 #include "game/PressPast.h"
 #include "game/PuppetCombat.h"
 #include "game/Papyrus.h"
@@ -2969,11 +2970,12 @@ namespace Puppets
 	{
 		if (a_mode == "on" || a_mode == "off") {
 			pressPast = a_mode == "on";
+			PickPast::SetOn(a_mode == "on");  // the crosshair's own way past a friend, before any press
 		} else if (!a_mode.empty()) {
 			return "error: usage: presspast [on|off]";
 		}
-		return std::format("presspast={} pressesOnStandIns={} wentToDoor={} noDoorBehind={}", pressPast.load() ? "on" : "off", pressesOnStandIns.load(), pressedPast,
-			noDoorBehind);
+		return std::format("presspast={} pressesOnStandIns={} wentToDoor={} noDoorBehind={} {}", pressPast.load() ? "on" : "off", pressesOnStandIns.load(), pressedPast,
+			noDoorBehind, PickPast::Describe());
 	}
 
 	std::string SetWeaponTail(std::string_view a_mode)

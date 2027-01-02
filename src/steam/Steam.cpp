@@ -3,6 +3,7 @@
 #include "BugReport.h"
 #include "Redact.h"
 #include "Text.h"
+#include "Transport.h"
 #include "steam/LobbyRules.h"
 #include "steam/OldLibrary.h"
 #include "net/RelayRule.h"
@@ -57,6 +58,8 @@ namespace Steam
 		// A connection over Steam failed. Whose is not read: the transport notices its own (STEAM_TIMEOUT).
 		struct SessionFailed
 		{
+			SteamId with = 0;
+			int     reason = 0;  // ESteamNetConnectionEnd
 		};
 		using Event = std::variant<LobbyEntered, JoinRequested, ConnectRequested, SessionRequested, PresenceUpdated, ServersLost, ServersBack, SessionFailed>;
 
@@ -124,8 +127,10 @@ namespace Steam
 									 } };
 		Callback serversBackCallback{ SteamApi::kSteamServersConnected, 1, [](void*) { Push(ServersBack{}); } };
 
-		constexpr int SESSION_FAILED_SIZE = 696;  // SteamNetConnectionInfo_t
-		Callback      sessionFailedCallback{ SteamApi::kSessionFailed, SESSION_FAILED_SIZE, [](void*) { Push(SessionFailed{}); } };
+		Callback sessionFailedCallback{ SteamApi::kSessionFailed, sizeof(SteamApi::ConnectionInfo), [](void* a_param) {
+										   const auto info = static_cast<const SteamApi::ConnectionInfo*>(a_param);
+										   Push(SessionFailed{ SteamApi::SteamIdOf(info->remote), info->endReason });
+									   } };
 
 		// UseForOldGame's version, or empty on every other game.
 		std::string                oldGame;
@@ -239,6 +244,25 @@ namespace Steam
 			relayOnly = a_on;
 			REX::INFO("Steam: new connections go {}", a_on ? "through Steam's relays only: no IP address is told" : "as Steam chooses");
 			return true;
+		}
+
+		// Steam gives a connection up after 10 s without a word, we after STEAM_TIMEOUT. What was on its way is lost with it, so
+		// Steam's has to be the longer one: then a short break ends with the same connection, and Steam sends again what didn't
+		// arrive. Set before any connection is made. Each side has its own: an older version's still gives up after 10 s.
+		void HoldLonger()
+		{
+			constexpr std::int32_t HOLD = 25'000;
+			static_assert(std::chrono::milliseconds{ HOLD } > STEAM_TIMEOUT);
+			std::int32_t back = 0;
+			int          type = 0;
+			std::size_t  size = sizeof(back);
+			const bool   set = api->SetConfigValue &&
+			                 api->SetConfigValue(api->utils, SteamApi::CONFIG_TIMEOUT_CONNECTED, SteamApi::CONFIG_SCOPE_GLOBAL, 0, SteamApi::CONFIG_TYPE_INT32, &HOLD);
+			const bool read = set && api->GetConfigValue && api->GetConfigValue(api->utils, SteamApi::CONFIG_TIMEOUT_CONNECTED, SteamApi::CONFIG_SCOPE_GLOBAL, 0, &type, &back, &size) > 0 &&
+			                  type == SteamApi::CONFIG_TYPE_INT32;
+			if (!read || back != HOLD) {
+				REX::WARN("Steam: how long it holds a silent connection could not be set ({}): a break of 10 s ends it, and the player joins again", !set ? "refused"s : !read ? "not read back"s : std::format("it says {} ms", back));
+			}
 		}
 
 		RelayRule::Hosting hostingRelay;
@@ -482,9 +506,9 @@ namespace Steam
 			return true;
 		}
 
-		void Handle(const SessionFailed&)
+		void Handle(const SessionFailed& a_event)
 		{
-			Note("Steam says a connection failed");
+			Note(std::format("Steam says the connection with {} failed (reason {})", Redact::Alias(a_event.with), a_event.reason));
 		}
 
 		void Handle(const SessionRequested& a_event)
@@ -559,10 +583,9 @@ namespace Steam
 			api->RegisterCallback(&presenceCallback, SteamApi::kFriendRichPresenceUpdate);
 			api->RegisterCallback(&serversLostCallback, SteamApi::kSteamServersDisconnected);
 			api->RegisterCallback(&serversBackCallback, SteamApi::kSteamServersConnected);
-			if (!oldGame.empty()) {
-				api->RegisterCallback(&sessionFailedCallback, SteamApi::kSessionFailed);
-			}
+			api->RegisterCallback(&sessionFailedCallback, SteamApi::kSessionFailed);
 			api->InitRelayNetworkAccess(api->utils);
+			HoldLonger();
 			setUp = true;
 			BugReport::Note(PersonaName(), BugReport::Name::kOwn);  // taken out of the bug report (old logs named it)
 			const auto overlay = Overlay();
@@ -894,6 +917,71 @@ namespace Steam
 				LobbyFromConnect(connect ? connect : "").value_or(game.gameId == FALLOUT4_APP_ID && IsLobbyId(game.lobby) ? game.lobby : 0));
 		}
 		return out;
+	}
+
+	namespace
+	{
+		// Sets one of Steam's numbers for every connection (none: Steam's own default again) and reads it back.
+		std::optional<std::int32_t> SetForAll(int a_setting, std::optional<std::int32_t> a_value, std::string& a_error)
+		{
+			// (None given to Steam: its own default again, as isteamnetworkingutils.h has it.)
+			if (!api->SetConfigValue(api->utils, a_setting, SteamApi::CONFIG_SCOPE_GLOBAL, 0, SteamApi::CONFIG_TYPE_INT32, a_value ? &*a_value : nullptr)) {
+				a_error = "error: Steam didn't take it";
+				return std::nullopt;
+			}
+			std::int32_t back = 0;
+			int          type = 0;
+			std::size_t  size = sizeof(back);
+			if (api->GetConfigValue(api->utils, a_setting, SteamApi::CONFIG_SCOPE_GLOBAL, 0, &type, &back, &size) <= 0 || type != SteamApi::CONFIG_TYPE_INT32) {
+				a_error = "error: set, but it did not read back";
+				return std::nullopt;
+			}
+			return back;
+		}
+
+		// What is wrong with a developer command that sets kilobytes in Steam; empty if nothing.
+		std::string WrongKilobytes(std::optional<std::int32_t> a_kilobytes)
+		{
+			if (!Available()) {
+				return "error: Steam unavailable";
+			}
+			if (!api->SetConfigValue || !api->GetConfigValue) {
+				return "error: this Steam library can't set it";
+			}
+			return a_kilobytes && (*a_kilobytes < 1 || *a_kilobytes > 512) ? "error: 1 to 512 KB, or default" : "";
+		}
+
+		std::optional<std::int32_t> Bytes(std::optional<std::int32_t> a_kilobytes) { return a_kilobytes ? std::optional{ *a_kilobytes * 1024 } : std::nullopt; }
+	}
+
+	std::string SetSendBuffer(std::optional<std::int32_t> a_kilobytes)
+	{
+		auto wrong = WrongKilobytes(a_kilobytes);
+		if (!wrong.empty()) {
+			return wrong;
+		}
+		const auto back = SetForAll(SteamApi::CONFIG_SEND_BUFFER, Bytes(a_kilobytes), wrong);
+		if (!back) {
+			return wrong;
+		}
+		REX::INFO("Steam: a developer command set what may wait for one player to {} bytes", *back);
+		return std::format("sendBuffer={} bytes (a message larger than that never goes: see largest= in `net status`)", *back);
+	}
+
+	std::string SetSendRate(std::optional<std::int32_t> a_kilobytes)
+	{
+		auto wrong = WrongKilobytes(a_kilobytes);
+		if (!wrong.empty()) {
+			return wrong;
+		}
+		// The same for both, as steamnetworkingtypes.h asks.
+		const auto lowest = SetForAll(SteamApi::CONFIG_SEND_RATE_MIN, Bytes(a_kilobytes), wrong);
+		const auto highest = lowest ? SetForAll(SteamApi::CONFIG_SEND_RATE_MAX, Bytes(a_kilobytes), wrong) : std::nullopt;
+		if (!highest) {
+			return wrong;
+		}
+		REX::INFO("Steam: a developer command set what goes to one player to {} to {} bytes a second", *lowest, *highest);
+		return std::format("sendRate={} to {} bytes a second", *lowest, *highest);
 	}
 
 	std::string Describe()

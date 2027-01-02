@@ -556,6 +556,61 @@ TEST("spawns: a copy is placed from the NPC every game puts together the same")
 	CHECK(PickBase(own, std::array{ Base{ 0xFF000900, true, false } }, Base{}) == 0);
 }
 
+TEST("spawns: one the session has no name for gives its place back, and is not offered again while that is so")
+{
+	const auto isTaken = [](std::uint32_t) { return false; };
+	const auto most = SpawnPlaces::LimitOf(SpawnPlaces::Group::kFight).game;
+	constexpr std::uint32_t MOD = 0xFF000100;    // ours, of a mod the host lacks
+	constexpr std::uint32_t PLAIN = 0xFF000900;  // ours, of the game's own
+	SpawnBook::Ours ours;
+	for (std::uint32_t i = 0; i < most; ++i) {
+		const auto id = ours.Offer(MOD + i, HANDLE + i, T0, isTaken);
+		REQUIRE(id);
+		CHECK(ours.LocalUnanswered(*id) == MOD + i);
+		CHECK(ours.Unsent(*id, true, T0));
+		CHECK(!ours.Unsent(*id, true, T0));  // it is none of ours any more
+	}
+	CHECK(ours.Count(SpawnPlaces::Group::kFight) == 0);
+	// All the places are for those a friend can see.
+	for (std::uint32_t i = 0; i < most; ++i) {
+		CHECK(ours.Offer(PLAIN + i, HANDLE + 0x1000 + i, T0, isTaken));
+	}
+	ours.Clear();
+
+	// Not again, however long it waits; another reference with its ID is another NPC.
+	const auto id = ours.Offer(MOD, HANDLE, T0, isTaken);
+	REQUIRE(id);
+	REQUIRE(ours.Unsent(*id, true, T0));
+	CHECK(ours.Unsendable(MOD));
+	CHECK(!ours.Offer(MOD, HANDLE, T0 + 1h, isTaken));
+	CHECK(ours.Unsendable(MOD, HANDLE));
+	CHECK(ours.Offer(MOD, HANDLE + 1, T0 + 1h, isTaken));
+	ours.Clear();
+
+	// A joiner brought its mod: it has a name now.
+	const auto before = ours.Offer(MOD, HANDLE, T0, isTaken);
+	REQUIRE(before);
+	REQUIRE(ours.Unsent(*before, true, T0));
+	ours.PluginsChanged();
+	CHECK(ours.Offer(MOD, HANDLE, T0 + SpawnBook::Ours::REFUSED_WAIT, isTaken));
+	ours.Clear();
+
+	// Where it stands has no name there: it may walk out of it.
+	const auto there = ours.Offer(MOD, HANDLE, T0, isTaken);
+	REQUIRE(there);
+	REQUIRE(ours.Unsent(*there, false, T0));
+	CHECK(!ours.Unsendable(MOD));
+	CHECK(!ours.Offer(MOD, HANDLE, T0 + 1s, isTaken));
+	const auto again = ours.Offer(MOD, HANDLE, T0 + SpawnBook::Ours::REFUSED_WAIT, isTaken);
+	REQUIRE(again);
+
+	// One the server granted stays, whatever a late word says.
+	REQUIRE(ours.Answered(*again, 1, 1, T0));
+	CHECK(ours.LocalUnanswered(*again) == 0);
+	CHECK(!ours.Unsent(*again, true, T0));
+	CHECK(ours.IdOf(MOD) == *again);
+}
+
 TEST("spawns: our book asks once, again when unanswered, and waits after a refusal")
 {
 	SpawnBook::Ours ours;

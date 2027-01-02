@@ -627,6 +627,8 @@ namespace WorkshopSync
 			}
 		}
 
+		WireAgain::Unshaped               unshapedWires;       // our wires with no shape to tell, looked at again (LookAtUnshaped)
+		std::uint32_t                     unshapedTold = 0;
 		std::mutex                        untoldLock;
 		std::unordered_set<std::uint32_t> untoldBases;  // under untoldLock: bases of ours not reported (BuiltWalk::Tells), logged once each
 
@@ -692,6 +694,9 @@ namespace WorkshopSync
 			if (IsWire(base) && a_op == Protocol::WorkshopOp::kPlaced) {
 				wire = WireShapeOf(*a_ref);
 				if (!wire) {
+					if (!hosting && a_workshop) {  // the host's game finds it again itself (BenchCompare)
+						unshapedWires.Refused(a_ref->GetFormID(), a_ref->GetHandle().get_handle(), a_workshop->GetFormID(), Clock::now());
+					}
 					return untold(PieceRefusals::Why::kNoWireShape);  // still being strung, or a shape no friend's game would take
 				}
 			}
@@ -711,8 +716,47 @@ namespace WorkshopSync
 			if (!Push(item, a_ref->GetHandle().get_handle())) {
 				return false;
 			}
+			unshapedWires.Told(item.refId);
 			NoteActorPiece(*a_ref, a_workshop ? a_workshop->GetFormID() : 0, a_op);
 			return true;
+		}
+
+		struct UnshapedEngine
+		{
+			bool Stands(std::uint32_t a_wire, std::uint32_t a_handle, std::uint32_t a_bench)
+			{
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_wire) };
+				if (!ref || ref->GetHandle().get_handle() != a_handle || ref->IsDeleted() || ref->IsDisabled() || IsCopy(ref.get()) || !IsWire(ref->GetObjectReference())) {
+					return false;
+				}
+				const auto bench = BenchOf(*ref);
+				return bench && bench->GetFormID() == a_bench && !RunByAnother(a_bench);
+			}
+
+			bool Shaped(std::uint32_t a_wire)
+			{
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_wire) };
+				return ref && WireShapeOf(*ref).has_value();
+			}
+
+			bool Report(std::uint32_t a_wire, std::uint32_t a_bench)
+			{
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_wire) };
+				const auto                             bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
+				if (!ref || !bench || !ReportRef(ref.get(), bench, Protocol::WorkshopOp::kPlaced)) {
+					return false;
+				}
+				++unshapedTold;
+				REX::INFO("WorkshopSync: our wire {:08X} at workbench {:08X} has its shape now: told to the others", a_wire, a_bench);
+				return true;
+			}
+		};
+
+		// A friend's game's own wires refused for their shape, looked at again (WireAgain::Unshaped).
+		void LookAtUnshaped(Clock::time_point a_now)
+		{
+			UnshapedEngine engine;
+			unshapedWires.Look(engine, a_now);
 		}
 
 		// Pieces placed or moved, looked at again over the next seconds (WorkshopSettle): reported again where the
@@ -3026,6 +3070,7 @@ namespace WorkshopSync
 		}
 		CheckSettled(now);
 		ReportMovedWires(now);
+		LookAtUnshaped(now);
 		DrawShapedWires(now);
 		SharedFrame(now, a_host);
 		DoorFrame(now);
@@ -3190,6 +3235,7 @@ namespace WorkshopSync
 		}
 		ForgetAllCopies();
 		ClearWalk();
+		unshapedWires.Clear();
 		showsLogged = 0;  // the next session logs its first shows too
 		graphsTold.Clear();
 		scrapsDeferred.clear();
@@ -3224,6 +3270,7 @@ namespace WorkshopSync
 		animReporter.Clear();
 		usedMirror.Clear();
 		animMirror.Clear();
+		lookMirror.Clear();
 		{
 			std::scoped_lock l{ pressLock };
 			pressInbox.clear();
@@ -3368,6 +3415,7 @@ namespace WorkshopSync
 		buriedSaid = 0;
 		ForgetAllCopies();
 		ClearWalk();
+		unshapedWires.Clear();
 		ClearAudit();  // the server sends what it keeps as ours again after the load, to be looked for in this world
 		// Our pieces are sent again (the load may have set them otherwise), and friends' are shown again on the copies
 		// found or made after the load. The workbenches are looked for again.
@@ -3378,6 +3426,7 @@ namespace WorkshopSync
 		animReporter.SendAll();
 		usedMirror.Invalidate();
 		animMirror.Invalidate();
+		lookMirror.Invalidate();
 		damageReporter.SendAll();
 		rackReporter.Clear();  // the loaded world's racks are read anew
 		racksDressed.Clear();  // the save held none dressed, and the numbers name other things now
@@ -3432,6 +3481,7 @@ namespace WorkshopSync
 		animReporter.Clear();
 		usedMirror.Invalidate();
 		animMirror.Invalidate();
+		lookMirror.Invalidate();
 		damageMirror.Invalidate();
 		copiesLost.clear();
 		graphsTold.Clear();  // the copies' graphs are made anew, and an address may come back for another

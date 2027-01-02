@@ -38,6 +38,7 @@
 #include "game/WorldSync.h"
 #include "game/FrameStats.h"
 #include "game/PatrolSleep.h"
+#include "game/PickPastHook.h"
 #include "game/PlacePick.h"
 #include "game/PartGuard.h"
 #include "game/Perf.h"
@@ -1165,13 +1166,13 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1480 of 2048 bytes used: ninety-six 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1522 of 2048 bytes used: ninety-nine 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' five (the give-command, InstallCountAway's one and InstallTransfers' three);
 	// WorkshopSync::InstallTaken's one (the workshop card's question of an owner) and InstallJobs' one (of a settler's job);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
 	// WorkshopSync::InstallBenchDoor's call and jump share one (workshop mode's start);
-	// TextureWait::Install's one call, LoadStart::Install's two door teleport calls share one, ConsoleQueue::Install's one, PlacePick::Install's one, Face::Install's six share one,
+	// TextureWait::Install's one call, LoadStart::Install's two door teleport calls share one, ConsoleQueue::Install's one, PlacePick::Install's one, PickPast::Install's four share three, Face::Install's six share one,
 	// Equipment::InstallFrameUse's two, Equipment::InstallFrameGate's three share one (the container menu's item move), RollHook::Install's one, ItemRollHook::Install's forty-three calls share ten (the
 	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list, the two
 	// levels and the player's level in a list's pick and its use-all branch), WorkshopSync::InstallCrafting's, InstallProduce's and InstallLights' one each,
@@ -1237,6 +1238,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	TextureWait::Install();  // before every move, the texture requests the walk owes are handed over (TextureFlush.h)
 	EngineCheck::Install(EngineIds::Feature::kLoadStart, &LoadStart::Install);    // a door's Activate notes the move it queues, told as a door's (LoadingNotice.h)
 	EngineCheck::Install(EngineIds::Feature::kPlacePick, &PlacePick::Install);  // a friend's job whose marker isn't loaded here gets that very marker from its place (PlacePickRules.h)
+	EngineCheck::Install(EngineIds::Feature::kPickPast, &PickPast::Install);  // the crosshair goes past a friend to the chest or the item behind them (PickPast.h)
 	EngineCheck::Install(EngineIds::Feature::kConsoleQueue, &ConsoleQueue::Install);  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
 	EngineCheck::Install(EngineIds::Feature::kFormTypeGuard, &FormTypeGuard::Install);  // the game's record type lookup never answers with another thread's type (FormTypeLookup.h)
 	EngineCheck::Install(EngineIds::Feature::kHavokGuard, &HavokGuard::Install);   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)

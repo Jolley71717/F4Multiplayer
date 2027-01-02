@@ -20,6 +20,7 @@ session.file_other_save = 多人連線：已儲存的連線進度屬於另一個
 session.file_rename_failed = 多人連線：無法重新命名已儲存連線進度的檔案（原因見記錄檔）
 session.banned = 多人連線：主機已將你封鎖，移出了房間
 session.disconnected = 多人連線：已斷線
+session.too_slow = 多人連線：連線太慢，無法傳送所有資料，因此已斷線。正在重新加入。
 session.leaving = 正在把共享容器裡你的東西還給你，然後離開（再按一次立即離開）
 session.stopping = 正在把共享容器裡朋友的東西還給他們，然後停止（再按一次立即停止）
 session.hosting_cant_join = 多人連線：你正在擔任主機，所以無法加入好友。請先在 {key} 選單中選擇「停止擔任主機」。
