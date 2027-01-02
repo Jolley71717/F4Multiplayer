@@ -92,8 +92,16 @@ set_up() {
 	done
 	keep ready yes
 }
+# apart <who> <ref>: the other player is sent from there (console), to the first area's panel or from it to the workbench: a friend who
+# stands before it takes the E, for the window to give them something
+apart() {
+	joined || return 0; local o=host to; [ "$1" = host ] && o=vm
+	to=$(panel "$o"); [ "$2" = "$(bench "$1")" ] || to=$(bench "$o")
+	[[ $to =~ ^[0-9A-F]{8}$ ]] && [ "$to" != 00000000 ] || verdict VOID "no place to send the $o to"
+	to_ref "$o" "$to"
+}
 # opens <who> <ref>: that player's real E there opens build mode; left again
-opens() { ws_enter_real "$1" "$2" || return 1; ws_leave "$1"; }
+opens() { apart "$1" "$2"; ws_enter_real "$1" "$2" || { ENTER_SAID="$ENTER_SAID $(press_facts "$1")"; return 1; }; ws_leave "$1"; }
 
 bench_in() {
 	set_up; [ "$(kept bench)" = yes ] && return
