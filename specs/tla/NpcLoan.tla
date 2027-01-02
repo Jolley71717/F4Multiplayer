@@ -36,7 +36,7 @@ VARIABLES
   sees, eff, dead,                 \* each game's: who runs it, is an effect of our player's on it, is it dead here
   here, shared, twice,             \* the maker's: is it loaded, does our book hold it as shared, was it shared a second time beside the first
   presses, unloads, loads, leaves,
-  reloaded                         \* the maker loaded: whoever died before may live again, in its world
+  reloaded                         \* whether the maker loaded: "no", "with" the NPC in the loaded world, or "without" (a save from before it was made)
 
 server  == <<spawn, runner, away, deaths>>
 games   == <<sees, eff, dead, here, shared, twice>>
@@ -52,7 +52,7 @@ Init ==
   /\ spawn = TRUE /\ runner = Maker /\ away = FALSE /\ deaths = 0
   /\ sees = [p \in Players |-> Maker] /\ eff = [p \in Players |-> FALSE] /\ dead = [p \in Players |-> FALSE]
   /\ here = TRUE /\ shared = TRUE /\ twice = FALSE
-  /\ presses = 0 /\ unloads = 0 /\ loads = 0 /\ leaves = 0 /\ reloaded = FALSE
+  /\ presses = 0 /\ unloads = 0 /\ loads = 0 /\ leaves = 0 /\ reloaded = "no"
 
 Tell(p, m) == toS' = [toS EXCEPT ![p] = Append(@, m)]
 \* The NPC stands alive in that player's game.
@@ -91,7 +91,7 @@ Unload ==
   /\ UNCHANGED <<up, toC, server, sees, dead, shared, twice, presses, loads, leaves>>
 
 Return ==
-  /\ up[Maker] /\ ~here
+  /\ up[Maker] /\ ~here /\ reloaded # "without"
   /\ here' = TRUE
   /\ IF shared THEN Tell(Maker, Msg("here")) ELSE UNCHANGED toS
   /\ UNCHANGED <<up, toC, server, sees, eff, dead, shared, twice, budgets>>
@@ -113,12 +113,12 @@ FriendLoads(f) ==
   /\ Tell(f, Msg("loaded"))
   /\ UNCHANGED <<up, toC, server, here, shared, twice, presses, unloads, leaves>>
 
-\* The maker loads a save: its book is empty, and the NPC stands in the loaded world as it stood before, never lent.
+\* The maker loads a save: its book is empty, and the NPC stands in the loaded world as it stood before, never lent, or is not in it at all.
 \* Today its game says so of the NPCs it runs; one that another game runs is not among them.
 MakerLoads ==
   /\ up[Maker] /\ loads < MaxLoad
-  /\ loads' = loads + 1 /\ reloaded' = TRUE
-  /\ here' = TRUE /\ shared' = FALSE
+  /\ loads' = loads + 1 /\ reloaded' \in {"with", "without"}
+  /\ here' = (reloaded' = "with") /\ shared' = FALSE
   /\ sees' = [sees EXCEPT ![Maker] = Maker]
   /\ eff' = [eff EXCEPT ![Maker] = FALSE]
   /\ dead' = [dead EXCEPT ![Maker] = FALSE]
@@ -249,7 +249,9 @@ OneRunner ==
 LentForAnEffect == (AtRest /\ spawn /\ runner # Maker) => eff[runner]
 \* A friend's effect is never on an NPC that its maker's game runs: the maker's would fight on.
 CalmIsRun == (AtRest /\ spawn /\ \E f \in Friends : up[f] /\ eff[f]) => runner # Maker
+\* The session holds no NPC that its maker's game does not.
+NoGhost == (AtRest /\ up[Maker] /\ spawn) => shared
 \* It dies once, and is dead for its maker.
-DiesOnce == ~reloaded => deaths <= 1
-DeadAtMaker == (AtRest /\ up[Maker] /\ ~reloaded /\ deaths > 0) => dead[Maker]
+DiesOnce == reloaded = "no" => deaths <= 1
+DeadAtMaker == (AtRest /\ up[Maker] /\ reloaded = "no" /\ deaths > 0) => dead[Maker]
 =============================================================================

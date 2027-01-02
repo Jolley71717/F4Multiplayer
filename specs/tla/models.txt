@@ -439,4 +439,4 @@ NpcLoan_NoLoan.cfg                NpcLoan        2   violates SharedOnce
 NpcLoan_NoGiveBack.cfg            NpcLoan        5   violates LentForAnEffect
 NpcLoan_NoAskAgain.cfg            NpcLoan        5   violates CalmIsRun
 NpcLoan_NoDeath.cfg               NpcLoan        5   violates DeadAtMaker
-NpcLoan_NoLoadEnd.cfg             NpcLoan        5   violates OneRunner
+NpcLoan_NoLoadEnd.cfg             NpcLoan        5   violates NoGhost
