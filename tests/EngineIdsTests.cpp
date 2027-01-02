@@ -353,11 +353,61 @@ namespace
 		return used;
 	}
 
-	// The functions and globals CommonLibF4 brings into the built plugin: its numbers that are in the DLL, as an instruction's
-	// constant (mov of 32 bits) or a stored REL::ID. Empty when no DLL is beside the tests.
-	std::set<std::uint32_t> InPlugin(const std::filesystem::path& a_root)
+	// The section a place in a built DLL's file is in, by the file's own section table ("" in none, or with no table to read).
+	std::string SectionAt(std::string_view a_file, std::size_t a_at)
 	{
-		std::set<std::uint32_t> found;
+		const std::size_t pe = At<std::uint32_t>(a_file, 0x3C);
+		const auto        count = At<std::uint16_t>(a_file, pe + 6);
+		const auto        optional = At<std::uint16_t>(a_file, pe + 20);
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto        at = pe + 24 + optional + i * 40;
+			const std::size_t raw = At<std::uint32_t>(a_file, at + 20);
+			if (a_at >= raw && a_at < raw + At<std::uint32_t>(a_file, at + 16)) {
+				const auto name = a_file.substr(at, 8);
+				return std::string{ name.substr(0, name.find('\0')) };
+			}
+		}
+		return {};
+	}
+
+	// Which of a_known are in a built DLL, with the section each was first found in: as an instruction's constant (mov of 32 bits) or a
+	// stored REL::ID. Not where neither can stand: the unwind table (.pdata) lists the DLL's own places, and two of those were IDs' numbers
+	// once (4492363 and 4798112), .reloc lists others and .rsrc holds no code or data of ours. A number in .text or .rdata can still be one
+	// by chance.
+	std::map<std::uint32_t, std::string> NumbersIn(const std::string& a_file, const std::vector<bool>& a_known)
+	{
+		std::map<std::uint32_t, std::string> found;
+		for (std::size_t i = 3; i + 8 <= a_file.size(); ++i) {
+			const auto value = At<std::uint32_t>(a_file, i);
+			if (value >= a_known.size() || !a_known[value]) {
+				continue;
+			}
+			const auto one = static_cast<std::uint8_t>(a_file[i - 1]);
+			const auto two = static_cast<std::uint8_t>(a_file[i - 2]);
+			const auto three = static_cast<std::uint8_t>(a_file[i - 3]);
+			// C7, its ModRM byte and one more before the number: a one-byte offset, or a SIB byte with no offset. With both, the
+			// number starts a byte later, and what is read here is the offset and a line number (2317872 once, from [rsp+30h]).
+			const bool store = three == 0xC7 && ((two >> 6 == 1 && (two & 7) != 4) || (two >> 6 == 0 && (two & 7) == 4));
+			// C7 stores a number only with 0 in its ModRM byte's reg field. A call after an instruction that ends in C7 (movaps xmm0, xmm7)
+			// has E8 there, and its distance was an ID's number once (2196504). The number follows the ModRM byte only when that byte names
+			// a register or an address with no offset: after 05 comes the distance to a global (4784456 once).
+			const bool plain = two == 0xC7 && (one & 0x38) == 0 && (one >> 6 == 3 || (one >> 6 == 0 && (one & 7) != 4 && (one & 7) != 5));
+			// A stored REL::ID starts at a multiple of 8, and so can the end of a text ("...ce)" is 2712931). Eight letters before it say so.
+			const bool text = i >= 8 && std::ranges::all_of(std::string_view{ a_file }.substr(i - 8, 8), [](char a_char) { return a_char >= 0x20 && a_char < 0x7F; });
+			if ((one >= 0xB8 && one <= 0xBF) || plain || store || (i % 8 == 0 && At<std::uint32_t>(a_file, i + 4) == 0 && !text)) {
+				if (const auto section = SectionAt(a_file, i); section != ".pdata" && section != ".reloc" && section != ".rsrc") {
+					found.emplace(value, section);
+				}
+			}
+		}
+		return found;
+	}
+
+	// The functions and globals CommonLibF4 brings into the built plugin: its numbers that are in the DLL (NumbersIn). Empty when no DLL is
+	// beside the tests.
+	std::map<std::uint32_t, std::string> InPlugin(const std::filesystem::path& a_root)
+	{
+		std::map<std::uint32_t, std::string> found;
 #ifdef _WIN32
 		char* exe = nullptr;
 		if (_get_pgmptr(&exe) != 0 || !exe) {
@@ -376,28 +426,7 @@ namespace
 				}
 			}
 		}
-		const auto bytes = ReadFile(dll);
-		for (std::size_t i = 3; i + 8 <= bytes.size(); ++i) {
-			const auto value = At<std::uint32_t>(bytes, i);
-			if (value > LAST_NUMBER || !known[value]) {
-				continue;
-			}
-			const auto one = static_cast<std::uint8_t>(bytes[i - 1]);
-			const auto two = static_cast<std::uint8_t>(bytes[i - 2]);
-			const auto three = static_cast<std::uint8_t>(bytes[i - 3]);
-			// C7, its ModRM byte and one more before the number: a one-byte offset, or a SIB byte with no offset. With both, the
-			// number starts a byte later, and what is read here is the offset and a line number (2317872 once, from [rsp+30h]).
-			const bool store = three == 0xC7 && ((two >> 6 == 1 && (two & 7) != 4) || (two >> 6 == 0 && (two & 7) == 4));
-			// C7 stores a number only with 0 in its ModRM byte's reg field. A call after an instruction that ends in C7 (movaps xmm0, xmm7)
-			// has E8 there, and its distance was an ID's number once (2196504). The number follows the ModRM byte only when that byte names
-			// a register or an address with no offset: after 05 comes the distance to a global (4784456 once).
-			const bool plain = two == 0xC7 && (one & 0x38) == 0 && (one >> 6 == 3 || (one >> 6 == 0 && (one & 7) != 4 && (one & 7) != 5));
-			// A stored REL::ID starts at a multiple of 8, and so can the end of a text ("...ce)" is 2712931). Eight letters before it say so.
-			const bool text = i >= 8 && std::ranges::all_of(std::string_view{ bytes }.substr(i - 8, 8), [](char a_char) { return a_char >= 0x20 && a_char < 0x7F; });
-			if ((one >= 0xB8 && one <= 0xBF) || plain || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0 && !text)) {
-				found.insert(value);
-			}
-		}
+		found = NumbersIn(ReadFile(dll), known);
 #else
 		(void)a_root;
 #endif
@@ -458,7 +487,7 @@ namespace
 	void Write(const std::filesystem::path& a_to, const std::filesystem::path& a_root, const FileGame& a_game)
 	{
 		auto used = InSource(a_root);
-		for (const auto id : InPlugin(a_root)) {
+		for (const auto& [id, section] : InPlugin(a_root)) {
 			used[id].features |= Bit(Feature::kCore);
 		}
 		std::map<std::uint32_t, std::uint32_t> globals;  // by address
@@ -555,6 +584,39 @@ TEST("engine ids: every ID the source names is in the table, under the parts who
 	}
 }
 
+TEST("engine ids: a number in the plugin is an ID's only where one can stand, not in the DLL's table of its own functions")
+{
+	constexpr std::uint32_t ID = 4492363, PE = 0x40, OPTIONAL_SIZE = 0xF0, CODE = 0x400, UNWIND = 0x600, DATA = 0x800;
+	std::string             file(0xA00, '\0');
+	const auto              put = [&](std::size_t a_at, std::uint32_t a_value) { std::memcpy(file.data() + a_at, &a_value, sizeof(a_value)); };
+	const auto              section = [&](std::uint32_t a_index, std::string_view a_name, std::uint32_t a_raw) {
+		const auto at = PE + 24 + OPTIONAL_SIZE + a_index * 40;
+		std::ranges::copy(a_name, file.begin() + at);
+		put(at + 16, 0x200);
+		put(at + 20, a_raw);
+	};
+	put(0x3C, PE);
+	file[PE + 6] = 3;
+	file[PE + 20] = static_cast<char>(OPTIONAL_SIZE);
+	section(0, ".text", CODE);
+	section(1, ".pdata", UNWIND);
+	section(2, ".data", DATA);
+	std::vector<bool> known(ID + 1);
+	known[ID] = true;
+	using Found = std::map<std::uint32_t, std::string>;
+	put(UNWIND + 8, ID);  // alone in 8 bytes, as a stored REL::ID is
+	CHECK(NumbersIn(file, known).empty());
+	put(DATA, ID);
+	CHECK((NumbersIn(file, known) == Found{ { ID, ".data" } }));
+	put(DATA, 0);
+	file[CODE + 1] = static_cast<char>(0xB9);  // mov ecx, ID
+	put(CODE + 2, ID);
+	CHECK((NumbersIn(file, known) == Found{ { ID, ".text" } }));
+	put(CODE + 2, 0);
+	put(0x3C, 0xFFFFFF);  // no table to read: the whole file counts
+	CHECK((NumbersIn(file, known) == Found{ { ID, "" } }));
+}
+
 TEST("engine ids: every ID CommonLibF4 brings into the plugin is in the table")
 {
 	const auto root = SourceTree::Root();
@@ -564,9 +626,9 @@ TEST("engine ids: every ID CommonLibF4 brings into the plugin is in the table")
 		return;
 	}
 	CHECK(found.size() > 100);
-	for (const auto id : found) {
+	for (const auto& [id, section] : found) {
 		if (!RowOf(id)) {
-			std::printf("  CommonLibF4's ID %u is in the plugin and has no row in src/EngineIds.inl\n", id);
+			std::printf("  CommonLibF4's ID %u is in the plugin (%s) and has no row in src/EngineIds.inl\n", id, section.c_str());
 		}
 		CHECK(RowOf(id));
 	}
