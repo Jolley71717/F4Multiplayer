@@ -50,6 +50,14 @@
   - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence
     for 20 s closes it.
+    Steam lets 512 KB wait for one player and refuses what comes on top (`k_EResultLimitExceeded`), reliable messages
+    too. A very built-up session's world is more than that: 11,500 built pieces are 529 KB in one go. So a refused
+    reliable message and all reliable ones after it, goodbyes too, wait on our side and are offered again in order
+    (`src/steam/SendQueue.h`): every 10 ms at most while Steam is full, at most 64 at a time. Unreliable ones are left out
+    meanwhile. Over 8 MB waiting, a message over Steam's 512 KB, or any other refusal ends that connection with a line in
+    the log: a message left out would be a hole nobody sees. The player joins again by itself with an empty queue; for the
+    8 MB the goodbye's second byte says so and they read it. A connection we end is closed once its goodbye is out, 15 s
+    at the latest. ENet keeps its own queue with no such limit, and takes nothing only once the connection is down.
 - **Steam:** the flat API is resolved at runtime from the game's own `steam_api64.dll` (no SDK files
   in the repo, nothing extra shipped). The host keeps a friends-only lobby and sets rich presence
   `connect`, so friends get "Invite to Game" / "Join Game". Accepting either fires

@@ -3051,6 +3051,9 @@ namespace Session
 							}
 							nextConnectAttempt = Clock::now() + answer.retryIn;
 						}
+						if (lastFailure == ClientConnection::Failure::kBehind) {
+							Notify("session.too_slow");  // and it joins again by itself
+						}
 						// A friend who typed a wrong address is told once; the game goes on trying every few seconds.
 						const bool nothingCame = lastFailure == ClientConnection::Failure::kResolve || lastFailure == ClientConnection::Failure::kNoAnswer;
 						if (!wasWelcomed && nothingCame && !failureTold && !hostedServer && !serverAddress.empty() && !SteamTransport::ParseAddress(serverAddress)) {

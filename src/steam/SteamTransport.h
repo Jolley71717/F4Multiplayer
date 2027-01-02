@@ -2,13 +2,15 @@
 
 #include "Transport.h"
 #include "net/ClientConnection.h"
+#include "steam/SendQueue.h"
 #include "steam/SteamApi.h"
 
 // Steam networking (ISteamNetworkingMessages): players address each other by Steam ID, so nobody opens ports. Traffic goes
 // through Valve's relays, or directly between Steam friends where Steam chooses so (net/RelayRule.h says when it may not).
 //
 // Each direction has a data channel and a control channel. Control messages are one byte:
-// a keepalive (also the "hello" that opens the connection) or a goodbye.
+// a keepalive (also the "hello" that opens the connection) or a goodbye. A goodbye's second byte, if any, says
+// why; an older version reads only the first.
 namespace SteamTransport
 {
 	inline constexpr int CHANNEL_TO_SERVER = 0;
@@ -44,11 +46,19 @@ private:
 		Clock::time_point lastHeard;
 		Clock::time_point nextKeepAlive;
 		bool              closing = false;
-		Clock::time_point closeAt;
+		Clock::time_point closeAt;      // no sooner, and only once all is out, its goodbye too
+		Clock::time_point closeLatest;  // whatever is still on its way
+		SteamTransport::SendQueue queue{};
+		bool              queuedSaid = false;    // the log has each once a connection
+		bool              caughtUpSaid = false;
 	};
 
 	void Receive(int a_channel, Clock::time_point a_now, std::vector<TransportEvent>& a_out);
 	void Forget(std::unordered_map<PeerId, Peer>::iterator a_it);
+	// Sends it, or ends the connection when it can't be: a reliable message left out would leave a hole nobody sees.
+	void SendReliable(PeerId a_id, Peer& a_peer, int a_channel, std::span<const std::uint8_t> a_data, Clock::time_point a_now);
+	void Check(PeerId a_id, Peer& a_peer, SteamTransport::SendResult a_result, std::size_t a_size, Clock::time_point a_now);
+	void End(PeerId a_id, Peer& a_peer, std::span<const std::uint8_t> a_goodbye, Clock::time_point a_now);
 
 	std::size_t                                    maxPeers;
 	PeerId                                         nextId = 1;

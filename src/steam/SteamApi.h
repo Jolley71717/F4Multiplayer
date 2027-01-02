@@ -129,6 +129,10 @@ namespace SteamApi
 	};
 
 	// Send flags.
+	// Two of Steam's answers to a message (k_EResultOK, k_EResultLimitExceeded: more waits for that player than it lets).
+	constexpr int RESULT_OK = 1;
+	constexpr int RESULT_LIMIT_EXCEEDED = 25;
+
 	constexpr int SEND_UNRELIABLE = 0;
 	constexpr int SEND_NO_NAGLE = 1;
 	constexpr int SEND_RELIABLE = 8;

@@ -296,6 +296,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "session.kicked", {}, "Multiplayer: the host removed you from the session" },
 		{ "session.banned", {}, "Multiplayer: the host banned you from the session" },
 		{ "session.disconnected", {}, "Multiplayer: disconnected" },
+		{ "session.too_slow", {}, "Multiplayer: the connection was too slow for all there was to send, so it was closed. Joining again." },
 		{ "session.leaving", {}, "Handing your things in the shared containers back to you, then leaving (press again to leave now)" },
 		{ "session.stopping", {}, "Handing your friends their things in the shared containers, then stopping (press again to stop now)" },
 		{ "session.direct_failed", {}, "Multiplayer: joining by address could not be opened. Friends can still join through Steam." },
