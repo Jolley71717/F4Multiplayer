@@ -37,12 +37,13 @@ VARIABLES
   sees, eff, dead,                 \* each game's: who runs it, is an effect of our player's on it, is it dead here
   here, shared, twice,             \* the maker's: is it loaded, does our book hold it as shared, was it shared a second time beside the first
   presses, unloads, loads, leaves,
+  refused,                         \* the maker's: it was refused, or let go of it, since its last share
   reloaded                         \* whether the maker loaded: "no", "with" the NPC in the loaded world, or "without" (a save from before it was made)
 
 server  == <<spawn, runner, away, deaths>>
 games   == <<sees, eff, dead, here, shared, twice>>
 budgets == <<presses, unloads, loads, leaves>>
-vars    == <<up, toS, toC, server, games, budgets, reloaded>>
+vars    == <<up, toS, toC, server, games, budgets, refused, reloaded>>
 
 State(s, r) == [t |-> "state", spawn |-> s, runner |-> r]
 Msg(k)      == [t |-> k, spawn |-> FALSE, runner |-> Nobody]
@@ -53,7 +54,7 @@ Init ==
   /\ spawn = TRUE /\ runner = Maker /\ away = FALSE /\ deaths = 0
   /\ sees = [p \in Players |-> Maker] /\ eff = [p \in Players |-> FALSE] /\ dead = [p \in Players |-> FALSE]
   /\ here = TRUE /\ shared = TRUE /\ twice = FALSE
-  /\ presses = 0 /\ unloads = 0 /\ loads = 0 /\ leaves = 0 /\ reloaded = "no"
+  /\ presses = 0 /\ unloads = 0 /\ loads = 0 /\ leaves = 0 /\ refused = FALSE /\ reloaded = "no"
 
 Tell(p, m) == toS' = [toS EXCEPT ![p] = Append(@, m)]
 \* The NPC stands alive in that player's game.
@@ -99,6 +100,9 @@ Return ==
 
 Share ==
   /\ up[Maker] /\ here /\ ~dead[Maker] /\ ~shared
+  \* SpawnBook::Ours::REFUSED_WAIT, 10 s: every word on its way has come by then. A load clears the wait.
+  /\ refused => (toS[Maker] = <<>> /\ toC[Maker] = <<>>)
+  /\ refused' = FALSE
   /\ shared' = TRUE
   /\ sees' = [sees EXCEPT ![Maker] = Nobody]   \* not granted yet: SpawnBook::Ours::LocalOf gives none till then
   /\ Tell(Maker, Msg("share"))
@@ -124,6 +128,7 @@ MakerLoads ==
   /\ eff' = [eff EXCEPT ![Maker] = FALSE]
   /\ dead' = [dead EXCEPT ![Maker] = FALSE]
   /\ IF shared /\ (LoadEndsLoan \/ sees[Maker] \notin Friends) THEN Tell(Maker, Msg("over")) ELSE UNCHANGED toS
+  /\ refused' = FALSE
   /\ UNCHANGED <<up, toC, server, twice, presses, unloads, leaves>>
 
 -----------------------------------------------------------------------------
@@ -234,14 +239,17 @@ Hear(p) ==
   /\ up[p] /\ toC[p] # <<>>
   /\ toC' = [toC EXCEPT ![p] = Tail(@)]
   /\ IF p = Maker THEN HearMaker(Head(toC[p])) ELSE HearFriend(p, Head(toC[p]))
+  /\ refused' = (refused \/ (p = Maker /\ shared /\ ~shared'))
   /\ UNCHANGED <<up, server, budgets>>
 
 Others ==
-  \/ \E p \in Players : Press(p) \/ EffectEnds(p) \/ Dies(p) \/ Serve(p) \/ Leave(p) \/ Hear(p)
+  \/ \E p \in Players : Press(p) \/ EffectEnds(p) \/ Dies(p) \/ Serve(p) \/ Leave(p)
   \/ \E f \in Friends : FriendLoads(f)
-  \/ Unload \/ Return \/ Share
+  \/ Unload \/ Return
 
-Next == (Others /\ UNCHANGED reloaded) \/ MakerLoads
+Next == \/ Others /\ UNCHANGED <<refused, reloaded>>
+        \/ (Share \/ \E p \in Players : Hear(p)) /\ UNCHANGED reloaded
+        \/ MakerLoads
 
 Spec == Init /\ [][Next]_vars
 
