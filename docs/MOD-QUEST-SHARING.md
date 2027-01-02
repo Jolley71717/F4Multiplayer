@@ -138,6 +138,9 @@ as soon as it runs. If a friend's stage would start the same job here too, that 
 A run at the same place as the one before is a new run if its game saw it start. One found running after a load is taken for the
 last one shared again for 15 minutes, so it isn't paid twice.
 
+**A job whose player has left.** The games that share it send it to whoever joins later, so nobody misses it. A job turned down
+because another run of it stands in a game is looked at again there once that one is over.
+
 **A job a friend's game can't start.** The game can refuse a job, for example while another quest holds its place. The base game's
 jobs and the mods' are treated alike (`RadiantWaits`), and the base game's with `bShareModQuests` off too. It is asked again after 20 seconds, 1, 3, 10 and 30 minutes, and whenever
 somebody joins. It then starts with the stages the session has by that time. A job that has ended is never started. One that can

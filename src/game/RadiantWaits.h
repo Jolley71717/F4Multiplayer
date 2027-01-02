@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -115,16 +116,22 @@ namespace RadiantWaits
 		}
 
 		// A run whose turn has come, to be started: kept until it is taken, over or failed again. One at a time.
-		[[nodiscard]] std::optional<Protocol::RadiantStart> Due(Clock::time_point a_now)
+		// Of several of one quest the first by RadiantRules::TakenFirst.
+		[[nodiscard]] std::optional<Protocol::RadiantStart> Due(Clock::time_point a_now, const RadiantRules::RunHolders& a_holders = {})
 		{
 			std::erase_if(waiting, [&](const Entry& a_entry) { return !a_entry.out && !a_entry.away && a_entry.asked && a_now - *a_entry.asked >= SILENT; });
+			Entry* next = nullptr;
 			for (auto& entry : waiting) {
-				if (!entry.out && !entry.away && !entry.asked && entry.due && *entry.due <= a_now) {
-					entry.out = true;
-					return entry.start;
+				if (!entry.out && !entry.away && !entry.asked && entry.due && *entry.due <= a_now &&
+					(!next || (entry.start.quest == next->start.quest && RadiantRules::TakenFirst(entry.start, next->start, a_holders)))) {
+					next = &entry;
 				}
 			}
-			return std::nullopt;
+			if (!next) {
+				return std::nullopt;
+			}
+			next->out = true;
+			return next->start;
 		}
 
 		// A start sent again of a run that waits: what the session has of it now. True when it waits still, so there is nothing
@@ -149,7 +156,7 @@ namespace RadiantWaits
 			if (it->away || it->asked) {
 				it->away = false;
 				it->asked.reset();
-				it->due = a_now + JOIN_WAIT;
+				it->due = it->behind ? std::nullopt : std::optional{ a_now + JOIN_WAIT };
 			} else if (changed && it->due) {
 				it->due = a_now;
 			}
@@ -175,20 +182,52 @@ namespace RadiantWaits
 			return std::erase_if(waiting, [&](const Entry& a_entry) { return Same(a_entry, a_quest, a_run); }) != 0;
 		}
 
-		// The run waits because a run of ours, which it would replace, stands here (RadiantSync::Replace): only that one stands in
-		// its place. Kept through its tries.
-		void BesideOurs(std::uint32_t a_quest, const Run& a_run)
+		// The run can't be had while another of its quest runs here: kept without tries until that one is over (Freed). True the first
+		// time for the run, when the player is told.
+		bool Behind(const Protocol::RadiantStart& a_start)
 		{
-			if (const auto it = Find(a_quest, a_run); it != waiting.end()) {
-				it->besideOurs = true;
+			auto it = Find(a_start);
+			if (it == waiting.end()) {
+				if (waiting.size() >= MAX_WAITING) {
+					waiting.erase(waiting.begin());
+				}
+				it = waiting.insert(waiting.end(), Entry{ .start = a_start });
 			}
+			it->start = a_start;
+			it->behind = true;
+			it->failures = 0;
+			it->due.reset();
+			it->out = false;
+			return differs.insert({ a_start.quest, Run{ a_start.playerId, a_start.serial } }).second;
 		}
 
-		// Its turn come: whether ours has ended meanwhile (a_running: the quest runs here), so theirs is left alone. One our player
-		// was given meanwhile still runs, and is told by RadiantRules::Replaces.
-		[[nodiscard]] bool OursEnded(std::uint32_t a_quest, const Run& a_run, bool a_running) const
+		[[nodiscard]] bool IsBehind(std::uint32_t a_quest, const Run& a_run) const
 		{
-			return !a_running && std::ranges::any_of(waiting, [&](const Entry& a_entry) { return a_entry.besideOurs && Same(a_entry, a_quest, a_run); });
+			return std::ranges::any_of(waiting, [&](const Entry& a_entry) { return a_entry.behind && Same(a_entry, a_quest, a_run); });
+		}
+
+		// The quests a friend's run waits for the end of (Behind).
+		[[nodiscard]] std::set<std::uint32_t> QuestsBehind() const
+		{
+			std::set<std::uint32_t> out;
+			for (const auto& entry : waiting) {
+				if (entry.behind) {
+					out.insert(entry.start.quest);
+				}
+			}
+			return out;
+		}
+
+		// No run of the quest is here any more: those that waited for its end have their turn (Due: the first by the rule every game
+		// shares; the others then wait for that one's end).
+		void Freed(std::uint32_t a_quest, Clock::time_point a_now)
+		{
+			for (auto& entry : waiting) {
+				if (entry.behind && entry.start.quest == a_quest) {
+					entry.behind = false;
+					entry.due = a_now;
+				}
+			}
 		}
 
 		// Somebody joined: every run that waits gets a try, those with none left too, once its owner has sent it again for them
@@ -222,6 +261,7 @@ namespace RadiantWaits
 		{
 			waiting.clear();
 			told.clear();
+			differs.clear();
 		}
 
 		[[nodiscard]] std::size_t Size() const { return waiting.size(); }
@@ -241,7 +281,7 @@ namespace RadiantWaits
 			std::optional<Clock::time_point> heard;         // sent again by its owner last
 			bool                             out = false;   // handed out by Due, its start under way
 			bool                             away = false;  // its owner isn't here
-			bool                             besideOurs = false;  // BesideOurs
+			bool                             behind = false;  // waits for the end of the quest's run here (Behind)
 		};
 
 		static bool Same(const Entry& a_entry, std::uint32_t a_quest, const Run& a_run)
@@ -268,6 +308,7 @@ namespace RadiantWaits
 
 		std::vector<Entry>                        waiting;
 		std::map<std::pair<std::uint32_t, Run>, Tell> told;  // the last each run's player was told
+		std::set<std::pair<std::uint32_t, Run>>   differs;  // those whose player was told that theirs is another (Behind)
 	};
 
 	// ---- A death's run whose victim lives here (RadiantRules::Entry::kill) ----------------------------------------------

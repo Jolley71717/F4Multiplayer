@@ -173,6 +173,7 @@ namespace ServerParts
 		FormIds::Table                            questTable;
 		std::optional<std::uint64_t>              questTableVersion;
 		std::uint64_t                             sessionId = NewSessionId();
+		RadiantRuns                               radiantRuns;  // the radiants' runs passed on, by whose they are
 		// The password as clients can send it (the wire format caps its length). The host can change it (HostCommand).
 		std::string password{ options.password.substr(0, Protocol::MAX_PASSWORD_LENGTH) };
 		// The password's answer to a challenge: the key it makes under this run's salt, made when the first challenge needs it

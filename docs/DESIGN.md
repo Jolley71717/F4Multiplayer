@@ -2313,14 +2313,30 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
 - *A friend's job that can't start here yet (src/game/RadiantWaits.h).* A start the game refuses for a reason that may pass is
   asked again after 20 s, 1, 3, 10 and 30 minutes and whenever somebody joins, and the player is told once for the run that
   it is tried again. So is one that would replace a run of ours with other targets, never given to our player, and can't
-  start now (`BesideOurs`): ours runs on, each try looks at it anew, and the tries end once our player was given it or it
-  ended. So is a death's job (`Entry::kill`) whose victim still lives here after `VICTIM_WAIT` (`LivingVictims`). Once that
+  start now: ours runs on, and each try looks at it anew. One turned down because another run of its quest stands here
+  waits without tries until that one is over, then is started with the stages done meanwhile (`Behind`, `Freed`,
+  `RadiantRules::LooksAgain`: not an attack, a job a trigger rolls, or a quest that runs once). So is a death's job (`Entry::kill`) whose victim still lives here after `VICTIM_WAIT` (`LivingVictims`). Once that
   victim is dead, the job waits `OWN_DEATH_WAIT` more, for this game's own run of the death, which names who killed them
   here; the two are then one run. When our own player killed them, a friend's job that names another killer isn't started
   (`KillerFits`): its script would lay the death at that killer's door. A run that is over, or that its owner has a newer
   run of the same quest for (`RadiantRules::Replaced`), is started no more, waiting, in line or behind a stop of ours. A job
   that runs here with other targets is told to the player, the game's own as well as a mod's; a settlement attack isn't.
   The notice has the friend's place in the job's name, from their fills (`RadiantWaits::PlainName`, GitHub #1575).
+- *One settlement job for the whole group (src/game/RadiantRules.h `RunHolders`, `TakenFirst`, common/RadiantRuns.h).* Each game
+  rolls the Minutemen's settlement jobs (MinRecruit) for itself and keeps them unoffered, so of five games each held one of its
+  own, and a friend's was turned down everywhere. One its player was never given now gives way to a friend's
+  (`Entry::replace`), unless its place is cleared already (`EarnedAhead`: its 200 is done, and the reward is due once the player
+  is told). One given to its player is never stopped. Where a game may have either of several runs of one quest, because it has
+  just joined or loaded or its own is over, it takes the one most games hold, then the lowest origin's, the same in every game.
+  Who holds a run is known from the stages every game sends when somebody joins or loads, so those starts are put in order
+  `JOIN_SETTLE` (3 s) later. When a run's owner has left, each game that holds it sends its start under the owner's id, then and
+  whenever somebody joins (`SendsForOwner`). The server takes that only for a run it has passed on for that owner in this session,
+  while the owner is away, and keeps the last 64 runs of each player for it. After a restart of the server it knows none, and a
+  run whose owner is away isn't sent on until they are back. A game that didn't have the run when it is won (its 400) is given
+  the settlement alone, no caps, by the workbench's own `SetOwnedByPlayer` (src/game/JobSettlements.cpp,
+  JobSettlementRules.h), once for each run, again after a save from before the win is loaded in the session, and only while the
+  host's rules share jobs and settlements. A run won before a player came gives them nothing by it, a won one is never started
+  behind another or sent on for an owner who left (`RecruitWon`), and nothing is ever taken away. Not seen in a game yet.
 - *Radiants whose actors are made at runtime (src/game/RadiantRules.h `Entry::spawned`, RadiantSync).* The Railroad's
   Variable Removal, To the Mattresses, Lost Soul and A Clean Equation (RRR07 to RRR10) pick their place by conditions
   and make their courser, boss, captive or patrol there as the quest starts, so no game has another's: they were each
@@ -11795,7 +11811,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kReportObjectHold`, `kReportObjectRest` | the player moving the object (the first to grab it; after a let-go the thrower until it rests, or whoever grabs it next) | a plugin's reference only; a hold within 512 units of the holder, angles within 8 rad, finite; a rest in the world, in one cell or worldspace, at under 5000 units a second (none at rest); refused while another player holds it (`ObjectMovers`); 20 holds a second a player, a rest budget of 24 and 6 a second (kept across rejoining) | a loose object of ours (`Movable`: loose form type, physics body, no quest alias, nothing SaveGuard, Spawns or WorkshopSync places, not in workshop mode), within 8000 units of us in the same space; a hold drawn only within 2500 units of the holder's stand-in, a rest only within 4096 units of where our copy is; never one in our player's hands; every pose finite and in the world before it is written, velocities capped | no: a move is over in seconds, and each game's save keeps where its own copy lies |
 | `kHello.appearance` | each player, of themselves | passed on as sent | placed only when it is one of the two settlers or our own `iPuppetBaseForm`; otherwise our default | no |
 | `kReportQuestStage` | any game, of a shared quest its player moved on (the chooser decides for both); a timer's stage (src/game/StageRules.h HOST_TIMERS) the host's game alone | `StageAuthority::Judge`: none of a plugin that isn't one of the game's own, a developer's quickstart (a kDebug row), the opening's, a quest each game fills its own way (QuestFilter's per-game) or a radiant's (those go by its run); a joiner's new stages within a budget of 1024 and 2 a second (all joiners' 2048 and 4; a repeat costs nothing; the host's own game has none); refusals logged once a connection; the event budget and each player's share of the table | QuestSync's: a stage it doesn't share is dropped, a far one offered or deferred, a lock, a payment, a wait for a hostile scene, the opening held back | yes, and what a session file holds that no game reports is left out on load |
-| `kReportRadiantStart`, `kReportRadiantStage` | the game whose player runs the radiant; a settlement attack's run the hosting game alone (`RadiantRules::Begins`) | a settlement attack's start or stage from any other game is refused (`StageAuthority::TakesRadiantStart`, `TakesRadiantStage`); the event budget; the sender stamped as the run's origin | RadiantSync's: the host's game declines another game's settlement attack run; a run's stages are set only for the run this game follows | no |
+| `kReportRadiantStart`, `kReportRadiantStage` | the game whose player runs the radiant; a settlement attack's run the hosting game alone (`RadiantRules::Begins`) | a settlement attack's start or stage from any other game is refused (`StageAuthority::TakesRadiantStart`, `TakesRadiantStage`); the event budget; the sender stamped as the run's origin; a start under another player's id only for a run passed on for them this session while they are away (`RadiantRuns`), anything else dropped | RadiantSync's: the host's game declines another game's settlement attack run; a run's stages are set only for the run this game follows | no |
 
 Hits, help-ups and deaths are judged by where each player's game says its player is: the server has nothing else.
 So a game that lies about its own position too gets past those checks; what it can do then is bounded by the
