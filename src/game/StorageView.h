@@ -35,6 +35,8 @@
 //   number or refusal may still come, and should the session never have numbered it (the server dropped it, the
 //   connection went), it goes again late with our next settle.
 //   While the menu is closed nothing of the session's goes into that copy, and the player's own moves there stay theirs.
+//   But for a look (the quick list, QuickLooks.h): it opens the same view, only where nothing of theirs would have to be set
+//   aside, so a glance never moves a thing of their own. What the server refuses of it is refused without a word.
 // - Settling (a load, a rejoin; not a gap asked for again: our world is the same, WorldRequest::kGap). A player can always move an item out of their own inventory
 //   before a correction reaches it, never out of the host's container without the server, so what a load or a lost
 //   connection leaves wrong is put right in the true copy, never on our player: our world keeps what its save has. From
@@ -390,6 +392,13 @@ namespace StorageView
 				return a_ours(it->second.id) ? Keeper::kUs : Keeper::kFriend;
 			}
 			return Keeper::kNone;
+		}
+
+		// Whether the quick list at a container may view it: a friend's game keeps it, and it is no settlement's workbench (a_workbench,
+		// a fact of the reference: the owner table names kept workbenches and boxes alike).
+		[[nodiscard]] bool MayLook(std::uint32_t a_container, bool a_workbench, const std::function<bool(std::uint32_t)>& a_ours) const
+		{
+			return !a_workbench && KeeperOf(a_container, a_ours) == Keeper::kFriend;
 		}
 
 		// Whether a settlement's workbench is shared storage here (LootScope's sharedBench): a game keeps it for the session (the
@@ -1055,6 +1064,7 @@ namespace StorageView
 		struct Counts
 		{
 			std::uint32_t setAside = 0;   // stacks of our copy set aside as a view opened
+			std::uint32_t looks = 0;      // views a look opened (LookAt)
 			std::uint32_t shown = 0;      // contents shown in our copy
 			std::uint32_t adjusts = 0;    // stacks our copy was changed by to show them
 			std::uint32_t takenBack = 0;  // refused and short takes: out of our player
@@ -1505,6 +1515,11 @@ namespace StorageView
 		// Our menu shows a_container; a_friends: another game keeps it.
 		void Open(std::uint32_t a_container, bool a_friends)
 		{
+			// The menu's from here on: a look's view of the same container goes on as its own, one of another ends.
+			if (looking && *looking != a_container) {
+				LookEnds();
+			}
+			looking.reset();
 			if (side.Rule() && !a_friends && side.Host() && side.OwnerOf(a_container) && side.Settling() && engine.Pools()) {
 				// Our own container, and our world was just loaded: it holds what the session has handed out since that save. It
 				// opens once the session's changes are in.
@@ -1532,6 +1547,40 @@ namespace StorageView
 			}
 			OpenView(a_container);
 		}
+
+		// The quick list shows a_container, which another game keeps, and no menu is open. True: it is viewed. Not where anything of
+		// our player's own lies in it (or can't be read): the list shows that, and the menu is what shares it.
+		bool LookAt(std::uint32_t a_container)
+		{
+			if (!side.Shared() || side.Settling() || leaving != Leaving::kNo || side.Viewing()) {
+				return false;
+			}
+			const auto gear = engine.GearIn(a_container);
+			if (!gear || !gear->empty() || !engine.SharedIn(a_container).empty()) {
+				return false;
+			}
+			engine.FlushLoot();
+			OpenView(a_container);
+			looking = a_container;
+			++counts.looks;
+			return true;
+		}
+
+		// The list went, or shows something else. The moves made in it go first, while we still view it; one the server then
+		// refuses is undone by its own record (Side::Refused), with the view long gone.
+		void LookEnds()
+		{
+			if (const auto at = looking) {
+				CloseOne(*at);
+				looking.reset();
+			}
+		}
+
+		// The container a look views.
+		[[nodiscard]] std::optional<std::uint32_t> Looking() const { return looking; }
+
+		// Once: the server wouldn't have a look's view, or closed it.
+		[[nodiscard]] bool TakeLookRefused() { return std::exchange(lookRefused, false); }
 
 		// Our workshop mode or crafting menu, viewing a friend's workbench, views a_container too: a workbench the host's
 		// supply lines link to it (SupplyLines.h). The views already open stay. True when it opened (not with the rule off,
@@ -1629,6 +1678,11 @@ namespace StorageView
 						engine.ChangeCopy(a_refusal.container, item, -count);
 					}
 					HideGear(a_refusal.container);
+					if (looking == a_refusal.container) {
+						EndView(a_refusal.container, false);  // only looked at: no menu to close, nothing to say
+						lookRefused = true;
+						return;
+					}
 					engine.HideMenu();
 					Notify(a_refusal.reason == Protocol::StorageReason::kNoAccess ? Notice::kNoAccess : Notice::kClosed);
 				}
@@ -2438,6 +2492,9 @@ namespace StorageView
 			if (!ended) {
 				return;
 			}
+			if (looking == a_container) {
+				looking.reset();
+			}
 			if (!ended->closed) {
 				for (const auto& [item, count] : engine.SharedIn(ended->container)) {
 					if (!ended->aliased.contains(item)) {
@@ -2495,6 +2552,8 @@ namespace StorageView
 		std::optional<Protocol::PileDone>                                toldDone;    // the host's game: what we said last
 		Clock::time_point                                                toldDoneAt{};
 		std::optional<Clock::time_point>                                 ownScrapAt;  // our own engine's last scrap or store in workshop mode (OwnScrap)
+		std::optional<std::uint32_t>                                     looking;     // the container a look views (LookAt)
+		bool                                                             lookRefused = false;
 		Counts                                                           counts;
 	};
 }

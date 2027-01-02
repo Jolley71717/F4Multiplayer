@@ -3874,6 +3874,16 @@ counts every item across the host's chest and the players' inventories in each s
   friend's change) come into the copy it shows, the menu is asked to draw both lists again (`Equipment::RedrawContainerMenu`, once per
   frame in which the copy changed): without it a friend's Transfer at the host's workbench showed their own copy's stacks and a take
   of them moved nothing (rig, 2026-11-25).
+- **A look (the quick list).** While the quick list shows a container another game keeps, the same view is open as the menu would
+  open (`StorageView::Client::LookAt`, `LookEnds`; when, in src/game/QuickLooks.h). It opens once the list has shown the
+  container for 0.2 s, so walking past asks for nothing, and closes the frame the list goes, before the container's cell detaches
+  (kPreDetach), before we teleport our player, and as every view does before a save or a load. Only where nothing of the player's own
+  lies in their copy: then nothing is ever set aside for a glance, the list shows their own things, and the menu is what shares
+  them. A take in the list is a move like any: it goes out while the container is still viewed, and waits for its answer on its
+  own (`Side::Reported`), so one the server refuses is undone with the look long over. A look the server refuses (the container is
+  shut to the player, or closed) says nothing and closes nothing; it is tried again after 5 s, or once the player has looked away. The
+  menu opened on the same container keeps the view. `storage` says `(quick list)` after the container's ID while the view is a
+  look's, and `perf Storage looks` what it costs each frame.
 - *Moves.* A friend's take or put at a kept container goes out as any loot, and the server refuses it (`kStorageRefused`
   170, never numbered) when there is no view, the container is stale, the take is more than it holds, or the host's game
   can't hold the item (`FormIds::Mapper` with the host's plugins, cached per player until the session's plugin table

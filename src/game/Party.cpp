@@ -43,6 +43,7 @@
 #include "game/Seats.h"
 #include "game/StageRules.h"
 #include "game/StandInSeat.h"
+#include "game/Storage.h"
 #include "game/Story.h"
 #include "game/Together.h"
 #include "game/WorldSync.h"
@@ -1170,6 +1171,7 @@ namespace Party
 			RemotePlayers::DespawnAll();
 			Rides::WeTravel();
 			Gifts::Travelling();
+			Storage::Travelling();
 			ConsoleQueue::Run(a_command);
 			pendingTeleport = PendingTeleport{ a_cell, a_worldspace, a_position, Clock::now() + TELEPORT_TIMEOUT, a_id };
 		}
