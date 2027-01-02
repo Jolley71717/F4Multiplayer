@@ -70,6 +70,17 @@ to_vault() {
 	_bench_loaded() { [ "$(field "$(dc "$1" "refinfo $(bench "$1")")" 3d)" = true ]; }
 	wait_for 30 _bench_loaded "$1" || verdict VOID "the $1 is not at the vault's workbench ($(dc "$1" "refinfo $(bench "$1")" | cut -c1-120))"
 }
+# set_there <who>: the add-on has set its settlement up in that game, about a minute after the first arrival (DLC06WorkshopParent 20)
+_set_there() { dc "$1" "stages $(id_of "$1" 00080C)" | grep -qE "done\([0-9]+\)=([0-9]+,)*20(,| )"; }
+set_there() { wait_for 150 _set_there "$1" || verdict VOID "the add-on has not set its settlement up in the $1's game (DLC06WorkshopParent stage 20)"; }
+# friend_apart: the friend is sent from the workbench (console), to the first area's panel where DLC06MQ04 names it: a friend who stands
+# before the workbench takes the host's E, for the window to give them something
+friend_apart() {
+	local to; to=$(dc vm "aliases $(id_of vm 004F65)" | tr '|' '\n' | grep -E ' BuildArea02Activator ' | grep -oE 'here=[0-9A-F]{8}' | cut -d= -f2)
+	if [[ $to =~ ^[0-9A-F]{8}$ ]] && [ "$to" != 00000000 ]; then dc vm "console player.moveto $to" >/dev/null
+	else to="500 units beside it"; dc vm "console player.moveto $(bench vm) 500 0 0" >/dev/null; fi
+	say "set-up: the friend is sent from the workbench ($to)"; sleep 4; wait_ingame vm 30
+}
 # lead_in <who>: "Power to the People" running in that game, by the quests' own debug starts (stage 0 of each)
 lead_in() {
 	local w=$1
@@ -94,8 +105,8 @@ generator() {   # generator <who>: a generator of that player's own at the vault
 set_up() {
 	[ "$(kept ready)" = yes ] && { join; return; }
 	leave
-	to_vault vm; lead_in vm; generator vm
-	to_vault host; lead_in host; generator host
+	to_vault vm; set_there vm; lead_in vm; generator vm
+	to_vault host; set_there host; lead_in host; generator host
 	join; to_vault vm; keep ready yes
 }
 
@@ -108,7 +119,7 @@ build() {
 	wait_for 20 done_there host 200 || verdict VOID "stage 200 is not done in the host's game"
 	wait_for 30 done_there vm 200 || bad "the host's stage 200 did not reach the friend's game"
 	sleep 5; want=$(id_of host 004BF9)
-	dc host focus >/dev/null
+	friend_apart; dc host focus >/dev/null
 	ws_enter_real host "$(bench host)" || verdict VOID "the host's E at the vault's workbench opened no workshop mode ($ENTER_SAID; rollover '$ROLLOVER')"
 	ws_top host || verdict VOID "the build menu did not go back to its top ($(ws_path host))"
 	ws_nav host SPECIAL || verdict VOID "the bike's row: $WS_NAV"
@@ -120,6 +131,7 @@ build() {
 	[ "$(field "$(ws_state host)" held)" != "$g" ] && there host "$g" || verdict VOID "the host's Enter put no bike down"
 	ws_leave host; say "the host built the bike $g through the menu"; keep bike "$g"
 	wait_for 40 holds host "$g" || verdict VOID "the host's own quest does not hold the bike: $(held host)"
+	to_vault vm   # back to the workbench, where the bike stands
 }
 
 _has_copy() { [ -n "$(ws_copy_of vm "$(kept bike)")" ]; }
