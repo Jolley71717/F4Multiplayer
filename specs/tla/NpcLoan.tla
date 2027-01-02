@@ -25,7 +25,7 @@ CONSTANTS
   AsksAgain,       \* a game whose effect is on the NPC asks again when it is back with its maker
   KeepsDeath,      \* the maker's game remembers the death of an NPC that is unloaded there
   LoadEndsLoan,    \* the maker's game says at a load that its spawns are over, a lent one too
-  GrantedFirst,    \* and takes it for a loan only once its share was granted
+  GrantedFirst,    \* and takes it for a loan only once its share was granted (not needed here: README.md, "NpcLoan")
   MaxPress, MaxUnload, MaxLoad, MaxLeave
 
 Players == {Maker} \cup Friends

@@ -22,6 +22,7 @@ for the rig.
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 | `PlacedSuit.tla` | A power armor frame a plugin placed, one reference in every game, held by several players as their own suit: who used it last (the server's book), the word that it is a suit and the states that may come before it, the copy each other game shows, whose own reference is moved or not drawn (`common/FrameUseBook.h`, `common/server/ServerNpcs.cpp`, `src/game/ParkedSuits.cpp`, `src/game/FrameShare.h`, `src/game/Spawns.cpp`). |
 | `TerminalSwitch.tla` | What a terminal's own script switches on in one game alone (a load elevator): the use, the word kept by the server and given to joiners, each game's buttons as they load, the global that ends the terminal's offer, players leaving and coming back, switching off again (`src/game/LoadElevators.h`). |
+| `NpcLoan.tla` | An NPC one game made at runtime, lent to a friend's game while a calming perk of that friend's is on it: the ask, the loan and its return, two friends asking at once, the maker walking away, a load or a leave on either side, a death during the loan. A plan: not in the code yet (`src/game/SpawnBook.h`, `src/game/Spawns.cpp`, `common/server/ServerNpcs.cpp`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
 | `PileFold.tla` | When the one pile's changes may leave the session's log: a friend's stash in and out of the host's chest, saves of both games made at any time and loaded at any time, folding by threes or with each world's own balance (`common/StoragePile.h`) |
@@ -186,6 +187,17 @@ length of the trace it found):
 | `TerminalSwitch_OldUntold` | 2 games, 1 button, only a use in the session told | violates `WorksAtRest` | violates `WorksAtRest` | | | |
 | `TerminalSwitch_Early` | 2 games, 1 button, called while it loads | violates `LooksRight` | violates `LooksRight` | | | |
 | `TerminalSwitch_GlobalFirst` | 2 games, 2 buttons, 1 leave, the global first | violates `NeverStranded` | violates `NeverStranded` | | | |
+| `NpcLoan_One` | 1 friend, 3 presses, 1 unload, 1 load, 1 leave | pass | pass | 22,356,692 | 58 | 3 min 59 s |
+| `NpcLoan_TwoPress` | 2 friends, 3 presses | pass | pass | 3,303,982 | 43 | 43 s |
+| `NpcLoan_TwoAway` | 2 friends, 2 presses, 1 unload, 1 leave | pass | pass | 3,918,827 | 41 | 52 s |
+| `NpcLoan_TwoLoad` | 2 friends, 2 presses, 1 load | pass | pass | 27,872,636 | 58 | 5 min 46 s |
+| `NpcLoan_Three` | 3 friends, 2 presses | pass | pass | 3,310,036 | 38 | 1 min 9 s |
+| `NpcLoan_NoLoan` | another runner's name is a refusal, as today | violates `SharedOnce` | violates `SharedOnce` | 57 | 4 steps | 0 s |
+| `NpcLoan_NoGiveBack` | a runner with no effect keeps it | violates `LentForAnEffect` | violates `LentForAnEffect` | 133,986 | 13 steps | 3 s |
+| `NpcLoan_NoAskAgain` | a press the NPC came back from isn't asked again | violates `CalmIsRun` | violates `CalmIsRun` | 42,270 | 14 steps | 2 s |
+| `NpcLoan_NoDeath` | a death while it is unloaded at its maker is forgotten | violates `DeadAtMaker` | violates `DeadAtMaker` | 1,185 | 8 steps | 1 s |
+| `NpcLoan_NoLoadEnd` | a load says only what the maker itself runs is over, as today | violates `NoGhost` | violates `NoGhost` | 1,431 | 6 steps | 1 s |
+| `NpcLoan_NoGranted` | as `TwoLoad`, a loan may come before the share's grant | pass | pass | 21,909,476 | 58 | 4 min 17 s |
 
 The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `EncounterRuns` rows are from a local run with 2 workers (the rig was in use). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
 `ItemPickup_FixUnblocked` and `ItemPickup_Fixed` (since `HelloPending`, "A note on the link model"), are from a local
@@ -4975,3 +4987,32 @@ The model says whether a rule is sound. It cannot say that a terminal has no rul
 
 Not modelled: how near a player has to be, the surveillance center's enabler, saves loaded during a session, a call that
 does nothing and is made again.
+
+## NpcLoan: what is modelled
+
+A plan, not the code: a calming perk works only in the game that runs the NPC, and an NPC made at runtime is run by its maker
+for good. So the friend's game asks for it as its perk's effect begins and gives it back as the effect ends. The maker stays the
+maker; only who runs it changes. One NPC, its maker, one to three friends, the server, ordered channels.
+
+Left out: what lies on the corpse (`KillLoot.tla`), movement, a save at the maker (the game stands still and nobody is told), and
+two games' spawns under one id.
+
+## NpcLoan: findings
+
+Five rules the code needs. Each has a model without it that fails.
+
+1. **The maker takes another runner's name for a loan, not for a refusal.** Today `SpawnBook::Ours::Answered` takes it as a refusal
+   and the NPC would be shared a second time beside the first (`NoLoan`).
+2. **A game told it runs the NPC with no effect of its own on it gives it back.** The effect can end while the ask is on its way
+   (`NoGiveBack`).
+3. **A game whose effect is still on the NPC asks again when it is back with its maker.** Otherwise the maker's game fights on
+   (`NoAskAgain`).
+4. **The maker keeps a death it hears of while the NPC is unloaded there**, and it is dead when it comes in again (`NoDeath`).
+5. **At a load the maker says all its spawns are over, lent ones too.** Today it says so only of those it runs, and a lent one stays in the
+   session with nobody's world behind it (`NoLoadEnd`).
+
+Two things the game does already were needed for the models to pass: a refused NPC waits 10 s before it is offered again
+(`REFUSED_WAIT`), and a granted spawn that isn't loaded here is released by NpcSync's scan.
+
+`NoGranted` shows a rule that is not needed for what is modelled: that only a spawn granted to its maker before can be lent. The code
+should have it all the same: another game can hold the same id, and then the other runner's name is a true refusal.
