@@ -35,11 +35,14 @@ copy_of() { dc vm "describe $1" | grep -v '^error' | grep -oE '[0-9A-F]{8}' | he
 stands() { local r; r=$(dc "$1" "combat $2"); [ "$(field "$r" dead)" = false ]; }
 all_copied() { local l b s k c; while read -r l b s k c <&3; do MISSING=$s; stands vm "$(copy_of "$s")" || return 1; done 3< <(gang); MISSING=""; }
 fighting() { [ "$(field "$(dc "$1" "combat $2")" inCombat)" = true ]; }
+# a copy that fights the friend's own player
+at_friend() { local r; r=$(dc vm "combat $1"); [ "$(field "$r" inCombat)" = true ] && [ "$(field "$r" target)" = 00000014 ]; }
 # hostile to that game's own player
 against() { [ "$(field "$(dc "$1" "ghosts $2")" hostile)" = true ]; }
 copies() { cat "$KEEP/copies.txt" 2>/dev/null; }   # "<the host's> <spawn id> <the friend's copy> <the alias> <spokesperson|one>"
-# Who of them fights, in either game, or is hostile to the friend ("" when nobody)
-trouble() { local l s c b k; while read -r l s c b k <&3; do fighting host "$l" && echo "$l fights in the host's game"; fighting vm "$c" && echo "$c fights in the friend's game"; against vm "$c" && echo "$c ($k, alias $b) is hostile to the friend"; done 3< <(copies); }
+# Who of them fights in the host's game, or is the friend's enemy in theirs ("" when nobody). A copy's own inCombat says nothing: a blow it took
+# sets it, and the engine never runs its fight to an end (NpcSync, Puppets), so for the friend it counts only with them as the target.
+trouble() { local l s c b k; while read -r l s c b k <&3; do fighting host "$l" && echo "$l fights in the host's game"; at_friend "$c" && echo "$c fights the friend"; against vm "$c" && echo "$c ($k, alias $b) is hostile to the friend"; done 3< <(copies); }
 beside() { # <who> <the host's id> [<units east, 200>]: that player placed so far from where the host's game has it
 	local r; r=$(dc host "refinfo $2"); place "$1" "$(awk -v x="$(field "$r" x)" -v d="${3:-200}" 'BEGIN { printf "%d", x + d }')" "$(field "$r" y | cut -d. -f1)" "$(field "$r" z | cut -d. -f1)" $((${3:-200} < 0 ? 90 : 270))
 }
