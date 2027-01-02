@@ -15,7 +15,7 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 600; need_session
-BOX=00059A9A; WALL=${WALL:-}; FRIEND_AT=${FRIEND_AT:-70}; WALL_AT=${WALL_AT:-100}; CHEST_AT=${CHEST_AT:-120}; BAD=""; MADE=""
+BOX=00059A9A; ITEM=00023736; WALL=${WALL:-}; FRIEND_AT=${FRIEND_AT:-70}; WALL_AT=${WALL_AT:-100}; CHEST_AT=${CHEST_AT:-120}; BAD=""; MADE=""
 bad() { BAD="$BAD $1;"; say "FAIL $1"; }
 body() { dc host 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2; }
 in_menu() { menu_open host ContainerMenu; }
@@ -41,11 +41,11 @@ C=$(comm -13 <(echo "$B0") <(toolboxes) | head -1); [ -n "$C" ] || verdict VOID 
 move host $(on_line "$CHEST_AT") "$HZ" "$C"
 say "set-up (console): the friend's body $B ${FRIEND_AT} u in front of the host, the toolbox $C ${CHEST_AT} u, on one line"
 
-# press <label>: one real E along the look at where the toolbox stands. OPENED: box, give or nothing; PROMPT
+# press <label> [key]: one real E (or that key) along the look at where the toolbox stands. OPENED: box, give or nothing; PROMPT
 press() {
-	dc host "turnto $C 300 aim" >/dev/null; sleep 1; rcross host; PROMPT=$CROSS_NAME; rmark host press; rkey host "$VK_E" 100
+	dc host "turnto $C 300 aim" >/dev/null; sleep 1; rcross host; PROMPT=$CROSS_NAME; rmark host press; rkey host "${2:-$VK_E}" 100
 	if wait_for 5 in_menu; then rsince host press | grep -q 'Trades: the window asked for' && OPENED=give || OPENED=box; else OPENED=nothing; fi
-	say "$1: the prompt '$PROMPT', E opened $OPENED ($(dc host presspast))"; [ "$OPENED" = nothing ] || shut; sleep 1
+	say "$1: the prompt '$PROMPT', $([ "${2:-}" = "$VK_R" ] && echo R || echo E) opened $OPENED ($(dc host presspast))"; [ "$OPENED" = nothing ] || shut; sleep 1
 }
 is_box() { grep -qi toolbox <<<"$PROMPT"; }
 # places: where the host, the friend's body, the toolbox and the wall ($W) stand in the host's game
@@ -56,9 +56,16 @@ in_the_way() {
 	places; dc host "presspast on" >/dev/null; [ -n "$CROSS_NAME" ] && ! grep -qi toolbox <<<"$CROSS_NAME"
 }
 
+# A quick list takes E for itself: it takes what is picked, and nothing when the box is empty. R opens the box. So E is checked by what
+# it took, and R by the window.
+in_box() { dc host "count $C $ITEM" | grep -oE '[0-9]+' | tail -1; }
 in_the_way "a chest behind the friend" || verdict VOID "the friend isn't between the host and the toolbox"
-press "a chest behind the friend"
-is_box || bad "the prompt named '$PROMPT', not the toolbox behind the friend"; [ "$OPENED" = box ] || bad "E opened $OPENED, not the toolbox behind the friend"
+dc host "console $C.additem $ITEM 3" >/dev/null; sleep 1; dc host "turnto $C 300 aim" >/dev/null; sleep 1
+N=0; for i in 1 2 3 4 5 6 7 8 9 10; do rcross host; grep -qi toolbox <<<"$CROSS_NAME" && N=$((N+1)); done; say "ten looks in a row: the prompt named the toolbox $N times; $(dc host presspast)"
+[ "$N" = 10 ] || bad "the prompt went back and forth, $N of 10 looks named the toolbox"
+N0=$(in_box); press "a chest behind the friend"; N1=$(in_box); say "E on it: $N0 stimpak(s) in the box before, $N1 after"
+[ "$OPENED" != give ] && [ "${N1:-9}" -lt "${N0:-0}" ] || bad "E took nothing from the toolbox behind the friend (it opened $OPENED)"
+press "a chest behind the friend" "$VK_R"; [ "$OPENED" = box ] || bad "R opened $OPENED, not the toolbox behind the friend"
 
 WALLSAID="the wall's part was not run (no WALL given)"; NOWALL=""; W=""
 if [ -n "$WALL" ]; then
@@ -66,7 +73,15 @@ if [ -n "$WALL" ]; then
 	W=$(comm -13 <(echo "$S0") <(dc host "refs 36 400" | grep -oE 'FF[0-9A-F]{6}' | sort -u) | head -1); [ -n "$W" ] || verdict VOID "$BAD the wall $WALL was not made"; MADE="$MADE $W"
 	# shellcheck disable=SC2046
 	move host $(on_line "$WALL_AT") "$HZ" "$W"; dc host "console $W.setangle z $YAW" >/dev/null; sleep 1
-	if in_the_way "a wall between"; then
+	# Off and on again: a moved wall gets its collision at the new place only when its 3D is made anew
+	dc host "console $W.disable" >/dev/null; sleep 1; dc host "console $W.enable" >/dev/null; sleep 2
+	# The control: the friend aside, the game's own pick alone. A wall that doesn't keep the toolbox from it shows nothing about ours.
+	VP=$(dc vm pos); move vm $(field "$VP" x | awk '{printf "%.0f", $1 + 400}') $(field "$VP" y) $(field "$VP" z); dc host "presspast off" >/dev/null; sleep 3
+	dc host "turnto $C 300 aim" >/dev/null; sleep 1; rcross host; BARE=$CROSS_NAME; say "the control: the wall alone, no friend, presspast off: the prompt is '$BARE'"; places
+	dc host "presspast on" >/dev/null; move vm $(field "$VP" x) $(field "$VP" y) $(field "$VP" z); sleep 3
+	if grep -qi toolbox <<<"$BARE"; then
+		NOWALL=1; WALLSAID="the wall $WALL doesn't keep the toolbox from the game's own pick"
+	elif in_the_way "a wall between"; then
 		press "a wall between"; WALLSAID="a wall keeps the chest behind it"
 		is_box && bad "the prompt named the toolbox through a wall"; [ "$OPENED" = give ] || bad "with a wall behind the friend E opened $OPENED, not the window to give"
 	else
