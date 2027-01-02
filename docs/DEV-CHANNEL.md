@@ -60,8 +60,10 @@ game's own code can:
 - **Steam's queue for each player:** `steam buffer <KB>` sets how much Steam lets wait for one player (512 KB by itself) and
   `steam buffer default` puts that back; it lasts until the game closes. Set small (32) on the host before anyone joins,
   Steam refuses messages in an ordinary world too, and they wait on our side. `net status` shows
-  `steamWaits=[<player> now= most= largest= full=]` in each game for whom it sends to: bytes waiting on our side now, the
-  most that ever did, the largest message and how often Steam was full. Choose more than `largest=`: Steam refuses a
+  `steamWaits=[<player> now= most= largest= full= state= steam=#<number> up=<seconds>s]` in each game for whom it sends to: bytes waiting on our side now, the
+  most that ever did, the largest message and how often Steam was full, then Steam's own
+  connection as of the last second: its state (3: connected) and number (another number is another connection), and how long
+  ours has been up (or `ended`). Choose more than `largest=`: Steam refuses a
   message larger than its queue even when nothing waits, so it and all after it would wait for good.
 - **Moved objects:** `objects` prints what is shared of loose objects moved by hand (the `objects:` part of `net status`), `objects grab` what the player holds (its reference, the grab type, its distance, and whether it is shared), and `objects probe <ref>` a reference's place and angles beside its 3D transform (translation, rotation matrix and XYZ Euler angles) and its physics bodies, to compare two games' copies.
 - **Destructible objects:** `destruct` prints what is shared of cars, barrels and the like (the `destruct:` part of `net status`), `destruct near [radius]` the destructible objects around the player (3000 units unless given: each one's health and maximum, stages passed, destroyed, and its stages as percent with `x` an explosion, `m` a replacement model, `d` gone), and `destruct probe <ref>` one, with whether it is watched or waits to load.

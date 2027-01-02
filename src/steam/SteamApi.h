@@ -148,6 +148,9 @@ namespace SteamApi
 	// What a connection may have waiting to go out, in bytes (k_ESteamNetworkingConfig_SendBufferSize in Valve's
 	// steamnetworkingtypes.h). Its default is kept: only a developer command sets it (Steam::SetSendBuffer).
 	constexpr int          CONFIG_SEND_BUFFER = 9;
+	// How long a connection that was up may hear nothing before Steam gives it up, in milliseconds
+	// (k_ESteamNetworkingConfig_TimeoutConnected, 10 s by itself).
+	constexpr int          CONFIG_TIMEOUT_CONNECTED = 25;
 	constexpr int          CONFIG_SCOPE_GLOBAL = 1;
 	constexpr int          CONFIG_TYPE_INT32 = 1;
 	constexpr std::int32_t ICE_DISABLE = 0;
@@ -172,6 +175,21 @@ namespace SteamApi
 	static_assert(offsetof(ConnectionStatus, sentUnackedReliable) == 44);
 	static_assert(offsetof(ConnectionStatus, queueTime) == 48);
 	constexpr int CONNECTION_CONNECTED = 3;
+
+	// SteamNetConnectionInfo_t (steamnetworkingtypes.h), as far as it is read.
+	struct ConnectionInfo
+	{
+		NetworkingIdentity remote;
+		std::uint8_t       unread[40]{};  // user data, listen socket, address, data centers
+		int                state = 0;
+		int                endReason = 0;      // ESteamNetConnectionEnd
+		char               endDebug[128]{};
+		char               description[128]{};  // "#<number of the connection> ...", then whom it is with: only the number is ever shown
+		std::uint32_t      rest[64]{};
+	};
+	static_assert(offsetof(ConnectionInfo, state) == 176);
+	static_assert(offsetof(ConnectionInfo, description) == 312);
+	static_assert(sizeof(ConnectionInfo) == 696);
 
 	struct Api
 	{
@@ -203,8 +221,8 @@ namespace SteamApi
 		bool (*AcceptSessionWithUser)(void*, const NetworkingIdentity*) = nullptr;
 		bool (*CloseSessionWithUser)(void*, const NetworkingIdentity*) = nullptr;
 		void (*ReleaseMessage)(NetworkingMessage*) = nullptr;
-		// Optional: nullptr if this Steam library lacks it. The third, a SteamNetConnectionInfo_t*, may be null.
-		int (*GetSessionConnectionInfo)(void*, const NetworkingIdentity*, void*, ConnectionStatus*) = nullptr;
+		// Optional: nullptr if this Steam library lacks it. The last two may be null.
+		int (*GetSessionConnectionInfo)(void*, const NetworkingIdentity*, ConnectionInfo*, ConnectionStatus*) = nullptr;
 
 		void (*InitRelayNetworkAccess)(void*) = nullptr;
 		int (*GetRelayNetworkStatus)(void*, void*) = nullptr;

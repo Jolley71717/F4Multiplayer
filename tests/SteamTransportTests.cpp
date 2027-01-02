@@ -6,6 +6,7 @@
 #include <charconv>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
 
@@ -31,8 +32,108 @@ using namespace std::literals;
 
 namespace
 {
+	constexpr SteamApi::SteamId FRIEND = 101;
+	constexpr SteamApi::SteamId STRANGER = 202;
+	constexpr SteamApi::SteamId HOST = 301;  // the host as the friend's game knows them
+
+	// Steam's connection between a host and a friend, as Valve's csteamnetworkingmessages.cpp has it: each side has its own
+	// end, and what it sent that the other hasn't acknowledged. An end that breaks with something unacknowledged takes no
+	// message more unless told to start again; one that breaks with nothing starts again by itself, without a word. Either
+	// way what was unacknowledged is gone. Used under FakeSteam's lock.
+	struct Link
+	{
+		struct Sent
+		{
+			int                       channel;
+			std::vector<std::uint8_t> bytes;
+		};
+		struct End
+		{
+			int              connection = 0;  // 0: none
+			bool             failed = false;
+			bool             wire = true;     // what this end sends arrives
+			std::deque<Sent> unacknowledged;
+		};
+		End                                                                       host;
+		End                                                                       buddy;
+		int                                                                       last = 0;
+		bool                                                                      numbered = true;  // Steam says the connection's number
+		std::function<void(SteamApi::SteamId, int, std::vector<std::uint8_t>)>     deliver;
+
+		End& From(SteamApi::SteamId a_to) { return a_to == HOST ? buddy : host; }
+		End& To(SteamApi::SteamId a_to) { return a_to == HOST ? host : buddy; }
+
+		int Send(SteamApi::SteamId a_to, int a_channel, std::vector<std::uint8_t> a_bytes, bool a_restart)
+		{
+			auto& from = From(a_to);
+			if (from.connection == 0) {
+				if (from.failed && !a_restart) {
+					return 35;  // k_EResultConnectFailed
+				}
+				from.failed = false;
+				from.connection = ++last;
+			}
+			from.unacknowledged.push_back({ a_channel, std::move(a_bytes) });
+			Carry();
+			return SteamApi::RESULT_OK;
+		}
+
+		void Carry()
+		{
+			for (const auto& [to, sender] : { std::pair{ HOST, FRIEND }, std::pair{ FRIEND, HOST } }) {
+				auto& from = From(to);
+				auto& other = To(to);
+				if (!from.wire || from.connection == 0) {
+					continue;
+				}
+				if (other.connection == 0) {  // the new connection comes in
+					other.connection = from.connection;
+					other.failed = false;
+				}
+				if (other.connection != from.connection) {
+					continue;  // the old one is still there on that side
+				}
+				for (auto& message : from.unacknowledged) {
+					deliver(sender, message.channel, std::move(message.bytes));
+				}
+				from.unacknowledged.clear();
+			}
+		}
+
+		// Steam gives up one end: it heard nothing for too long.
+		static void Break(End& a_end)
+		{
+			a_end.failed = !a_end.unacknowledged.empty();
+			a_end.unacknowledged.clear();
+			a_end.connection = 0;
+		}
+
+		void Close(SteamApi::SteamId a_with)
+		{
+			auto&      mine = From(a_with);
+			auto&      other = To(a_with);
+			const auto was = mine.connection;
+			mine = { .wire = mine.wire };
+			if (was != 0 && mine.wire && other.connection == was) {
+				Break(other);
+			}
+		}
+
+		int Info(SteamApi::SteamId a_with, SteamApi::ConnectionInfo* a_info)
+		{
+			const auto& mine = From(a_with);
+			if (a_info && numbered) {
+				const auto text = std::format("#{} P2P steamid:{}", mine.connection, a_with);
+				std::ranges::copy(text, a_info->description);
+			}
+			return mine.connection != 0 ? SteamApi::CONNECTION_CONNECTED : 0;
+		}
+	};
+
 	struct FakeSteam
 	{
+		std::unique_ptr<Link>                                   link;     // in place of all of the below but waiting and closed
+		int                                                     number = 0;  // of the connection with anybody, 0: not said
 		std::mutex                                              lock;     // SteamClient has a thread of its own
 		std::map<int, std::deque<SteamApi::NetworkingMessage*>> waiting;  // by channel
 		std::vector<std::pair<SteamApi::SteamId, int>>          sent;     // to whom, on which channel
@@ -67,6 +168,10 @@ namespace
 		SteamApi::Api api;
 		api.SendMessageToUser = [](void*, const SteamApi::NetworkingIdentity* a_to, const void* a_data, std::uint32_t a_size, int a_flags, int a_channel) {
 			const std::scoped_lock l{ steam->lock };
+			if (steam->link) {
+				const auto bytes = static_cast<const std::uint8_t*>(a_data);
+				return steam->link->Send(SteamApi::SteamIdOf(*a_to), a_channel, { bytes, bytes + a_size }, (a_flags & SteamApi::SEND_AUTO_RESTART_BROKEN_SESSION) != 0);
+			}
 			if (steam->broken != 0) {
 				return steam->broken;
 			}
@@ -88,13 +193,21 @@ namespace
 			}
 			return SteamApi::RESULT_OK;
 		};
-		api.GetSessionConnectionInfo = [](void*, const SteamApi::NetworkingIdentity* a_who, void*, SteamApi::ConnectionStatus* a_out) {
+		api.GetSessionConnectionInfo = [](void*, const SteamApi::NetworkingIdentity* a_who, SteamApi::ConnectionInfo* a_info, SteamApi::ConnectionStatus* a_out) {
 			const std::scoped_lock l{ steam->lock };
+			if (steam->link) {
+				return steam->link->Info(SteamApi::SteamIdOf(*a_who), a_info);
+			}
 			if (!steam->tells) {
 				return 0;
 			}
-			a_out->pendingReliable = static_cast<int>(steam->queued[SteamApi::SteamIdOf(*a_who)]);
-			a_out->sentUnackedReliable = 0;
+			if (a_info && steam->number != 0) {
+				std::ranges::copy(std::format("#{} P2P", steam->number), a_info->description);
+			}
+			if (a_out) {
+				a_out->pendingReliable = static_cast<int>(steam->queued[SteamApi::SteamIdOf(*a_who)]);
+				a_out->sentUnackedReliable = 0;
+			}
 			return SteamApi::CONNECTION_CONNECTED;
 		};
 		api.ReceiveMessagesOnChannel = [](void*, int a_channel, SteamApi::NetworkingMessage** a_out, int a_most) {
@@ -108,6 +221,10 @@ namespace
 			return count;
 		};
 		api.CloseSessionWithUser = [](void*, const SteamApi::NetworkingIdentity* a_who) {
+			const std::scoped_lock l{ steam->lock };
+			if (steam->link) {
+				steam->link->Close(SteamApi::SteamIdOf(*a_who));
+			}
 			steam->closed.push_back(SteamApi::SteamIdOf(*a_who));
 			return true;
 		};
@@ -157,8 +274,6 @@ const SteamApi::Api* SteamApi::Loaded()
 
 namespace
 {
-	constexpr SteamApi::SteamId FRIEND = 101;
-	constexpr SteamApi::SteamId STRANGER = 202;
 	using Type = TransportEvent::Type;
 }
 
@@ -489,10 +604,14 @@ TEST("steam transport: over 8 MB waiting, a message too large or one refused for
 		// Nothing more goes to it but the goodbye.
 		const auto before = TakenOn(host.run.now, CHANNEL_TO_CLIENT).size();
 		host.transport.Send(host.peer, Numbered(1, 10), true);
-		CHECK(host.Until(5s, 50'000, [&] { return !host.run.now.closed.empty(); }));
+		CHECK(host.Until(5s, 50'000, [&] { return host.transport.Identity(host.peer) == 0; }));
+		CHECK(host.run.now.closed.empty() == (way == 2));  // a broken one is gone already
 		CHECK(TakenOn(host.run.now, CHANNEL_TO_CLIENT).size() == before);
 		if (way != 2) {  // (there is no connection for it there)
 			CHECK((GoodbyeOn(host.run.now, CHANNEL_CONTROL_TO_CLIENT) == (way == 0 ? std::vector<std::uint8_t>{ CONTROL_BYE, BYE_BEHIND } : std::vector<std::uint8_t>{ CONTROL_BYE })));
+		}
+		if (way == 2) {
+			CHECK(host.Join(FRIEND) == 0);  // told that it is over first
 		}
 		const auto again = host.Join(FRIEND);
 		CHECK(again != 0);
@@ -577,9 +696,20 @@ TEST("steam client: what Steam refuses goes again in order, and too much waiting
 		const std::scoped_lock l{ a_steam.lock };
 		a_do();
 	};
+	// Connects, and waits for its first keepalive: what the host answers comes after it (what is there before is an earlier
+	// connection's, and read by nobody).
+	const auto connect = [&](Running& a_run, SteamClient& a_client) {
+		std::size_t before = 0;
+		locked(a_run.now, [&] { before = a_run.now.sent.size(); });
+		return a_client.Connect("steam:101", 0) && until([&] {
+			bool sent = false;
+			locked(a_run.now, [&] { sent = a_run.now.sent.size() > before; });
+			return sent;
+		});
+	};
 	Running     run;
 	SteamClient client;
-	REQUIRE(client.Connect("steam:101", 0));
+	REQUIRE(connect(run, client));
 	run.Send(FRIEND, CHANNEL_CONTROL_TO_CLIENT, { CONTROL_KEEPALIVE });
 	REQUIRE(until([&] { return client.GetStatus() == ClientConnection::Status::kConnected; }));
 	static_cast<void>(client.Poll());
@@ -612,7 +742,7 @@ TEST("steam client: what Steam refuses goes again in order, and too much waiting
 	// The host says the same of its side; a plain goodbye says nothing.
 	for (const bool behind : { true, false }) {
 		locked(run.now, [&] { run.now.limit = SIZE_MAX; });
-		REQUIRE(client.Connect("steam:101", 0));
+		REQUIRE(connect(run, client));
 		run.Send(FRIEND, CHANNEL_CONTROL_TO_CLIENT, { CONTROL_KEEPALIVE });
 		run.Send(FRIEND, CHANNEL_CONTROL_TO_CLIENT, behind ? std::vector<std::uint8_t>{ CONTROL_BYE, BYE_BEHIND } : std::vector<std::uint8_t>{ CONTROL_BYE });
 		REQUIRE(until([&] { return client.GetStatus() == ClientConnection::Status::kDisconnected; }));
@@ -623,7 +753,7 @@ TEST("steam client: what Steam refuses goes again in order, and too much waiting
 	}
 
 	// Leaving with something still waiting: it goes first, then the goodbye.
-	REQUIRE(client.Connect("steam:101", 0));
+	REQUIRE(connect(run, client));
 	run.Send(FRIEND, CHANNEL_CONTROL_TO_CLIENT, { CONTROL_KEEPALIVE });
 	REQUIRE(until([&] { return client.GetStatus() == ClientConnection::Status::kConnected; }));
 	locked(run.now, [&] {
@@ -646,4 +776,396 @@ TEST("steam client: what Steam refuses goes again in order, and too much waiting
 	leaving.join();
 	CHECK(InOrder(TakenOn(run.now, CHANNEL_TO_SERVER), 20));
 	CHECK(run.now.taken.back().second[0] == CONTROL_BYE);
+}
+
+namespace
+{
+	std::vector<std::uint8_t> KeepAliveOf(std::uint8_t a_kind, std::uint32_t a_connection)
+	{
+		const auto bytes = SteamTransport::Encode(KeepAlive{ a_kind, a_connection });
+		return { bytes.begin(), bytes.end() };
+	}
+
+	// A host and a friend's game on one modeled Steam connection, the friend in.
+	struct Pair
+	{
+		Running                     run;
+		SteamServerTransport        transport{ 8 };
+		SteamClient                 client;
+		std::vector<TransportEvent> hostGot;
+		std::vector<std::uint32_t>  friendGot;
+		bool                        friendEnded = false;
+		PeerId                      peer = 0;
+
+		Pair()
+		{
+			run.now.link = std::make_unique<Link>();
+			run.now.link->deliver = [this](SteamApi::SteamId a_from, int a_channel, std::vector<std::uint8_t> a_bytes) {
+				auto message = std::make_unique<Message>();
+				message->bytes = std::move(a_bytes);
+				message->data = message->bytes.data();
+				message->size = static_cast<std::int32_t>(message->bytes.size());
+				message->peer = SteamApi::IdentityOf(a_from);
+				run.now.waiting[a_channel].push_back(message.release());
+				++run.now.made;
+			};
+			CHECK(Connect());
+		}
+		~Pair() { client.Disconnect(); }
+
+		bool Connect()
+		{
+			friendEnded = false;
+			hostGot.clear();
+			if (!client.Connect(SteamTransport::FormatAddress(HOST), 0) || !Until([&] { return client.GetStatus() == ClientConnection::Status::kConnected; })) {
+				return false;
+			}
+			peer = transport.Identity(Last(Type::kConnect)) == FRIEND ? Last(Type::kConnect) : 0;
+			return peer != 0;
+		}
+
+		PeerId Last(Type a_type) const
+		{
+			PeerId last = 0;
+			for (const auto& event : hostGot) {
+				last = event.type == a_type ? event.peer : last;
+			}
+			return last;
+		}
+
+		std::size_t Count(Type a_type) const
+		{
+			return static_cast<std::size_t>(std::ranges::count(hostGot, a_type, &TransportEvent::type));
+		}
+
+		void Step()
+		{
+			transport.Poll(hostGot, 0);
+			for (const auto& event : client.Poll()) {
+				if (event.type == ClientConnection::Event::Type::kPacket) {
+					std::uint32_t number = 0;
+					std::memcpy(&number, event.data.data(), sizeof(number));
+					friendGot.push_back(number);
+				}
+				friendEnded = friendEnded || event.type == ClientConnection::Event::Type::kDisconnected;
+			}
+			std::this_thread::sleep_for(1ms);
+		}
+
+		template <class Done>
+		bool Until(Done&& a_done, std::chrono::milliseconds a_for = 8s)
+		{
+			const auto end = std::chrono::steady_clock::now() + a_for;
+			while (!a_done()) {
+				if (std::chrono::steady_clock::now() > end) {
+					return false;
+				}
+				Step();
+			}
+			return true;
+		}
+
+		void Host(std::uint32_t a_number) { transport.Send(peer, Numbered(a_number, 50), true); }
+
+		template <class Do>
+		void OnLink(Do&& a_do)
+		{
+			const std::scoped_lock l{ run.now.lock };
+			a_do(*run.now.link);
+			run.now.link->Carry();
+		}
+	};
+}
+
+TEST("steam break: a short one that Steam holds through loses nothing, and nobody notices")
+{
+	Pair pair;
+	pair.Host(0);
+	pair.OnLink([](Link& a_link) { a_link.host.wire = a_link.buddy.wire = false; });
+	for (std::uint32_t i = 1; i < 20; ++i) {
+		pair.Host(i);
+	}
+	CHECK(!pair.Until([&] { return pair.friendEnded || pair.Count(Type::kDisconnect) > 0; }, 2500ms));
+	CHECK(pair.friendGot.size() == 1);
+	pair.OnLink([](Link& a_link) { a_link.host.wire = a_link.buddy.wire = true; });
+	CHECK(pair.Until([&] { return pair.friendGot.size() == 20; }));
+	CHECK(InOrder(pair.friendGot, 20));
+	CHECK(pair.Count(Type::kDisconnect) == 0);
+	CHECK(DescribeWaiting().contains("steam=#1 up="));
+	CHECK(DescribeWaiting().contains("state=3"));
+	CHECK(!DescribeWaiting().contains(std::to_string(HOST)));
+}
+
+// Steam gives the connection up with something not acknowledged on the host's side, the friend's, or both. Whoever has
+// something lost learns it at their next send; the other may get a new connection without a word. Both must end, nothing
+// sent after the hole may arrive, and the friend joins again.
+TEST("steam break: whichever side lost something, both end, nothing comes after the hole and the friend is in again")
+{
+	struct Way
+	{
+		bool host;
+		bool buddy;
+		bool numbered;  // else only the refusals and the keepalives' second byte tell
+	};
+	for (const auto way : { Way{ true, true, true }, Way{ true, false, true }, Way{ false, true, true }, Way{ true, true, false }, Way{ true, false, false }, Way{ false, true, false } }) {
+		Pair pair;
+		pair.OnLink([&](Link& a_link) { a_link.numbered = way.numbered; });
+		pair.Host(0);
+		CHECK(pair.Until([&] { return pair.friendGot.size() == 1; }));
+		pair.OnLink([&](Link& a_link) {
+			a_link.host.wire = !way.host;
+			a_link.buddy.wire = !way.buddy;
+		});
+		if (way.host) {
+			pair.Host(1);
+		}
+		if (way.buddy) {
+			pair.client.Send(Numbered(1, 50), true);
+			CHECK(pair.Until([&] {
+				bool there = false;
+				pair.OnLink([&](Link& a_link) { there = !a_link.buddy.unacknowledged.empty(); });
+				return there;
+			}));
+		}
+		pair.hostGot.clear();
+		pair.OnLink([&](Link& a_link) {
+			CHECK(a_link.host.unacknowledged.empty() == !way.host);
+			CHECK(a_link.buddy.unacknowledged.empty() == !way.buddy);
+			Link::Break(a_link.host);
+			Link::Break(a_link.buddy);
+			a_link.host.wire = a_link.buddy.wire = true;
+		});
+		if (way.host || way.numbered) {  // (without numbers the host's would clear the friend's refusal)
+			pair.Host(2);
+		}
+		pair.client.Send(Numbered(2, 50), true);
+		CHECK(pair.Until([&] { return pair.friendEnded; }));
+		if (way.host) {
+			CHECK(pair.Count(Type::kDisconnect) == 1);
+			CHECK(pair.friendGot.size() == 1);  // 2 after the missing 1 would be the hole
+		}
+		if (way.buddy) {
+			CHECK(pair.Count(Type::kPacket) == 0);
+		}
+		const auto before = pair.peer;
+		CHECK(pair.Connect());
+		CHECK(pair.peer != before);
+		CHECK(pair.transport.Identity(before) == 0);
+		pair.friendGot.clear();
+		pair.Host(0);
+		CHECK(pair.Until([&] { return pair.friendGot.size() == 1; }));
+		CHECK(pair.Count(Type::kConnect) == 1);
+		CHECK(!pair.friendEnded);
+	}
+}
+
+TEST("steam break: a friend who comes back before the host noticed, or while the old connection is closing, is let in at once")
+{
+	for (const bool closing : { false, true }) {
+		Hosting host;
+		host.run.Send(STRANGER, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_STARTING, 7));
+		host.events.clear();
+		host.transport.Poll(host.events, 0);
+		REQUIRE(host.events.size() == 1);
+		const auto old = host.events[0].peer;
+		host.run.now.limit = 1000;
+		for (std::uint32_t i = 0; i < 30; ++i) {
+			host.transport.Send(old, Numbered(i, 100), true);
+		}
+		if (closing) {
+			host.transport.Disconnect(old);
+		}
+		// The same connection's own keepalives change nothing.
+		host.events.clear();
+		host.run.Send(STRANGER, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_STARTING, 7));
+		host.run.Send(STRANGER, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_UNDER_WAY, 7));
+		host.transport.Poll(host.events, 0);
+		CHECK(host.events.size() == (closing ? 1u : 0u));
+		CHECK(host.transport.Identity(old) == STRANGER);
+
+		host.events.clear();
+		host.run.Send(STRANGER, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_STARTING, 8));
+		host.transport.Poll(host.events, 0);
+		REQUIRE(host.events.size() == (closing ? 1u : 2u));
+		if (!closing) {
+			CHECK(host.events[0].type == Type::kDisconnect);
+			CHECK(host.events[0].peer == old);
+		}
+		CHECK(host.events.back().type == Type::kConnect);
+		const auto now = host.events.back().peer;
+		CHECK(now != old);
+		CHECK(host.transport.Identity(now) == STRANGER);
+		CHECK(host.transport.Identity(old) == 0);
+		CHECK(host.run.now.closed.empty());  // that would be the new one
+		// Nothing of what waited for the old one goes to the new.
+		host.run.now.taken.clear();
+		host.run.now.Drain(1000);
+		CHECK(!host.Until(100ms, 1000, [] { return false; }));
+		CHECK(TakenOn(host.run.now, CHANNEL_TO_CLIENT).empty());
+		host.transport.Send(now, Numbered(0, 10), true);
+		CHECK(InOrder(TakenOn(host.run.now, CHANNEL_TO_CLIENT), 1));
+	}
+}
+
+// The side that lost something would be refused, but the other's new connection comes in first and clears that.
+TEST("steam break: the new connection coming in before the side that lost something sends hides nothing")
+{
+	for (const bool hostLost : { true, false }) {
+		Pair pair;
+		pair.Host(0);
+		CHECK(pair.Until([&] { return pair.friendGot.size() == 1; }));
+		pair.hostGot.clear();
+		pair.OnLink([&](Link& a_link) {
+			auto& lost = hostLost ? a_link.host : a_link.buddy;
+			lost.unacknowledged.push_back({ 0, { 1 } });
+			Link::Break(a_link.host);
+			Link::Break(a_link.buddy);
+			CHECK(lost.failed);
+			const auto data = Numbered(7, 50);
+			CHECK(a_link.Send(hostLost ? HOST : FRIEND, hostLost ? CHANNEL_TO_SERVER : CHANNEL_TO_CLIENT, { data.begin(), data.end() }, false) == SteamApi::RESULT_OK);
+			CHECK(!lost.failed);
+		});
+		CHECK(pair.Until([&] { return pair.friendEnded && pair.Count(Type::kDisconnect) == 1; }));
+		CHECK(pair.Count(Type::kPacket) == 0);
+		CHECK(pair.friendGot.size() == 1);
+		CHECK(pair.Connect());
+	}
+}
+
+TEST("steam break: an earlier connection's last words don't count for the next")
+{
+	Pair pair;
+	pair.client.Disconnect();
+	CHECK(pair.Until([&] { return pair.Count(Type::kDisconnect) == 1; }));
+	pair.OnLink([](Link& a_link) {
+		a_link.deliver(HOST, CHANNEL_CONTROL_TO_CLIENT, { CONTROL_BYE });
+	});
+	CHECK(pair.Connect());
+	CHECK(!pair.Until([&] { return pair.friendEnded; }, 100ms));
+}
+
+TEST("steam break: a closing that ends after the friend's next connection came in leaves that one alone")
+{
+	for (const bool next : { false, true }) {
+		Hosting host;
+		host.run.now.tells = true;
+		host.run.now.number = 1;
+		host.transport.Send(host.peer, Numbered(0, 10), true);
+		host.transport.Disconnect(host.peer);
+		host.run.now.number = next ? 2 : 1;
+		CHECK(host.Until(5s, 50'000, [&] { return host.transport.Identity(host.peer) == 0; }));
+		CHECK(host.run.now.closed.empty() == next);
+	}
+}
+
+TEST("steam break: the end of the old connection is told before the start of the next")
+{
+	Hosting host;
+	host.transport.Poll(host.events, 0);
+	host.events.clear();
+	host.run.Send(FRIEND, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_STARTING, 8));
+	host.run.Send(FRIEND, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_STARTING, 9));
+	host.run.Send(FRIEND, CHANNEL_TO_SERVER, { 1 });
+	host.run.now.broken = 35;  // the first answer is refused, so that one ends within the same Poll
+	host.transport.Poll(host.events, 0);
+	host.run.now.broken = 0;
+	host.transport.Poll(host.events, 0);
+	PeerId in = 0;
+	for (const auto& event : host.events) {  // never two at once, and each that began ends
+		if (event.type == Type::kConnect) {
+			CHECK(in == 0);
+			in = event.peer;
+		} else if (event.type == Type::kDisconnect) {
+			CHECK((in == event.peer || event.peer == host.peer));
+			in = 0;
+		}
+	}
+	CHECK(std::ranges::count(host.events, Type::kConnect, &TransportEvent::type) == 2);
+	CHECK(std::ranges::count(host.events, Type::kDisconnect, &TransportEvent::type) == 3);
+}
+
+TEST("steam break: the number that counts is the one Steam has once the connection is up")
+{
+	static SteamApi::ConnectionInfo info;
+	static int                      state;
+	const auto say = [](int a_state, std::string_view a_text) {
+		state = a_state;
+		info = {};
+		std::ranges::copy(a_text, info.description);
+	};
+	SteamApi::Api api;
+	SameLine      line;
+	CHECK(line.Holds(&api, FRIEND));  // a Steam that can't be asked
+	api.GetSessionConnectionInfo = [](void*, const SteamApi::NetworkingIdentity*, SteamApi::ConnectionInfo* a_info, SteamApi::ConnectionStatus*) {
+		*a_info = info;
+		return state;
+	};
+	say(1, "#5 P2P");
+	CHECK(line.Holds(&api, FRIEND));
+	say(SteamApi::CONNECTION_CONNECTED, "#6 P2P");
+	CHECK(line.Holds(&api, FRIEND));
+	CHECK(line.Holds(&api, FRIEND));
+	say(5, "#6 P2P");  // failed, and nothing in its place: the next send is refused
+	CHECK(line.Holds(&api, FRIEND));
+	say(1, "#7 P2P");
+	CHECK(!line.Holds(&api, FRIEND));
+	say(0, "");
+	CHECK(!line.Holds(&api, FRIEND));
+}
+
+// An older version's keepalives don't say that it thinks it is in.
+TEST("steam break: an older version whose connection broke is told once, and is in with its next try")
+{
+	Hosting host;
+	host.run.now.broken = 35;
+	host.transport.Send(host.peer, Numbered(0, 10), true);
+	host.run.now.broken = 0;
+	host.transport.Poll(host.events, 0);
+	CHECK(host.Ended());
+	host.run.now.taken.clear();
+	host.events.clear();
+	CHECK(host.Join(FRIEND) == 0);
+	CHECK((GoodbyeOn(host.run.now, CHANNEL_CONTROL_TO_CLIENT) == std::vector<std::uint8_t>{ CONTROL_BYE }));
+	CHECK(host.Join(FRIEND) != 0);
+}
+
+TEST("steam break: Steam's number of a connection is read from its description")
+{
+	CHECK(NumberIn("#123456 P2P steamid:1 vport 0") == 123456);
+	CHECK(NumberIn("steamid:5 #7 P2P") == 7);
+	CHECK(NumberIn("") == 0);
+	CHECK(NumberIn("#") == 0);
+	CHECK(NumberIn("P2P 99") == 0);
+}
+
+TEST("steam break: one who thinks they are in and isn't is told at once; an older version is let in as ever")
+{
+	Hosting host;
+	host.events.clear();
+	host.run.now.taken.clear();
+	host.run.Send(STRANGER, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_UNDER_WAY, 7));
+	host.transport.Poll(host.events, 0);
+	CHECK(host.events.empty());
+	CHECK((GoodbyeOn(host.run.now, CHANNEL_CONTROL_TO_CLIENT) == std::vector<std::uint8_t>{ CONTROL_BYE }));
+	// An older version's keepalive is one byte, whichever it is: it opens a connection, and again on one there is nothing.
+	CHECK(host.Join(STRANGER) != 0);
+	CHECK(host.Join(STRANGER) == 0);
+	// What we send begins as it always did: all an older version reads.
+	CHECK(KeepAliveOf(KEEPALIVE_STARTING, 0x01020304) == (std::vector<std::uint8_t>{ CONTROL_KEEPALIVE, KEEPALIVE_STARTING, 4, 3, 2, 1 }));
+	CHECK(DecodeKeepAlive(KeepAliveOf(KEEPALIVE_UNDER_WAY, 0xFEDCBA98)).connection == 0xFEDCBA98);
+	CHECK(DecodeKeepAlive(std::array{ CONTROL_KEEPALIVE }).kind == 0);
+}
+
+TEST("steam break: a keepalive refused as full ends nothing, one refused for good ends it")
+{
+	Hosting host;
+	host.events.clear();
+	host.run.now.limit = 1;  // not even a keepalive
+	CHECK(!host.Until(KEEPALIVE_INTERVAL + 300ms, 0, [&] { return host.Ended(); }));
+	CHECK(host.run.now.refusals > 0);
+	host.run.now.limit = SIZE_MAX;
+	host.run.now.broken = 35;
+	CHECK(host.Until(KEEPALIVE_INTERVAL + 300ms, 0, [&] { return host.Ended(); }));
+	CHECK(host.transport.Identity(host.peer) == 0);
+	CHECK(host.run.now.closed.empty());
 }

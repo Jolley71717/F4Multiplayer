@@ -47,7 +47,7 @@
     server v1") before the welcome or the wait, and a joiner that answered a challenge, or whose player typed a
     password for that address, leaves a server that doesn't prove the password back. It answers three challenges on
     a connection at most (`JoinProof::Joiner`).
-  - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
+  - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (keepalive/goodbye, known by the first byte) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence
     for 20 s closes it.
     Steam lets 512 KB wait for one player and refuses what comes on top (`k_EResultLimitExceeded`), reliable messages
@@ -58,6 +58,18 @@
     the log: a message left out would be a hole nobody sees. The player joins again by itself with an empty queue; for the
     8 MB the goodbye's second byte says so and they read it. A connection we end is closed once its goodbye is out, 15 s
     at the latest. ENet keeps its own queue with no such limit, and takes nothing only once the connection is down.
+    When Steam gives a connection up, what was queued or not acknowledged is gone, and a send with
+    `k_nSteamNetworkingSend_AutoRestartBrokenSession` starts a new one without a word. So:
+    - Steam holds a silent connection for 25 s (`TimeoutConnected`, 10 s by itself), longer than our 20 s: after a short
+      break the same connection goes on and Steam sends again what is missing.
+    - Only a friend's keepalives until the host's first answer, and that answer, may start a broken one again. Any other
+      message is refused then, and ours ends with it.
+    - Only the side that lost something is refused, and the other side's new connection coming in clears even that. So each
+      side compares the number Steam gives the connection before every reliable message it sends and for every one it takes
+      (`src/steam/SameLine.h`): another number ends ours.
+    - A keepalive of a friend says whether they are still joining, and has a number for each time they join. So one who comes
+      back is let in at once, whatever we still hold of the connection before, and one who thinks they are in and isn't is
+      told. An older version says neither: after a break it is told once, and is in with its next try.
 - **Steam:** the flat API is resolved at runtime from the game's own `steam_api64.dll` (no SDK files
   in the repo, nothing extra shipped). The host keeps a friends-only lobby and sets rich presence
   `connect`, so friends get "Invite to Game" / "Join Game". Accepting either fires
