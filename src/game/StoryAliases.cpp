@@ -1,9 +1,12 @@
 #include "game/StoryAliases.h"
 
 #include "game/AliasFills.h"
+#include "game/AliasValues.h"
 #include "game/EncounterRunBook.h"
 #include "game/Hud.h"
+#include "game/Papyrus.h"
 #include "game/QuestActors.h"
+#include "game/QuestStageLayout.h"
 #include "game/RadiantSync.h"
 #include "game/SaveGuard.h"
 #include "game/StoryNatives.h"
@@ -32,6 +35,7 @@ namespace StoryAliases
 		constexpr auto SAVE_TAKES = 10s;  // filled again by then, should no word of the save's end come
 
 		AliasFills::Keeper    keeper;    // a friend's game
+		AliasValues::Book     values;    // ... what is set beside the aliases it filled
 		AliasPieces::Reporter reporter;  // the host's
 		bool                  told = false;       // the host's: the server was told to begin afresh
 		std::uint32_t         toldRevision = 0;   // ... for the plan of this StoryShare::Revision
@@ -121,6 +125,98 @@ namespace StoryAliases
 			}
 		};
 
+		// Our game's half of AliasValues::Book.
+		struct ValueEngine
+		{
+			struct Found
+			{
+				RE::BSTSmartPointer<RE::BSScript::Object> script;
+				const AliasValues::Row*                   row = nullptr;
+			};
+
+			// The script of the quest that names the alias in a row's property. An alias's handle is its ID << 32 | its quest's form
+			// ID (GameScript::HandlePolicy::GetHandleForObject, +109A4F0).
+			std::optional<Found> Find(const Alias& a_alias) const
+			{
+				const auto quest = QuestOf(a_alias.first);
+				const auto game = RE::GameVM::GetSingleton();
+				const auto vm = game ? game->GetVM() : nullptr;
+				if (!quest || !vm) {
+					return std::nullopt;
+				}
+				const auto& handles = vm->GetObjectHandlePolicy();
+				const auto  handle = handles.GetHandleForObject(RE::BSScript::GetVMTypeID<RE::TESQuest>(), quest);
+				if (handle == handles.EmptyHandle()) {
+					return std::nullopt;
+				}
+				// Read once the VM's lock of the bound ones is let go.
+				std::vector<RE::BSTSmartPointer<RE::BSScript::Object>>                                  scripts;
+				const RE::BSTThreadScrapFunction<RE::BSContainer::ForEachResult(RE::BSScript::Object*)> visit{ [&](RE::BSScript::Object* a_object) {
+					if (a_object) {
+						scripts.emplace_back(a_object);
+					}
+					return Papyrus::BOUND_NEXT;
+				} };
+				vm->ForEachBoundObject(handle, visit);
+				const auto wanted = (static_cast<std::uint64_t>(a_alias.second) << 32) | a_alias.first;
+				for (const auto& script : scripts) {
+					for (const auto& row : AliasValues::ROWS) {
+						const auto held = Papyrus::Variable(*script, row.alias);
+						const auto object = held && held->is<RE::BSScript::Object>() ? RE::BSScript::get<RE::BSScript::Object>(*held) : nullptr;
+						if (object && static_cast<std::uint64_t>(object->GetHandle()) == wanted) {
+							return Found{ script, &row };
+						}
+					}
+				}
+				return std::nullopt;
+			}
+
+			bool Ready(const Alias& a_alias) const
+			{
+				const auto found = Find(a_alias);
+				if (!found || found->row->stage.empty()) {
+					return found.has_value();
+				}
+				const auto stage = Papyrus::Variable(*found->script, found->row->stage);
+				const auto number = stage && stage->is<std::int32_t>() ? RE::BSScript::get<std::int32_t>(*stage) : 0;
+				return number > 0 && QuestStageLayout::IsStageDone(QuestOf(a_alias.first), static_cast<std::uint16_t>(number));
+			}
+
+			bool Set(const Alias& a_alias, bool a_on) const
+			{
+				const auto found = Find(a_alias);
+				const auto value = found ? Papyrus::Variable(*found->script, found->row->value) : nullptr;
+				if (!value) {
+					return false;
+				}
+				if (value->is<bool>()) {
+					*value = a_on;
+				} else {
+					const auto object = value->is<RE::BSScript::Object>() ? RE::BSScript::get<RE::BSScript::Object>(*value) : nullptr;
+					const auto handle = object ? static_cast<std::uint64_t>(object->GetHandle()) : 0;  // a form's: 0xFFFF << 32 | its ID
+					const auto global = (handle >> 32) == 0xFFFF ? RE::TESForm::GetFormByID<RE::TESGlobal>(static_cast<std::uint32_t>(handle)) : nullptr;
+					if (!global) {
+						return false;
+					}
+					global->value = a_on ? 1.0f : 0.0f;
+				}
+				REX::INFO("StoryAliases: {:08X}'s {} is {} here, beside its alias {}", a_alias.first, found->row->value, a_on ? "set" : "taken back", a_alias.second);
+				return true;
+			}
+
+			bool Others(const Alias& a_alias, std::uint32_t a_copy) const
+			{
+				const auto holds = Engine{}.Look(a_alias);
+				return holds.what == Holds::What::kRef && holds.ref != a_copy;
+			}
+		};
+
+		void LookAtValues()
+		{
+			ValueEngine engine;
+			values.Look(engine, keeper.Ours());
+		}
+
 		void SayNever()
 		{
 			if (keeper.Never().size() == neverSaid) {
@@ -207,12 +303,13 @@ namespace StoryAliases
 			}
 			return;
 		}
-		if (keeper.Idle()) {
+		if (keeper.Idle() && values.Idle()) {
 			return;
 		}
 		Engine engine;
 		// The calls of the host's stages are left out here before any alias holds a piece they could act on.
 		keeper.Look(engine, a_inSession && StoryShare::OtherHosts() && StoryNatives::Watching());
+		LookAtValues();
 		SayNever();
 	}
 
@@ -240,6 +337,7 @@ namespace StoryAliases
 		outgoing.clear();
 		Engine engine;
 		keeper.Left(engine);
+		LookAtValues();
 	}
 
 	void OnGameLoaded()
@@ -254,6 +352,7 @@ namespace StoryAliases
 			REX::WARN("StoryAliases: the save holds {} of our copies in quests' aliases: they are taken out", saved.size());
 		}
 		keeper.Loaded(std::move(saved));
+		values.Loaded();
 		saveUntil = {};
 	}
 
@@ -262,6 +361,7 @@ namespace StoryAliases
 		if (!keeper.Idle()) {
 			Engine engine;
 			keeper.Goes(engine, a_copy);
+			LookAtValues();
 		}
 	}
 
@@ -269,6 +369,8 @@ namespace StoryAliases
 	{
 		Engine     engine;
 		const auto saved = keeper.BeforeSave(engine);
+		ValueEngine beside;
+		values.BeforeSave(beside);
 		if (!keeper.Ours().empty()) {
 			REX::WARN("StoryAliases: {} of our copies stay in quests' aliases through this save, as their quests start or stop just now: its record names them", keeper.Ours().size());
 		}
@@ -313,7 +415,7 @@ namespace StoryAliases
 
 	std::string Describe()
 	{
-		return std::format("aliases: told={} ours={} filled={} emptied={} waiting={} never={}", toldCount, keeper.Ours().size(), keeper.filled, keeper.emptied, keeper.Waiting().size(),
-			keeper.Never().size());
+		return std::format("aliases: told={} ours={} filled={} emptied={} waiting={} never={} values={}", toldCount, keeper.Ours().size(), keeper.filled, keeper.emptied, keeper.Waiting().size(),
+			keeper.Never().size(), values.Count());
 	}
 }

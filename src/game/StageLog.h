@@ -435,14 +435,17 @@ namespace StageLog
 			}
 		}
 		// The stages to report with a_fresh, below its last, of those done here and not in the session: none after the quest's first report.
-		[[nodiscard]] Stages Below(std::uint32_t a_quest, const Stages& a_fresh, const Stages& a_done)
+		// a_fails(stage): it fails the quest. Such a one stays ours: the session may have gone back to before it (WentBack::Failures).
+		[[nodiscard]] Stages Below(std::uint32_t a_quest, const Stages& a_fresh, const Stages& a_done) { return Below(a_quest, a_fresh, a_done, [](std::uint16_t) { return false; }); }
+		template <class Fails>
+		[[nodiscard]] Stages Below(std::uint32_t a_quest, const Stages& a_fresh, const Stages& a_done, Fails&& a_fails)
 		{
 			Stages below;
 			if (a_fresh.empty() || !reported.insert(a_quest).second) {
 				return below;
 			}
 			for (const auto stage : a_done) {
-				if (stage < a_fresh.back() && !std::ranges::binary_search(a_fresh, stage) && !told.contains({ a_quest, stage })) {
+				if (stage < a_fresh.back() && !std::ranges::binary_search(a_fresh, stage) && !told.contains({ a_quest, stage }) && !a_fails(stage)) {
 					Insert(below, stage);
 				}
 			}

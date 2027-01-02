@@ -143,6 +143,9 @@ namespace Storage
 	// Every frame while welcomed: unanswered moves time out, and the host's game lists what it has loaded.
 	void Frame();
 
+	// Main thread: we are about to move our player far away: the view of what the quick list shows ends.
+	void Travelling();
+
 	// ---- the container menu (any thread: posted to the main thread) ------------------------------------------
 
 	void OnMenuShown(RE::ObjectRefHandle a_container);

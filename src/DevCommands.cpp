@@ -2704,18 +2704,18 @@ namespace DevCommands
 			return std::format("{}", n);
 		}
 
-		// av <refHex> <avifHex>: an actor's actor value now (a companion's affinity, CA_Affinity 000A1B80). Read only.
+		// av <refHex> <avifHex>: a reference's actor value now (a companion's affinity, CA_Affinity 000A1B80; a workbench's build
+		// budget). Read only.
 		std::string ActorValueCommand(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
 			const auto ref = args.size() < 2 ? nullptr : LookupRef(args[0]);
-			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
 			const auto infoId = args.size() < 2 ? std::nullopt : ParseHex(args[1]);
 			const auto info = infoId ? RE::TESForm::GetFormByID<RE::ActorValueInfo>(*infoId) : nullptr;
-			if (!actor || !info) {
-				return "error: usage: av <actorHex> <avifHex>";
+			if (!ref || !info) {
+				return "error: usage: av <refHex> <avifHex>";
 			}
-			return std::format("{}", static_cast<RE::ActorValueOwner&>(*actor).GetActorValue(*info));
+			return std::format("{}", static_cast<RE::ActorValueOwner&>(*ref).GetActorValue(*info));
 		}
 
 		// factions <refHex>: the game's changes to an actor's factions ("<faction>:<rank>", rank -1: taken out of one its base

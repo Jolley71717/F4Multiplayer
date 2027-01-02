@@ -3547,6 +3547,10 @@ namespace Spawns
 			OnState(a_state);
 			return Suit::kKnown;
 		}
+		if (IsAbsent(id)) {  // booked as an NPC before their word of it came: its copy goes first
+			Discard(id, false);
+			theirs.Forget(id);
+		}
 		DropPlacedSuit(id);
 		const auto at = RemoteEdits::SpotOf(a_state);
 		if (!theirs.Add(Protocol::Spawn{ a_owner, id, a_base, at.cell, at.worldspace, at.x, at.y, at.z, a_state.heading, 0, 0, Protocol::SpawnKind::kFrame }, LocalPlayer())) {
@@ -3559,11 +3563,12 @@ namespace Spawns
 
 	void DropPlacedSuit(std::uint32_t a_id)
 	{
-		const auto known = theirs.Find(a_id);
-		if (!known || Protocol::IsSpawnRef(a_id)) {
+		// Asked at every state of any NPC a friend runs (ParkedSuits::TakesState): a friend's NPC our game has no reference of
+		// (Absent) is under a plugin's id too, and its copy stays.
+		if (!theirs.HoldsSuit(a_id)) {
 			return;
 		}
-		if (known->local != 0) {
+		if (theirs.LocalOf(a_id) != 0) {
 			Discard(a_id);
 		}
 		theirs.Forget(a_id);

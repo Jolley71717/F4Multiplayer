@@ -1729,6 +1729,9 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   copy). Our hits on it ask no takeover (the server would hand us an NPC our game cannot run); they reach it as damage.
   The copy goes when nobody runs it or another game takes it (that game's states book it afresh), and when our game
   comes to have the reference (its cell loaded here: ours is mirrored as any). `net status`: `absent=` booked/no base.
+  Every state of an NPC asks first whether it is a friend's own suit (`ParkedSuits::TakesState`), which drops what the book holds
+  of a suit under that id. From 0.47.0 it dropped these copies too, at each state, so none ever loaded: a friend saw none of the
+  Castle's attackers. Only a suit's goes now (`Theirs::HoldsSuit`).
 - It is over when it dies, when its owner's game lets it go (unloaded) and when its owner leaves: the server
   forgets it and names nobody as its owner, which ends it in every game. Its death is believed from its owner
   and from a player fighting their copy of it (health reported, or a takeover claim, within 10 s), never kept
@@ -2317,6 +2320,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   (`KillerFits`): its script would lay the death at that killer's door. A run that is over, or that its owner has a newer
   run of the same quest for (`RadiantRules::Replaced`), is started no more, waiting, in line or behind a stop of ours. A job
   that runs here with other targets is told to the player, the game's own as well as a mod's; a settlement attack isn't.
+  The notice has the friend's place in the job's name, from their fills (`RadiantWaits::PlainName`, GitHub #1575).
 - *Radiants whose actors are made at runtime (src/game/RadiantRules.h `Entry::spawned`, RadiantSync).* The Railroad's
   Variable Removal, To the Mattresses, Lost Soul and A Clean Equation (RRR07 to RRR10) pick their place by conditions
   and make their courser, boss, captive or patrol there as the quest starts, so no game has another's: they were each
@@ -3874,6 +3878,16 @@ counts every item across the host's chest and the players' inventories in each s
   friend's change) come into the copy it shows, the menu is asked to draw both lists again (`Equipment::RedrawContainerMenu`, once per
   frame in which the copy changed): without it a friend's Transfer at the host's workbench showed their own copy's stacks and a take
   of them moved nothing (rig, 2026-11-25).
+- **A look (the quick list).** While the quick list shows a container another game keeps, the same view is open as the menu would
+  open (`StorageView::Client::LookAt`, `LookEnds`; when, in src/game/QuickLooks.h). It opens once the list has shown the
+  container for 0.2 s, so walking past asks for nothing, and closes the frame the list goes, before the container's cell detaches
+  (kPreDetach), before we teleport our player, and as every view does before a save or a load. Only where nothing of the player's own
+  lies in their copy: then nothing is ever set aside for a glance, the list shows their own things, and the menu is what shares
+  them. A take in the list is a move like any: it goes out while the container is still viewed, and waits for its answer on its
+  own (`Side::Reported`), so one the server refuses is undone with the look long over. A look the server refuses (the container is
+  shut to the player, or closed) says nothing and closes nothing; it is tried again after 5 s, or once the player has looked away. The
+  menu opened on the same container keeps the view. `storage` says `(quick list)` after the container's ID while the view is a
+  look's, and `perf Storage looks` what it costs each frame.
 - *Moves.* A friend's take or put at a kept container goes out as any loot, and the server refuses it (`kStorageRefused`
   170, never numbered) when there is no view, the container is stale, the take is more than it holds, or the host's game
   can't hold the item (`FormIds::Mapper` with the host's plugins, cached per player until the session's plugin table
@@ -4380,6 +4394,12 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   stays locked is said to nobody (`DoorShare::StaysLocked`, `pressesUnsaid=`): it locked the door again for a friend it
   was open for. So the session may hold a thing as unlocked that has locked again in every game since: the server passes an
   unlock on even when it is what it holds (`handleRefState`), as its reporter's word, which is always news to the others. A lock that is put on while we watch it is a change and is said, near the door as any other;
+  What is found while nobody can hear it waits (src/game/TellGate.h): between a failed link and the next welcome, and
+  from the welcome until the session's world state is applied (15 s without one at most), no door's state is said, nor
+  noted as said. Back in the same session it goes once, where the session's word hasn't settled it. A welcome into
+  another session, or after 5 minutes down (`LinkOutbox`'s limit: playing alone by then), forgets it, and so does a
+  load; the doors said whenever they are found open are then told afresh. Known limit: a door's state sent in the up to
+  20 s before our game notices a dead link is lost, and isn't sent again unless the door is one of those;
 - a door only a quest stage opens (Vault 114's and Vault 118's gear doors): the stage is shared (ScriptDoors).
 - the invisible wall in a doorway that a script takes down with the door (src/game/BlockerShare.h): a plugin's
   CollisionMarker (base 00000021) that a friend's game disabled is disabled here too, one way only (a wall put back up
@@ -5215,8 +5235,8 @@ needs that to tell the host's game about friends' moves since the save when a co
 256 MB the oldest go. A saves folder that holds none of the known saves is taken for the wrong one, and then only the two limits count.
 
 **A friend who is further along.** Their save keeps its finished quests. Joining sends no baseline of them, so the session isn't
-pushed forward by that. A friend's game that stayed up repeats the stages of its last minute as it is let back in, and those the
-session has just undone are not taken for 30 s (`Options::undoneStages`). Once that friend plays on in such a quest, their next new
+pushed forward by that. A friend's game that stayed up doesn't repeat the stages it sent before the link went, as it does after a link
+failure alone (`LinkOutbox::DropResent`), and those the session has just undone are not taken for 30 s (`Options::undoneStages`). Once that friend plays on in such a quest, their next new
 stage moves the session forward as any other.
 
 **A friend's game that stays up.** Their link goes as the host stops hosting, but their world stands as it was. `src/game/WentBack.h`
@@ -5236,6 +5256,18 @@ stage moves the session forward as any other.
   A game whose world was in the session before that says so once (`back.friend_load`: load a save of yours from before). It also does
   when a story character the session had dead is heard alive in the host's game and stays dead here, since `CopyRevive` never raises
   one. A friend who loads a save before joining again, or who starts the game anew, is told nothing.
+- *Failed quests.* A failure can't be taken back alone either: the engine's reset clears every stage of the quest, a run-once quest
+  never starts again, and its stages set anew would pay twice. So the friend is offered their own save. `WentBack::Failures` keeps
+  when each stage was first seen done here, without those the world was loaded with. After a going back it looks at the quests that
+  read failed here: by their flag, with the stages whose entry fails a quest, or stopped with failed objectives, with the last stage
+  the session had (some fail by their script alone). It compares those stages with the session's list, which is whole 3 s after a
+  packet that holds some stages and fewer than `WORLD_STATE_CHUNK`, or 30 s after the welcome. An empty one comes ahead of it for
+  some games, and doesn't count. If a quest's are gone from it, one box (`back.friend_ask`) names the first and counts the rest, once the player
+  is out of fights, talks and menus. It offers the newest save from before the earliest of them, of this world only: the save it was
+  loaded from, or one made since. Its first button keeps playing. Without such a save the line above is said instead. A friend who
+  keeps playing doesn't bring the failure back: reports sent before the link went are not sent again after a going back
+  (`LinkOutbox::DropResent`), and the stage that failed a quest here is never among the earlier stages a first report brings
+  along (`StageLog::FirstReports`): one undone by a going back, or one whose entry fails a quest that reads failed. Quest mods' quests get the line, as their stages come later than the list.
 
 Nothing in the friend's pockets, quests or settlements is undone. The marks and the two counts take session layout 60, written only
 once there are any. An older session file or copy reads as one with none, so locks opened before the update stay open.
@@ -5244,7 +5276,7 @@ once there are any. An older session file or copy reads as one with none, so loc
 save. Pieces built at the host's settlements since are gone, with the materials friends paid for theirs (the question gives the
 number). Given-back items and undone moves carry no weapon mods, as container changes have none.
 
-Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it. Hosting waits the same way
+Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it, and `net back keep` and `net back load` the friend's. Hosting waits the same way
 for one more question, asked once ever: whether to share more quests, of a host whose settings file is from when `sQuests =
 story` was the default (`HostRules::AsksForMoreQuests`, `bMoreQuestsAsked`; `net back yes` and `net back no`). The rig's run is
 `tools/rig/plans/session-back.plan`, and `tools/rig/plans/back-locks.plan` for a friend's game that stays up.
@@ -10193,6 +10225,11 @@ and tells everyone the settlements run by friends (`kSettlementRunners` 299; the
 what is built). It decides nothing before the host's game has told its own, nor while that game is away; a dedicated server
 has nobody to wait for. All of it only under `bSharedWorkshop`. What each player owns is not saved, the games say it again; the
 settlements friends run are (session layout 64: workbench and player), so an evening later nothing changes hands by itself.
+
+**One its player is far from stays in the list.** The game takes the cell from a workbench whose area unloads, so its place is then
+read from the cell it is saved with, and failing that it is where it last stood. Until 0.49.0 such a settlement was left out, as if
+lost, each time its player travelled away: a friend who owned it too could become its runner, and the host's own settlers there were
+put away when the host came back. A list with a place that was never read waits 30 s at most, then the rest is told without it.
 
 **One that is won during the session waits 20 s for the host's game** (`HOST_SAYS`, where a host's game is expected). A shared quest
 gives it to everybody, and each game looks at what it owns every 5 s, so whose told first was chance: after Taking Independence the

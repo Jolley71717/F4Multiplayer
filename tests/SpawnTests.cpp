@@ -677,6 +677,13 @@ TEST("spawns: a friend's own suit a plugin placed is copied under its own id, no
 	CHECK(theirs.AbsentCount() == 0);
 	CHECK(!SpawnBook::Theirs::PlacedSuit(Protocol::Spawn{ OWNER, SPAWN, FRAME, 0, WORLD, 0, 0, 0, 0, 0, 0, Protocol::SpawnKind::kFrame }));  // made in their game
 
+	CHECK(theirs.HoldsSuit(FIRST));
+	// A friend's NPC our game lacks is under a plugin's id too, and is no suit: a state of it never drops its copy.
+	constexpr std::uint32_t CASTLE_RAIDER = 0x001629C1;
+	REQUIRE(theirs.Add(Protocol::Spawn{ OWNER, CASTLE_RAIDER, RAIDER, 0, WORLD, 1000.0f, 2000.0f, 100.0f, 0.0f }, US));
+	CHECK(!theirs.HoldsSuit(CASTLE_RAIDER));
+	CHECK(!theirs.HoldsSuit(CASTLE_RAIDER + 1));
+	theirs.Forget(CASTLE_RAIDER);
 	CHECK(theirs.DecideFrame(FIRST, { .inView = true, .worn = true }, T0) == Act::kNone);
 	CHECK(theirs.DecideFrame(FIRST, { .inView = true, .oursThere = true }, T0) == Act::kNone);
 	CHECK(theirs.DecideFrame(FIRST, { .inView = true }, T0) == Act::kPlace);

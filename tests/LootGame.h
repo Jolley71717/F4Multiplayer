@@ -651,6 +651,19 @@ namespace LootTest
 			SendOut(a_f);
 		}
 
+		// The quick list shows a container another game keeps, and then doesn't (Storage's LookFrame).
+		bool Look(Fixture& a_f, std::uint32_t a_holder)
+		{
+			const bool opened = storage.LookAt(a_holder);
+			SendOut(a_f);
+			return opened;
+		}
+		void LookAway(Fixture& a_f)
+		{
+			storage.LookEnds();
+			SendOut(a_f);
+		}
+
 		// The menu closes (WorldSync's MenuWatcher, posted): Storage::OnMenuClosed.
 		void CloseMenu(Fixture& a_f)
 		{

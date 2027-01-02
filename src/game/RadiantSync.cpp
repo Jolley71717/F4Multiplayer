@@ -69,21 +69,21 @@ namespace RadiantSync
 			return quest && (quest->data.flags & 1) != 0 && !MayShare(quest);
 		}
 
+		std::string TheirName(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills);
+
 		// A friend's job that runs here with other targets, once for the run (it is declined: RadiantRules::Book::OnStart).
-		void TellDiffers(const RE::TESQuest* a_quest, bool a_attack)
+		void TellDiffers(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills, bool a_attack)
 		{
-			const char* name = a_quest ? a_quest->GetFullName() : nullptr;
-			const auto  plain = RadiantWaits::PlainName(name ? name : "");
+			const auto plain = TheirName(a_quest, a_fills);
 			if (RadiantWaits::TellsDiffers(plain, a_attack)) {
 				Hud::Notify(Text::Format("story.picks_differ", { { "quest", plain } }));
 			}
 		}
 
 		// A friend's job this game couldn't start, the game's own or a mod's: that it waits, or that it never will (RadiantWaits::Tell).
-		void TellFailed(const RE::TESQuest* a_quest, RadiantWaits::Tell a_tell, bool a_ownRuns)
+		void TellFailed(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills, RadiantWaits::Tell a_tell, bool a_ownRuns)
 		{
-			const char* name = a_quest ? a_quest->GetFullName() : nullptr;
-			const auto  plain = RadiantWaits::PlainName(name ? name : "");
+			const auto plain = TheirName(a_quest, a_fills);
 			Hud::Notify(Text::Format(RadiantWaits::TextOf(a_tell, a_ownRuns), { { "quest", plain.empty() ? Text::Get("quest.a_quest") : plain } }));
 		}
 
@@ -581,6 +581,39 @@ namespace RadiantSync
 				return local ? std::optional{ local } : std::nullopt;
 			}
 			return SaveGuard::LookUp<RE::TESObjectREFR>(a_form) ? std::optional{ a_form } : std::nullopt;
+		}
+
+		// A friend's job by its name in their game, with the places and people a_fills has in it: a job of that name that runs
+		// here may be for another settlement.
+		std::string TheirName(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills)
+		{
+			const char* name = a_quest ? a_quest->GetFullName() : nullptr;
+			if (!name) {
+				return {};
+			}
+			return RadiantWaits::PlainName(name, [&](std::string_view a_alias) -> std::string {
+				const RE::BSFixedString wanted{ std::string{ a_alias }.c_str() };  // as the game compares them: in any case
+				for (const auto alias : a_quest->aliases) {
+					const auto kind = AsRef(alias) ? Kind::kRef : Kind::kLoc;
+					if (!alias || alias->aliasName != wanted || (kind == Kind::kLoc && !AsLoc(alias))) {
+						continue;
+					}
+					const auto fill = std::ranges::find_if(a_fills, [&](const auto& a_fill) { return a_fill.alias == alias->aliasID && a_fill.kind == static_cast<std::uint8_t>(kind); });
+					const auto form = fill != a_fills.end() && fill->form ? Resolve(kind, fill->form) : std::nullopt;
+					if (!form) {
+						return {};
+					}
+					const char* text = nullptr;
+					if (kind == Kind::kLoc) {
+						const auto place = RE::TESForm::GetFormByID<RE::BGSLocation>(*form);
+						text = place ? place->GetFullName() : nullptr;
+					} else if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(*form)) {
+						text = ref->GetDisplayFullName();
+					}
+					return text ? text : "";
+				}
+				return {};
+			});
 		}
 
 		std::vector<Protocol::RadiantFill> FillsOf(RE::TESQuest* a_quest)
@@ -2342,7 +2375,7 @@ namespace RadiantSync
 			if (answer.tell != RadiantWaits::Tell::kNothing) {
 				// What RestartOwn does next.
 				const bool ownRuns = a_final && a_cause == RadiantWaits::Cause::kLater && (!entry || RadiantRules::Restarts(entry->file, entry->quest));
-				TellFailed(quest, answer.tell, ownRuns);
+				TellFailed(quest, a_start.fills, answer.tell, ownRuns);
 			}
 		}
 
@@ -3018,7 +3051,7 @@ namespace RadiantSync
 						Replace(quest, a_start, run, FirstDecisive(mismatches), StopsByTrigger(a_start.quest), true);
 					} else {
 						Decline(a_start.quest, run, std::format("it runs here already with other targets ({})", FirstDecisive(mismatches)));
-						TellDiffers(quest, entry && entry->attack);
+						TellDiffers(quest, a_start.fills, entry && entry->attack);
 					}
 					return;
 				}

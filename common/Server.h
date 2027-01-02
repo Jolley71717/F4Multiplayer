@@ -163,7 +163,7 @@ public:
 		bool saveSession = true;
 
 		// The session just went back with the host's save (common/SessionBack.h): the quest stages (quest, stage) it had and has no
-		// more. A friend whose game stayed up sends the stages of its last minute again as it is let back in; one of these from
+		// more. A friend whose game stayed up may still tell a stage it did before that as it is let back in; one of these from
 		// them in the first moments (UNDONE_FOR) is no news and must not push the quest forward again.
 		std::set<std::pair<std::uint32_t, std::uint32_t>> undoneStages;
 

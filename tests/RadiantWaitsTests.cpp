@@ -519,7 +519,24 @@ TEST("radiant waits: the log names the places and people that couldn't be filled
 	CHECK(RadiantWaits::Blame({}) == "none that can be told");
 	CHECK(RadiantWaits::PlainName("Eyebot Recovery: <Alias=Dungeon>") == "Eyebot Recovery");
 	CHECK(RadiantWaits::PlainName("<Alias=Workshop>") == "");
-	CHECK(RadiantWaits::PlainName("Kidnapping at <Alias=Where> tonight") == "Kidnapping at tonight");
+	CHECK(RadiantWaits::PlainName("Kidnapping at <Alias=Where> tonight") == "Kidnapping at ... tonight");
+	CHECK(RadiantWaits::PlainName("Clearing the Way for <Alias=ActualLocation>") == "Clearing the Way for ...");
+	CHECK(RadiantWaits::PlainName("<Alias=Troop> Troubles") == "Troubles");
+	CHECK(RadiantWaits::PlainName("Cut off at <Alias=Wh") == "Cut off at ...");
+	CHECK(RadiantWaits::PlainName("Kidnapping") == "Kidnapping");
+	CHECK(RadiantWaits::PlainName("") == "");
+}
+
+TEST("radiant waits: a friend's job is told with its own places in its name")
+{
+	const auto named = [](std::string_view a_alias) -> std::string { return a_alias == "ActualLocation" ? "Tenpines Bluff" : a_alias == "Odd" ? "<b>" : ""; };
+	CHECK(RadiantWaits::PlainName("Clearing the Way for <Alias=ActualLocation>", named) == "Clearing the Way for Tenpines Bluff");
+	CHECK(RadiantWaits::PlainName("Taking Point: <alias=ActualLocation>", named) == "Taking Point: Tenpines Bluff");
+	CHECK(RadiantWaits::PlainName("<Alias=ActualLocation>", named) == "Tenpines Bluff");
+	CHECK(RadiantWaits::PlainName("<Alias=Who> for <Alias=ActualLocation>", named) == "for Tenpines Bluff");
+	CHECK(RadiantWaits::PlainName("Taking Point: <Alias=Elsewhere>", named) == "Taking Point");
+	CHECK(RadiantWaits::PlainName("Help <Alias.Pronoun=ActualLocation>", named) == "Help ...");
+	CHECK(RadiantWaits::PlainName("At <Alias=Odd>", named) == "At <b>");  // what fills it isn't read for tags again
 }
 
 TEST("radiant waits: a run whose end nobody told of has only so many tries, and none after a join its owner doesn't answer")
