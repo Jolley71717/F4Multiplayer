@@ -115,6 +115,7 @@
 #include "game/SaveReload.h"
 #include "game/StandInSeat.h"
 #include "game/Spawns.h"
+#include "game/UnseenAttacker.h"
 #include "game/StageBoxes.h"
 #include "game/Storage.h"
 #include "game/StorageGuard.h"
@@ -564,6 +565,10 @@ namespace Session
 		std::uint32_t hitsUnseen = 0;      // taken though our copy of the NPC wasn't there to see (PlayerHits): the reporter was near
 		LogPace::Pace ignoredHitLog, unseenHitLog, heldHitLog;
 		BlastCasts    blastCasts;  // explosions' enchantments waiting to be cast on our player (CastBlasts)
+		UnseenAttacker::Said   unseenSaid;
+		UnseenAttacker::Lacked lackedSpawns;  // friends' spawns our game heard nothing of for want of a plugin (Receive)
+		// The attacker of the hit being read, when it is a plugin's that our game lacks: the session's id for it, and the plugin.
+		std::pair<std::uint32_t, std::string> lackedAttacker;
 		std::unordered_set<std::uint32_t> farHitLogged;  // players a hit from past PlayerHits::HIT_REACH was ignored from (logged once each)
 		float         lastHitMult = 1.0f;  // how much the last hit was scaled (difficulty, VATS)
 		float         hitsDealt = 0.0f;    // the health the hits taken cost our player, all told (one made real: before our difficulty)
@@ -602,6 +607,20 @@ namespace Session
 			// Ours runs its own AI here (we run it, nobody does, or it is let go while its runner is silent): its own blows
 			// reach our player here, and the friend's report of theirs would be the same NPC's blows a second time.
 			return NpcSync::ActsHere(a_attacker) ? PlayerHits::Attacker::kActsHere : PlayerHits::Attacker::kHere;
+		}
+
+		// Why the NPC a hit names is not to be seen here, in words, and whether that was not said of it yet.
+		std::pair<std::string, bool> WhyUnseen(const Protocol::PlayerHit& a_hit, PlayerHits::Attacker a_state)
+		{
+			UnseenAttacker::Facts facts{ .attacker = a_hit.attacker, .state = a_state };
+			if (a_hit.attacker == 0) {
+				facts.attacker = lackedAttacker.first;
+				facts.lacked = lackedAttacker.second;
+			} else {
+				facts.lacked = lackedSpawns.PluginOf(a_hit.attacker);
+				facts.copy = Spawns::CopyState(a_hit.attacker);
+			}
+			return { UnseenAttacker::Text(facts), unseenSaid.First(facts.attacker, UnseenAttacker::Of(facts)) };
 		}
 
 		// Menus that stop the game (pause menu, Pip-Boy, ...): no damage lands while it's stopped.
@@ -655,17 +674,18 @@ namespace Session
 			case PlayerHits::Verdict::kIgnore:
 				++hitsIgnored;
 				REX::DEBUG("Session: a hit by {:08X} from player {} ignored (it is {}; damage {:.1f})", a_hit.attacker, a_hit.playerId, PlayerHits::Name(facts.attacker), a_hit.damage);
-				if (ignoredHitLog.Due(now)) {
-					REX::INFO("Session: a hit by {:08X} on our stand-in in player {}'s game ignored: it is {} and they are {} ({} ignored since the last line)", a_hit.attacker,
-						a_hit.playerId, PlayerHits::Name(facts.attacker), facts.reporterApart ? std::format("{:.0f} units away", *facts.reporterApart) : "not in our cell",
+				if (const auto [why, first] = facts.attacker == PlayerHits::Attacker::kActsHere ? std::pair{ std::string{ PlayerHits::Name(facts.attacker) }, false } : WhyUnseen(a_hit, facts.attacker);
+					ignoredHitLog.Due(now) || first) {
+					REX::INFO("Session: a hit by {:08X} on our stand-in in player {}'s game ignored: {}, and they are {} ({} ignored since the last line)", a_hit.attacker,
+						a_hit.playerId, why, facts.reporterApart ? std::format("{:.0f} units away", *facts.reporterApart) : "not in our cell",
 						ignoredHitLog.Since());
 				}
 				return;
 			case PlayerHits::Verdict::kTakeUnseen:
 				++hitsUnseen;
-				if (unseenHitLog.Due(now)) {
-					REX::INFO("Session: a hit by {:08X} on our stand-in in player {}'s game taken though it is {} here: they are {:.0f} units from us ({} such since the last line)",
-						a_hit.attacker, a_hit.playerId, PlayerHits::Name(facts.attacker), *facts.reporterApart, unseenHitLog.Since());
+				if (const auto [why, first] = WhyUnseen(a_hit, facts.attacker); unseenHitLog.Due(now) || first) {
+					REX::INFO("Session: a hit by {:08X} on our stand-in in player {}'s game taken though it is not to be seen here: {}; they are {:.0f} units from us ({} such since the last line)",
+						a_hit.attacker, a_hit.playerId, why, *facts.reporterApart, unseenHitLog.Since());
 				}
 				break;
 			case PlayerHits::Verdict::kTake:
@@ -801,6 +821,11 @@ namespace Session
 			Storage::Unsent(a_packet);
 			WorldSync::Unsent(a_packet);
 			WorkshopSync::Unsent(a_packet, a_lacked);
+			if (const auto type = Protocol::PeekType(a_packet); type && *type == Protocol::MessageType::kReportSpawn) {
+				if (const auto spawn = Protocol::DecodeSpawn(a_packet)) {
+					Spawns::Unsent(*spawn, !forms.ToSession(spawn->base));
+				}
+			}
 		}
 
 		// Every packet we send: weapons and armor by our names for them, which go first (GearWire.h), then in the session's numbering,
@@ -838,6 +863,7 @@ namespace Session
 		{
 			const bool grew = std::exchange(tableThisConnection, true);
 			forms = FormIds::Mapper(plugins, a_table.plugins);
+			Spawns::PluginsChanged();
 			if (forms.Identity()) {
 				REX::INFO("Session: forms: the session's plugin table is our load order ({} plugins): nothing to translate", forms.Session().Size());
 			} else {
@@ -875,6 +901,37 @@ namespace Session
 			}
 		}
 
+		std::string LackedPlugin(std::uint32_t a_session)
+		{
+			auto plugin = forms.SessionPlugin(a_session);
+			return plugin.empty() ? std::string{ "(past the table's end)" } : Redact::OneLine(plugin);
+		}
+
+		// A friend's spawn our game can't read, for its base or its place: kept by its id, for the hits it may deal us.
+		void NoteLackedSpawn(std::span<const std::uint8_t> a_data)
+		{
+			const auto type = Protocol::PeekType(a_data);
+			const auto spawn = type && *type == Protocol::MessageType::kSpawned ? Protocol::DecodeSpawn(a_data) : std::nullopt;
+			if (!spawn) {
+				return;
+			}
+			for (const auto id : { spawn->base, spawn->cell, spawn->worldspace }) {
+				if (id != 0 && !forms.ToLocal(id)) {
+					lackedSpawns.Dropped(spawn->refId, LackedPlugin(id));
+					return;
+				}
+			}
+		}
+
+		// A hit by a plugin's NPC our game lacks names nobody once it is in our numbering: who it was, until the hit is read.
+		void NoteLackedAttacker(std::span<const std::uint8_t> a_data)
+		{
+			const auto type = Protocol::PeekType(a_data);
+			if (const auto hit = type && *type == Protocol::MessageType::kPlayerDamaged ? Protocol::DecodePlayerHit(a_data) : std::nullopt; hit && hit->attacker != 0 && !forms.ToLocal(hit->attacker)) {
+				lackedAttacker = { hit->attacker, LackedPlugin(hit->attacker) };
+			}
+		}
+
 		// Every packet we get: in our numbering, or not at all when what it is about has none here.
 		void Receive(std::span<const std::uint8_t> a_data)
 		{
@@ -896,6 +953,7 @@ namespace Session
 					if (const auto lacked = FormTranslate::LackedDropOf(a_data, forms)) {
 						Drops::OnLacked(lacked->item, Redact::OneLine(forms.SessionPlugin(lacked->form)));
 					}
+					NoteLackedSpawn(a_data);
 					return;
 				}
 				// A friend whose state named a place our game lacks (a DLC or mod): somewhere we cannot reach, not where
@@ -906,7 +964,9 @@ namespace Session
 					}
 				}
 				if (result.kind == FormTranslate::Result::Kind::kChanged) {
+					NoteLackedAttacker(a_data);
 					ReadGear(result.packet);
+					lackedAttacker = {};
 					return;
 				}
 			}
@@ -1458,6 +1518,7 @@ namespace Session
 				break;
 			case MessageType::kSpawned:
 				if (const auto msg = Protocol::DecodeSpawn(a_data)) {
+					lackedSpawns.Forget(msg->refId);
 					Spawns::Add(*msg);
 				}
 				break;
@@ -2027,6 +2088,7 @@ namespace Session
 			tableThisConnection = false;
 			unwelcomedLogged = false;
 			formPluginsLogged.clear();
+			lackedSpawns.Clear();
 			localId = 0;
 			hostId = 0;
 			hostInfoAsked = 0;

@@ -440,4 +440,58 @@ namespace QuestActors
 		}
 		return best;
 	}
+
+	// Why one of ours that holds back a copy of a friend's spawn does not pair with it, for the log: what Pick refuses it
+	// for, or a_near: theirs stands within SpawnBook::PLACE_RANGE of our player.
+	enum class Held : std::uint8_t
+	{
+		kNot,     // nothing: it pairs at the next look
+		kCalm,    // it stands for theirs by its quest, and is no twin of it while it is calm
+		kPaired,  // with another friend's spawn
+		kBusy,    // not loaded, or a part of the mod has it
+		kShared,  // shared itself, its answer yet to come or its spawn kept
+		kApart,   // past PAIR_RANGE of theirs
+		kFar,     // theirs is far from our player
+	};
+
+	inline Held WhyHeld(const Candidate& a_ours, const RemoteEdits::Spot& a_theirsAt, bool a_near)
+	{
+		if (!a_ours.twin) {
+			return Held::kCalm;
+		}
+		if (a_ours.paired) {
+			return Held::kPaired;
+		}
+		if (!a_ours.ready) {
+			return Held::kBusy;
+		}
+		if (a_ours.shared && !a_ours.yields) {
+			return Held::kShared;
+		}
+		if (!RemoteEdits::Within(RemoteEdits::Distance(a_ours.at, a_theirsAt), PAIR_RANGE)) {
+			return Held::kApart;
+		}
+		return a_near ? Held::kNot : Held::kFar;
+	}
+
+	constexpr std::string_view HeldName(Held a_held)
+	{
+		switch (a_held) {
+		case Held::kNot:
+			return "they pair at the next look";
+		case Held::kCalm:
+			return "ours is calm, and pairs once it fights";
+		case Held::kPaired:
+			return "ours is paired with another friend's";
+		case Held::kBusy:
+			return "ours is not loaded, or another part of the mod has it";
+		case Held::kShared:
+			return "ours is shared itself";
+		case Held::kApart:
+			return "ours stands too far from theirs";
+		case Held::kFar:
+			return "theirs is far from our player";
+		}
+		return "?";
+	}
 }
