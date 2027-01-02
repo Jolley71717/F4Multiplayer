@@ -1,0 +1,321 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 121 and seed -4059892630869048652 with 6 workers on 14 cores with 7282MB heap and 64MB offheap memory [pid: 340] (Mac OS X 27.0.1 aarch64, Oracle Corporation 25.0.3 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/f4mp-wt/storage-gear/specs/tla/GearNumbers.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Integers.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Sequences.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/TLC.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module GearNumbers
+Starting... (2026-12-30 16:16:47)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-30 16:16:47.
+Error: Invariant EachClassKept is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ a = [ next |-> 0,
+  name |-> <<>>,
+  known |-> << >>,
+  inv |-> (x :> 0 @@ y :> 1),
+  view |-> << >>,
+  fl |-> <<>>,
+  conn |-> "in" ]
+/\ h = [ c |-> (x :> 1 @@ y :> 0),
+  next |-> 0,
+  save |-> [c |-> (x :> 1 @@ y :> 0), next |-> 0],
+  listed |-> FALSE,
+  asking |-> FALSE,
+  name |-> <<>>,
+  known |-> << >> ]
+/\ n = [moves |-> 0, drops |-> 0, stops |-> 0, loads |-> 0, acc |-> 0]
+/\ s = [ told |-> [h |-> {}, a |-> {}],
+  view |-> FALSE,
+  log |-> <<>>,
+  book |-> << >>,
+  fresh |-> FALSE,
+  map |-> [h |-> <<>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ t = <<>>
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ up = TRUE
+/\ s2c = [h |-> <<>>, a |-> <<>>]
+
+State 2: <HList line 163, col 5 to line 168, col 40 of module GearNumbers>
+/\ h = [ c |-> (x :> 1 @@ y :> 0),
+  next |-> 0,
+  save |-> [c |-> (x :> 1 @@ y :> 0), next |-> 0],
+  listed |-> TRUE,
+  asking |-> FALSE,
+  name |-> <<x>>,
+  known |-> << >> ]
+/\ c2s = [ h |->
+      << [t |-> "name", c |-> x],
+         [t |-> "list", cs |-> <<[k |-> 1, n |-> 1]>>, i |-> 0] >>,
+  a |-> <<>> ]
+
+State 3: <AView line 178, col 5 to line 182, col 40 of module GearNumbers>
+/\ c2s = [ h |->
+      << [t |-> "name", c |-> x],
+         [t |-> "list", cs |-> <<[k |-> 1, n |-> 1]>>, i |-> 0] >>,
+  a |-> <<[t |-> "view", on |-> TRUE]>> ]
+
+State 4: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {}],
+  view |-> FALSE,
+  log |-> <<>>,
+  book |-> << >>,
+  fresh |-> FALSE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ t = <<x>>
+/\ c2s = [ h |-> <<[t |-> "list", cs |-> <<[k |-> 1, n |-> 1]>>, i |-> 0]>>,
+  a |-> <<[t |-> "view", on |-> TRUE]>> ]
+
+State 5: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {}],
+  view |-> FALSE,
+  log |-> <<>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ c2s = [h |-> <<>>, a |-> <<[t |-> "view", on |-> TRUE]>>]
+
+State 6: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {1}],
+  view |-> TRUE,
+  log |-> <<>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ s2c = [ h |-> <<>>,
+  a |-> <<[k |-> 1, t |-> "entry", c |-> x], [t |-> "contents", b |-> <<1>>]>> ]
+
+State 7: <ARecv line 198, col 5 to line 219, col 35 of module GearNumbers>
+/\ a = [ next |-> 0,
+  name |-> <<>>,
+  known |-> <<x>>,
+  inv |-> (x :> 0 @@ y :> 1),
+  view |-> << >>,
+  fl |-> <<>>,
+  conn |-> "in" ]
+/\ s2c = [h |-> <<>>, a |-> <<[t |-> "contents", b |-> <<1>>]>>]
+
+State 8: <ARecv line 198, col 5 to line 219, col 35 of module GearNumbers>
+/\ a = [ next |-> 0,
+  name |-> <<>>,
+  known |-> <<x>>,
+  inv |-> (x :> 0 @@ y :> 1),
+  view |-> (x :> 1 @@ y :> 0),
+  fl |-> <<>>,
+  conn |-> "in" ]
+/\ s2c = [h |-> <<>>, a |-> <<>>]
+
+State 9: <AMove line 184, col 5 to line 189, col 37 of module GearNumbers>
+/\ a = [ next |-> 0,
+  name |-> <<x>>,
+  known |-> <<x>>,
+  inv |-> (x :> 1 @@ y :> 1),
+  view |-> (x :> 0 @@ y :> 0),
+  fl |-> <<[k |-> 1, c |-> x, d |-> -1]>>,
+  conn |-> "in" ]
+/\ n = [moves |-> 1, drops |-> 0, stops |-> 0, loads |-> 0, acc |-> 0]
+/\ c2s = [ h |-> <<>>,
+  a |->
+      << [t |-> "name", c |-> x],
+         [k |-> 1, t |-> "move", d |-> -1, late |-> FALSE] >> ]
+
+State 10: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {1}],
+  view |-> TRUE,
+  log |-> <<>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<1>>],
+  may |-> TRUE ]
+/\ c2s = [h |-> <<>>, a |-> <<[k |-> 1, t |-> "move", d |-> -1, late |-> FALSE]>>]
+
+State 11: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {1}, a |-> {1}],
+  view |-> TRUE,
+  log |-> <<[k |-> 1, p |-> "a", d |-> -1]>>,
+  book |-> <<0>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<1>>],
+  may |-> TRUE ]
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ s2c = [ h |->
+      << [k |-> 1, t |-> "entry", c |-> x],
+         [k |-> 1, t |-> "chg", i |-> 0, p |-> "a", d |-> -1] >>,
+  a |-> <<[k |-> 1, t |-> "chg", i |-> 0, p |-> "a", d |-> -1]>> ]
+
+State 12: <ARecv line 198, col 5 to line 219, col 35 of module GearNumbers>
+/\ a = [ next |-> 1,
+  name |-> <<x>>,
+  known |-> <<x>>,
+  inv |-> (x :> 1 @@ y :> 1),
+  view |-> (x :> 0 @@ y :> 0),
+  fl |-> <<>>,
+  conn |-> "in" ]
+/\ s2c = [ h |->
+      << [k |-> 1, t |-> "entry", c |-> x],
+         [k |-> 1, t |-> "chg", i |-> 0, p |-> "a", d |-> -1] >>,
+  a |-> <<>> ]
+
+State 13: <Stop line 142, col 5 to line 147, col 120 of module GearNumbers>
+/\ a = [ next |-> 1,
+  name |-> <<>>,
+  known |-> << >>,
+  inv |-> (x :> 1 @@ y :> 1),
+  view |-> << >>,
+  fl |-> <<>>,
+  conn |-> "out" ]
+/\ h = [ c |-> (x :> 1 @@ y :> 0),
+  next |-> 0,
+  save |-> [c |-> (x :> 1 @@ y :> 0), next |-> 0],
+  listed |-> FALSE,
+  asking |-> TRUE,
+  name |-> <<>>,
+  known |-> << >> ]
+/\ n = [moves |-> 1, drops |-> 0, stops |-> 1, loads |-> 0, acc |-> 0]
+/\ s = [ told |-> [h |-> {1}, a |-> {1}],
+  view |-> FALSE,
+  log |-> <<[k |-> 1, p |-> "a", d |-> -1]>>,
+  book |-> << >>,
+  fresh |-> FALSE,
+  map |-> [h |-> <<1>>, a |-> <<1>>],
+  may |-> TRUE ]
+/\ t = <<>>
+/\ c2s = [h |-> <<[t |-> "hello", i |-> 0]>>, a |-> <<>>]
+/\ up = FALSE
+/\ s2c = [h |-> <<>>, a |-> <<>>]
+
+State 14: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {1}],
+  view |-> FALSE,
+  log |-> <<[k |-> 1, p |-> "a", d |-> -1]>>,
+  book |-> << >>,
+  fresh |-> FALSE,
+  map |-> [h |-> <<>>, a |-> <<1>>],
+  may |-> TRUE ]
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ s2c = [ h |->
+      << [k |-> 1, t |-> "chg", i |-> 0, p |-> "a", d |-> -1],
+         [t |-> "caught"] >>,
+  a |-> <<>> ]
+
+State 15: <HRecv line 153, col 5 to line 161, col 40 of module GearNumbers>
+/\ h = [ c |-> (x :> 1 @@ y :> 0),
+  next |-> 1,
+  save |-> [c |-> (x :> 1 @@ y :> 0), next |-> 0],
+  listed |-> FALSE,
+  asking |-> TRUE,
+  name |-> <<>>,
+  known |-> << >> ]
+/\ s2c = [h |-> <<[t |-> "caught"]>>, a |-> <<>>]
+
+State 16: <HRecv line 153, col 5 to line 161, col 40 of module GearNumbers>
+/\ h = [ c |-> (x :> 1 @@ y :> 0),
+  next |-> 1,
+  save |-> [c |-> (x :> 1 @@ y :> 0), next |-> 0],
+  listed |-> FALSE,
+  asking |-> FALSE,
+  name |-> <<>>,
+  known |-> << >> ]
+/\ s2c = [h |-> <<>>, a |-> <<>>]
+
+State 17: <HList line 163, col 5 to line 168, col 40 of module GearNumbers>
+/\ h = [ c |-> (x :> 1 @@ y :> 0),
+  next |-> 1,
+  save |-> [c |-> (x :> 1 @@ y :> 0), next |-> 0],
+  listed |-> TRUE,
+  asking |-> FALSE,
+  name |-> <<x>>,
+  known |-> << >> ]
+/\ c2s = [ h |->
+      << [t |-> "name", c |-> x],
+         [t |-> "list", cs |-> <<[k |-> 1, n |-> 1]>>, i |-> 1] >>,
+  a |-> <<>> ]
+
+State 18: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {1}],
+  view |-> FALSE,
+  log |-> <<[k |-> 1, p |-> "a", d |-> -1]>>,
+  book |-> << >>,
+  fresh |-> FALSE,
+  map |-> [h |-> <<1>>, a |-> <<1>>],
+  may |-> TRUE ]
+/\ t = <<x>>
+/\ c2s = [h |-> <<[t |-> "list", cs |-> <<[k |-> 1, n |-> 1]>>, i |-> 1]>>, a |-> <<>>]
+
+State 19: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {1}],
+  view |-> FALSE,
+  log |-> <<[k |-> 1, p |-> "a", d |-> -1]>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<1>>],
+  may |-> TRUE ]
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+
+State 20: <Rejoin line 191, col 5 to line 193, col 36 of module GearNumbers>
+/\ a = [ next |-> 1,
+  name |-> <<>>,
+  known |-> << >>,
+  inv |-> (x :> 1 @@ y :> 1),
+  view |-> << >>,
+  fl |-> <<>>,
+  conn |-> "joining" ]
+/\ c2s = [h |-> <<>>, a |-> <<[t |-> "hello", i |-> 1]>>]
+/\ up = TRUE
+
+State 21: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {}],
+  view |-> FALSE,
+  log |-> <<[k |-> 1, p |-> "a", d |-> -1]>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ s2c = [h |-> <<>>, a |-> <<[t |-> "caught"]>>]
+
+State 22: <ARecv line 198, col 5 to line 219, col 35 of module GearNumbers>
+/\ a = [ next |-> 1,
+  name |-> <<>>,
+  known |-> << >>,
+  inv |-> (x :> 1 @@ y :> 1),
+  view |-> << >>,
+  fl |-> <<>>,
+  conn |-> "in" ]
+/\ h = [ c |-> (x :> 1 @@ y :> 0),
+  next |-> 1,
+  save |-> [c |-> (x :> 1 @@ y :> 0), next |-> 0],
+  listed |-> TRUE,
+  asking |-> FALSE,
+  name |-> <<x>>,
+  known |-> << >> ]
+/\ n = [moves |-> 1, drops |-> 0, stops |-> 1, loads |-> 0, acc |-> 0]
+/\ s = [ told |-> [h |-> {}, a |-> {}],
+  view |-> FALSE,
+  log |-> <<[k |-> 1, p |-> "a", d |-> -1]>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ t = <<x>>
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ up = TRUE
+/\ s2c = [h |-> <<>>, a |-> <<>>]
+
+30421 states generated, 14285 distinct states found, 3325 states left on queue.
+The depth of the complete state graph search is 26.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
+Finished in 00s at (2026-12-30 16:16:47)

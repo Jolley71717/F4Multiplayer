@@ -1,0 +1,27 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 76 and seed -3864012000854555286 with 6 workers on 14 cores with 7282MB heap and 64MB offheap memory [pid: 92050] (Mac OS X 27.0.1 aarch64, Oracle Corporation 25.0.3 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/f4mp-wt/storage-gear/specs/tla/SharedStorage.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Integers.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Sequences.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/TLC.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module SharedStorage
+Starting... (2026-12-30 16:15:29)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-30 16:15:29.
+Progress(17) at 2026-12-30 16:15:32: 288,885 states generated (288,885 s/min), 100,596 distinct states found (100,596 ds/min), 26,898 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 6.7E-8
+  based on the actual fingerprints:  val = 2.3E-8
+2416078 states generated, 744867 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 43.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 7 and the 95th percentile is 3).
+Finished in 23s at (2026-12-30 16:15:51)

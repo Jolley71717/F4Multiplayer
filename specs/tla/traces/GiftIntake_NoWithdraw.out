@@ -1,0 +1,135 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 2 and seed -3104020076468945616 with 6 workers on 14 cores with 7282MB heap and 64MB offheap memory [pid: 2672] (Mac OS X 27.0.1 aarch64, Oracle Corporation 25.0.3 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/f4mp-wt/storage-gear/specs/tla/GiftIntake.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Integers.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Sequences.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/TLC.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module GiftIntake
+Starting... (2026-12-30 16:17:03)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-30 16:17:03.
+Error: Invariant NoUncountedDupeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ fresh = TRUE
+/\ log = <<>>
+/\ f = ( a :>
+      [ inv |-> 1,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 1,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] @@
+  b :>
+      [ inv |-> 0,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 0,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] )
+/\ counted = 0
+/\ hAsking = FALSE
+/\ rev = {}
+/\ hSave = [took |-> FALSE, next |-> 0, c |-> 0]
+/\ nSaves = 0
+/\ hC = 0
+/\ gift = "none"
+/\ c2s = <<>>
+/\ nLoads = 0
+/\ s2c = <<>>
+/\ hNext = 0
+/\ nMoves = 0
+/\ held = 0
+/\ hTook = FALSE
+/\ hListed = TRUE
+
+State 2: <Give line 77, col 5 to line 80, col 75 of module GiftIntake>
+/\ f = ( a :>
+      [ inv |-> 0,
+        gave |-> TRUE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 1,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] @@
+  b :>
+      [ inv |-> 0,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 0,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] )
+/\ gift = "lying"
+
+State 3: <SrvIntake line 139, col 5 to line 141, col 48 of module GiftIntake>
+/\ log = <<[d |-> 1, p |-> NoP]>>
+/\ gift = "pile"
+/\ s2c = <<[a |-> 0, i |-> 0, t |-> "chg", d |-> 1]>>
+/\ held = 1
+
+State 4: <HostRecv line 153, col 5 to line 166, col 43 of module GiftIntake>
+/\ hC = 1
+/\ s2c = <<>>
+/\ hNext = 1
+
+State 5: <GLoad line 110, col 5 to line 133, col 54 of module GiftIntake>
+/\ fresh = TRUE
+/\ log = <<[d |-> 1, p |-> NoP]>>
+/\ f = ( a :>
+      [ inv |-> 1,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 1,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] @@
+  b :>
+      [ inv |-> 0,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 0,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] )
+/\ counted = 0
+/\ hAsking = FALSE
+/\ rev = {}
+/\ hSave = [took |-> FALSE, next |-> 0, c |-> 0]
+/\ nSaves = 0
+/\ hC = 1
+/\ gift = "pile"
+/\ c2s = <<>>
+/\ nLoads = 1
+/\ s2c = <<>>
+/\ hNext = 1
+/\ nMoves = 0
+/\ held = 1
+/\ hTook = FALSE
+/\ hListed = TRUE
+
+45 states generated, 34 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).
+Finished in 00s at (2026-12-30 16:17:03)

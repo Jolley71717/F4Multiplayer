@@ -1,0 +1,242 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 71 and seed -744909825665765634 with 6 workers on 14 cores with 7282MB heap and 64MB offheap memory [pid: 2352] (Mac OS X 27.0.1 aarch64, Oracle Corporation 25.0.3 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/f4mp-wt/storage-gear/specs/tla/GiftIntake.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Integers.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Sequences.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/TLC.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module GiftIntake
+Starting... (2026-12-30 16:17:02)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-30 16:17:02.
+Error: Invariant NoDupeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ fresh = TRUE
+/\ log = <<>>
+/\ f = ( a :>
+      [ inv |-> 1,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 1,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] @@
+  b :>
+      [ inv |-> 0,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 0,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] )
+/\ counted = 0
+/\ hAsking = FALSE
+/\ rev = {}
+/\ hSave = [took |-> FALSE, next |-> 0, c |-> 0]
+/\ nSaves = 0
+/\ hC = 0
+/\ gift = "none"
+/\ c2s = <<>>
+/\ nLoads = 0
+/\ s2c = <<>>
+/\ hNext = 0
+/\ nMoves = 0
+/\ held = 0
+/\ hTook = FALSE
+/\ hListed = TRUE
+
+State 2: <Give line 77, col 5 to line 80, col 75 of module GiftIntake>
+/\ f = ( a :>
+      [ inv |-> 0,
+        gave |-> TRUE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 1,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] @@
+  b :>
+      [ inv |-> 0,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 0,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] )
+/\ gift = "lying"
+
+State 3: <SrvGrant line 145, col 5 to line 147, col 73 of module GiftIntake>
+/\ gift = h
+/\ s2c = <<[a |-> 0, i |-> 0, t |-> "grant", d |-> 0]>>
+
+State 4: <HostRecv line 153, col 5 to line 166, col 43 of module GiftIntake>
+/\ hC = 1
+/\ s2c = <<>>
+/\ hTook = TRUE
+/\ hListed = FALSE
+
+State 5: <HostList line 169, col 5 to line 171, col 75 of module GiftIntake>
+/\ c2s = <<[a |-> 0, i |-> 0, t |-> "list", d |-> 1]>>
+/\ hListed = TRUE
+
+State 6: <SrvRecv line 187, col 5 to line 207, col 33 of module GiftIntake>
+/\ c2s = <<>>
+/\ held = 1
+
+State 7: <HostLoad line 179, col 5 to line 182, col 57 of module GiftIntake>
+/\ hAsking = TRUE
+/\ hC = 0
+/\ c2s = <<[a |-> 0, i |-> 0, t |-> "req", d |-> 0]>>
+/\ nLoads = 1
+/\ hTook = FALSE
+/\ hListed = FALSE
+
+State 8: <Move line 91, col 5 to line 96, col 54 of module GiftIntake>
+/\ log = <<[d |-> -1, p |-> a]>>
+/\ f = ( a :>
+      [ inv |-> 1,
+        gave |-> TRUE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 1,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] @@
+  b :>
+      [ inv |-> 0,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 0,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] )
+/\ s2c = <<[a |-> 0, i |-> 0, t |-> "chg", d |-> -1]>>
+/\ nMoves = 1
+/\ held = 0
+
+State 9: <HostRecv line 153, col 5 to line 166, col 43 of module GiftIntake>
+/\ c2s = << [a |-> 0, i |-> 0, t |-> "req", d |-> 0],
+   [a |-> 0, i |-> 0, t |-> "short", d |-> 0] >>
+/\ s2c = <<>>
+/\ hNext = 1
+
+State 10: <Move line 91, col 5 to line 96, col 54 of module GiftIntake>
+/\ log = <<[d |-> -1, p |-> a], [d |-> 1, p |-> a]>>
+/\ f = ( a :>
+      [ inv |-> 0,
+        gave |-> TRUE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 1,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] @@
+  b :>
+      [ inv |-> 0,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 0,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] )
+/\ s2c = <<[a |-> 0, i |-> 1, t |-> "chg", d |-> 1]>>
+/\ nMoves = 2
+/\ held = 1
+
+State 11: <HostRecv line 153, col 5 to line 166, col 43 of module GiftIntake>
+/\ hC = 1
+/\ s2c = <<>>
+/\ hNext = 2
+
+State 12: <SrvRecv line 187, col 5 to line 207, col 33 of module GiftIntake>
+/\ fresh = FALSE
+/\ gift = "lying"
+/\ c2s = <<[a |-> 0, i |-> 0, t |-> "short", d |-> 0]>>
+/\ s2c = << [a |-> 0, i |-> 0, t |-> "chg", d |-> -1],
+   [a |-> 0, i |-> 1, t |-> "chg", d |-> 1],
+   [a |-> 0, i |-> 0, t |-> "caught", d |-> 0] >>
+/\ held = 0
+
+State 13: <HostRecv line 153, col 5 to line 166, col 43 of module GiftIntake>
+/\ s2c = << [a |-> 0, i |-> 1, t |-> "chg", d |-> 1],
+   [a |-> 0, i |-> 0, t |-> "caught", d |-> 0] >>
+
+State 14: <HostRecv line 153, col 5 to line 166, col 43 of module GiftIntake>
+/\ s2c = <<[a |-> 0, i |-> 0, t |-> "caught", d |-> 0]>>
+
+State 15: <HostRecv line 153, col 5 to line 166, col 43 of module GiftIntake>
+/\ hAsking = FALSE
+/\ s2c = <<>>
+
+State 16: <SrvRecv line 187, col 5 to line 207, col 33 of module GiftIntake>
+/\ log = <<[d |-> 0, p |-> a], [d |-> 1, p |-> a]>>
+/\ counted = 1
+/\ c2s = <<>>
+
+State 17: <HostList line 169, col 5 to line 171, col 75 of module GiftIntake>
+/\ c2s = <<[a |-> 0, i |-> 2, t |-> "list", d |-> 1]>>
+/\ hListed = TRUE
+
+State 18: <SrvRecv line 187, col 5 to line 207, col 33 of module GiftIntake>
+/\ fresh = TRUE
+/\ log = <<[d |-> 0, p |-> a], [d |-> 1, p |-> a]>>
+/\ f = ( a :>
+      [ inv |-> 0,
+        gave |-> TRUE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 1,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] @@
+  b :>
+      [ inv |-> 0,
+        gave |-> FALSE,
+        took |-> FALSE,
+        save |->
+            [ inv |-> 0,
+              gave |-> FALSE,
+              took |-> FALSE,
+              next |-> 0,
+              lacks |-> {} ] ] )
+/\ counted = 1
+/\ hAsking = FALSE
+/\ rev = {}
+/\ hSave = [took |-> FALSE, next |-> 0, c |-> 0]
+/\ nSaves = 0
+/\ hC = 1
+/\ gift = "lying"
+/\ c2s = <<>>
+/\ nLoads = 1
+/\ s2c = <<>>
+/\ hNext = 2
+/\ nMoves = 2
+/\ held = 1
+/\ hTook = FALSE
+/\ hListed = TRUE
+
+5071 states generated, 2745 distinct states found, 155 states left on queue.
+The depth of the complete state graph search is 19.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 3).
+Finished in 00s at (2026-12-30 16:17:02)

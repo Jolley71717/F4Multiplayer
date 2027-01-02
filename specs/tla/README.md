@@ -23,6 +23,8 @@ for the rig.
 | `TerminalSwitch.tla` | What a terminal's own script switches on in one game alone (a load elevator): the use, the word kept by the server and given to joiners, each game's buttons as they load, the global that ends the terminal's offer, players leaving and coming back, switching off again (`src/game/LoadElevators.h`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
+| `GearNumbers.tla` | A design: the numbers that stand for a gun's or an armor piece's description in the one pile, between two games and the server: naming, telling, links that fail, a session started again from its file, access that goes and comes, a full table |
+| `GiftIntake.tla` | A design: a gift lying in a container of the one pile becomes the pile's own, by a numbered change or by the host's claim: loads on every side, the giver's older save |
 | `PileFold.tla` | When the one pile's changes may leave the session's log: a friend's stash in and out of the host's chest, saves of both games made at any time and loaded at any time, folding by threes or with each world's own balance (`common/StoragePile.h`) |
 | `PileBalance.tla` | Each world's own count of what the one pile did in it: two friends, the host, messages on their way, loads on either side, lost links, the pile switched off and on, saves of an older version (`src/game/PileStash.h`, `common/StoragePile.h`) |
 | `PileReplay.tla` | Which of the pile's entries the host's game can do without as it replays the session's log over an old save's chest (`StoragePile::Book::Folded`) |
@@ -4222,13 +4224,6 @@ Each doubles an item; none loses one. The three that are modelled were run to th
 
 In the first two the server knows what it could not take back and logs it (`logged`).
 
-### Left open for: a container only some players may use
-
-Not modelled. A container marked for some players can't be in everyone's pile: it is a pile of its own, with its own shares, among
-those who may use it. Losing access to it is leaving that one pile: the share is handed out first (rules 5 to 7 and 10), and only
-then is the container closed to the player. A share that can't be handed out then waits for them, as with a failed link. Who gets
-access merges nothing into it by that alone. No rule here counts on everybody using the same pile.
-
 ### To be decided
 
 - **What the book finds over** when the host's game lists C is nobody's in the model; what it finds short is taken from nobody's,
@@ -4331,6 +4326,58 @@ with a link that fails, with a switch, with an older version's save); models.txt
 version's save made in the middle of a round that has since left the log keeps the count of nothing: its share is not given back.
 A test plays all of it at random against the real server and book ("two friends and the host save, load, take, put and leave at any
 moment", `tests/StoragePileGameTests.cpp`).
+
+## SharedStorage: who may use a container
+
+A design, not code yet. `AccessFor` names the players whose access to C may go and come (`MaxAccess` times); every other config
+has nobody there and explores what it did before. A container has one pile, and access says who is in it. Losing it is leaving
+that pile. Each rule is a member of `AccessRules`, its planted fault the config in brackets.
+
+1. **shut** (`AccessNoShut`): the view closes as access goes, and none opens. A move on its way is refused by that alone, as one is
+   taken only from a viewer, and goes back.
+2. **late** (`AccessNoLate`): a move the session never numbered, told after a lost link or a load, is refused too: it needs no view.
+3. **handout** (`AccessNoHandout`): the share comes out by `back` and `give`, as for one who leaves. Access given back before
+   `give` changes nothing: the hand-out ends, and their next view may put it in again.
+4. **blank** (`AccessNoBlank`): a numbered change at C still goes to a friend without access, with nothing in it: their game counts
+   the numbers, and would ask for a missing one for ever.
+5. **own** (`AccessNoOwn`): but their own come as they are, in a world state too. Without them their game never learns that a take
+   was numbered as access went.
+6. **listed** (`AccessNoListed`): the host's player can lose access too. Their share comes out of C into their hands in one
+   numbered change, as both are in the host's world. A listing made before it must have it taken off, as a friend's take is,
+   though the host's own moves otherwise are in the listing already. Without this the book holds what C does not.
+
+`NothingShown`: a friend without access is sent no contents and no change but their own. `NothingMoved`: nothing of theirs is
+numbered into C or out of it. `NoShareWithout`: at rest they have no share there. C stays shut for the host's player in a session
+only; with none it is their own world's.
+
+Distinct states: `AccessCalm` 824,087, `AccessDrop` 83,342, `AccessLoad` 623,199, `AccessHost` 1,020,804, `AccessHostOld` 2,813,287,
+`AccessHostStop` 744,867, `AccessTwo` 324,622, `AccessHostLoad` 1.9 million. Left out: more than one container, who may change the
+access, a companion or a script of the host's game that takes from C (the next listing counts it).
+
+## GearNumbers and GiftIntake: weapons and armor in the one pile
+
+A design, not code yet. What tells two guns of one base apart is their class: base, mods, name, condition in percent. With a
+number for each class the pile's rules hold for a gun as for any item. These two models are about what is new.
+
+**GearNumbers.** A game names a class with a number of its own before it uses it, so nobody waits for an answer; the server maps
+it to the session's number and tells a game a number's class before the first message to it that has the number. The rules, each with its
+planted fault: a game's own numbers hold for one connection (`NoPerLink`); a move sent again is named anew, so what waits is kept by
+class, in memory and in a save (`NoRename`); a class is told before its number is used (`NoTold`), again on each connection
+(`NoRetold`), and to one whose access came back (`NoRegained`); the table is in the session's file with the log (`NoFileKept`: a
+stored gun becomes another one); with the table full a put is refused and goes back (`NoFull`). `EachClassKept` is the point: no gun
+becomes another. `All`: 579,609 distinct states.
+
+**GiftIntake.** A gift is in nobody's world, only in the session. In a container of the pile it has to become the container's own.
+
+- The server **numbers a change, "one more"**, and notes that the gift is in the pile (`Host`, `Friends`, `All`). The host's game
+  does that change again after a load, in its place among the others. Whether C's listing is fresh doesn't matter.
+- **The host's game claiming it as a player does doubles it** (`Claim`). The claim is in the host's save, not among the numbered changes.
+  An older save lacks both, so the gift lies there again, while the takes and puts made since are done over a C that never had it.
+- **withdraw** (`NoWithdraw`): the giver's save from before the gift has the gun still. Today the gift is withdrawn then; in the pile
+  it has to be taken out again, if it is there. If somebody used it, both have it, and the server counts it, as today.
+
+Left out: what is said under "SharedStorage", whose moves, loads and links these don't repeat; a friend's side of `GiftIntake` is one
+step with the server. **Not shown by any model:** that a gun made again in another game has the same class there. That needs two games.
 
 ## BuiltGift: what is modelled
 

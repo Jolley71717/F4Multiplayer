@@ -1,0 +1,186 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 101 and seed -1785696732867504428 with 6 workers on 14 cores with 7282MB heap and 64MB offheap memory [pid: 99781] (Mac OS X 27.0.1 aarch64, Oracle Corporation 25.0.3 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/f4mp-wt/storage-gear/specs/tla/GearNumbers.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Integers.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Sequences.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/TLC.tla
+Parsing file /private/var/folders/lk/cyctnfms2njb6jqcy45xp94m0000gn/T/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module GearNumbers
+Starting... (2026-12-30 16:16:44)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-30 16:16:44.
+Error: Invariant ViewAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ a = [ next |-> 0,
+  name |-> <<>>,
+  known |-> << >>,
+  inv |-> (x :> 0 @@ y :> 1),
+  view |-> << >>,
+  fl |-> <<>>,
+  conn |-> "in" ]
+/\ h = [ c |-> (x :> 1 @@ y :> 0),
+  next |-> 0,
+  save |-> [c |-> (x :> 1 @@ y :> 0), next |-> 0],
+  listed |-> FALSE,
+  asking |-> FALSE,
+  name |-> <<>>,
+  known |-> << >> ]
+/\ n = [moves |-> 0, drops |-> 0, stops |-> 0, loads |-> 0, acc |-> 0]
+/\ s = [ told |-> [h |-> {}, a |-> {}],
+  view |-> FALSE,
+  log |-> <<>>,
+  book |-> << >>,
+  fresh |-> FALSE,
+  map |-> [h |-> <<>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ t = <<>>
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ up = TRUE
+/\ s2c = [h |-> <<>>, a |-> <<>>]
+
+State 2: <HList line 163, col 5 to line 168, col 40 of module GearNumbers>
+/\ h = [ c |-> (x :> 1 @@ y :> 0),
+  next |-> 0,
+  save |-> [c |-> (x :> 1 @@ y :> 0), next |-> 0],
+  listed |-> TRUE,
+  asking |-> FALSE,
+  name |-> <<x>>,
+  known |-> << >> ]
+/\ c2s = [ h |->
+      << [t |-> "name", c |-> x],
+         [t |-> "list", cs |-> <<[k |-> 1, n |-> 1]>>, i |-> 0] >>,
+  a |-> <<>> ]
+
+State 3: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {}],
+  view |-> FALSE,
+  log |-> <<>>,
+  book |-> << >>,
+  fresh |-> FALSE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ t = <<x>>
+/\ c2s = [h |-> <<[t |-> "list", cs |-> <<[k |-> 1, n |-> 1]>>, i |-> 0]>>, a |-> <<>>]
+
+State 4: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {}],
+  view |-> FALSE,
+  log |-> <<>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+
+State 5: <AView line 178, col 5 to line 182, col 40 of module GearNumbers>
+/\ c2s = [h |-> <<>>, a |-> <<[t |-> "view", on |-> TRUE]>>]
+
+State 6: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {1}],
+  view |-> TRUE,
+  log |-> <<>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ s2c = [ h |-> <<>>,
+  a |-> <<[k |-> 1, t |-> "entry", c |-> x], [t |-> "contents", b |-> <<1>>]>> ]
+
+State 7: <Drop line 137, col 5 to line 140, col 25 of module GearNumbers>
+/\ a = [ next |-> 0,
+  name |-> <<>>,
+  known |-> << >>,
+  inv |-> (x :> 0 @@ y :> 1),
+  view |-> << >>,
+  fl |-> <<>>,
+  conn |-> "out" ]
+/\ n = [moves |-> 0, drops |-> 1, stops |-> 0, loads |-> 0, acc |-> 0]
+/\ s = [ told |-> [h |-> {}, a |-> {1}],
+  view |-> FALSE,
+  log |-> <<>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ up = FALSE
+/\ s2c = [h |-> <<>>, a |-> <<>>]
+
+State 8: <Rejoin line 191, col 5 to line 193, col 36 of module GearNumbers>
+/\ a = [ next |-> 0,
+  name |-> <<>>,
+  known |-> << >>,
+  inv |-> (x :> 0 @@ y :> 1),
+  view |-> << >>,
+  fl |-> <<>>,
+  conn |-> "joining" ]
+/\ c2s = [h |-> <<>>, a |-> <<[t |-> "hello", i |-> 0]>>]
+/\ up = TRUE
+
+State 9: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ s2c = [h |-> <<>>, a |-> <<[t |-> "caught"]>>]
+
+State 10: <ARecv line 198, col 5 to line 219, col 35 of module GearNumbers>
+/\ a = [ next |-> 0,
+  name |-> <<>>,
+  known |-> << >>,
+  inv |-> (x :> 0 @@ y :> 1),
+  view |-> << >>,
+  fl |-> <<>>,
+  conn |-> "in" ]
+/\ s2c = [h |-> <<>>, a |-> <<>>]
+
+State 11: <AView line 178, col 5 to line 182, col 40 of module GearNumbers>
+/\ c2s = [h |-> <<>>, a |-> <<[t |-> "view", on |-> TRUE]>>]
+
+State 12: <SrvRecv line 90, col 5 to line 125, col 32 of module GearNumbers>
+/\ s = [ told |-> [h |-> {}, a |-> {1}],
+  view |-> TRUE,
+  log |-> <<>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ s2c = [h |-> <<>>, a |-> <<[t |-> "contents", b |-> <<1>>]>>]
+
+State 13: <ARecv line 198, col 5 to line 219, col 35 of module GearNumbers>
+/\ a = [ next |-> 0,
+  name |-> <<>>,
+  known |-> << >>,
+  inv |-> (x :> 0 @@ y :> 1),
+  view |-> (x :> 0 @@ y :> 0),
+  fl |-> <<>>,
+  conn |-> "in" ]
+/\ h = [ c |-> (x :> 1 @@ y :> 0),
+  next |-> 0,
+  save |-> [c |-> (x :> 1 @@ y :> 0), next |-> 0],
+  listed |-> TRUE,
+  asking |-> FALSE,
+  name |-> <<x>>,
+  known |-> << >> ]
+/\ n = [moves |-> 0, drops |-> 1, stops |-> 0, loads |-> 0, acc |-> 0]
+/\ s = [ told |-> [h |-> {}, a |-> {1}],
+  view |-> TRUE,
+  log |-> <<>>,
+  book |-> <<1>>,
+  fresh |-> TRUE,
+  map |-> [h |-> <<1>>, a |-> <<>>],
+  may |-> TRUE ]
+/\ t = <<x>>
+/\ c2s = [h |-> <<>>, a |-> <<>>]
+/\ up = TRUE
+/\ s2c = [h |-> <<>>, a |-> <<>>]
+
+1823 states generated, 1005 distinct states found, 318 states left on queue.
+The depth of the complete state graph search is 20.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 4).
+Finished in 00s at (2026-12-30 16:16:44)
