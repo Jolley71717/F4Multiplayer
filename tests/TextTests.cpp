@@ -433,6 +433,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "chat.send", {}, "Send" },
 		{ "chat.you", {}, "You" },
 		{ "chat.line", { { "player", "Sam" }, { "text", "over here" } }, "Sam: over here" },
+		{ "chat.left", { { "player", "Sam" }, { "time", "14:30" } }, "Sam left (14:30)" },
 		{ "chat.alone", {}, "Nobody else is in the session to read it" },
 		{ "chat.too_fast", {}, "Too many lines at once. Send it again in a moment." },
 		{ "together.asks_hug", { { "player", "Sam" }, { "key", "H" } }, "Sam wants a hug. H says yes." },

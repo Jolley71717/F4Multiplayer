@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <format>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -113,4 +114,16 @@ namespace UiChatEntry
 	private:
 		std::deque<std::string> lines;
 	};
+
+	// 14:30, for a line that says when.
+	[[nodiscard]] inline std::string ClockTime(std::uint32_t a_hour, std::uint32_t a_minute)
+	{
+		return std::format("{:02}:{:02}", a_hour, a_minute);
+	}
+
+	// Whether the key opens the box: with nobody here to read a line, only for what was written before they left.
+	[[nodiscard]] inline bool Opens(bool a_alone, const Lines& a_lines)
+	{
+		return !a_alone || a_lines.Size() > 0;
+	}
 }

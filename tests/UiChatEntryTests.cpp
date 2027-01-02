@@ -65,3 +65,22 @@ TEST("chat entry: the page holds the newest lines it has room for, and the list 
 	lines.Clear();
 	CHECK(lines.Page().empty());
 }
+
+TEST("chat entry: with nobody else here the box opens only for lines there are to read")
+{
+	Lines lines;
+	CHECK(Opens(false, lines));
+	CHECK(!Opens(true, lines));
+	lines.Add("Sam: back in an hour");
+	CHECK(Opens(false, lines));
+	CHECK(Opens(true, lines));
+	lines.Clear();  // another session
+	CHECK(!Opens(true, lines));
+}
+
+TEST("chat entry: the time a friend left at reads as a 24-hour clock")
+{
+	CHECK(ClockTime(14, 30) == "14:30");
+	CHECK(ClockTime(0, 5) == "00:05");
+	CHECK(ClockTime(9, 0) == "09:00");
+}

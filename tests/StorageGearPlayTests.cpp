@@ -1729,3 +1729,184 @@ TEST("gear switch: hosted again with it off, a gun the host puts in isn't shown 
 		CHECK(s.All(Legendary()) == 1);
 	}
 }
+
+// ---- a featured weapon or armor (the FeaturedItem keyword) -----------------------------------------------------------------
+
+namespace
+{
+	// Every gun of these tests has the keyword. a_before: as the games judged one before, each player's own in the host's container too.
+	void Featured(Both& a_s, bool a_before = false)
+	{
+		for (auto* game : { &a_s.host, &a_s.guest }) {
+			game->items[Gun(GUN).base] = { .kind = a_before ? LootScope::Item::kBook : LootScope::Item::kWeapon, .featured = true };
+		}
+	}
+
+	// The friend leaves, and has their share back first.
+	void Leaves(Both& a_s)
+	{
+		using Leaving = StorageView::Client::Leaving;
+		CHECK(!a_s.guest.storage.Leave());
+		for (int more = 0; more < 100 && a_s.guest.storage.Left() == Leaving::kWaiting; ++more) {
+			std::this_thread::sleep_for(std::chrono::milliseconds{ 2 });
+			a_s.host.now += StorageView::Client::TELL_DONE_EVERY;
+			a_s.Settle();
+		}
+		CHECK(a_s.guest.storage.Left() == Leaving::kHandedOut);
+	}
+}
+
+TEST("featured gear: in shared storage it is shared like any other: seen, taken and put back, there is one")
+{
+	Both s;
+	Featured(s);
+	s.host.carried = { { s.host.Number(Legendary()), 1 } };
+	s.Start();
+	s.host.Put(s.f, CHEST, s.host.Number(Legendary()), 1);
+	s.Settle();
+	for (int round = 0; round < 2; ++round) {
+		s.Open();
+		CHECK(Both::In(s.guest, Legendary()) == 1);
+		CHECK(s.All(Legendary()) == 1);
+		s.guest.Take(s.f, CHEST, s.guest.Number(Legendary()), 1);
+		s.Settle();
+		CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 1);
+		CHECK(Both::In(s.host, Legendary()) == 0);
+		s.Close();
+		CHECK(s.All(Legendary()) == 1);
+		s.Open();
+		CHECK(Both::In(s.guest, Legendary()) == 0);
+		s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+		s.Settle();
+		CHECK(Both::In(s.host, Legendary()) == 1);
+		s.Close();
+		CHECK(s.All(Legendary()) == 1);
+	}
+}
+
+TEST("featured gear: a friend's own one goes into shared storage like any other, and is theirs again as they leave")
+{
+	Both s;
+	Featured(s);
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	s.guest.holders[CHEST] = { { s.guest.Number(Legendary()), 1 } };
+	s.Start();
+	s.Open();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+	CHECK(Both::In(s.host, Legendary()) == 1);
+	s.Close();
+	CHECK(s.All(Legendary()) == 1);
+	Leaves(s);
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	CHECK(Both::In(s.host, Legendary()) == 0);
+	CHECK(Both::In(s.host, Gun(GUN)) == 1);
+	CHECK(s.All(Legendary()) == 1);
+	CHECK(s.All(Gun(GUN)) == 1);
+}
+
+TEST("featured gear: one that waited for the host's container in an older save goes in once, and is its owner's again as they leave")
+{
+	for (const bool loads : { false, true }) {  // loads: the host goes on from a save from before the friend's came
+		TempSessionFile                   file;
+		std::pair<Game::Save, Game::Save> saves;
+		{
+			Evening e{ file, true };
+			auto&   s = e.s;
+			Featured(s, true);
+			s.host.holders[CHEST] = { { AMMO, 40 }, { s.host.Number(Gun(GUN)), 1 } };
+			s.guest.holders[CHEST] = { { s.guest.Number(Legendary()), 1 } };
+			s.Start();
+			auto early = s.host.SaveGame(s.f);
+			s.Open();
+			s.Close();
+			REQUIRE(Both::In(s.host, Legendary()) == 0);
+			REQUIRE(s.host.loot.Waiting().size() == 1u);
+			saves = e.Saves();
+			if (loads) {
+				saves.first = std::move(early);
+			}
+		}
+		Evening e{ file, true };
+		auto&   s = e.s;
+		Featured(s);
+		e.From(saves);
+		s.Start();
+		(void)s.host.loot.Retry(CHEST, s.host);
+		s.Settle();
+		CHECK(s.host.loot.Waiting().empty());
+		CHECK(Both::In(s.host, Legendary()) == 1);
+		s.Open();
+		CHECK(Both::In(s.guest, Legendary()) == 1);
+		CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+		s.Close();
+		CHECK(s.All(Legendary()) == 1);
+		CHECK(s.All(Gun(GUN)) == 1);
+		Leaves(s);
+		CHECK(Both::In(s.guest, Legendary()) == 1);
+		CHECK(s.All(Legendary()) == 1);
+		CHECK(s.All(Gun(GUN)) == 1);
+	}
+}
+
+TEST("featured gear: the host loads a save from before a friend's put or take, and there is one of each")
+{
+	Both s;
+	Featured(s);
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	s.guest.carried = { { s.guest.Number(Legendary()), 1 } };
+	s.Start();
+	s.Open();
+	s.Close();
+	const auto early = s.host.SaveGame(s.f);
+	s.Open();
+	s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+	s.guest.Take(s.f, CHEST, s.guest.Number(Gun(GUN)), 1);
+	s.Settle();
+	s.Close();
+	CHECK(s.All(Legendary()) == 1);
+	CHECK(s.All(Gun(GUN)) == 1);
+	NewRun(s, s.host, early, "Host");
+	(void)s.host.loot.Retry(CHEST, s.host);
+	s.Settle();
+	CHECK(Both::In(s.host, Legendary()) == 1);
+	CHECK(Both::In(s.host, Gun(GUN)) == 0);
+	CHECK(s.All(Legendary()) == 1);
+	CHECK(s.All(Gun(GUN)) == 1);
+	s.Open();
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	CHECK(Both::In(s.guest, Gun(GUN)) == 0);
+	s.Close();
+}
+
+TEST("featured gear: hosted again with the sharing of weapons and armor off, each player has their own again, one that waited in an older save too")
+{
+	for (const bool waited : { false, true }) {
+		TempSessionFile                   file;
+		std::pair<Game::Save, Game::Save> saves;
+		{
+			Evening e{ file, true };
+			auto&   s = e.s;
+			Featured(s, waited);
+			s.host.holders[CHEST] = { { AMMO, 40 }, { s.host.Number(Gun(GUN)), 2 } };
+			s.guest.holders[CHEST] = { { AMMO, 5 }, { s.guest.Number(Legendary()), 1 } };
+			s.Start();
+			s.Open();
+			s.Close();
+			CHECK(Both::In(s.host, Legendary()) == (waited ? 0 : 1));
+			saves = e.Saves();
+		}
+		Evening e{ file, false };
+		auto&   s = e.s;
+		Featured(s);
+		e.From(saves);
+		s.Start();
+		e.WaitFor([&] { return Both::In(s.guest, Legendary()) == 1 && Both::In(s.host, Legendary()) == 0; });
+		CHECK(Both::In(s.guest, Legendary()) == 1);
+		CHECK(Both::In(s.host, Legendary()) == 0);
+		CHECK(Both::In(s.host, Gun(GUN)) == 2);
+		CHECK(Both::In(s.guest, Gun(GUN)) == 0);
+		CHECK(s.host.In(CHEST, AMMO) == 45);
+		CHECK(s.All(Legendary()) == 1);
+		CHECK(s.All(Gun(GUN)) == 2);
+	}
+}

@@ -1,0 +1,45 @@
+# storage-gear-featured.plan: a featured weapon or armor in shared storage is shared like any other.
+#
+# CLAIM    The Broadsider (it has the FeaturedItem keyword) in a shared container is one gun for both players: the host puts it in, the
+#          friend sees it and takes it, puts it back, and the host takes it out.
+# SCENE    Both joined at the mailbox by the street in Sanctuary (00086214), the host's own settlement, shared storage and its weapons
+#          and armor on, none of the gun in the box or in either pockets.
+# CHECK    The guns in the box and in the pockets, read from each game after every move: one in all, and where it should be.
+# CONTROL  Before the put the box is seen without it in both games.
+# BACK     The gun gone. Nothing is saved on the host.
+# NOT HERE A load, a friend who leaves, the sharing switched off (tests/StorageGearPlayTests.cpp, "featured gear").
+
+title  A featured weapon in shared storage
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '(server: .*(storage|dev:)|Storage(Guard)?: )'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/storage-gear-featured.sh setup
+expect exit 0 -- scene: weapons and armor on in both games, no such gun anywhere
+
+step put
+run repro/storage-gear-featured.sh put
+expect exit 0 -- check: the host's gun is in the box
+
+step take
+run repro/storage-gear-featured.sh take
+expect exit 0 -- check: the friend sees it, takes it, and it is in no other place
+
+step back
+run repro/storage-gear-featured.sh back
+expect exit 0 -- check: the box is empty as the friend looks again, and holds the one gun once it is put back
+
+step look
+run repro/storage-gear-featured.sh look
+expect exit 0 -- check: the friend sees it again, the host takes it, and the friend sees none
+
+step cleanup
+run repro/storage-gear-featured.sh clean
+expect exit 0
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'

@@ -5,6 +5,7 @@
 #include "trace/Mark.h"
 #include "game/ClickWatch.h"
 #include "game/ConsoleQueue.h"
+#include "game/CrawlPose.h"
 #include "game/DeferredDelete.h"
 #include "game/Drop3D.h"
 #include "game/DownRules.h"
@@ -5570,6 +5571,8 @@ namespace RemotePlayers
 					Puppets::SetDown(actor, false);  // driven again until it is laid down again
 					REX::WARN("RemotePlayers: player {} is down, but stand-in {:08X} got up here (life state {}); laid down again in a moment", remote.id, actor->GetFormID(), LifeState(actor));
 				}
+				// Lying there, they are shown crawling while their place changes. Not in a frame, whose bones are others.
+				CrawlPose::Allow(actor, down.Lying() && Downed::CrawlRule() && !Equipment::InPowerArmor(actor));
 			}
 
 			// Shown when looking at them, instead of the NPC's name, with their health when hurt.

@@ -126,6 +126,7 @@ chat.hint = Todos na sessão leem. Enter envia, Esc fecha.
 chat.send = Enviar
 chat.you = Você
 chat.line = {player}: {text}
+chat.left = {player} saiu ({time})
 chat.alone = Não há mais ninguém na sessão para ler
 chat.too_fast = Linhas demais de uma vez. Envie de novo daqui a pouco.
 together.asks_hug = {player} quer um abraço. {key} para dizer sim.

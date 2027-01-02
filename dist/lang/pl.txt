@@ -128,6 +128,7 @@ chat.hint = Czytają go wszyscy w sesji. Enter wysyła, Esc zamyka.
 chat.send = Wyślij
 chat.you = Ty
 chat.line = {player}: {text}
+chat.left = {player} opuszcza sesję ({time})
 chat.alone = Nikogo innego nie ma w sesji, kto mógłby to przeczytać
 chat.too_fast = Za dużo wiadomości naraz. Wyślij ją ponownie za chwilę.
 together.asks_hug = {player} chce cię przytulić. {key} oznacza tak.
