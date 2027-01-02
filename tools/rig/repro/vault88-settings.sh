@@ -19,8 +19,8 @@ REPRO_OUT=${REPRO_OUT:-${PLAN_OUT:+$PLAN_OUT/vault88-settings-$1}}
 REPRO_YES_EXIT=1
 run_cap 600
 PART=$1
-QUEST=DLC06E02; VALUE=DLC06RecipeUnlockSodaStationExperimental
-FRAGMENTS=DLC06:Fragments:Quests:QF_DLC06E02_01004AD5
+QUEST=DLC06E02
+VALUE=004BF8  # DLC06RecipeUnlockSodaStationExperimental, in the quest's own plugin
 
 BAD=""
 bad() { BAD="$BAD [$1]"; say "FAIL: $1"; }
@@ -32,12 +32,12 @@ quest() { if [ "$1" = host ]; then echo "$QH"; else echo "$QV"; fi; }
 is_done() { dc "$1" "stages $(quest "$1")" | grep -qE "done\([0-9]+\)=([0-9]+,)*$2(,| |$)"; }
 runs() { dc "$1" "quests edid:$QUEST" | grep -qE " $QUEST .*running=(true|yes|1)"; }
 settings() { local s o=""; for s in 510 520 530; do is_done "$1" "$s" && o="$o$s "; done; echo "${o:-none}"; }
-# the recipe's global, as the quest's own script names it
-_value_id() { field "$(dc "$1" "scriptvars $(quest "$1") $FRAGMENTS $VALUE")" "$VALUE" | grep -oE '[0-9A-F]{8}' | head -1; }
+# the recipe's global: by its id, as the quest's stage script, which names it, isn't there to read until a stage has run
+_value_id() { local q; q=$(quest "$1"); echo "${q:0:2}$VALUE"; }
 value() { local id=$VH; [ "$1" = host ] || id=$VV; dc "$1" "global $id" | awk '{ print int($2) }'; }
 both_have() { is_done host "$1" && is_done vm "$1"; }
 same_value() { [ "$(value host)" = "$1" ] && [ "$(value vm)" = "$1" ]; }
-pick() { dc "$1" "console cqf $QUEST SetStage $2" >/dev/null; }
+pick() { dc "$1" "console cqf $QUEST \"Quest.SetStage\" $2" >/dev/null; }  # the script is named, or the console calls nothing
 facts() { say "settings done: host $(settings host), friend $(settings vm); the recipe's value: host $(value host), friend $(value vm)"; }
 # called <who> <mark>: that game saw the pick as a script's call. Without it nothing was tested
 called() { rsince "$1" "$2" | grep -qE 'ChoiceAsk: .* is called for by'; }
@@ -49,7 +49,7 @@ for g in host vm; do
 	wait_for 30 runs "$g" || verdict VOID "$QUEST does not run in the $g's game"
 done
 VH=$(_value_id host); VV=$(_value_id vm)
-[ -n "$VH" ] && [ -n "$VV" ] || verdict VOID "the recipe's value is not found: $(dc host "scriptvars $QH $FRAGMENTS $VALUE" | cut -c1-200)"
+for g in host vm; do value "$g" | grep -qE '^-?[0-9]+$' || verdict VOID "the recipe's value is not read in the $g's game: $(dc "$g" "global $(_value_id "$g")" | cut -c1-200)"; done
 
 together() {
 	local one two
@@ -57,7 +57,7 @@ together() {
 	rmark host together; rmark vm together
 	say "both pick: the host 510, the friend 520"
 	pick host 510 & one=$!; pick vm 520 & two=$!; wait $one $two   # these two: a bare wait waits for the time cap too
-	sleep 3; say "what the HUD says: host '$(rhud host)', friend '$(rhud vm)'"
+	sleep 1; say "what the HUD says: host '$(rhud host)', friend '$(rhud vm)'"
 	sleep 12; log_of together; facts
 	for g in host vm; do
 		called "$g" together || verdict VOID "the $g's pick was not seen as a script's call"
@@ -86,7 +86,7 @@ late() {
 	other=$(other_game "$who"); sleep 12   # past the time the other game still counts the stage as just set for a friend
 	rmark host late; rmark vm late
 	say "$h is the $who's; the $other picks 530"; pick "$other" 530
-	sleep 3; say "what the HUD says: host '$(rhud host)', friend '$(rhud vm)'"
+	sleep 1; say "what the HUD says: host '$(rhud host)', friend '$(rhud vm)'"
 	sleep 9; log_of late; facts
 	called "$other" late || verdict VOID "the $other's pick was not seen as a script's call"
 	[ "$(settings host)" = "$h" ] && [ "$(settings vm)" = "$h" ] || bad "the late pick changed what is done"
