@@ -1,0 +1,17 @@
+# calming-press.plan: who gets the pacify option of Intimidation and Animal Friend, and what the press does in both games.
+#
+# A look, not a proof of a fix (a Nexus report on 0.49.0: the option does not appear for three of five players).
+# SCENE    The game's test room, then a shop of raiders; everything else by console, said in the script.
+# SAVES    Neither game saves.
+title  The pacify press by a friend on an NPC the host runs
+cell   SanctuaryExt
+restore latest
+newsession
+
+step offer
+need vm 'net status' 'status=joined' rejoin
+run repro/calming-perks.sh press
+expect exit 0 -- the friend's press calms it, as the host's does
+
+final
+expect host none 'Save: .* written \(' -- no save on the host in the whole run
