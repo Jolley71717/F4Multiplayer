@@ -13,6 +13,9 @@
 #include "game/LootScope.h"
 #include "game/LootSync.h"
 #include "game/OpenMenus.h"
+#include "game/Perf.h"
+#include "game/QuickList.h"
+#include "game/QuickLooks.h"
 #include "game/SaveGuard.h"
 #include "game/StashWorld.h"
 #include "game/StorageDev.h"
@@ -578,6 +581,9 @@ namespace Storage
 		std::unordered_map<std::uint32_t, Clock::time_point> relistTried;  // listed before, not listable from afar: since when
 		StorageView::LostLooks lostLooks;  // the host's kept workbenches seen not to be our player's (ReleaseLost), main thread
 		Clock::time_point      lostAt{};   // the last such look
+
+		QuickLooks::Looks          looks;
+		std::atomic<std::uint32_t> lookedAt{ 0 };  // client.Looking(), for the cell watch's thread
 
 		// A save's record, read before the game says it has loaded (OnGameLoaded).
 		StorageRecord::Record loaded;
@@ -1192,6 +1198,75 @@ namespace Storage
 		}
 	}
 
+	namespace
+	{
+		// The quick list at a container another game keeps: viewed as its menu's would be while the list shows it (QuickLooks.h).
+		void LookFrame()
+		{
+			static const Perf::Part part = Perf::Named("Storage looks");  // what it costs with no list up: `perf Storage looks`
+			const Perf::Scope       timed{ part };
+			std::uint32_t shown = 0;
+			if (side.Shared() && !menuOn && bench.menu == BenchMenu::kNone && !OpenMenus::Open(OpenMenus::Menu::kContainer)) {
+				shown = QuickList::Container();
+				if (shown != 0 && (KeeperOf(shown) != Keeper::kFriend || SharedBench(shown))) {
+					shown = 0;
+				}
+			}
+			const auto now = Clock::now();
+			if (client.TakeLookRefused()) {
+				looks.NotNow(now);
+			}
+			switch (looks.Step(now, shown, client.Looking())) {
+			case QuickLooks::Act::kOpen:
+				if (!client.LookAt(shown)) {
+					looks.NotNow(now);
+				}
+				break;
+			case QuickLooks::Act::kClose:
+				DrainLocal();
+				client.LookEnds();
+				break;
+			case QuickLooks::Act::kNone:
+				break;
+			}
+			lookedAt = client.Looking().value_or(0);
+		}
+
+		// The cell of the container a look views is about to detach (kPreDetach), before it can unload: our player can travel while
+		// the list is up, and the frame that would close the view comes after the loading screen.
+		class CellSink :
+			public RE::BSTEventSink<RE::CellAttachDetachEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::CellAttachDetachEvent& a_event, RE::BSTEventSource<RE::CellAttachDetachEvent>*) override
+			{
+				if (lookedAt.load() != 0 && a_event.cell && a_event.type == RE::CellAttachDetachEvent::EVENT_TYPE::kPreDetach) {
+					if (MainThread::IsMain()) {
+						const auto ref = Ref(lookedAt.load());
+						if (ref && ref->parentCell == a_event.cell) {
+							Travelling();
+						}
+					} else {
+						++offThread;
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			std::atomic<std::uint32_t> offThread{ 0 };
+		};
+		CellSink cellSink;
+	}
+
+	void Travelling()
+	{
+		if (client.Looking()) {
+			DrainLocal();
+			client.LookEnds();
+			lookedAt = 0;
+		}
+	}
+
 	void OnWelcome(const Protocol::SessionRules& a_rules, bool a_hosting, std::uint64_t a_session)
 	{
 		const bool a_rule = a_rules.KeepsStorage(), a_shared = a_rules.sharedStorage;
@@ -1580,6 +1655,7 @@ namespace Storage
 		ReleaseLost();
 		ReportSupply();
 		BenchFrame();
+		LookFrame();
 	}
 
 	SavedRecord SaveRecord()
@@ -1907,6 +1983,7 @@ namespace Storage
 			return;
 		}
 		RE::Workshop::RegisterForWorkshopModeEvent(&workshopModeWatcher);
+		RE::CellAttachDetachEventSource::CellAttachDetachEventSourceSingleton::GetSingleton().source.RegisterSink(&cellSink);
 		const bool add = HookRun(RE::VTABLE::GameScript____AddItemFunctor[0].address(), REL::ID(2253314), &AddRun, originalAddRun, "AddItem");
 		const bool remove = HookRun(RE::VTABLE::GameScript____RemoveItemFunctor[0].address(), REL::ID(2253317), &RemoveRun, originalRemoveRun, "RemoveItem");
 		REX::INFO("Storage: watching workshop mode; the scripts' AddItem {} and RemoveItem {}", add ? "watched" : "not watched", remove ? "watched" : "not watched");
@@ -2107,12 +2184,12 @@ namespace Storage
 	{
 		const auto& s = side.Stats();
 		const auto& c = client.Stats();
-		return std::format("storage={}{} owners={} viewing={} inFlight={} settling={} lacks={} setAside={} views={} shown={} refusedTakes={} refusedPuts={} shortTakes={} "
+		return std::format("storage={}{} owners={} viewing={}{} looks={} lookOffThread={} inFlight={} settling={} lacks={} setAside={} views={} shown={} refusedTakes={} refusedPuts={} shortTakes={} "
 						   "unanswered={} unsent={} overflow={} lacking={} lacksDropped={} settles={} late={} settlingClosed={} corrected={} takenBack={} usedUp={} outAgain={} copyShorts={} "
 						   "givenBack={} closedByHost={} unmatched={} listed={} shorts={} listPutOff={} ownRefused={} bench={}:{:08X} benches={} localKept={} localUnpaid={} stashPaid={} "
 						   "supply={} linkedHeard={} linkedSent={} linkReports={} supplyGathers={} released={} buildsFollowed={} buildsTakenBack={} buildsKept={} "
 						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} mirrored={} related={} gearKinds={} gearNamed={} gearTold={} gearUnnamed={} gearUnknown={} gearUnsent={} gearOdd={} gearTooFull={} handsWait={}/{}",
-			side.Rule() ? "on" : "off", hosting ? "(host)" : "", side.OwnerCount(), side.Viewing() ? std::format("{:08X}", *side.Viewing()) : "-", side.InFlight(),
+			side.Rule() ? "on" : "off", hosting ? "(host)" : "", side.OwnerCount(), side.Viewing() ? std::format("{:08X}", *side.Viewing()) : "-", client.Looking() ? "(quick list)" : "", c.looks, cellSink.offThread.load(), side.InFlight(),
 			side.Settling() ? 1 : 0, side.Lacks(), c.setAside, s.views, c.shown, s.refusedTakes, s.refusedPuts, s.shortTakes, s.unanswered, s.unsent, s.overflow, s.lacking,
 			s.lacksDropped, s.settles, s.late, s.settlingClosed, s.corrected, c.takenBack, c.usedUp, c.outAgain, c.copyShorts, c.givenBack, s.closedByHost, s.unmatched, s.listed, s.shorts, counts.listFailed,
 			counts.refusedOwn, bench.menu == BenchMenu::kWorkshop ? "workshop" : bench.menu == BenchMenu::kCrafting ? "crafting" : "none", bench.id,

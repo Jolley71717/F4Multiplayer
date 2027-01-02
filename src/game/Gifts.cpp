@@ -11,6 +11,7 @@
 #include "game/GiftBook.h"
 #include "game/GiftNotes.h"
 #include "game/Hud.h"
+#include "game/QuickList.h"
 #include "game/OpenMenus.h"
 #include "game/QuestHeld.h"
 #include "game/SaveGuard.h"
@@ -332,41 +333,13 @@ namespace Gifts
 		bool              devView = false;   // `gifts view`: a view with no menu, until `gifts close`
 		std::optional<Clock::time_point> menuGoneSince;
 
-		// The quick list, read from the copy of its state the game keeps for the favorites' keys (it is set and cleared with
-		// the list: +A0FE40 tells +A05910, from the list's own refresh, +A07610). The list draws the container's inventory and
-		// draws it again on the container's change event (+A09060), so a copy put in shows, and is taken as any item is (+A0A5C0).
+		// The quick list (QuickList.h). It draws the container's inventory and draws it again on the container's change event
+		// (+A09060), so a copy put in shows, and is taken as any item is (+A0A5C0).
 		constexpr auto    GLANCE_RETRY = std::chrono::milliseconds{ 500 };  // a container that shows no gift is asked about again
 		constexpr auto    GLANCE_READ = std::chrono::milliseconds{ 100 };   // its inventory is read this often, or on a move
 		std::uint32_t     glanced = 0;       // the container last asked about
 		Clock::time_point glancedAt{};
 		Clock::time_point glanceRead{};
-
-		// The container the quick list shows (0: none, or a list of something else than what lies in a container).
-		std::uint32_t QuickListContainer()
-		{
-			const auto favorites = RE::FavoritesManager::GetSingleton();
-			if (!favorites) {
-				return 0;
-			}
-			RE::ObjectRefHandle shown;
-			{
-				auto&            sink = favorites->quickContainerMode;
-				RE::BSAutoLock   l{ sink.dataLock };
-				const auto&      state = sink.eventDataStruct.optionalValue;
-				if (!state.has_value()) {
-					return 0;
-				}
-				const auto& list = state.value();
-				const auto  mode = list.mode.get();
-				// A take goes by containerRef, the rows by inventoryRef: another reference (a settlement's workbench) is no gift's place.
-				if ((mode != RE::QuickContainerMode::kLoot && mode != RE::QuickContainerMode::kStealing) || list.isLocked || list.containerRef != list.inventoryRef) {
-					return 0;
-				}
-				shown = list.containerRef;
-			}
-			const auto ref = shown.get();
-			return ref && !ref->IsDeleted() ? ref->GetFormID() : 0;
-		}
 
 		// The container our view watches, for the event watch's thread.
 		void Publish()
@@ -412,7 +385,7 @@ namespace Gifts
 		// does (at once, not after a while: our player may be on their way out of the cell).
 		void Glance(Clock::time_point a_now)
 		{
-			const auto shown = QuickListContainer();
+			const auto shown = QuickList::Container();
 			if (glancing && client.Viewing() != shown) {
 				Close();
 			}
@@ -579,7 +552,7 @@ namespace Gifts
 			return;
 		}
 		soloLookedAt = now;
-		TellAlone(QuickListContainer());
+		TellAlone(QuickList::Container());
 	}
 
 	std::size_t Own()

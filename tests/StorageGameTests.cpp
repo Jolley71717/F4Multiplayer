@@ -200,6 +200,131 @@ TEST("shared storage: a friend's take and put go through to the host's chest, an
 	CHECK(s.Total(WATER) == 5);
 }
 
+TEST("shared storage: a look at the host's chest shows what it holds, and a take from the quick list goes through")
+{
+	Session s;
+	s.guest.holders[CHEST].clear();
+	REQUIRE(s.guest.Look(s.f, CHEST));
+	s.Settle();
+	CHECK(s.guest.In(CHEST, STIMPAK) == 5);
+	// The take, and away in the same moment: before any answer.
+	s.guest.Take(s.f, CHEST, STIMPAK, 1);
+	s.guest.LookAway(s.f);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 0);
+	s.Settle();
+	CHECK(s.host.In(CHEST, STIMPAK) == 4);
+	CHECK(s.guest.Carried(STIMPAK) == 1);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 0);
+	CHECK(s.guest.storage.State().InFlight() == 0);
+	CHECK(s.Total(STIMPAK) == 5);
+}
+
+TEST("shared storage: a take from the quick list not yet sent as the look ends goes first, while the chest is still viewed")
+{
+	Session s;
+	s.guest.holders[CHEST].clear();
+	REQUIRE(s.guest.Look(s.f, CHEST));
+	s.Settle();
+	s.guest.Take(s.f, CHEST, STIMPAK, 2, false);
+	s.guest.LookAway(s.f);
+	s.Settle();
+	CHECK(s.host.In(CHEST, STIMPAK) == 3);
+	CHECK(s.guest.Carried(STIMPAK) == 2);
+	CHECK(s.Total(STIMPAK) == 5);
+}
+
+TEST("shared storage: two friends look at the same chest and both take the last: one gets it, the other's is undone with their look over")
+{
+	Session s;
+	Game other{ OTHER_PEER, OTHER_ID };
+	Storage(other);
+	other.Join(s.f, "Other");
+	s.guest.holders[CHEST].clear();
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	REQUIRE(s.guest.Look(s.f, CHEST));
+	REQUIRE(other.Look(s.f, CHEST));
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	CHECK(s.guest.In(CHEST, STIMPAK) == 5);
+	CHECK(other.In(CHEST, STIMPAK) == 5);
+	s.guest.Take(s.f, CHEST, STIMPAK, 5);
+	other.Take(s.f, CHEST, STIMPAK, 5);
+	s.guest.LookAway(s.f);
+	other.LookAway(s.f);
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	CHECK(s.host.In(CHEST, STIMPAK) == 0);
+	CHECK(s.guest.Carried(STIMPAK) + other.Carried(STIMPAK) == 5);
+	CHECK(s.guest.storage.State().Stats().refusedTakes + other.storage.State().Stats().refusedTakes == 1);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 0);
+	CHECK(other.In(CHEST, STIMPAK) == 0);
+}
+
+TEST("shared storage: a friend's look while the host has the chest's menu open follows what the host does, and a take reaches it")
+{
+	Session s;
+	s.guest.holders[CHEST].clear();
+	s.host.OpenMenu(s.f, CHEST);
+	REQUIRE(s.guest.Look(s.f, CHEST));
+	s.Settle();
+	s.host.Take(s.f, CHEST, STIMPAK, 2);
+	s.Settle();
+	CHECK(s.guest.In(CHEST, STIMPAK) == 3);
+	s.guest.Take(s.f, CHEST, STIMPAK, 1);
+	s.Settle();
+	CHECK(s.host.In(CHEST, STIMPAK) == 2);
+	s.host.CloseMenu(s.f);
+	s.guest.LookAway(s.f);
+	s.Settle();
+	CHECK(s.Total(STIMPAK) == 5);
+}
+
+TEST("shared storage: with something of their own in the chest, no number of looks moves or asks for anything")
+{
+	Session    s;
+	const auto views = s.guest.storage.State().Stats().views;
+	for (int i = 0; i < 20; ++i) {
+		CHECK(!s.guest.Look(s.f, CHEST));
+		s.Settle();
+		CHECK(s.guest.In(CHEST, WATER) == 2);
+		CHECK(s.guest.In(CHEST, STIMPAK) == 0);
+		s.guest.LookAway(s.f);
+	}
+	CHECK(s.guest.storage.State().Stats().views == views);
+	CHECK(s.guest.storage.Stats().setAside == 0);
+	// Their menu shares it, as ever.
+	s.guest.OpenMenu(s.f, CHEST);
+	s.Settle();
+	CHECK(s.guest.In(CHEST, STIMPAK) == 5);
+	s.guest.CloseMenu(s.f);
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+}
+
+TEST("shared storage: from one chest to the next at a glance, a late take at the first still counts there")
+{
+	Session s;
+	Storage(s.host, BOX);
+	Storage(s.guest, BOX);
+	s.host.holders[BOX][WATER] = 1;
+	s.host.OpenMenu(s.f, BOX);  // its game lists it
+	s.host.CloseMenu(s.f);
+	s.host.Wait(s.f, std::chrono::seconds{ 3 });
+	s.guest.holders[CHEST].clear();
+	s.Settle();
+	REQUIRE(s.guest.Keeper(BOX) == Keeper::kFriend);
+	REQUIRE(s.guest.Look(s.f, CHEST));
+	s.Settle();
+	s.guest.Take(s.f, CHEST, STIMPAK, 1, false);
+	s.guest.LookAway(s.f);
+	REQUIRE(s.guest.Look(s.f, BOX));
+	s.Settle();
+	CHECK(s.guest.In(BOX, WATER) == 1);
+	CHECK(s.guest.In(BOX, STIMPAK) == 0);
+	CHECK(s.host.In(CHEST, STIMPAK) == 4);
+	CHECK(s.guest.Carried(STIMPAK) == 1);
+	s.guest.LookAway(s.f);
+	s.Settle();
+	CHECK(s.Total(STIMPAK) == 5);
+}
+
 TEST("shared storage: a friend's take at a host's chest its game hasn't loaded waits for it to load there (a workbench's goes in at once)")
 {
 	Session s;
