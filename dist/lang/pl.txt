@@ -285,6 +285,7 @@ choice.fusion_institute = Mass Fusion z Instytutem
 choice.fusion_brotherhood = Mass Fusion z Bractwem
 choice.lorenzo_killed = Lorenzo Cabot ginie
 choice.lorenzo_freed = Lorenzo Cabot wychodzi na wolność
+choice.experiment = ustawienie tego eksperymentu
 story.host_shares = Historie z modów z zadaniami dzielone ze znajomymi: {n}
 story.shares = Historie z modów z zadaniami dzielone z gospodarzem: {n}
 story.differs = {mod} różni się od wersji gospodarza. Nie są z tobą dzielone: {quests}

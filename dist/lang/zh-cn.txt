@@ -283,6 +283,7 @@ choice.fusion_institute = 与学院一起前往 Mass Fusion
 choice.fusion_brotherhood = 与兄弟会一起前往 Mass Fusion
 choice.lorenzo_killed = Lorenzo Cabot 死去
 choice.lorenzo_freed = Lorenzo Cabot 获得自由
+choice.experiment = 这个实验的设置
 story.host_shares = 与好友共享的任务模组剧情：{n}
 story.shares = 你与主机共享的任务模组剧情：{n}
 story.differs = {mod} 与主机的版本不同。不与你共享：{quests}

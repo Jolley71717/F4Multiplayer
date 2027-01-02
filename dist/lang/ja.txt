@@ -300,6 +300,7 @@ choice.fusion_institute = インスティチュートとMass Fusionへ
 choice.fusion_brotherhood = B.O.S.とMass Fusionへ
 choice.lorenzo_killed = ロレンゾ・キャボットは死ぬ
 choice.lorenzo_freed = ロレンゾ・キャボットは自由になる
+choice.experiment = この実験の設定
 story.host_shares = フレンドと共有するクエストMODのストーリー：{n}
 story.shares = ホストと共有するクエストMODのストーリー：{n}
 story.differs = {mod}がホストのものと異なります。共有されないクエスト：{quests}

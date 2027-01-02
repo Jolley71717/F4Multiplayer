@@ -284,6 +284,7 @@ choice.fusion_institute = Mass Fusion con l'Istituto
 choice.fusion_brotherhood = Mass Fusion con la Confraternita
 choice.lorenzo_killed = Lorenzo Cabot muore
 choice.lorenzo_freed = Lorenzo Cabot viene liberato
+choice.experiment = l'impostazione di questo esperimento
 story.host_shares = Storie di mod di missioni condivise con i tuoi amici: {n}
 story.shares = Storie di mod di missioni che condividi con l'host: {n}
 story.differs = {mod} è diverso da quello dell'host. Non condiviso con te: {quests}

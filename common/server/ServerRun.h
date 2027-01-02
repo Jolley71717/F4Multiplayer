@@ -915,7 +915,9 @@ namespace ServerParts
 		void takeUpStoryStages();
 		void handleAliasPiece(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleAskChoice(Player& a_player, std::span<const std::uint8_t> a_data);
-		std::function<bool(std::uint32_t, std::uint16_t)> sessionHasStage() const;
+		std::function<bool(std::uint32_t, std::uint16_t)> sessionHasStage();
+		[[nodiscard]] StoryChoices::Numbers choiceNumbers();
+		const FormIds::Table& pluginTable();
 		void tellChoiceOpen(const StoryChoices::Freed& a_freed);
 		void freeChoicesOf(std::uint32_t a_player);
 		void settleChoice(const Player& a_player, const Protocol::QuestStage& a_stage);

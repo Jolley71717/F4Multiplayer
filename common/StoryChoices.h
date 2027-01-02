@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,7 +24,56 @@ namespace StoryChoices
 {
 	using Clock = std::chrono::steady_clock;
 
-	// A stage that belongs to a side. All are of Fallout4.esm, whose form ids are the same in every game.
+	// The plugins the list's quests are of. Fallout4.esm's form ids are the same in every game; an add-on's depend on the load
+	// order, so the list, the book and the asking game name its quests by a number of their own (Id), and Numbers, made of a load
+	// order, turns it into that order's form id and back.
+	enum class Plugin : std::uint8_t
+	{
+		kFallout4,
+		kVault88,
+		kCount,
+	};
+	inline constexpr std::array<std::string_view, static_cast<std::size_t>(Plugin::kCount)> PLUGINS{ "Fallout4.esm", "DLCworkshop03.esm" };
+
+	[[nodiscard]] constexpr std::uint32_t Id(Plugin a_plugin, std::uint32_t a_local) { return static_cast<std::uint32_t>(a_plugin) << 24 | a_local; }
+
+	class Numbers
+	{
+	public:
+		// a_index(name): the full plugin of that name's place in the load order, if it is there.
+		template <class Index>
+		[[nodiscard]] static constexpr Numbers Of(Index&& a_index)
+		{
+			Numbers out;
+			for (std::size_t i = 1; i < PLUGINS.size(); ++i) {
+				out.at[i] = a_index(PLUGINS[i]);
+			}
+			return out;
+		}
+
+		// The list's number of a quest; nothing for one of a plugin the list has none of.
+		[[nodiscard]] constexpr std::optional<std::uint32_t> Listed(std::uint32_t a_form) const
+		{
+			for (std::uint32_t i = 0; i < at.size(); ++i) {
+				if (at[i] && *at[i] == a_form >> 24) {
+					return i << 24 | (a_form & 0x00FF'FFFF);
+				}
+			}
+			return std::nullopt;
+		}
+
+		// Its form id; nothing without the plugin.
+		[[nodiscard]] constexpr std::optional<std::uint32_t> Form(std::uint32_t a_listed) const
+		{
+			const auto plugin = a_listed >> 24;
+			return plugin < at.size() && at[plugin] ? std::optional{ std::uint32_t{ *at[plugin] } << 24 | (a_listed & 0x00FF'FFFF) } : std::nullopt;
+		}
+
+	private:
+		std::array<std::optional<std::uint8_t>, PLUGINS.size()> at{ std::uint8_t{ 0 } };
+	};
+
+	// A stage that belongs to a side. quest: an Id.
 	struct Stage
 	{
 		enum class Asked : std::uint8_t
@@ -52,7 +102,10 @@ namespace StoryChoices
 
 	struct Choice
 	{
-		std::array<Side, 2> sides;
+		std::span<const Side> sides;  // two or more
+		// Nothing is lost by another side later (an experiment's setting): who made it may make it again, and that one stands.
+		// Everybody else is refused, as with any.
+		bool again = false;
 	};
 
 	inline constexpr std::uint32_t INST_MASS_FUSION = 0x0015BD39, BOS_MASS_FUSION = 0x000FDC8C, CABOT_HOUSE = 0x00022A00;
@@ -60,21 +113,45 @@ namespace StoryChoices
 	// Mass Fusion: with the Institute by its relay, or with the Brotherhood by vertibird. Each throws the player out of the other.
 	inline constexpr std::array MASS_FUSION_INSTITUTE{ Stage{ INST_MASS_FUSION, 30 } };
 	inline constexpr std::array MASS_FUSION_BROTHERHOOD{ Stage{ BOS_MASS_FUSION, 30, Stage::Asked::kReported } };
+	inline constexpr std::array MASS_FUSION{ Side{ MASS_FUSION_INSTITUTE }, Side{ MASS_FUSION_BROTHERHOOD, Holds::kUntilGiven } };
 	// The Secret of Cabot House: Lorenzo killed by the machine, or set free (the cell's door, or the time running out).
 	inline constexpr std::array LORENZO_KILLED{ Stage{ CABOT_HOUSE, 1210 } };
 	inline constexpr std::array LORENZO_FREED{ Stage{ CABOT_HOUSE, 1250 }, Stage{ CABOT_HOUSE, 1260 }, Stage{ CABOT_HOUSE, 1270 } };
+	inline constexpr std::array LORENZO{ Side{ LORENZO_KILLED }, Side{ LORENZO_FREED } };
+
+	// The setting of each of Vault 88's experiments, at its machine's terminal: one of three. Two of them would leave both stages
+	// done, and in each game the recipe's value of the one that came last there.
+	inline constexpr std::uint32_t POWER_CYCLE = Id(Plugin::kVault88, 0x4A7E), SODA_FOUNTAIN = Id(Plugin::kVault88, 0x4AD5), PHOROPTER = Id(Plugin::kVault88, 0x4F72),
+								   SLOT_MACHINE = Id(Plugin::kVault88, 0x5117);
+	template <std::uint32_t Quest, std::uint16_t First>
+	struct Setting
+	{
+		static constexpr std::array ONE{ Stage{ Quest, First } }, TWO{ Stage{ Quest, First + 10 } }, THREE{ Stage{ Quest, First + 20 } };
+		static constexpr std::array SIDES{ Side{ ONE }, Side{ TWO }, Side{ THREE } };
+	};
 
 	// Their numbers go on the wire: a new one goes last.
 	enum Number : std::uint8_t
 	{
 		kMassFusion = 0,
 		kCabotHouse = 1,
+		kPowerCycle = 2,
+		kSodaFountain = 3,
+		kPhoropter = 4,
+		kSlotMachine = 5,
 	};
 
 	inline constexpr std::array CHOICES{
-		Choice{ { Side{ MASS_FUSION_INSTITUTE }, Side{ MASS_FUSION_BROTHERHOOD, Holds::kUntilGiven } } },
-		Choice{ { Side{ LORENZO_KILLED }, Side{ LORENZO_FREED } } },
+		Choice{ MASS_FUSION },
+		Choice{ LORENZO },
+		Choice{ Setting<POWER_CYCLE, 510>::SIDES, true },
+		Choice{ Setting<SODA_FOUNTAIN, 510>::SIDES, true },
+		Choice{ Setting<PHOROPTER, 310>::SIDES, true },
+		Choice{ Setting<SLOT_MACHINE, 310>::SIDES, true },
 	};
+
+	inline constexpr std::size_t MAX_SIDES = std::ranges::max(CHOICES, {}, [](const Choice& a_choice) { return a_choice.sides.size(); }).sides.size();
+	static_assert(std::ranges::all_of(CHOICES, [](const Choice& a_choice) { return a_choice.sides.size() >= 2; }));
 
 	inline constexpr std::uint8_t NO_SIDE = 0xFF;
 	inline constexpr auto         HOLD_FOR = std::chrono::seconds(60);
@@ -88,7 +165,7 @@ namespace StoryChoices
 		Stage::Asked  asked = Stage::Asked::kYes;
 	};
 
-	// Which side of which choice a stage belongs to.
+	// Which side of which choice a stage belongs to. a_quest: an Id.
 	[[nodiscard]] constexpr std::optional<Place> Find(std::uint32_t a_quest, std::uint32_t a_stage)
 	{
 		for (std::uint8_t c = 0; c < CHOICES.size(); ++c) {
@@ -145,15 +222,21 @@ namespace StoryChoices
 			if (SideDone(a_choice, a_side, a_done)) {
 				return { a_side, row.doneBy[a_side] };
 			}
-			const auto other = Other(a_side);
-			if (SideDone(a_choice, other, a_done)) {
-				return { other, row.doneBy[other] };
+			if (!CHOICES[a_choice].again || row.by != a_player) {
+				if (row.stands != NO_SIDE && SideDone(a_choice, row.stands, a_done)) {
+					return { row.stands, row.by };
+				}
+				for (std::uint8_t other = 0; other < CHOICES[a_choice].sides.size(); ++other) {
+					if (SideDone(a_choice, other, a_done)) {
+						return { other, row.doneBy[other] };
+					}
+				}
 			}
-			if (row.side == other && std::ranges::any_of(row.holders, [&](const Holder& h) { return h.player != a_player; })) {
+			if (row.side != NO_SIDE && row.side != a_side && std::ranges::any_of(row.holders, [&](const Holder& h) { return h.player != a_player; })) {
 				if (!std::ranges::contains(row.refused, a_player)) {
 					row.refused.push_back(a_player);
 				}
-				return { other, std::ranges::find_if(row.holders, [&](const Holder& h) { return h.player != a_player; })->player };
+				return { row.side, std::ranges::find_if(row.holders, [&](const Holder& h) { return h.player != a_player; })->player };
 			}
 			if (row.side != a_side) {  // nobody's, or their own alone: they changed their mind before anything came of it
 				row.holders.clear();
@@ -217,7 +300,7 @@ namespace StoryChoices
 			}
 			auto&                        row = _rows[place->choice];
 			std::optional<std::uint32_t> against;
-			if (row.side == Other(place->side)) {
+			if (row.side != NO_SIDE && row.side != place->side) {
 				const auto it = std::ranges::find_if(row.holders, [&](const Holder& h) { return h.player != a_player; });
 				if (it != row.holders.end()) {
 					against = it->player;
@@ -226,6 +309,8 @@ namespace StoryChoices
 			if (row.doneBy[place->side] == 0) {
 				row.doneBy[place->side] = a_player;
 			}
+			row.stands = place->side;
+			row.by = a_player;
 			row.holders.clear();
 			row.refused.clear();
 			row.side = NO_SIDE;
@@ -246,10 +331,10 @@ namespace StoryChoices
 			std::uint8_t                 side = NO_SIDE;  // the holders'
 			std::vector<Holder>          holders;
 			std::vector<std::uint32_t>   refused;  // told whose it is, and not yet that it is free again
-			std::array<std::uint32_t, 2> doneBy{};
+			std::array<std::uint32_t, MAX_SIDES> doneBy{};
+			std::uint8_t                 stands = NO_SIDE;  // the last one done in this run of the server, and by whom
+			std::uint32_t                by = 0;
 		};
-
-		[[nodiscard]] static constexpr std::uint8_t Other(std::uint8_t a_side) { return a_side == 0 ? 1 : 0; }
 
 		std::optional<Freed> Empty(std::uint8_t a_choice)
 		{

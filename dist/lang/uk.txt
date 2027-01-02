@@ -305,6 +305,7 @@ choice.fusion_institute = Mass Fusion з Інститутом
 choice.fusion_brotherhood = Mass Fusion з Братством
 choice.lorenzo_killed = Лоренцо Кебот гине
 choice.lorenzo_freed = Лоренцо Кебот виходить на волю
+choice.experiment = налаштування цього експерименту
 story.host_shares = Сюжети модів із завданнями, спільні з друзями: {n}
 story.shares = Сюжети модів із завданнями, спільні з хостом: {n}
 story.differs = {mod} відрізняється від версії хоста. Не спільні з вами: {quests}

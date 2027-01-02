@@ -42,7 +42,7 @@ namespace ChoiceAsk
 		std::uint32_t                                         lastBox = 0;
 		bool                                                  linked = false;
 		bool                                                  loading = false;  // from Loading to Loaded
-		std::array<std::optional<std::array<bool, 2>>, CHOICES.size()> lastDone;  // for the log
+		std::array<std::optional<decltype(Facts::done)>, CHOICES.size()> lastDone;  // for the log
 		Clock::time_point                                     nextLook{};
 		bool                                                  saidUnwatched = false;
 
@@ -99,6 +99,30 @@ namespace ChoiceAsk
 			std::uint32_t of;
 		};
 
+		// The list's quests in our load order: made once, as the first script calls for a stage or the first session looks, with every
+		// plugin long loaded. Any thread.
+		const StoryChoices::Numbers& Ours()
+		{
+			static const auto numbers = StoryChoices::Numbers::Of([](std::string_view a_name) -> std::optional<std::uint8_t> {
+				const auto handler = RE::TESDataHandler::GetSingleton();
+				const auto form = handler ? handler->LookupFormID(0x800, a_name) : 0;
+				return form != 0 && form >> 24 < 0xFE ? std::optional{ static_cast<std::uint8_t>(form >> 24) } : std::nullopt;
+			});
+			return numbers;
+		}
+
+		RE::TESQuest* QuestOf(std::uint32_t a_listed)
+		{
+			const auto form = Ours().Form(a_listed);
+			return form ? RE::TESForm::GetFormByID<RE::TESQuest>(*form) : nullptr;
+		}
+
+		std::optional<StoryChoices::Place> PlaceOf(std::uint32_t a_quest, std::uint32_t a_stage)
+		{
+			const auto listed = Ours().Listed(a_quest);
+			return listed ? StoryChoices::Find(*listed, a_stage) : std::nullopt;
+		}
+
 		AllFacts FactsNow()
 		{
 			AllFacts   all;
@@ -107,9 +131,9 @@ namespace ChoiceAsk
 			for (std::uint8_t c = 0; c < all.size(); ++c) {
 				auto& facts = all[c];
 				facts.asks = others;
-				for (std::uint8_t s = 0; s < 2; ++s) {
+				for (std::uint8_t s = 0; s < CHOICES[c].sides.size(); ++s) {
 					for (const auto& stage : CHOICES[c].sides[s].stages) {
-						const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(stage.quest);
+						const auto quest = QuestOf(stage.quest);  // none without its add-on: never asked about
 						facts.asks = facts.asks && quest && QuestSync::SharesHere(quest);
 						facts.done[s] = facts.done[s] || (quest && QuestStageLayout::IsStageDone(quest, stage.stage));
 					}
@@ -172,6 +196,9 @@ namespace ChoiceAsk
 			if (a_choice == StoryChoices::kMassFusion) {
 				return a_side == BROTHERHOOD ? "choice.fusion_brotherhood" : "choice.fusion_institute";
 			}
+			if (a_choice != StoryChoices::kCabotHouse) {
+				return "choice.experiment";
+			}
 			return a_side == 0 ? "choice.lorenzo_killed" : "choice.lorenzo_freed";
 		}
 
@@ -208,7 +235,7 @@ namespace ChoiceAsk
 		void Decide(const std::vector<CalledElsewhere::Call>& a_calls)
 		{
 			for (const auto& call : a_calls) {
-				const auto place = StoryChoices::Find(call.quest, call.stage);
+				const auto place = PlaceOf(call.quest, call.stage);
 				const auto gate = place ? Ask(*place, call.quest, call.stage, call.stack, call.by) : Gate::kAlone;
 				if (Goes(gate)) {
 					StoryNatives::LetGo({ call.quest, call.stack, call.stage }, true);
@@ -225,9 +252,11 @@ namespace ChoiceAsk
 		}
 	}
 
+	bool Lists(std::uint32_t a_quest, std::uint32_t a_stage) { return PlaceOf(a_quest, a_stage).has_value(); }
+
 	Verdict StageCalled(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_stack, const std::string& a_by)
 	{
-		const auto place = StoryChoices::Find(a_quest, a_stage);
+		const auto place = PlaceOf(a_quest, a_stage);
 		if (!place) {
 			return Verdict::kCall;
 		}
@@ -240,9 +269,9 @@ namespace ChoiceAsk
 
 	void FriendStage(std::uint32_t a_quest, std::uint16_t a_stage)
 	{
-		if (StoryChoices::Find(a_quest, a_stage)) {
+		if (const auto place = PlaceOf(a_quest, a_stage)) {
 			REX::INFO("ChoiceAsk: {:08X} stage {} is set here for a friend", a_quest, a_stage);
-			asker.FriendSets(a_quest, a_stage, Clock::now());
+			asker.FriendSets(*place, Clock::now());
 		}
 	}
 
@@ -320,19 +349,23 @@ namespace ChoiceAsk
 		const auto all = FactsNow();
 		for (std::uint8_t c = 0; c < all.size(); ++c) {
 			if (lastDone[c] && *lastDone[c] != all[c].done) {
-				REX::INFO("ChoiceAsk: story choice {}: done here now: side 0 {}, side 1 {}", c, all[c].done[0], all[c].done[1]);
+				std::string sides;
+				for (std::uint8_t s = 0; s < CHOICES[c].sides.size(); ++s) {
+					sides += std::format("{}side {} {}", s == 0 ? "" : ", ", s, all[c].done[s]);
+				}
+				REX::INFO("ChoiceAsk: story choice {}: done here now: {}", c, sides);
 			}
 			lastDone[c] = all[c].done;
 		}
 		boardingAsks = all[StoryChoices::kMassFusion].asks;
 		std::uint32_t open = 0;
 		for (std::uint8_t c = 0; c < all.size(); ++c) {
-			open |= all[c].asks && !all[c].done[0] && !all[c].done[1] ? 1u << c : 0u;
+			open |= CouldAsk(c, all[c]) ? 1u << c : 0u;
 		}
 		elsewhere.Open(open);
 		// Without the watch (a script type not linked yet, or another plugin's hook in its place) a stage's call isn't seen: it goes on
 		// as the game has it, unasked.
-		if (std::ranges::any_of(all, [](const Facts& a_facts) { return a_facts.asks && !a_facts.done[0] && !a_facts.done[1]; })) {
+		if (open != 0) {
 			if (!StoryNatives::KeepStages() && !std::exchange(saidUnwatched, true)) {
 				REX::WARN("ChoiceAsk: the scripts' calls for a stage aren't watched now: story choices are made unasked until they are");
 			}

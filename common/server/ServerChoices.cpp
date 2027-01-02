@@ -26,10 +26,23 @@ namespace ServerParts
 		send(a_player.key, Protocol::Encode(Protocol::ChoiceAnswer{ ask->number, ask->choice, answer.side, answer.playerId }), true);
 	}
 
-	// Whether the session has a stage.
-	std::function<bool(std::uint32_t, std::uint16_t)> ServerRun::sessionHasStage() const
+	// The list's quests in the session's numbering.
+	StoryChoices::Numbers ServerRun::choiceNumbers()
 	{
-		return [this](std::uint32_t a_quest, std::uint16_t a_stage) { return questStageKeys.contains(questKey({ .quest = a_quest, .stage = a_stage })); };
+		return StoryChoices::Numbers::Of([&plugins = pluginTable()](std::string_view a_name) {
+			const auto place = plugins.Find(a_name);
+			const auto form = place ? FormIds::Compose(*place, 0) : std::nullopt;
+			return form && *form >> 24 < 0xFE ? std::optional{ static_cast<std::uint8_t>(*form >> 24) } : std::nullopt;
+		});
+	}
+
+	// Whether the session has a stage of the list.
+	std::function<bool(std::uint32_t, std::uint16_t)> ServerRun::sessionHasStage()
+	{
+		return [this, numbers = choiceNumbers()](std::uint32_t a_quest, std::uint16_t a_stage) {
+			const auto quest = numbers.Form(a_quest);
+			return quest && questStageKeys.contains(questKey({ .quest = *quest, .stage = a_stage }));
+		};
 	}
 
 	// Nobody holds the choice any more, and no stage has settled it: who was refused may have it after all.
@@ -55,7 +68,8 @@ namespace ServerParts
 	// A stage new to the session, which may settle a choice.
 	void ServerRun::settleChoice(const Player& a_player, const Protocol::QuestStage& a_stage)
 	{
-		if (const auto against = storyChoices.Done(a_player.id, a_stage.quest, a_stage.stage)) {
+		const auto quest = choiceNumbers().Listed(a_stage.quest);
+		if (const auto against = quest ? storyChoices.Done(a_player.id, *quest, a_stage.stage) : std::nullopt) {
 			log(std::format("server: player {} did {:08X} stage {} though player {} has the other side of that choice: both stand", a_player.id, a_stage.quest, a_stage.stage, *against));
 		}
 	}
