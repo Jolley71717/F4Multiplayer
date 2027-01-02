@@ -48,6 +48,7 @@ namespace EngineIds
 		kEngineTrace,
 		kPatrolSleep,
 		kExitAnimation,
+		kCalmPress,
 		kCount,
 	};
 
@@ -77,6 +78,7 @@ namespace EngineIds
 		Part{ Feature::kInertShots, "InertShots", "friends' missiles and shells are not shown in flight", { "game/InertShots.cpp", "game/InertShot.h", "game/InertImpact.h" } },
 		Part{ Feature::kPatrolSleep, "PatrolSleep", "sleeping with a slowed clock can crash as it does without the mod", { "game/PatrolSleep.cpp", "game/PatrolSleep.h" } },
 		Part{ Feature::kSyncAnimMark, "SyncAnimMark", "a new actor can start marked as in a synced animation", { "game/SyncAnimMark.cpp" } },
+		Part{ Feature::kCalmPress, "CalmPress", "a calming perk on an enemy that a friend's game runs can end at once", { "game/CalmPress.cpp", "game/CalmPressRules.h" } },
 		Part{ Feature::kEngineTrace, "EngineTrace", "the engine trace is not available", { "trace/" } },
 	};
 

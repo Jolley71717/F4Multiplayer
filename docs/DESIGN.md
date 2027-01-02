@@ -1566,6 +1566,16 @@ so first, and its next state says it is back:
   alone; a friend's copy shows the NPC's movement and fire, not its pose (hands up, a robot lying shut down).
   `net status`: `effectHolds=` holds begun/held now/effects booked/our player's activations of NPCs/actors touched
   through a terminal/robots touched by a Robotics Expert hack/effects begun on NPCs; the log: "holding ... while our player's touch or effect on it lasts".
+- A calming perk used on our copy of an NPC that fights in its runner's game lasts (`CalmPressRules.h`, game-free and
+  tested; `CalmPress.cpp`). Its effect's script lets the NPC go as soon as the game says that it entered combat, which
+  in the game alone was said long before the press. A copy's combat update doesn't run here, so the word was still owed
+  and came right after the press: from its combat group, whose search ended as the script gave it our player for a target
+  (+E98DD0, ID 2238187), or from its combat controller's first update after our takeover (+87A970, ID 2216396). The calm
+  was over within a second. Now, when a perk's option is pressed on such a copy (+82A760, ID 2214829; not when it is
+  shown), the word that it entered combat is kept from the scripts while it still has the combat controller it had at the
+  press, for 5 s at most. The script's own StopCombat deletes that controller, so a fight begun after the calm is said as
+  ever. Nothing is sent, and a copy in no fight is left alone. `net status`: `calmGuard=`, `calmPresses=`,
+  `combatRepeatsKept=`.
 - Remote players' stand-ins are in PlayerFaction, so enemies in the owner's world attack them, and in every faction their
   friend's player is in, so whoever spares the friend spares the stand-in too. In PlayerFaction alone, the Institute's
   synths fought a friend who had joined the Institute: they are its allies, neutral to PlayerFaction, and a very

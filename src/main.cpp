@@ -85,6 +85,7 @@
 #include "game/StoryNatives.h"
 #include "game/CombatReactions.h"
 #include "game/ConsoleQueue.h"
+#include "game/CalmPress.h"
 #include "game/EffectTasks.h"
 #include "game/EngineTrace.h"
 #include "trace/Mark.h"
@@ -1165,7 +1166,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1480 of 2048 bytes used: ninety-six 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1508 of 2048 bytes used: ninety-eight 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' five (the give-command, InstallCountAway's one and InstallTransfers' three);
 	// WorkshopSync::InstallTaken's one (the workshop card's question of an owner) and InstallJobs' one (of a settler's job);
@@ -1178,7 +1179,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// WorkshopSync::InstallPicks' nineteen calls share fifteen (the pick test, the store test, the scrap button, the scrap key,
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
-	// two, RiderStrikes::Install's one, EffectTasks::Install's one, PatrolSleep::Install's one, ExitInventory::Install's one, ExitAnimation::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one, Puppets::InstallControllerPlace's one,
+	// two, RiderStrikes::Install's one, EffectTasks::Install's one, CalmPress::Install's two, PatrolSleep::Install's one, ExitInventory::Install's one, ExitAnimation::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one, Puppets::InstallControllerPlace's one,
 	// SyncAnimProbe::Install's two share one, KillMoveSync::InstallXpHook's one, CreatureKills::Install's two,
 	// CellEffects::Install's five calls share four (debris's two share one; an effect's attach, an explosion's strike and its reach one each),
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
@@ -1248,6 +1249,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	EngineCheck::Install(EngineIds::Feature::kEffectTasks, &EffectTasks::Install);      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)
 	EngineCheck::Install(EngineIds::Feature::kExitInventory, &ExitInventory::Install);    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)
 	EngineCheck::Install(EngineIds::Feature::kExitAnimation, &ExitAnimation::Install);    // and with somebody in furniture, in VATS; and in the exit handlers, in an animation graph (ExitAnimation.h)
+	EngineCheck::Install(EngineIds::Feature::kCalmPress, &CalmPress::Install);          // a calming perk on a copy of a fighting NPC lasts: that it entered that fight is not said again (CalmPressRules.h)
 	AutoSave::Install();         // no save while down in a session but the host's bSaveOnDown autosave (AutoSaveRules::SaveGate)
 	FriendBot::Install();        // dev channel only: the friend bot lets go of the player before the engine's save check and Pip-Boy key ask whether it is AI-driven (FriendBotPlan.h)
 	EngineCheck::Install(EngineIds::Feature::kEngineTrace, &EngineTrace::Install);      // dev and rig only: with bDevChannel, sEngineTrace's probes are put in at the first frame; none otherwise (docs/ENGINE-TRACE.md)
