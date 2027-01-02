@@ -241,6 +241,22 @@ namespace Steam
 			return true;
 		}
 
+		// Steam's own limits on what we send one player, for the log: a session that falls behind is judged by them
+		// (SteamTransport::QueueWatch). Nothing is changed.
+		void SayLimits()
+		{
+			const auto read = [](int a_value) -> std::string {
+				std::int32_t value = 0;
+				int          type = 0;
+				std::size_t  size = sizeof(value);
+				const bool   known = api->GetConfigValue && api->GetConfigValue(api->utils, a_value, SteamApi::CONFIG_SCOPE_GLOBAL, 0, &type, &value, &size) > 0 &&
+				                   type == SteamApi::CONFIG_TYPE_INT32 && size == sizeof(value);
+				return known ? std::format("{}", value) : "unknown"s;
+			};
+			REX::INFO("Steam: to each player it sends {} to {} bytes a second and lets {} bytes wait", read(SteamApi::CONFIG_SEND_RATE_MIN),
+				read(SteamApi::CONFIG_SEND_RATE_MAX), read(SteamApi::CONFIG_SEND_BUFFER));
+		}
+
 		RelayRule::Hosting hostingRelay;
 		// Those we may have a direct connection with. Steam keeps one for a while after its last message, and would use it again.
 		std::set<SteamId> direct;
@@ -563,6 +579,7 @@ namespace Steam
 				api->RegisterCallback(&sessionFailedCallback, SteamApi::kSessionFailed);
 			}
 			api->InitRelayNetworkAccess(api->utils);
+			SayLimits();
 			setUp = true;
 			BugReport::Note(PersonaName(), BugReport::Name::kOwn);  // taken out of the bug report (old logs named it)
 			const auto overlay = Overlay();

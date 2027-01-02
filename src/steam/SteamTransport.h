@@ -2,6 +2,7 @@
 
 #include "Transport.h"
 #include "net/ClientConnection.h"
+#include "steam/QueueWatch.h"
 #include "steam/SteamApi.h"
 
 // Steam networking (ISteamNetworkingMessages): players address each other by Steam ID, so nobody opens ports. Traffic goes
@@ -45,6 +46,7 @@ private:
 		Clock::time_point nextKeepAlive;
 		bool              closing = false;
 		Clock::time_point closeAt;
+		SteamTransport::QueueWatch queue{};
 	};
 
 	void Receive(int a_channel, Clock::time_point a_now, std::vector<TransportEvent>& a_out);
