@@ -124,8 +124,9 @@ namespace EngineIds
 
 	// Functions a part only hooks a call in. Their code may differ, as the call itself is looked for (HookChain::Site).
 	// A function of a part's that is not here turns the part off when its code differs.
-	inline constexpr std::array<std::uint32_t, 1> CALLERS{
+	inline constexpr std::array<std::uint32_t, 2> CALLERS{
 		2228917,  // Main::OnIdle, ConsoleQueue's walk
+		2233116,  // the player's update, the crosshair's picker (PickPast)
 	};
 
 	// Vtables whose other length in an older version was looked at. A vtable has no other check of its entries' order, and one
