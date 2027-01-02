@@ -1067,6 +1067,13 @@ namespace SpawnBook
 		// and ours to have as well.
 		static bool PlacedSuit(const Protocol::Spawn& a_spawn) { return !Protocol::IsSpawnRef(a_spawn.refId) && a_spawn.kind == Protocol::SpawnKind::kFrame; }
 
+		// Whether the book holds such a suit under this id, never an absent NPC.
+		[[nodiscard]] bool HoldsSuit(std::uint32_t a_id) const
+		{
+			const auto copy = Find(a_id);
+			return copy && PlacedSuit(copy->spawn);
+		}
+
 		// Friends' plugin NPCs our game lacks in the book (Spawns::Absent: not under a spawn id).
 		[[nodiscard]] std::size_t AbsentCount() const
 		{
