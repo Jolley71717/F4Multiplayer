@@ -16,6 +16,9 @@ namespace CalmPress
 	// Each frame in a session, on the main thread: a word kept back is said once its effect is over and the fight is not.
 	void Frame();
 
+	// The session is left, or another world was loaded: the NPCs noted were of it.
+	void Reset();
+
 	// For `net status`: whether the hooks are in, the presses noted, the words kept from the scripts and those said later.
 	[[nodiscard]] std::string Describe();
 }

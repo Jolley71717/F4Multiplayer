@@ -177,6 +177,13 @@ namespace CalmPress
 		noted = !book.Empty();
 	}
 
+	void Reset()
+	{
+		std::scoped_lock l{ lock };
+		book = {};
+		noted = false;
+	}
+
 	std::string Describe()
 	{
 		return std::format("calmGuard={} calmPresses={} combatWordsKept={} saidLater={}", installed ? "on" : "off", presses.load(std::memory_order_relaxed),

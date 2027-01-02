@@ -2048,6 +2048,7 @@ namespace Session
 			Guarded(LEAVE, "Storage", [&] { Storage::OnDisconnected(); });  // before WorldSync forgets: the session's things leave a friend's copy we view
 			Guarded(LEAVE, "RemotePlayers", [&] { RemotePlayers::RemoveAll(); });
 			Guarded(LEAVE, "Rides", [&] { Rides::Reset(); });
+			Guarded(LEAVE, "CalmPress", [&] { CalmPress::Reset(); });
 			Guarded(LEAVE, "WorldSync", [&] { WorldSync::Reset(); });
 			Guarded(LEAVE, "CopyWatch", [&] { CopyWatch::DropPlayerHits(false); });  // the rig's `hitevents off` ends with the session: the next one hears our hits
 			Guarded(LEAVE, "SessionSteps", [&] { SessionSteps::OnDisconnected(WorldSync::Loot()); });
@@ -4040,6 +4041,7 @@ namespace Session
 		Guarded(LOADED, "Together", [&] { Together::OnGameLoaded(); });
 		Guarded(LOADED, "RemotePlayers", [&] { RemotePlayers::OnGameLoaded(); });
 		Guarded(LOADED, "Spawns", [&] { Spawns::OnGameLoaded(); });
+		Guarded(LOADED, "CalmPress", [&] { CalmPress::Reset(); });
 		Guarded(LOADED, "ParkedSuits", [&] { ParkedSuits::OnGameLoaded(); });
 		Guarded(LOADED, "FrameLoans", [&] { FrameLoans::OnGameLoaded(); });  // after Spawns: our frames' spawns are let go
 		Guarded(LOADED, "TerminalSync", [&] { TerminalSync::OnGameLoaded(); });

@@ -35,6 +35,7 @@ namespace
 		OffList{ "Achievements", LEFT | SAVED, "our own game's: it counts our quests, session or not" },
 		OffList{ "BenchWatch", LEFT | SAVED | LOADED, DEVELOPER },
 		OffList{ "BugReport", LEFT | SAVED | LOADED, DEVELOPER },
+		OffList{ "CalmPress", SAVED, "a pressed NPC's note is in no save, and ends by itself within CalmPressRules::KEEP_FOR" },
 		OffList{ "CombatReactions", LEFT | SAVED | LOADED, "its Frame empties the list of friends' companions out of a session, and fills it afresh in one" },
 		OffList{ "Companions", SAVED, OURS },
 		OffList{ "Compass", LEFT | SAVED | LOADED, DRAWN },
