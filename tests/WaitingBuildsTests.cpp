@@ -7,6 +7,7 @@
 #include "SessionFile.h"
 #include "WaitingBuilds.h"
 
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -939,8 +940,12 @@ TEST("waiting builds: three games: what a friend builds while the host is away s
 	g.host.loaded = true;
 	g.Passes(20s);
 	REQUIRE(g.host.done.size() == 5);
-	CHECK(g.host.done[0].base == LAMP);
-	CHECK(g.host.done[2].op == Op::kWire);
+	// The wire behind both of its ends. A request tried before the place was loaded waits a while for its next turn and lets later ones
+	// go first, and how many were tried by then goes by how long the lines above took.
+	const auto& done = g.host.done;
+	const auto  wire = std::ranges::find(done, Op::kWire, &WorkshopRequest::op);
+	REQUIRE(wire != done.end());
+	CHECK(std::count_if(done.begin(), wire, [](const WorkshopRequest& a_request) { return a_request.op == Op::kBuild && a_request.base == LAMP; }) == 2);
 	CHECK(g.host.pieces.size() == 3);
 	CHECK(g.host.wires.size() == 1);
 	CHECK(g.host.pieces.at(RUN + 0x70).position[0] == 99.0f);
