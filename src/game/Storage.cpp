@@ -5,6 +5,7 @@
 #include "game/Drops.h"
 #include "game/EnableParents.h"
 #include "game/Equipment.h"
+#include "game/FirstLook.h"
 #include "game/GearRecord.h"
 #include "game/GearStacks.h"
 #include "game/Gifts.h"
@@ -64,6 +65,7 @@ namespace Storage
 		{
 			std::uint32_t refusedOwn = 0;   // inventory changes OwnGear refused (must stay 0)
 			std::uint32_t listFailed = 0;   // the host's listings put off (the ledger still asking)
+			std::uint32_t firstLooks = 0;   // inventories made for the host's listing (MakeInventory)
 			std::uint32_t unsentSeen = 0;   // our reports the session's numbering couldn't carry (Unsent)
 			std::uint32_t released = 0;     // the host's workbenches given back (their settlement no longer our player's)
 			std::uint32_t gearOdd = 0;      // weapons and armor our game made as another kind than asked for
@@ -925,12 +927,39 @@ namespace Storage
 			return owner && (owner->GetFormID() == 0x00000007 || owner->GetFormID() == 0x0001C21C);  // the player's NPC, PlayerFaction
 		}
 
+		// The inventory of a container nobody opened yet, as the engine makes it on the first look (FirstLook.h; the call is the one
+		// +4F6BB0 makes, as for a frame in Spawns). It marks nothing as changed, so nothing of it goes into a save.
+		void MakeInventory(std::uint32_t a_id)
+		{
+			const auto ref = Ref(a_id);
+			const auto base = ref && !ref->inventoryList ? ref->GetObjectReference() : nullptr;
+			const auto container = base ? base->As<RE::TESObjectCONT>() : nullptr;
+			if (!container) {
+				return;
+			}
+			std::vector<FirstLook::Entry> entries;
+			container->ForEachContainerObject([&](RE::ContainerObject& a_entry) {
+				if (a_entry.obj) {
+					const bool rolled = a_entry.obj->Is(RE::ENUM_FORM_ID::kLVLI) || a_entry.obj->Is(RE::ENUM_FORM_ID::kWEAP) || a_entry.obj->Is(RE::ENUM_FORM_ID::kARMO);
+					entries.push_back(rolled ? FirstLook::Entry::kRolled : FirstLook::Entry::kPlain);
+				}
+				return true;
+			});
+			if (FirstLook::Makes(ref->inventoryList != nullptr, entries)) {
+				ref->CreateInventoryList(container);
+				++counts.firstLooks;
+			}
+		}
+
 		// Our listing of a container, the workbench among them (SharedBench says it is storage while it is made). Our player's
 		// moves and the engine's changes our game reports go out first: the listing holds them already (our world has them),
 		// and the server counts none of ours numbered before it on top (StorageBook::List), so one sent after would count twice.
 		std::optional<Protocol::StorageListing> Listing(std::uint32_t a_id)
 		{
 			WorldSync::FlushLoot();
+			if (!WorldSync::Loot().Numbers().Numbers().Asking()) {  // else there is no listing now
+				MakeInventory(a_id);
+			}
 			listingNow = a_id;
 			auto listing = WorldSync::StorageListing(a_id);
 			listingNow = 0;
@@ -1120,7 +1149,7 @@ namespace Storage
 				}
 				const auto listing = Listing(id);
 				if (!listing) {
-					++counts.listFailed;  // the ledger is still asking, or the container's inventory isn't made yet: next time
+					++counts.listFailed;  // the ledger is still asking, or the engine has the container's contents to roll yet: next time
 					NotListed(id);
 					continue;
 				}
@@ -2187,12 +2216,12 @@ namespace Storage
 		const auto& c = client.Stats();
 		return std::format("storage={}{} owners={} viewing={}{} looks={} lookOffThread={} inFlight={} settling={} lacks={} setAside={} views={} shown={} refusedTakes={} refusedPuts={} shortTakes={} "
 						   "unanswered={} unsent={} overflow={} lacking={} lacksDropped={} settles={} late={} settlingClosed={} corrected={} takenBack={} usedUp={} outAgain={} copyShorts={} "
-						   "givenBack={} closedByHost={} unmatched={} listed={} shorts={} listPutOff={} ownRefused={} bench={}:{:08X} benches={} localKept={} localUnpaid={} stashPaid={} "
+						   "givenBack={} closedByHost={} unmatched={} listed={} shorts={} listPutOff={} firstLooks={} ownRefused={} bench={}:{:08X} benches={} localKept={} localUnpaid={} stashPaid={} "
 						   "supply={} linkedHeard={} linkedSent={} linkReports={} supplyGathers={} released={} buildsFollowed={} buildsTakenBack={} buildsKept={} "
 						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} mirrored={} related={} gearKinds={} gearNamed={} gearTold={} gearUnnamed={} gearUnknown={} gearUnsent={} gearOdd={} gearTooFull={} handsWait={}/{}",
 			side.Rule() ? "on" : "off", hosting ? "(host)" : "", side.OwnerCount(), side.Viewing() ? std::format("{:08X}", *side.Viewing()) : "-", client.Looking() ? "(quick list)" : "", c.looks, cellSink.offThread.load(), side.InFlight(),
 			side.Settling() ? 1 : 0, side.Lacks(), c.setAside, s.views, c.shown, s.refusedTakes, s.refusedPuts, s.shortTakes, s.unanswered, s.unsent, s.overflow, s.lacking,
-			s.lacksDropped, s.settles, s.late, s.settlingClosed, s.corrected, c.takenBack, c.usedUp, c.outAgain, c.copyShorts, c.givenBack, s.closedByHost, s.unmatched, s.listed, s.shorts, counts.listFailed,
+			s.lacksDropped, s.settles, s.late, s.settlingClosed, s.corrected, c.takenBack, c.usedUp, c.outAgain, c.copyShorts, c.givenBack, s.closedByHost, s.unmatched, s.listed, s.shorts, counts.listFailed, counts.firstLooks,
 			counts.refusedOwn, bench.menu == BenchMenu::kWorkshop ? "workshop" : bench.menu == BenchMenu::kCrafting ? "crafting" : "none", bench.id,
 			[] {
 				std::scoped_lock l{ benchesLock };

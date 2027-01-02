@@ -1,0 +1,24 @@
+# first-look.plan: containers the host's player never opened are shared with friends.
+#
+# CLAIM    The host's game lists a container nobody has looked into, so a friend can open it, take from it and put into it.
+# ALONE    `listed` makes Sanctuary the host's; the others need it.
+# SAVES    Nobody saves.
+# NOT SEEN A workbench never opened, a box just built, weapons.
+title  A friend uses containers the host has never opened
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '(server: .*storage|Storage(Guard)?: )'
+step listed
+need vm 'net status' 'status=joined' rejoin
+run repro/first-look.sh listed
+expect exit 0 -- made and told with nobody opening one
+expect host none 'could not be listed'
+step table
+need vm 'net status' 'status=joined' rejoin
+run repro/first-look.sh table
+expect exit 0 -- the friend sees both things and takes one
+step box
+need vm 'net status' 'status=joined' rejoin
+run repro/first-look.sh box
+expect exit 0 -- the host's holds what the friend put in
