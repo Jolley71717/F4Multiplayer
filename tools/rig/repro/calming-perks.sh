@@ -85,14 +85,15 @@ why() {   # why <name> <who> <its ref> <the other game's ref or ->: the press wi
 	local n=$1 w=$2 r=$3 o=$4 x i f t="" got=""; x=$(other_game "$w"); f="$REPRO_OUT/why-$n"; rm -f "$f"*
 	for i in 1 2 3 4; do at "$w" "$r" 0 && look "$w" "$r" "$n, before the press ($i)" keep && { got=1; break; }; dc "$w" 'pad trigger l 0' >/dev/null; done
 	[ -n "$got" ] || { dc "$w" 'pad trigger l 0' >/dev/null; say "$n: $w has no option to press"; return 1; }
-	sampler "$f-$w" "$w" "$r" & [ "$o" = - ] || sampler "$f-$x" "$x" "$o" &
+	local pids; sampler "$f-$w" "$w" "$r" & pids=$!   # waited for by name: a plain wait waits for the run's own time cap too
+	[ "$o" = - ] || { sampler "$f-$x" "$x" "$o" & pids="$pids $!"; }
 	dc "$w" 'pad trigger l 1 20000' >/dev/null; sleep 1.5
 	for i in 1 2 3 4 5 6 7 8; do
 		dc "$w" "turnto $r 300 aim" >/dev/null; sleep 0.3; t=$(date +%s%3N); dc "$w" 'pad button a' >/dev/null; sleep 0.5
 		awk -v a="$(av "$w" "$r" $IMMUNE_AV)" 'BEGIN { exit !(a + 0 == 1) }' && break
 		t=""; dc "$w" 'pad trigger l 0' >/dev/null; sleep 0.3; dc "$w" 'pad trigger l 1 15000' >/dev/null; sleep 1.2
 	done
-	[ -n "$t" ] && sleep 12; for i in "$f-$w" "$f-$x"; do : > "$i.stop"; done; wait; rm -f "$f"*.stop; dc "$w" 'pad trigger l 0' >/dev/null
+	[ -n "$t" ] && sleep 12; for i in "$f-$w" "$f-$x"; do : > "$i.stop"; done; wait $pids; rm -f "$f"*.stop; dc "$w" 'pad trigger l 0' >/dev/null
 	[ -n "$t" ] || { say "$n: no press of $w's landed"; return 1; }
 	for i in "$f-$w" "$f-$x"; do [ -s "$i" ] && mv "$i" "$i.txt"; done; echo "$t" > "$f.press"
 	rkeep host "why-$n"; rkeep vm "why-$n"
