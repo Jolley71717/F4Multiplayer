@@ -3224,6 +3224,7 @@ namespace WorkshopSync
 		animReporter.Clear();
 		usedMirror.Clear();
 		animMirror.Clear();
+		lookMirror.Clear();
 		{
 			std::scoped_lock l{ pressLock };
 			pressInbox.clear();
@@ -3378,6 +3379,7 @@ namespace WorkshopSync
 		animReporter.SendAll();
 		usedMirror.Invalidate();
 		animMirror.Invalidate();
+		lookMirror.Invalidate();
 		damageReporter.SendAll();
 		rackReporter.Clear();  // the loaded world's racks are read anew
 		racksDressed.Clear();  // the save held none dressed, and the numbers name other things now
@@ -3432,6 +3434,7 @@ namespace WorkshopSync
 		animReporter.Clear();
 		usedMirror.Invalidate();
 		animMirror.Invalidate();
+		lookMirror.Invalidate();
 		damageMirror.Invalidate();
 		copiesLost.clear();
 		graphsTold.Clear();  // the copies' graphs are made anew, and an address may come back for another

@@ -9200,6 +9200,13 @@ recompute (+C4C280, ID 2229304), and the grid powers or cuts what hangs off the 
   player pressed is left as the press made it for 3 s, the builder's answer's time, and after that shows what the builder's
   game says, so a press refused there is undone here. A copy whose own script keeps setting it back is set four times for
   one want and then let be.
+- A switch's lever is moved by its animation graph, not by sequences of its 3D as most doors are. The game tells the graph
+  ("Open" or "Close", else "TurnOff" or "TurnOn", +306640) only for a piece linked to a workbench, so a copy had its state
+  right and its lever always on. `SwitchLook::Mirror` (src/game/SwitchLook.h) tells a copy's graph the same events by the
+  copy's own state, whoever set it, and again when the graph is made anew (the copy placed, its cell or a save loaded). A new
+  graph is shown its power first, for up to 3 s. One that refuses "off" is asked 8 times, and again when its power changes. A
+  machine whose animations come from its builder's game (below) is left to them. `wsuse` says `lever=` of a copy, and
+  `builtUse:` counts the events taken and the copies given up on.
 - A press from far away is refused (1500 units, as for world activators), and so is one on a piece the builder's game
   doesn't find to be its own built piece at a workbench.
 
