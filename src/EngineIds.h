@@ -48,6 +48,7 @@ namespace EngineIds
 		kEngineTrace,
 		kPatrolSleep,
 		kExitAnimation,
+		kPickPast,
 		kCount,
 	};
 
@@ -77,6 +78,7 @@ namespace EngineIds
 		Part{ Feature::kInertShots, "InertShots", "friends' missiles and shells are not shown in flight", { "game/InertShots.cpp", "game/InertShot.h", "game/InertImpact.h" } },
 		Part{ Feature::kPatrolSleep, "PatrolSleep", "sleeping with a slowed clock can crash as it does without the mod", { "game/PatrolSleep.cpp", "game/PatrolSleep.h" } },
 		Part{ Feature::kSyncAnimMark, "SyncAnimMark", "a new actor can start marked as in a synced animation", { "game/SyncAnimMark.cpp" } },
+		Part{ Feature::kPickPast, "PickPast", "a friend in front of a container or an item is in the way of the use button", { "game/PickPastHook.cpp", "game/PickPast.h" } },
 		Part{ Feature::kEngineTrace, "EngineTrace", "the engine trace is not available", { "trace/" } },
 	};
 
@@ -122,8 +124,9 @@ namespace EngineIds
 
 	// Functions a part only hooks a call in. Their code may differ, as the call itself is looked for (HookChain::Site).
 	// A function of a part's that is not here turns the part off when its code differs.
-	inline constexpr std::array<std::uint32_t, 1> CALLERS{
+	inline constexpr std::array<std::uint32_t, 2> CALLERS{
 		2228917,  // Main::OnIdle, ConsoleQueue's walk
+		2233116,  // the player's update, the crosshair's picker (PickPast)
 	};
 
 	// Vtables whose other length in an older version was looked at. A vtable has no other check of its entries' order, and one

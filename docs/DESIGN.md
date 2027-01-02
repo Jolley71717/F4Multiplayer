@@ -4377,7 +4377,19 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   camera) passes through, within the engine's reach of our eye (`PressPast::DoorAlong`), activated by our player as
   their own E would (`ActivateRef`: its lock, its scripts and its teleport are the engine's). Every door, load or
   plain, whoever stands in front. The dev channel's `presspast [on|off]` switches it and counts presses on stand-ins
-  and those that went on to a door. With no door meant, the press is for the friend ("Giving an item directly");
+  and those that went on to a door. With no door meant, the press is for the friend ("Giving an item directly").
+  A container, a loose item, a workbench, a body or a door the pick itself can reach is found before any press
+  (`src/game/PickPast.h`, `PickPastHook.cpp`). The crosshair's picker (+994B80, ID 2219554, called once a frame by the
+  player's update, which is a job of the game's own and mostly not on the main thread) asks of each actor its cast met whether it counts (+997330, ID 2219556) and passes over one that doesn't.
+  So when it ends on a friend's stand-in it is run once more with the stand-ins not counting. Which friends are looked past
+  is written down on the main thread each frame (`PickPast::Words`), and the picker reads only that. What that run finds takes the
+  friend's place if it is on that closed list. The game stores one result a frame (+994570, ID 2219550, held back until both
+  runs are done), so the prompt, the quick container and the press all follow it, and reach, walls and a container's own
+  rules stay the game's. A living person, a seat or a button behind a friend leaves the friend there, and so does nothing at
+  all. Not looked past: a downed friend, one in a vehicle or a vertibird, anybody while our player builds or is in VATS. What
+  finds a friend by the look itself (a ping, the hug key, the names over their heads) has a ray of its own (`Party::LookNow`)
+  and isn't touched, and helping a friend up goes by how near they are. `presspast off` switches this off too, and
+  `pickLooks=`, `pickWentPast=` count it, with why there was no second run beside them;
 - a plain door an NPC our game runs opens near our player (TESActivateEvent names the NPC; `NpcSync::RunsLocally`,
   not a load door, within 1200 of our player, else the friend refuses the report): watched for 30 s, so the
   friend's door opens and closes as their copy of the NPC, whose AI is off, walks through. `npcDoors=` counts them;
@@ -4902,7 +4914,7 @@ record, the characters, and the one case where both have it (its giver loads a s
 
 Our game's half: the rules are game-free (`src/game/TradeBook.h`), the engine's part is `src/game/Trades.cpp`.
 
-- **The window.** Our player's E on a friend's stand-in, when no door is meant behind it (`PressPast::DoorAlong`), opens the
+- **The window.** Our player's E on a friend's stand-in, when nothing to use is behind it (`PickPast::Wins`, `PressPast::DoorAlong`), opens the
   game's own container menu (+103E540, ID 2248608) on a container of ours. The prompt under the friend's name says so while
   it would. The container is made for the window alone, 1500 units below our player in their cell, owned by our player and
   named after the friend. Its base is the plain, empty, script-free, never refilling container with the lowest ID in the

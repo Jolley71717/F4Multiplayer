@@ -126,6 +126,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323), Actor::DoHitMe +CD2CA0 (ID 2231148) | 2 | no, one hook each |
 | ConsoleQueue.cpp:155 | +1036880 (ID 2248538) | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
 | HavokGuard.cpp (InstallClipSync) | a clip's time matched to another's +14B9D00 (ID 2261200) | its one caller +14B9B30 (ID 2261199) at +14B9C78 | 1 | |
+| PickPastHook.cpp (Install) | the crosshair's picker +994B80 (ID 2219554), whether an actor counts to it +997330 (ID 2219556), its result's store +994570 (ID 2219550) | the player's update +D70BE0 (ID 2233116), the picker itself (two calls and one) | 4 | all or none, the two questions Common |
 | RiderStrikes.cpp:57 | a queued knock-down +D46AB0 (ID 2232584) | task queue unpack +C4D320 (ID 2229323) | 1 | |
 | CreatureKills.cpp:36 | whether an actor may be killed +C5B410 (ID 2229623) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | CreatureKills.cpp:259 | InitializeHitData +E36AD0 (ID 2236845) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
