@@ -1735,6 +1735,9 @@ namespace UiPages
 				settings.sharedStorageChosen = true;  // chosen here: never turned on again by itself
 				settings.sharedStorageTurnedOn = false;
 				Config::Write("bSharedStorageChosen", "true");
+			} else if (key == "bDownedCrawl") {
+				settings.downedCrawlChosen = true;  // the same
+				Config::Write("bDownedCrawlChosen", "true");
 			} else if (key == "sWhoBuilds") {
 				(void)Session::SendBuilders({});  // while hosting, at once; otherwise the next session hosted starts with it
 			}

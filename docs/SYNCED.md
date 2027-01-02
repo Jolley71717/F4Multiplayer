@@ -31,7 +31,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Getting hit by enemies | Partly | An enemy that a friend's game runs hurts you through their game. You lose the health (scaled by your own difficulty), but your perks and legendary armor effects don't count against that hit, and it does no limb damage, radiation or stagger. |
 | Going down and being helped up | Synced | A lethal hit knocks you down; a friend has 45 seconds to help you up. The host sets the rules. |
 | Looking around while down | Your own | The mouse or stick turns the camera round you while you wait for help. |
-| Crawling while down | Synced | The host's `bDownedCrawl`, off by default and experimental. Friends see you crawl, but in power armor you slide. |
+| Crawling while down | Synced | On by default, and the host can turn it off (`bDownedCrawl`). Friends see you crawl, but in power armor you slide. |
 | Everybody down | Synced | The group gets up again together at the last safe spot (the host's `bGroupRestart`, on by default). With it off, each loads their own last save. |
 | Dying | Your own | Dying loads your own last save. You can't save while you're down (no quicksave, pause-menu save or autosave), so bleeding out never stands you back up on the spot. The host can have everyone autosave as they go down (`bSaveOnDown`): that one save is made. |
 | Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. Up to 64 frames per player that were placed during play are shared (12 until 0.36). Each shows the pieces on it in friends' games, and a piece put on or taken off follows. |

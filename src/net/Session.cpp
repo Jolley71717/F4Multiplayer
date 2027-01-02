@@ -2737,6 +2737,12 @@ namespace Session
 			mine.sharedStorageChosen = true;
 			Config::Write("bSharedStorageChosen", "true");
 		}
+		// Crawling while down the same way (Config::SettleCrawl), on by now if it was not chosen.
+		if (!settings.downedCrawlChosen) {
+			Config::Mutable().downedCrawlChosen = true;
+			Config::Write("bDownedCrawl", "true");
+			Config::Write("bDownedCrawlChosen", "true");
+		}
 		return {};
 	}
 

@@ -469,7 +469,7 @@ TEST("server session: the welcome carries the host's session rules, the defaults
 		CHECK(welcome->rules.revive);
 		CHECK(welcome->rules.bleedOutSeconds == 45);
 		CHECK(welcome->rules.realTimeVats);
-		CHECK(!welcome->rules.downedCrawl);
+		CHECK(welcome->rules.downedCrawl);  // on by default since 0.49.3
 		CHECK(!welcome->rules.shareGuestBuilds);
 		CHECK(!welcome->rules.sharedStorage);
 		CHECK(welcome->rules.containerGifts);  // on by default since 0.30.0
@@ -489,7 +489,7 @@ TEST("server session: the welcome carries the host's session rules, the defaults
 		options.rules.reviveWindowMinutes = 10;
 		options.rules.downCooldownSeconds = 60;
 		options.rules.reviveOutsideCombat = true;
-		options.rules.downedCrawl = true;  // --downed-crawl
+		options.rules.downedCrawl = false;  // --no-downed-crawl
 		options.rules.realTimeVats = false;
 		options.rules.shareGuestBuilds = true;
 		options.rules.sharedStorage = true;
@@ -503,7 +503,7 @@ TEST("server session: the welcome carries the host's session rules, the defaults
 		CHECK(welcome->rules.reviveWindowMinutes == 10);
 		CHECK(welcome->rules.downCooldownSeconds == 60);
 		CHECK(welcome->rules.reviveOutsideCombat);
-		CHECK(welcome->rules.downedCrawl);
+		CHECK(!welcome->rules.downedCrawl);
 		CHECK(!welcome->rules.realTimeVats);
 		CHECK(welcome->rules.shareGuestBuilds);
 		CHECK(welcome->rules.sharedStorage);

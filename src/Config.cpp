@@ -100,6 +100,9 @@ namespace Config
 		if (settings.sharedStorageTurnedOn) {
 			REX::INFO("Config: shared storage is on by default now; bSharedStorage = false in an older file is not taken as the host's choice");
 		}
+		if (SettleCrawl(settings)) {
+			REX::INFO("Config: crawling while down is on by default now; bDownedCrawl = false in an older file is not taken as the host's choice");
+		}
 
 		if (!Log::SetLevel(settings.logLevel)) {
 			REX::WARN("Config: sLogLevel '{}' is not info or debug; keeping {}", settings.logLevel, Log::Level());

@@ -41,7 +41,7 @@ TEST("session rules: an ini with none of the keys hosts with the defaults, which
 	CHECK(rules.reviveWindowMinutes == 0);
 	CHECK(rules.downCooldownSeconds == 0);
 	CHECK(!rules.reviveOutsideCombat);
-	CHECK(!rules.downedCrawl);
+	CHECK(rules.downedCrawl);  // on by default since 0.49.3, unless the host turns it off
 	CHECK(rules.realTimeVats);
 	CHECK(!rules.shareGuestBuilds);  // a guest's earlier building stays in their own game
 	CHECK(rules.sharedStorage);      // one copy of storage for everyone (0.45.0), unless the host turns it off
@@ -130,16 +130,50 @@ TEST("session rules: the host's bSaveOnDown makes an autosave on going down part
 	CHECK(HostRules::Summary(off) == "Host's rules: no revives, a lethal hit kills");
 }
 
-TEST("session rules: crawling while down is off by default, and the host's bDownedCrawl turns it on for the downed rules")
+TEST("session rules: crawling while down is on by default, and the host's bDownedCrawl turns it off for the downed rules")
 {
 	Config::Settings settings;
-	CHECK(!HostRules::FromSettings(settings).downedCrawl);
-	CHECK(!DownRules::Rules::From(HostRules::FromSettings(settings)).crawl);
-	settings.downedCrawl = true;
+	CHECK(HostRules::FromSettings(settings).downedCrawl);
+	CHECK(DownRules::Rules::From(HostRules::FromSettings(settings)).crawl);
+	settings.downedCrawl = false;
 	const auto rules = HostRules::FromSettings(settings);
-	CHECK(rules.downedCrawl);
-	CHECK(DownRules::Rules::From(rules).crawl);
-	CHECK(HostRules::Describe(rules).find("crawl=true") != std::string::npos);
+	CHECK(!rules.downedCrawl);
+	CHECK(!DownRules::Rules::From(rules).crawl);
+	CHECK(HostRules::Describe(rules).find("crawl=false") != std::string::npos);
+}
+
+TEST("session rules: crawling while down is turned on once in an older settings file, and a host who turned it off keeps it off")
+{
+	struct Loaded
+	{
+		Config::Settings settings;
+		bool             turnedOn = false;
+	};
+	const auto load = [](std::string_view a_text) {
+		Loaded loaded;
+		Config::Read(a_text, loaded.settings, [](bool, const std::string&) {});
+		loaded.turnedOn = Config::SettleCrawl(loaded.settings);
+		return loaded;
+	};
+	const auto fresh = load("bDownedCrawl = true\nbDownedCrawlChosen = true\n");
+	CHECK(fresh.settings.downedCrawl);
+	CHECK(!fresh.turnedOn);
+	// The old default written out, with the key an update appends and without it (a read-only file).
+	for (const auto text : { "bDownedCrawl = false\nbDownedCrawlChosen = false\n", "bDownedCrawl = false\n" }) {
+		const auto older = load(text);
+		CHECK(older.settings.downedCrawl);
+		CHECK(older.turnedOn);
+		CHECK(HostRules::FromSettings(older.settings).downedCrawl);
+	}
+	// Turned on by hand before the update.
+	const auto had = load("bDownedCrawl = true\nbDownedCrawlChosen = false\n");
+	CHECK(had.settings.downedCrawl);
+	CHECK(!had.turnedOn);
+	// Turned off since: it stays off, at every start.
+	const auto off = load("bDownedCrawl = false\nbDownedCrawlChosen = true\n");
+	CHECK(!off.settings.downedCrawl);
+	CHECK(!off.turnedOn);
+	CHECK(!HostRules::FromSettings(off.settings).downedCrawl);
 }
 
 TEST("session rules: the host's keys each set their rule, within the limits")

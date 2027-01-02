@@ -8155,7 +8155,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   80, where `HUDMenu.swf` takes it off itself. Only hidden, two clips played their two seconds each behind an empty shaded
   box. `NoticeHold::MayEnd` (tested) says when that is safe. The game's own line, "You can't continue fighting."
   (`sBleedingOutMessage`, given at +C83D38 in +C83990, ID 2230031), is left out of a down of ours (`Downed::GameLineHook`).
-- Crawling while down (`bDownedCrawl`, the host's rule, off by default; `DownRules::Crawl`, tested;
+- Crawling while down (`bDownedCrawl`, the host's rule, on by default since 0.49.3, and turned on once for an older settings file by `Config::SettleCrawl`; `DownRules::Crawl`, tested;
   `Downed::CrawlFrame`): down and waiting for help, the player's own movement input
   moves their own character in their own game: forward 40 units/s along the heading, back at half, and
   sideways turns the body 90°/s (the bleed-out camera gives no direction to go by). A frame counts for
@@ -8324,7 +8324,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   not made essential, so a lethal hit kills as it would alone. A fight is over 30 s after the player's last
   frame in combat (on the ground counts as in combat). The helper checks its own combat state for
   `bReviveOutOfCombat`. `bDownedCrawl` is the welcome's flag bit 16, added without a protocol version of
-  its own (off is what a game from before it does). The defaults are the behaviour before the rules.
+  its own (off is what a game from before it does). The defaults are the behaviour before the rules, but for the crawl.
   `bShareGuestBuilds` (the welcome's flag bit 8, which older builds neither set nor read, so the protocol
   version is unchanged) lets a guest's game report what its player built before the session
   (`BuiltWalk::Shares`; see Shared settlements). Rules that reach `Self` while the
