@@ -104,16 +104,22 @@ namespace RadiantRules
 		// it again at its end while its 20 isn't done (SF_Min01PrestonIntroTransiti 0006BA3F), so one not given yet can go: its stop
 		// (500) takes it off the Minutemen's list and nothing else.
 		Entry{ 0, 0x11B36E, "MinRecruit00", Share::kShared, true },
-		Entry{ 0, 0x098136, "MinRecruit01", Share::kShared },  // raider troubles
-		Entry{ 0, 0x099848, "MinRecruit02", Share::kShared },  // kidnapping (its 90, paying the ransom, is never set from a friend: StageRules)
-		Entry{ 0, 0x157CA5, "MinRecruit04", Share::kShared },  // clear a place
-		Entry{ 0, 0x186642, "MinRecruit07", Share::kShared },  // ghoul problem
+		// The others are rolled by each game for itself, and wait unoffered, so nearly every friend's game holds one of its own. Each
+		// one's stop (500) was read: it undoes the change of happiness its start made, takes it off the Minutemen's list, and nothing
+		// else but MinRecruit02's, which frees the captive and sends them home, and 09's, which deletes its refugees. One whose place
+		// was cleared before it was offered stays (EarnedAhead). The game keeps a stopping quest's 0x80 until no script of its stages
+		// runs any more (1.11.240: +8009C0, ID 2214223), so none of a stop's comes after the friend's run has started. Abernathy
+		// Farm's (03) has one settlement, so its targets never differ.
+		Entry{ 0, 0x098136, "MinRecruit01", Share::kShared, true },  // raider troubles
+		Entry{ 0, 0x099848, "MinRecruit02", Share::kShared, true },  // kidnapping (its 90, paying the ransom, is never set from a friend: StageRules)
+		Entry{ 0, 0x157CA5, "MinRecruit04", Share::kShared, true },  // clear a place
+		Entry{ 0, 0x186642, "MinRecruit07", Share::kShared, true },  // ghoul problem
 		Entry{ 0, 0x106F05, "MinRecruit03", Share::kShared },  // Abernathy Farm's locket: the satellite station's container (the locket made in each game's)
-		Entry{ 0, 0x15F03F, "MinRecruit05", Share::kShared },  // a hostile settlement to take, and its bosses
-		Entry{ 0, 0x15F040, "MinRecruit06", Share::kShared },
+		Entry{ 0, 0x15F03F, "MinRecruit05", Share::kShared, true },  // a hostile settlement to take, and its bosses
+		Entry{ 0, 0x15F040, "MinRecruit06", Share::kShared, true },
 		// A synth boss made at runtime at its dungeon's boss (its 200 the boss dead, its 400 the reward): the owner's
 		// stands in every game, as the Brotherhood's squire does (Entry::spawned).
-		Entry{ 0, 0x157577, "MinRecruit08", Share::kShared, false, true },
+		Entry{ 0, 0x157577, "MinRecruit08", Share::kShared, true, true },
 		// Refugees made at runtime (a collection its start creates, two to five of them enabled at random, the rest
 		// deleted, and their spokesman), who are to settle the hostile settlement the player clears, becoming its settlers
 		// at its 400 (WorkshopParent's AddActorToWorkshopPUBLIC on each living one of its own collection; the settlement
@@ -122,7 +128,7 @@ namespace RadiantRules
 		// none of its own (the collection can't be forced: the owner's are the owner's settlers, the copies a friend sees).
 		// Its 400 is set once in each game, the reward each player's own. Started by Preston's story event, as the synth
 		// boss's: never started again here (NOT_RESTARTED).
-		Entry{ 0, 0x164167, "MinRecruit09", Share::kShared, false, true },
+		Entry{ 0, 0x164167, "MinRecruit09", Share::kShared, true, true },
 		// Preston's requests from the player's own settlements.
 		Entry{ 0, 0x03DF95, "MinRadiantOwned02", Share::kShared },               // raiders
 		Entry{ 0, 0x03E0C1, "MinRadiantOwned03ChangeLocOnly", Share::kShared },  // kidnapping
@@ -518,6 +524,12 @@ namespace RadiantRules
 	inline constexpr std::array NOT_RESTARTED{
 		Filed{ 0, 0x02C59B },  // FFDiamondCity05: runs once, started by its giver's line alone
 		Filed{ 0, 0x0CF3E2 },  // BoSR04
+		Filed{ 0, 0x098136 },  // MinRecruit01, and the next five: the game rolls them itself as the days pass, by the same event
+		Filed{ 0, 0x099848 },  // MinRecruit02
+		Filed{ 0, 0x157CA5 },  // MinRecruit04
+		Filed{ 0, 0x15F03F },  // MinRecruit05
+		Filed{ 0, 0x15F040 },  // MinRecruit06
+		Filed{ 0, 0x186642 },  // MinRecruit07
 		Filed{ 0, 0x157577 },  // MinRecruit08
 		Filed{ 0, 0x164167 },  // MinRecruit09
 		Filed{ 2, 0x003E8A },  // DLC01MQPostQuestRadiantAssault01
@@ -2166,6 +2178,14 @@ namespace RadiantRules
 		});
 	}
 
+	// A Minutemen job whose targets are dealt with (its 200) before it was offered: its player cleared the place already and has
+	// the reward coming as soon as they are told, so it is never stopped for a friend's (Replaces is asked besides).
+	inline constexpr std::uint16_t RECRUIT_SUCCESS = 200;
+	inline bool EarnedAhead(const Entry& a_entry, std::span<const std::uint16_t> a_done)
+	{
+		return a_entry.file == 0 && a_entry.editorId.starts_with("MinRecruit") && std::ranges::contains(a_done, RECRUIT_SUCCESS);
+	}
+
 	// ---- Runs -------------------------------------------------------------------------------------
 
 	// One run of a radiant: the game that started it (its player id in the session) and its number there.
@@ -2176,6 +2196,81 @@ namespace RadiantRules
 
 		auto operator<=>(const Run&) const = default;
 	};
+
+	// Which games are known to hold each run: its origin's while it is here, and each that reported a stage of it (every game sends
+	// the stages of the runs it shares when somebody joins or loads).
+	class RunHolders
+	{
+	public:
+		void Note(const Run& a_run, std::uint32_t a_player)
+		{
+			if (a_player != 0) {
+				holders[a_run].insert(a_player);
+			}
+		}
+
+		void Left(std::uint32_t a_player)
+		{
+			std::erase_if(holders, [&](auto& a_entry) { return a_entry.second.erase(a_player) != 0 && a_entry.second.empty(); });
+		}
+
+		void Over(const Run& a_run) { holders.erase(a_run); }
+		void Clear() { holders.clear(); }
+
+		[[nodiscard]] std::size_t Count(const Run& a_run) const
+		{
+			const auto it = holders.find(a_run);
+			return it != holders.end() ? it->second.size() : 0;
+		}
+
+	private:
+		std::map<Run, std::set<std::uint32_t>> holders;
+	};
+
+	// Of two runs of one quest, the one a game takes where it may have either, by the same rule in every game: the one more games
+	// hold, then the lowest origin's, then its newest.
+	inline bool TakenFirst(const Protocol::RadiantStart& a_one, const Protocol::RadiantStart& a_other, const RunHolders& a_holders)
+	{
+		const auto key = [&](const Protocol::RadiantStart& a_start) {
+			return std::tuple{ ~a_holders.Count({ a_start.playerId, a_start.serial }), a_start.playerId, ~a_start.serial };
+		};
+		return key(a_one) < key(a_other);
+	}
+
+	// The starts in line that came while this game joined or loaded, each quest's in that order, in the places its starts had. (Those
+	// that come later stay as the server sent them, which is the same order in every game.)
+	template <class Line>
+	void OrderStarts(Line& a_line, const RunHolders& a_holders)
+	{
+		std::map<std::uint32_t, std::vector<std::size_t>> places;
+		for (std::size_t i = 0; i < a_line.size(); ++i) {
+			places[a_line[i].quest].push_back(i);
+		}
+		for (const auto& [quest, at] : places) {
+			std::vector<Protocol::RadiantStart> starts;
+			for (const auto i : at) {
+				starts.push_back(std::move(a_line[i]));
+			}
+			std::ranges::stable_sort(starts, [&](const auto& a_one, const auto& a_other) { return TakenFirst(a_one, a_other, a_holders); });
+			for (std::size_t i = 0; i < at.size(); ++i) {
+				a_line[at[i]] = std::move(starts[i]);
+			}
+		}
+	}
+
+	// Whether a game that holds a friend's run sends its start for them, to whoever lacks it: only once its owner isn't here. Not an
+	// attack (the host's alone), nor one whose actors its owner's game made (they left with it), nor one a trigger rolls.
+	inline bool SendsForOwner(const Entry* a_entry, bool a_ours, bool a_ownerHere)
+	{
+		return !a_ours && !a_ownerHere && !(a_entry && (a_entry->attack || a_entry->spawned || IsTriggered(a_entry->file, a_entry->quest)));
+	}
+
+	// Whether a friend's run turned down because one of this game's runs in its place is looked at again once that one is over: not an
+	// attack (it would come when theirs is fought), one a trigger rolls, or a quest that runs once.
+	inline bool LooksAgain(const Entry* a_entry, bool a_runOnce)
+	{
+		return !a_runOnce && !(a_entry && (a_entry->attack || IsTriggered(a_entry->file, a_entry->quest)));
+	}
 
 	// Whether a friend's new run of a quest (a_incoming) replaces this game's copy of an older run of theirs still running
 	// here. In a family whose runs end at their shutdown stage (StopsAtShutdown), a game runs one run of a quest at a time,

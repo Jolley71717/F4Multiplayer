@@ -74,6 +74,11 @@ namespace
 
 		void Frame(Time a_now)
 		{
+			for (const auto quest : waits.QuestsBehind()) {
+				if (!running.contains(quest) && !ours && !book.Knows(quest)) {
+					waits.Freed(quest, a_now);
+				}
+			}
 			if (line.empty()) {
 				if (const auto again = waits.Due(a_now)) {
 					line.push_back(*again);
@@ -90,11 +95,6 @@ namespace
 				return;
 			}
 			const bool runs = running.contains(start.quest) || ours;
-			if (waits.OursEnded(start.quest, run, runs)) {
-				book.Refuse(start.quest, run);
-				waits.Drop(start.quest, run);
-				return;
-			}
 			switch (book.OnStart(start.quest, run, runs, start.fills, a_now, start.fresh)) {
 			case RadiantRules::Answer::kStart:
 				break;
@@ -104,15 +104,12 @@ namespace
 						++tries;
 						refuses -= refuses > 0;
 						Fail(start, Cause::kLater, a_now);
-						waits.BesideOurs(start.quest, run);
 						return;
 					}
 					ours.reset();
 					break;
 				}
-				book.Refuse(start.quest, run);
-				waits.Drop(start.quest, run);
-				++differs;
+				differs += waits.Behind(start);
 				return;
 			default:
 				waits.Drop(start.quest, run);
@@ -395,7 +392,7 @@ TEST("radiant waits: a refused job is tried again after a rejoin, from its first
 	CHECK(refusing.running.contains(MOD_JOB));
 }
 
-TEST("radiant waits: a player who took the job themselves meanwhile keeps theirs, and the friend's is asked for no more")
+TEST("radiant waits: a player who took the job themselves meanwhile keeps theirs, and has the friend's once theirs is over")
 {
 	Party party;
 	auto& owner = party.Add(1);
@@ -406,8 +403,13 @@ TEST("radiant waits: a player who took the job themselves meanwhile keeps theirs
 	refusing.running[BASE_JOB] = { 10 };
 	party.Pass(3600s);
 	CHECK(refusing.tries == 1);
-	CHECK(refusing.waits.Size() == 0);
+	CHECK(refusing.waits.Size() == 1);
 	CHECK((refusing.running[BASE_JOB] == std::vector<std::uint16_t>{ 10 }));
+	refusing.running.erase(BASE_JOB);
+	party.Pass(5s);
+	CHECK(refusing.tries == 2);
+	CHECK(refusing.waits.Size() == 0);
+	CHECK(refusing.running.contains(BASE_JOB));
 }
 
 TEST("radiant waits: while the run's owner is away it isn't started, their next send of it brings it back, and a load told late doesn't stop it")
@@ -686,7 +688,7 @@ TEST("radiant waits: a friend's job that can't start yet where a run of ours was
 	}
 }
 
-TEST("radiant waits: a run of ours our player was given before the next try stays, and the friend's is asked for no more")
+TEST("radiant waits: a run of ours our player was given before the next try stays, and the friend's comes once it is over")
 {
 	Party party;
 	auto& owner = party.Add(1);
@@ -702,12 +704,16 @@ TEST("radiant waits: a run of ours our player was given before the next try stay
 	party.Pass(3600s);
 	CHECK(other.tries == 1);
 	CHECK(other.ours == true);
-	CHECK(other.waits.Size() == 0);
+	CHECK(other.waits.Size() == 1);
 	CHECK(!other.running.contains(BASE_JOB));
 	CHECK(other.differs == 1);  // told once for the run, a send of it after a join says nothing more
+	other.ours.reset();
+	party.Pass(5s);
+	CHECK(other.running.contains(BASE_JOB));
+	CHECK(other.differs == 1);
 }
 
-TEST("radiant waits: a run of ours that ended before the next try is not followed by the friend's")
+TEST("radiant waits: a run of ours that ended before the next try is followed by the friend's at that try")
 {
 	Party party;
 	auto& owner = party.Add(1);
@@ -721,9 +727,9 @@ TEST("radiant waits: a run of ours that ended before the next try is not followe
 	other.waits.Joined(party.now);
 	other.Hear(Party::StartOf(owner, BASE_JOB), party.now);
 	party.Pass(3600s);
-	CHECK(other.tries == 1);
+	CHECK(other.tries == 2);
 	CHECK(other.waits.Size() == 0);
-	CHECK(!other.running.contains(BASE_JOB));
+	CHECK(other.running.contains(BASE_JOB));
 }
 
 TEST("radiant waits: a death's job whose victim lives here waits, and starts once they are dead, a moment after")
@@ -828,8 +834,8 @@ TEST("radiant waits: RadiantSync asks again for a job our run stands in the way 
 {
 	const auto code = SourceTree::CodeOnly(SourceTree::Read("src/game/RadiantSync.cpp"));
 	CHECK(code.find("Failed(a_start, *cannot->cause, why);") != std::string::npos);
-	CHECK(code.find("waits.BesideOurs(a_start.quest, a_run);") != std::string::npos);
-	CHECK(code.find("waits.OursEnded(a_start.quest, run, running)") != std::string::npos);
+	CHECK(code.find("waits.Behind(a_start)") != std::string::npos);
+	CHECK(code.find("waits.Freed(id, now);") != std::string::npos);
 	CHECK(code.find("failed(RadiantWaits::Cause::kLater, lives);") != std::string::npos);
 	CHECK(code.find("RadiantRules::Replaced(a_older, a_start)") != std::string::npos);
 	CHECK(code.find("RadiantRules::Replaced(starting->start, a_start)") != std::string::npos);

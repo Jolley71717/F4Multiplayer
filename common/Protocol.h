@@ -4558,8 +4558,9 @@ namespace Protocol
 
 	// A radiant quest started in the sender's game (kReportRadiantStart, kRadiantStarted): the friends' games start
 	// the same quest with the same fills. One run of it is told apart by its origin's player id and a serial number
-	// that game picks (a radiant runs again and again). stages: those done already, ascending. playerId is ignored
-	// client -> server (the server stamps the sender, who is the origin). intro: how the job was given in the owner's
+	// that game picks (a radiant runs again and again). stages: those done already, ascending. playerId, client ->
+	// server: 0 for the sender's own run (the server stamps them, who is the origin), or a player who has left, whose run
+	// the sender's game holds and sends for them (taken only for a run the server has passed on: RadiantRuns.h). intro: how the job was given in the owner's
 	// game (RADIANT_INTRO_*: what a Minutemen settlement job's script keeps from its story event; 0 for every other
 	// quest, and until that script's handler has run: the run is sent again then).
 	inline constexpr std::uint8_t RADIANT_INTRO_PRESTON = 1;  // Preston offers the job (MinRecruitQuestScript.PrestonIntroOn)

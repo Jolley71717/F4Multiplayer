@@ -115,7 +115,7 @@ TEST("radiants: every faction's jobs at a settlement, a dungeon or a place are s
 		REQUIRE(entry != nullptr);
 		CHECK(entry->share == Share::kShared);
 		CHECK(entry->spawned);
-		CHECK(!entry->replace);
+		CHECK(entry->replace);  // one not offered yet gives way: it would wait for Preston without end
 		CHECK(!entry->attack);
 		CHECK(!Restarts(0, spawned));
 	}
@@ -234,8 +234,10 @@ TEST("radiants: a run here its player hasn't been given is stopped for a friend'
 	CHECK(!Replaces(0x00186C79, false, true, false));   // given here: ours goes on
 	CHECK(!Replaces(0x00150577, false, false, false));  // High Ground: left alone
 	CHECK(Replaces(BOSR05, false, false, false));
-	// The Minutemen's (their stop runs a stage of its own), and the radiants left alone or not radiants at all.
-	CHECK(!Replaces(MIN_RECRUIT01, false, false, false));
+	// The Minutemen's at a settlement: their stop's stage takes back what their start did (RADIANTS).
+	CHECK(Replaces(MIN_RECRUIT01, false, false, false));
+	CHECK(!Replaces(MIN_RECRUIT01, false, true, false));
+	// The radiants left alone or not radiants at all.
 	CHECK(!Replaces(MIN_OWNED01, false, false, false));
 	CHECK(!Replaces(MIN01, false, false, false));
 }

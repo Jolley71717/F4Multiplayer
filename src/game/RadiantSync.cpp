@@ -18,6 +18,7 @@
 #include "game/QuestSync.h"
 #include "game/RadiantRules.h"
 #include "game/RadiantWaits.h"
+#include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
 #include "game/StageLog.h"
@@ -120,6 +121,10 @@ namespace RadiantSync
 		std::vector<std::vector<std::uint8_t>> outgoing;
 		std::deque<Protocol::RadiantStart>     pending;  // friends' runs to start or compare here, in the order they came
 		RadiantWaits::List                     waits;    // friends' runs the game refused to start, asked again later
+		RadiantRules::RunHolders               runHolders;  // the games known to hold each run
+		// Just welcomed: the friends' games send their runs, which are taken in the order every game shares once all had the time.
+		constexpr auto                         JOIN_SETTLE = std::chrono::seconds(3);
+		std::optional<Clock::time_point>       settles;
 		RadiantWaits::LivingVictims            victims;  // ... of a death whose victim lived here when they came
 		std::set<std::uint32_t>                stopped;  // shared runs' quests seen stopped at the last poll: ended at this one
 		std::uint64_t                          session = 0;  // the session welcomed into last (0: none since another server)
@@ -2330,7 +2335,9 @@ namespace RadiantSync
 				Decline(a_start.quest, run, a_why);
 				return;
 			}
-			const auto cause = a_final ? RadiantWaits::Cause::kNever : a_cause;
+			// Ours runs again only where this game starts it again itself (RestartOwn).
+			const bool oursAgain = a_final && (!entry || RadiantRules::Restarts(entry->file, entry->quest));
+			const auto cause = oursAgain ? RadiantWaits::Cause::kNever : a_cause;
 			const auto answer = waits.Failed(a_start, cause, Clock::now());
 			if (cause == RadiantWaits::Cause::kNever) {
 				Decline(a_start.quest, run, a_why);
@@ -2340,9 +2347,7 @@ namespace RadiantSync
 					answer.next ? std::format("in {} s, and when somebody joins", answer.next->count()) : std::string{ "when somebody joins" });
 			}
 			if (answer.tell != RadiantWaits::Tell::kNothing) {
-				// What RestartOwn does next.
-				const bool ownRuns = a_final && a_cause == RadiantWaits::Cause::kLater && (!entry || RadiantRules::Restarts(entry->file, entry->quest));
-				TellFailed(quest, answer.tell, ownRuns);
+				TellFailed(quest, answer.tell, oursAgain && a_cause == RadiantWaits::Cause::kLater);
 			}
 		}
 
@@ -2866,7 +2871,6 @@ namespace RadiantSync
 				}
 				// Asked again later, ours running on. Each try comes through Process, which looks at ours anew.
 				Failed(a_start, *cannot->cause, why);
-				waits.BesideOurs(a_start.quest, a_run);
 				return;
 			}
 			Starting next{ a_start.quest, a_run, a_start };
@@ -2904,10 +2908,6 @@ namespace RadiantSync
 				return;
 			}
 			const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
-			if (waits.OursEnded(a_start.quest, run, running)) {
-				Decline(a_start.quest, run, "this game's own run of it, which stood in its place, has ended meanwhile");
-				return;
-			}
 			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now(), a_start.fresh);
 			if (answer == Answer::kStart && reloadMarks.TurnsDown(a_start.quest, run)) {
 				++orphanRerollsDeclined;
@@ -3012,10 +3012,17 @@ namespace RadiantSync
 					} else if (yielded) {
 						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
 						Replace(quest, a_start, run, FirstDecisive(mismatches), true, yieldedOurs);
-					} else if (entry && RadiantRules::Replaces(*entry, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0)) {
+					} else if (entry && RadiantRules::Replaces(*entry, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0) &&
+							   !RadiantRules::EarnedAhead(*entry, QuestStageLayout::Done(quest))) {
 						// A cache job of ours never taken: stopped as its family's are (what its 0 placed removed with it; its
 						// trigger, never turned off, left as it is), not by the console's stop alone, which would leave its actors.
 						Replace(quest, a_start, run, FirstDecisive(mismatches), StopsByTrigger(a_start.quest), true);
+					} else if (RadiantRules::LooksAgain(entry, (quest->data.flags & QUEST_RUN_ONCE) != 0)) {
+						if (waits.Behind(a_start)) {
+							REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' isn't shared here now: it runs here already with other targets ({}). Looked at again once that is over",
+								run.origin, run.serial, a_start.quest, QuestName(quest), FirstDecisive(mismatches));
+							TellDiffers(quest, false);
+						}
 					} else {
 						Decline(a_start.quest, run, std::format("it runs here already with other targets ({})", FirstDecisive(mismatches)));
 						TellDiffers(quest, entry && entry->attack);
@@ -3051,6 +3058,7 @@ namespace RadiantSync
 			REX::INFO("RadiantSync: sharing our run {} of {:08X} '{}' ({} fills, {} stage(s) done)", run.serial, id, QuestName(a_quest), start.fills.size(), done.size());
 		}
 
+		// a_run: ours, or a friend's who isn't here any more, sent for them (the server takes it only so).
 		void SendAgain(std::uint32_t a_quest, const Run& a_run)
 		{
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
@@ -3062,10 +3070,11 @@ namespace RadiantSync
 				done.erase(done.begin(), done.end() - Protocol::MAX_RADIANT_STAGES);
 			}
 			auto fills = FillsOf(quest);
-			if (Spawned(a_quest)) {
+			const bool ours = a_run.origin == self;
+			if (ours && Spawned(a_quest)) {
 				sentFills[a_quest] = fills;
 			}
-			outgoing.push_back(Protocol::Encode(Protocol::RadiantStart{ 0, a_quest, a_run.serial, std::move(fills), done, IntroToSend(quest), book.Fresh(a_quest) },
+			outgoing.push_back(Protocol::Encode(Protocol::RadiantStart{ ours ? 0 : a_run.origin, a_quest, a_run.serial, std::move(fills), done, IntroToSend(quest), ours && book.Fresh(a_quest) },
 				Protocol::MessageType::kReportRadiantStart));
 		}
 
@@ -3354,6 +3363,17 @@ namespace RadiantSync
 			return false;
 		}
 
+		// The runs here whose owner has left, sent for them to whoever lacks them. a_owner: one player's alone (0: all). Every game that
+		// holds one sends it, as none knows for sure who else does: a second send of a run does nothing.
+		void SendForOwners(std::uint32_t a_owner = 0)
+		{
+			for (const auto& [quest, run] : book.Shared()) {
+				if ((a_owner == 0 || run.origin == a_owner) && RadiantRules::SendsForOwner(RadiantSync::EntryOf(quest), run.origin == self, RemotePlayers::Has(run.origin))) {
+					SendAgain(quest, run);
+				}
+			}
+		}
+
 		// For friends whose games don't know our runs going (they joined, or loaded a save), or know a run shared here only
 		// as it was (this game loaded a save inside it, or came back): our runs' starts again, and the stages done here
 		// under each run shared here. A start of a run a game shares already sets only what is new there (its stages, each
@@ -3363,6 +3383,7 @@ namespace RadiantSync
 			for (const auto& [quest, run] : book.Ours(self)) {
 				SendAgain(quest, run);
 			}
+			SendForOwners();
 			for (const auto& [id, run] : book.Shared()) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
 				if (!quest || !(quest->data.flags & QUEST_RUNNING)) {
@@ -3880,6 +3901,8 @@ namespace RadiantSync
 	{
 		session = a_session;
 		book.Bind(a_session);
+		runHolders.Clear();
+		settles = Clock::now() + JOIN_SETTLE;
 		if (WorldSync::InWorld()) {
 			Adopt();  // otherwise once it is (Frame), or the load to come brings its own
 		}
@@ -3894,7 +3917,10 @@ namespace RadiantSync
 		// The same run sent again: their save kept it (RadiantRules::ReloadMarks). Taken as it arrives, not as its turn comes
 		// (Process waits while another start runs, or the player is paused or in a menu), so the re-send window (OrphanDue)
 		// never runs out on a send that came in time.
-		reloadMarks.Sent(a_start.quest, run, Clock::now());
+		if (RemotePlayers::Has(a_start.playerId)) {  // not one sent for an owner who has left
+			reloadMarks.Sent(a_start.quest, run, Clock::now());
+			runHolders.Note(run, a_start.playerId);
+		}
 		if (waits.Heard(a_start, Clock::now())) {
 			return;  // refused here before, and asked again in its time with what this send brings
 		}
@@ -3938,6 +3964,7 @@ namespace RadiantSync
 			if (a_stage.playerId != run.origin) {
 				return;
 			}
+			runHolders.Over(run);
 			const bool waited = waits.Drop(a_stage.quest, run);
 			victims.Forget(a_stage.quest, run);
 			const bool queued = std::erase_if(pending, [&](const Protocol::RadiantStart& a_start) { return a_start.quest == a_stage.quest && Run{ a_start.playerId, a_start.serial } == run; }) != 0;
@@ -3949,6 +3976,7 @@ namespace RadiantSync
 			}
 			return;
 		}
+		runHolders.Note(run, a_stage.playerId);
 		if (waits.Stage(a_stage.quest, run, a_stage.stage)) {
 			return;
 		}
@@ -3997,6 +4025,10 @@ namespace RadiantSync
 	void OnPlayerLeft(std::uint32_t a_playerId)
 	{
 		OwnerGone(a_playerId, "left");
+		runHolders.Left(a_playerId);
+		if (Enabled() && self != 0) {
+			SendForOwners(a_playerId);  // for a friend's game that waits with theirs
+		}
 	}
 
 	void OnPlayerReloaded(std::uint32_t a_playerId)
@@ -4337,6 +4369,14 @@ namespace RadiantSync
 			REX::INFO("RadiantSync: {:08X} '{}' stopped here; its shared run is over", id, QuestName(quest));
 		}
 
+		// A friend's run that waited for the end of one here (RadiantWaits::List::Behind).
+		for (const auto id : waits.QuestsBehind()) {
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+			if (quest && !(quest->data.flags & QUEST_RUNNING) && !book.Knows(id) && !(starting && starting->quest == id)) {
+				waits.Freed(id, now);
+			}
+		}
+
 		if (!Story::InOpening()) {
 			SweepHollow(now);  // a hollow job of ours is nobody's, in or out of a session
 		}
@@ -4361,8 +4401,15 @@ namespace RadiantSync
 
 		// Friends' runs, one at a time, with the game running (a start runs scripts). One refused before, its time come, after the
 		// new ones.
+		if (settles) {
+			if (now < *settles) {
+				return;
+			}
+			settles.reset();
+			RadiantRules::OrderStarts(pending, runHolders);
+		}
 		if (!starting && pending.empty() && !Paused()) {
-			if (auto again = waits.Due(now)) {
+			if (auto again = waits.Due(now, runHolders)) {
 				pending.push_back(std::move(*again));
 			}
 		}
@@ -4493,6 +4540,7 @@ namespace RadiantSync
 		reloadMarks.Clear();
 		outgoing.clear();
 		session = 0;
+		runHolders.Clear();
 	}
 
 	void Rebaseline()
@@ -4512,6 +4560,7 @@ namespace RadiantSync
 		pending.clear();
 		waits.EndSession();
 		victims.Clear();
+		settles = Clock::now() + JOIN_SETTLE;  // the friends send their runs again for a load too
 		book.Reloaded();
 		seenStopped.clear();
 		followed.Reset();  // a friend's run the save shares again is followed again when their game sends it (kTake)
