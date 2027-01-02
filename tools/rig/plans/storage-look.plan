@@ -36,7 +36,7 @@ expect exit 0 -- check: a box with the friend's own gun in it is left alone by a
 
 step shut
 run repro/storage-look.sh shut
-expect exit 0 -- check: a look at a box shut to them says nothing; A and the menu say it
+expect exit 0 -- check: a look at a box shut to them says nothing and A moves nothing; X says it
 
 step cost
 run repro/storage-look.sh cost

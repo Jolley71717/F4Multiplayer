@@ -4,7 +4,7 @@
 #   look   the friend looks at it: both guns and the ammo are in their copy; looks away: nothing is; looks again: back
 #   take   A on the list takes the first row once; then another A and away in the same moment: taken once too
 #   own    a gun of the friend's own in their copy: three looks open no view, and it lies there untouched
-#   shut   the box shut to them: a look says nothing and shows nothing, A says it, and so does the menu
+#   shut   the box shut to them: a look says nothing and shows nothing, A has nothing to take, X (the menu) says it
 #   save   the friend saves while the list shows the box, and loads that save alone: nothing of the host's is in it
 #   cost   what the look costs each frame with no list up (read, not judged)
 #   clean  the box, the guns and the rule as before
