@@ -430,3 +430,9 @@ TerminalSwitch_Unshared.cfg       TerminalSwitch 2   violates WorksAtRest
 TerminalSwitch_OldUntold.cfg      TerminalSwitch 2   violates WorksAtRest
 TerminalSwitch_Early.cfg          TerminalSwitch 2   violates LooksRight
 TerminalSwitch_GlobalFirst.cfg    TerminalSwitch 2   violates NeverStranded
+NpcLoan_Fixed.cfg                 NpcLoan        20  pass
+NpcLoan_Fixed3.cfg                NpcLoan        40  pass
+NpcLoan_NoLoan.cfg                NpcLoan        5   violates SharedOnce
+NpcLoan_NoGiveBack.cfg            NpcLoan        5   violates LentForAnEffect
+NpcLoan_NoAskAgain.cfg            NpcLoan        5   violates CalmIsRun
+NpcLoan_NoDeath.cfg               NpcLoan        5   violates DeadAtMaker
