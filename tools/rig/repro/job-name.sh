@@ -1,7 +1,7 @@
 #!/bin/bash
 # job-name.sh: the notice that a friend's job isn't shared names the job whole, with the friend's place (issue 1575).
 #   1. Out of the session, each player gets Clearing the Way (MinRecruit05, 0015F03F) for a settlement of their own: the host for
-#      Tenpines Bluff, the friend for Finch Farm (by command: the reset, dev `radiantstart`, and its 50, which shows the objective).
+#      Tenpines Bluff, the friend for Abernathy Farm (by command: the reset, dev `radiantstart`, and its 50, which shows the objective).
 #   2. The friend joins. Their HUD is read once a second for $LOOK s.
 # REPRO: NO when the notice reads "Clearing the Way for Tenpines Bluff is not shared with you ...", YES when it lacks that place.
 # VOID when the jobs did not start, or no notice came.
@@ -9,7 +9,8 @@ cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 . "$RIG/rigops.sh" 2>/dev/null
 REPRO_YES_EXIT=1
-JOB=0015F03F; HOSTS=0009B1AC; FRIENDS=0009B19D; DANGER=001654BD; PLACE="Tenpines Bluff"; LOOK=${LOOK:-90}
+# (Finch Farm will not do for the friend: Out of the Fire, DN121, holds its workbench, and the job has to have it to itself)
+JOB=0015F03F; HOSTS=0009B1AC; FRIENDS=0006F5C5; DANGER=001654BD; PLACE="Tenpines Bluff"; LOOK=${LOOK:-90}
 run_cap 600
 need_session
 joined() { dc vm 'net status' | grep -q 'status=joined'; }
@@ -26,10 +27,10 @@ for w in host vm; do
 done
 sleep 10
 for w in host vm; do wait_ingame $w 60 || verdict VOID "the $w never got to their settlement"; done
-say "set-up: the host at Tenpines Bluff, the friend at Finch Farm, each their own (console)"
+say "set-up: the host at Tenpines Bluff, the friend at Abernathy Farm, each their own (console)"
 for w in host vm; do
 	# Besides the settlement: who speaks for it, and the place to clear (Croup Manor), which the game else picks by the player's level
-	[ $w = host ] && { b=$HOSTS; who=0009B1AB; } || { b=$FRIENDS; who=00045C34; }
+	[ $w = host ] && { b=$HOSTS; who=0009B1AB; } || { b=$FRIENDS; who=0006D3A2; }
 	dc $w "console resetquest $JOB" >/dev/null; sleep 2
 	say "$w: radiantstart for $b: $(dc $w "radiantstart $JOB $b - 9=$b 6=$who 20=$DANGER")"; sleep 3
 	dc $w "console setstage $JOB 50" >/dev/null
