@@ -12,7 +12,7 @@
 namespace
 {
 	using namespace SwitchLook;
-	using Power = WorkshopPower::Told;
+	using PowerTold = WorkshopPower::Told;
 
 	const Key               SWITCH{ 2, 0xFF000A01 };
 	const Key               OTHER{ 2, 0xFF000A02 };
@@ -27,7 +27,7 @@ namespace
 		bool                knowsOpen = false;      // a door's graph: Open and Close
 		bool                darkRefuses = false;    // takes nothing until it is powered
 		bool                powerAwaited = false;
-		Power               power = Power::kNothing;
+		PowerTold           power = PowerTold::kNothing;
 	};
 
 	struct Game
@@ -38,12 +38,12 @@ namespace
 		std::uintptr_t      Graph(const Key& a_key) { return copies[a_key].graph; }
 		std::optional<bool> Open(const Key& a_key) { return copies[a_key].open; }
 		bool                PowerAwaited(const Key& a_key) { return copies[a_key].powerAwaited; }
-		Power               Power(const Key& a_key, std::uintptr_t) { return copies[a_key].power; }
+		PowerTold           Power(const Key& a_key, std::uintptr_t) { return copies[a_key].power; }
 		bool                Tell(const Key& a_key, std::string_view a_event)
 		{
 			told.emplace_back(a_event);
 			auto& copy = copies[a_key];
-			if (copy.darkRefuses && copy.power != Power::kPowered) {
+			if (copy.darkRefuses && copy.power != PowerTold::kPowered) {
 				return false;
 			}
 			const bool off = a_event == (copy.knowsOpen ? "Open" : "TurnOff");
@@ -139,7 +139,7 @@ TEST("switch look: a new graph is shown its power first, but not waited for with
 	g.copies[SWITCH] = { .open = true, .powerAwaited = true };
 	Run(m, g, now, 1s);
 	CHECK(g.told.empty());
-	g.copies[SWITCH].power = Power::kUnpowered;
+	g.copies[SWITCH].power = PowerTold::kUnpowered;
 	Run(m, g, now, 1s);
 	CHECK(g.copies[SWITCH].off);
 
@@ -157,22 +157,22 @@ TEST("switch look: one that won't turn off is asked a few times, and again when 
 	Game   g;
 	auto   now = START;
 	m.Track(SWITCH);
-	g.copies[SWITCH] = { .open = true, .darkRefuses = true, .power = Power::kUnpowered };
+	g.copies[SWITCH] = { .open = true, .darkRefuses = true, .power = PowerTold::kUnpowered };
 	Run(m, g, now, 60s);
 	CHECK(g.told.size() == 2u * MAX_TRIES);
 	CHECK(m.Refused() == 1u);
 	CHECK(m.Shows(SWITCH) == false);
 
-	g.copies[SWITCH].power = Power::kPowered;
+	g.copies[SWITCH].power = PowerTold::kPowered;
 	Run(m, g, now, 1s);
 	CHECK(g.copies[SWITCH].off);
 	CHECK(m.Shows(SWITCH) == true);
 
 	// Shown, its power going and coming (a save's hush does that to every copy) moves no lever.
 	g.told.clear();
-	g.copies[SWITCH].power = Power::kUnpowered;
+	g.copies[SWITCH].power = PowerTold::kUnpowered;
 	Run(m, g, now, 1s);
-	g.copies[SWITCH].power = Power::kPowered;
+	g.copies[SWITCH].power = PowerTold::kPowered;
 	Run(m, g, now, 1s);
 	CHECK(g.told.empty());
 }
