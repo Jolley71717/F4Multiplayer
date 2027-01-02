@@ -3,6 +3,7 @@
 #include "Redact.h"
 #include "steam/MessageDrain.h"
 
+#include <atomic>
 #include <random>
 
 namespace SteamTransport
@@ -38,6 +39,16 @@ namespace SteamTransport
 			kRestart,
 		};
 
+		// Which answer of Steam's (EResult) a message was refused with, for the log: no more than 40 lines, as a connection that is gone
+		// refuses each one.
+		void SayRefused(SteamApi::SteamId a_to, int a_result, int a_channel, std::size_t a_size, bool a_reliable)
+		{
+			static std::atomic<int> said{ 0 };
+			if (said.load() < 40 && said.fetch_add(1) < 40) {
+				REX::WARN("Steam: refused a message to {} with result {} ({} bytes, channel {}, {})", Redact::Alias(a_to), a_result, a_size, a_channel, a_reliable ? "reliable" : "unreliable");
+			}
+		}
+
 		Answer SendTo(const SteamApi::Api* a_api, SteamApi::SteamId a_to, int a_channel, std::span<const std::uint8_t> a_data, bool a_reliable, Broken a_broken = Broken::kRefuse)
 		{
 			if (a_data.empty()) {
@@ -49,12 +60,14 @@ namespace SteamTransport
 			const auto identity = SteamApi::IdentityOf(a_to);
 			const int  flags = (a_broken == Broken::kRestart ? SteamApi::SEND_AUTO_RESTART_BROKEN_SESSION : 0) |
 			                  (a_reliable ? SteamApi::SEND_RELIABLE : SteamApi::SEND_UNRELIABLE | SteamApi::SEND_NO_NAGLE);
-			switch (a_api->SendMessageToUser(a_api->messages, &identity, a_data.data(), static_cast<std::uint32_t>(a_data.size()), flags, a_channel)) {
+			const int  result = a_api->SendMessageToUser(a_api->messages, &identity, a_data.data(), static_cast<std::uint32_t>(a_data.size()), flags, a_channel);
+			switch (result) {
 			case SteamApi::RESULT_OK:
 				return Answer::kTaken;
 			case SteamApi::RESULT_LIMIT_EXCEEDED:
 				return Answer::kFull;
 			default:
+				SayRefused(a_to, result, a_channel, a_data.size(), a_reliable);
 				return Answer::kRefused;
 			}
 		}
