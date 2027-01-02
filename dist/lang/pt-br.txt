@@ -20,6 +20,7 @@ session.file_other_save = Multijogador: a sessão co-op salva é de outro save, 
 session.file_rename_failed = Multijogador: não foi possível renomear o arquivo da sessão co-op salva (o log diz o motivo)
 session.banned = Multijogador: o anfitrião baniu você da sessão
 session.disconnected = Multijogador: desconectado
+session.too_slow = Multijogador: a conexão estava lenta demais para tudo o que havia para enviar e foi encerrada. Entrando de novo.
 session.leaving = Devolvendo suas coisas dos contêineres compartilhados antes de sair (aperte de novo para sair já)
 session.stopping = Devolvendo aos seus amigos as coisas deles dos contêineres compartilhados antes de parar (aperte de novo para parar já)
 session.hosting_cant_join = Multijogador: você está hospedando, então não pode entrar no jogo de amigos. Escolha primeiro Parar de hospedar no menu {key}.

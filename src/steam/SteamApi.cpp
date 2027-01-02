@@ -196,6 +196,9 @@ namespace SteamApi
 		if (!Resolve(module, "SteamAPI_ISteamNetworkingUtils_SetConfigValue", api.SetConfigValue)) {
 			api.SetConfigValue = nullptr;  // Steam.cpp's SetRelayOnly checks this one
 		}
+		if (!Resolve(module, "SteamAPI_ISteamNetworkingUtils_GetConfigValue", api.GetConfigValue)) {
+			api.GetConfigValue = nullptr;  // Steam.cpp's SetSendBuffer checks this one
+		}
 
 		Accessor userStats{};
 		const bool achievements = Resolve(module, "SteamAPI_SteamUserStats_v012", userStats) &&

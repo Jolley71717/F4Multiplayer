@@ -21,6 +21,7 @@ session.file_other_save = Multiplayer: la sessione co-op salvata è di un altro 
 session.file_rename_failed = Multiplayer: non è stato possibile rinominare il file della sessione co-op salvata (il log spiega perché)
 session.banned = Multiplayer: l'host ti ha bandito dalla sessione
 session.disconnected = Multiplayer: disconnesso
+session.too_slow = Multiplayer: la connessione era troppo lenta per tutto ciò che c'era da inviare ed è stata chiusa. Nuovo accesso alla partita in corso.
 session.leaving = Le tue cose nei contenitori condivisi ti vengono restituite, poi esci (premi di nuovo per uscire subito)
 session.stopping = I tuoi amici riavranno le loro cose dai contenitori condivisi, poi la sessione si ferma (premi di nuovo per fermarla subito)
 session.hosting_cant_join = Multiplayer: stai ospitando, quindi non puoi unirti agli amici. Scegli prima Smetti di ospitare nel menu {key}.
