@@ -33,6 +33,7 @@ namespace Config
 		{ "sQuests", "story" },           // an older file: nothing changes unasked
 		{ "bMoreQuestsAsked", "false" },  // an older file: its host is asked once
 		{ "bSharedStorageChosen", "false" },  // an older file: shared storage is turned on once (SettleStorage)
+		{ "bDownedCrawlChosen", "false" },    // an older file: crawling while down is turned on once (SettleCrawl)
 	};
 
 	// What Read says of a line: a_warn for a value it could not use, otherwise a note.
@@ -106,6 +107,18 @@ namespace Config
 		if (a_settings.sharedStorageTurnedOn) {
 			a_settings.sharedStorage = true;
 		}
+	}
+
+	// Crawling while down is on by default since 0.49.3, and settled the same way: off in an older file is the old default,
+	// not the host's choice. Whether it was turned on here, for the log. The host is not told: a player who goes down is
+	// told that they can crawl.
+	inline bool SettleCrawl(Settings& a_settings)
+	{
+		const bool turnedOn = !a_settings.downedCrawlChosen && !a_settings.downedCrawl;
+		if (turnedOn) {
+			a_settings.downedCrawl = true;
+		}
+		return turnedOn;
 	}
 
 	// Reads a_text ("key = value" lines; '#' or ';' start a comment) into a_settings: a key it has sets its setting,
@@ -219,6 +232,8 @@ namespace Config
 				a_settings.reviveOutOfCombat = detail::ParseBool(value);
 			} else if (key == "bDownedCrawl") {
 				a_settings.downedCrawl = detail::ParseBool(value);
+			} else if (key == "bDownedCrawlChosen") {
+				a_settings.downedCrawlChosen = detail::ParseBool(value);
 			} else if (key == "bRealTimeVats") {
 				a_settings.realTimeVats = detail::ParseBool(value);
 			} else if (key == "bGroupVatsSlowdown") {

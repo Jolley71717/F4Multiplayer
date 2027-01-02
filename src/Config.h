@@ -219,7 +219,10 @@ namespace Config
 		std::uint32_t reviveWindowMinutes = 0;     // that window; 0 = per fight
 		std::uint32_t reviveCooldownSeconds = 0;   // helped up, a lethal hit within this long kills instead of downing
 		bool          reviveOutOfCombat = false;   // friends can help only while they are not in a fight
-		bool          downedCrawl = false;         // down, a player crawls slowly with their movement keys (experimental)
+		bool          downedCrawl = true;          // down, a player crawls slowly with their movement keys
+		// Whether downedCrawl in the file is the host's own choice (bDownedCrawlChosen, written by the mod). A file from before
+		// 0.49.3 has "false", the default then, written out, and lacks this key: SettleCrawl (ConfigRead.h) turns it on, once.
+		bool downedCrawlChosen = false;
 		// In a session, VATS runs in real time, as in Fallout 76, instead of slowing the world almost to a stop.
 		bool realTimeVats = true;
 		// While anyone in the session is in VATS, every game runs at groupVatsSpeed (game/VatsTime.h): everyone sees the

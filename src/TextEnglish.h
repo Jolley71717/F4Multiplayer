@@ -771,7 +771,7 @@ namespace Text
 		{ "menu.revive_out_of_combat", "Help only out of combat" },
 		{ "menu.revive_out_of_combat_what", "friends can help you up only while they are not fighting (host's setting, at once)" },
 		{ "menu.downed_crawl", "Crawl while down" },
-		{ "menu.downed_crawl_what", "experimental: a downed player crawls slowly with the movement keys (host's setting, at once)" },
+		{ "menu.downed_crawl_what", "a downed player crawls slowly with the movement keys (host's setting, at once)" },
 		{ "menu.group_restart", "Start again together" },
 		{ "menu.group_restart_what", "with everybody down, you all get up again at the last safe spot instead of loading a save (host's setting, at once)" },
 		{ "menu.save_on_down", "Save when downed" },

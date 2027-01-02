@@ -1017,10 +1017,10 @@ namespace Protocol
 		std::uint16_t reviveWindowMinutes = 0;    // that window; 0 = per fight (iReviveWindowMinutes)
 		std::uint16_t downCooldownSeconds = 0;    // helped up, a lethal hit within this long kills (iReviveCooldownSeconds)
 		bool          reviveOutsideCombat = false;  // friends can only help while they are not in a fight (bReviveOutOfCombat)
-		// A downed player can crawl slowly with their movement keys while they wait (bDownedCrawl; experimental, off).
+		// A downed player can crawl slowly with their movement keys while they wait (bDownedCrawl; on by default since 0.49.3).
 		// Welcome flag bit 16, with no version of its own: a game from before it ignores the bit and does not crawl,
 		// which moves nobody but its own player.
-		bool          downedCrawl = false;
+		bool          downedCrawl = true;
 
 		// Time (src/game/RealTime.h): in a session, VATS runs in real time instead of slowing the game.
 		bool realTimeVats = true;  // VATS (bRealTimeVats)

@@ -2728,9 +2728,9 @@ TEST("downed crawl: the rule off means no crawl")
 	REQUIRE(game.self.Now() == Phase::kDown);
 	CHECK(!game.self.MayCrawl());
 	CHECK(!Crawl::Wanted(Pushing(game.self, 1.0f, 1.0f)).Any());
-	// The default rules, as before there was a crawl: off.
+	// Out of a session there is none. A session has it unless its host turned it off.
 	CHECK(!DownRules::Rules{}.crawl);
-	CHECK(!DownRules::Rules::From(Protocol::SessionRules{}).crawl);
+	CHECK(DownRules::Rules::From(Protocol::SessionRules{}).crawl);
 }
 
 TEST("downed crawl: a friend's stand-in within help range stops the crawl, and it resumes once they go")

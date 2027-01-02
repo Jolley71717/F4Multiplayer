@@ -347,7 +347,7 @@ host: choose *Stop hosting*, then *Host a session* again.
   `--per-player-loot`.
 - The rules for going down: `bRevive` (true), `iBleedOutSeconds` (45), `fReviveSeconds` (2.0), `iReviveHealth` (30),
   `iMaxRevives` (0, no limit), `iReviveWindowMinutes` (0, per fight), `iReviveCooldownSeconds` (0),
-  `bReviveOutOfCombat` (false), `bDownedCrawl` (false), `bGroupRestart` (true) and `bSaveOnDown` (false). Guests play by the host's. See
+  `bReviveOutOfCombat` (false), `bDownedCrawl` (true), `bGroupRestart` (true) and `bSaveOnDown` (false). Guests play by the host's. See
   [Going down](#going-down).
 - `sNpcLevel` (average): the level every game builds leveled enemies at (raiders, ghouls, bloatflies, legendaries),
   so you all meet the same ones. `average` is the average level of the players in the session now (it changes as
@@ -544,9 +544,9 @@ the time to bleed out (`iBleedOutSeconds`), to help up (`fReviveSeconds`), the h
 changed any of these, joiners are told the rules as they join, and the F1 menu shows them. The HUD
 tells you how many revives you have left. The dedicated server takes the same rules as options (`--bleed-out`,
 `--revive-seconds`, `--revive-health`, `--max-revives`, `--revive-window`, `--revive-cooldown`,
-`--revive-out-of-combat`, `--no-revive`, `--downed-crawl`, `--no-group-restart`, `--save-on-down`).
+`--revive-out-of-combat`, `--no-revive`, `--no-downed-crawl`, `--no-group-restart`, `--save-on-down`).
 
-The host can also let downed players crawl (`bDownedCrawl = true`; experimental, off by default):
+Downed players can crawl (`bDownedCrawl`, on by default, the host's choice):
 while down, forward and back crawl slowly and left and right turn you, so you can reach a friend or
 cover before you bleed out. Walls, ledges and steep ground stop you, and so does a friend right next
 to you, so their help isn't broken. Your friends see you drag yourself along the ground.
