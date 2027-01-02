@@ -4,10 +4,12 @@
 
 #include "PlayerGame.h"
 
+#include "game/LinkOutbox.h"
 #include "SessionBack.h"
 #include "game/CopyRevive.h"
 #include "game/DoorShare.h"
 #include "game/SessionDeaths.h"
+#include "game/StageLog.h"
 #include "game/WentBack.h"
 
 #include <cstring>
@@ -418,4 +420,276 @@ TEST("went back: a raider killed since the save is not dead for the friend any m
 	const CopyRevive::Facts facts{ .deadHere = true, .deadForUs = dead.Contains(RAIDER), .runsElsewhere = hosts, .heardAlive = true, .heardNow = true };
 	CHECK(book.Judge(RAIDER, facts, t) == CopyRevive::Verdict::kWait);
 	CHECK(book.Judge(RAIDER, facts, t + CopyRevive::DEAD_FOR) == CopyRevive::Verdict::kRaise);
+}
+
+namespace
+{
+	using WentBack::Failed;
+	using std::chrono::minutes;
+	using std::chrono::seconds;
+	constexpr std::uint32_t NEEDS = 0x000502AC;
+	constexpr std::uint32_t OTHER = 0x000502AD;
+	const WentBack::Time    DAY{ std::chrono::hours(1000) };
+	const WentBack::Clock::time_point T0{ std::chrono::hours(1) };
+	const WentBack::Clock::time_point SETTLED = T0 + WentBack::Failures::SETTLE;
+	using Failing = std::optional<std::vector<std::uint16_t>>;
+	constexpr auto STILL = [](std::uint32_t a_quest) { return Failing{ { static_cast<std::uint16_t>(a_quest == NEEDS ? 500 : a_quest == OTHER ? 900 : 50) } }; };
+
+	std::vector<Protocol::QuestStage> Stages(std::size_t a_count)
+	{
+		std::vector<Protocol::QuestStage> stages;
+		for (std::size_t i = 0; i < a_count; ++i) {
+			stages.push_back({ static_cast<std::uint32_t>(0x1000 + i), 10, 0 });
+		}
+		return stages;
+	}
+}
+
+TEST("went back: the failures the session went back before are found once its list is whole, the earliest first, and given once")
+{
+	WentBack::Failures failures;
+	failures.OnWelcome(1, false, T0);
+	failures.Done(NEEDS, 500, DAY + minutes(5));
+	failures.Had(NEEDS, 500);
+	failures.Done(OTHER, 900, DAY + minutes(2));
+	failures.Had(OTHER, 900);
+	failures.Done(0x77, 50, DAY);  // never the session's: failed while playing alone
+	CHECK(!failures.Take(T0, STILL));  // nothing went back
+
+	failures.OnWelcome(1, true, T0);
+	CHECK(!failures.Take(T0, STILL));  // the list is still to come
+	failures.Listed(Stages(Protocol::WORLD_STATE_CHUNK), T0);
+	CHECK(!failures.Take(SETTLED, STILL));  // a full packet: more may follow
+	failures.Listed(Stages(3), T0);
+	CHECK(!failures.Take(T0 + seconds(1), STILL));
+	const auto undone = failures.Take(SETTLED, STILL);
+	REQUIRE(undone);
+	CHECK((*undone == std::vector<Failed>{ { OTHER, 900, DAY + minutes(2) }, { NEEDS, 500, DAY + minutes(5) } }));
+	CHECK(!failures.Take(SETTLED + seconds(2), STILL));
+
+	failures.OnWelcome(1, true, T0);  // once more: each was asked about already
+	failures.Listed(Stages(1), T0);
+	const auto again = failures.Take(SETTLED, STILL);
+	REQUIRE(again);
+	CHECK(again->empty());
+}
+
+TEST("went back: a failure the session still has, one not failed here any more and one the world was loaded with are left alone")
+{
+	WentBack::Failures failures;
+	failures.OnWelcome(1, false, T0);
+	failures.Done(NEEDS, 500, DAY);
+	failures.Had(NEEDS, 500);
+	failures.Had(OTHER, 900);  // done as the world was loaded: no time
+	failures.OnWelcome(1, true, T0);
+	failures.Had(NEEDS, 500);  // in the list
+	failures.Listed(Stages(1), T0);
+	const auto kept = failures.Take(SETTLED, STILL);
+	REQUIRE(kept);
+	CHECK(kept->empty());
+
+	failures.OnWelcome(1, true, T0);
+	failures.Listed(Stages(1), T0);
+	const auto started = failures.Take(SETTLED, [](std::uint32_t) { return Failing{}; });
+	REQUIRE(started);
+	CHECK(started->empty());
+}
+
+TEST("went back: a list cut off by a lost link counts for nothing, one that never ends is taken after a while, and a load or another session ends it")
+{
+	WentBack::Failures failures;
+	failures.OnWelcome(1, false, T0);
+	failures.Done(NEEDS, 500, DAY);
+	failures.Had(NEEDS, 500);
+	failures.OnWelcome(1, true, T0);
+	failures.Listed(Stages(1), T0);
+	failures.OnWelcome(1, false, T0 + seconds(5));  // joined again before anyone looked
+	CHECK(!failures.Take(T0 + seconds(5), STILL));
+	failures.Listed(Stages(Protocol::WORLD_STATE_CHUNK), T0);
+	CHECK(!failures.Take(T0 + seconds(30), STILL));
+	const auto late = failures.Take(T0 + seconds(5) + WentBack::Failures::LIST_WITHIN, STILL);
+	REQUIRE(late);
+	CHECK(late->size() == 1);
+
+	WentBack::Failures loaded;
+	loaded.OnWelcome(1, false, T0);
+	loaded.Done(NEEDS, 500, DAY);
+	loaded.Had(NEEDS, 500);
+	loaded.OnWelcome(1, true, T0);
+	loaded.OnLoad();
+	loaded.Listed(Stages(1), T0);
+	CHECK(!loaded.Take(T0 + minutes(1), STILL));
+
+	WentBack::Failures other;
+	other.OnWelcome(1, false, T0);
+	other.Done(NEEDS, 500, DAY);
+	other.Had(NEEDS, 500);
+	other.OnWelcome(1, true, T0);
+	other.OnWelcome(2, false, T0);
+	other.Listed(Stages(1), T0);
+	CHECK(!other.Take(T0 + minutes(1), STILL));
+}
+
+TEST("went back: the save offered is the newest of this world from before the failure")
+{
+	using WentBack::Save;
+	const auto              loadedAt = DAY;
+	const Save              loaded{ "Save7", DAY - minutes(60) };
+	const std::vector<Save> saves{ { "Save9", DAY + minutes(20) }, loaded, { "Quicksave0", DAY + minutes(9) }, { "Save8", DAY + minutes(4) }, { "Elsewhere", DAY - minutes(1) } };
+	CHECK((WentBack::Before(saves, loaded, loadedAt, DAY + minutes(10)) == Save{ "Quicksave0", DAY + minutes(9) }));
+	CHECK((WentBack::Before(saves, loaded, loadedAt, DAY + minutes(9) + seconds(5)) == Save{ "Save8", DAY + minutes(4) }));  // too close to it
+	CHECK(WentBack::Before(saves, loaded, loadedAt, DAY + minutes(2)) == loaded);  // not the other one from before the load
+	CHECK(!WentBack::Before(saves, std::nullopt, loadedAt, DAY + minutes(2)));     // a new game
+	CHECK((!WentBack::Before(saves, Save{ "Quicksave0", DAY - minutes(60) }, loadedAt, DAY + minutes(2))));  // written over since
+}
+
+TEST("went back: one box for all the failures, once the player has been calm for a moment, and only its own yes loads")
+{
+	using WentBack::Offer;
+	Offer offer;
+	CHECK(!offer.Show(T0, true));
+	offer.Ask({ { NEEDS, 500, DAY + minutes(5) } });
+	offer.Ask({ { OTHER, 900, DAY } });  // gone back again before it was up
+	CHECK(offer.All().front().quest == OTHER);
+	CHECK(!offer.Show(T0, true));
+	CHECK(!offer.Show(T0 + seconds(2), false));  // a fight
+	CHECK(!offer.Show(T0 + seconds(4), true));
+	CHECK(!offer.Show(T0 + seconds(6), true));
+	CHECK(offer.Show(T0 + seconds(7), true));
+	CHECK(!offer.Show(T0 + seconds(8), true));  // once
+	const auto serial = offer.Serial();
+	CHECK(!offer.Answer(serial + 1, Offer::LOAD));
+	CHECK(offer.Shown());
+	CHECK(offer.Answer(serial, Offer::LOAD));
+	CHECK(!offer.Open());
+	CHECK(!offer.Answer(serial, Offer::LOAD));
+
+	offer.Ask({ { NEEDS, 500, DAY } });
+	static_cast<void>(offer.Show(T0, true));
+	REQUIRE(offer.Show(T0 + seconds(3), true));
+	CHECK(!offer.Answer(offer.Serial(), Offer::KEEP_PLAYING));
+	CHECK(!offer.Open());
+
+	// Gone back once more while the box is up: its own yes still loads, and after a no one box asks about all.
+	for (const bool load : { true, false }) {
+		Offer twice;
+		twice.Ask({ { NEEDS, 500, DAY } });
+		static_cast<void>(twice.Show(T0, true));
+		REQUIRE(twice.Show(T0 + seconds(3), true));
+		twice.Ask({ { OTHER, 900, DAY + minutes(5) } });
+		CHECK(twice.All().size() == 1);
+		CHECK(twice.Answer(twice.Serial(), load ? Offer::LOAD : Offer::KEEP_PLAYING) == load);
+		CHECK(twice.Open() == !load);
+		CHECK(!twice.Shown());
+		CHECK(twice.All().size() == (load ? 0u : 2u));
+		if (!load) {
+			CHECK(twice.All().front().quest == NEEDS);
+		}
+	}
+}
+
+TEST("went back: a friend who keeps playing doesn't bring the failure back, nor after leaving and joining again")
+{
+	// The report of it sent just before the host stopped is not sent again; what was done since is.
+	using Out = LinkOutbox::Outbox<int>;
+	const Out::Link up{ .sending = true, .inSession = true, .sharedStory = true, .safeQuests = true };
+	const Out::Link down{ .inSession = true };
+	Out             out;
+	out.Add(500, false, false, true);
+	CHECK((out.Take(T0, up) == std::vector{ 500 }));
+	CHECK(out.Take(T0 + seconds(5), down).empty());
+	out.Add(20, false, false, true);
+	CHECK(out.DropResent() == 1);
+	CHECK((out.Take(T0 + seconds(20), up) == std::vector{ 20 }));
+	CHECK(out.Take(T0 + seconds(25), down).empty());
+	CHECK((out.Take(T0 + seconds(40), up) == std::vector{ 20 }));  // a link that only dropped: sent again as ever
+
+	// Joined again, their next stage brings the earlier ones along, but no failure.
+	StageLog::FirstReports reports;
+	const auto             fails = [](std::uint16_t a_stage) { return a_stage == 500; };
+	CHECK((reports.Below(NEEDS, { 510 }, { 10, 500, 510 }, fails) == StageLog::Stages{ 10 }));
+	reports.Clear();
+	CHECK((reports.Below(NEEDS, { 520 }, { 10, 500, 510, 520 }, fails) == StageLog::Stages{ 10, 510 }));
+}
+
+TEST("went back: a quest its script failed counts by the last stage it did in the session, and one failed in the session too doesn't")
+{
+	constexpr auto byScript = [](std::uint32_t) { return Failing{ std::vector<std::uint16_t>{} }; };
+	const auto     scene = [](std::initializer_list<std::uint16_t> a_listed) {
+		WentBack::Failures failures;
+		failures.OnWelcome(1, false, T0);
+		failures.Done(NEEDS, 10, DAY);
+		failures.Had(NEEDS, 10);
+		failures.Done(NEEDS, 500, DAY + minutes(5));
+		failures.Had(NEEDS, 500);
+		failures.Done(NEEDS, 510, DAY + minutes(6));  // our game's own, never told
+		failures.OnWelcome(1, true, T0);
+		std::vector<Protocol::QuestStage> list;
+		for (const auto stage : a_listed) {
+			list.push_back({ NEEDS, stage, 0 });
+		}
+		failures.Listed(list, T0);
+		return failures;
+	};
+	auto       undone = scene({ 10 });
+	const auto found = undone.Take(SETTLED, byScript);
+	REQUIRE(found);
+	CHECK((*found == std::vector<Failed>{ { NEEDS, 500, DAY + minutes(5) } }));
+	CHECK(undone.Ours(NEEDS, 500));
+	CHECK(!undone.Ours(NEEDS, 10));
+	undone.OnWelcome(1, false, T0);  // left and joined again
+	CHECK(undone.Ours(NEEDS, 500));
+	undone.OnLoad();  // maybe a save made after it
+	CHECK(undone.Ours(NEEDS, 500));
+	undone.Done(NEEDS, 500, DAY + minutes(20));  // one from before it, and failed anew
+	CHECK(!undone.Ours(NEEDS, 500));
+
+	auto       failedToo = scene({ 10, 500 });
+	const auto none = failedToo.Take(SETTLED, byScript);
+	REQUIRE(none);
+	CHECK(none->empty());
+
+	// Two stages fail it, and one of them was there as the world was loaded.
+	auto       both = scene({ 10 });
+	const auto older = both.Take(SETTLED, [](std::uint32_t) { return Failing{ { 500, 800 } }; });
+	REQUIRE(older);
+	CHECK(older->empty());
+}
+
+TEST("went back: an empty packet ahead of the list, or a plan's few stages, isn't taken for the list: a mission failed in the session too is left alone")
+{
+	const auto scene = [] {
+		WentBack::Failures failures;
+		failures.OnWelcome(1, false, T0);
+		failures.Done(OTHER, 900, DAY);  // failed before the host's save
+		failures.Had(OTHER, 900);
+		failures.Done(NEEDS, 500, DAY + minutes(5));  // ... and after it
+		failures.Had(NEEDS, 500);
+		failures.OnWelcome(1, true, T0);
+		return failures;
+	};
+	const std::vector<Protocol::QuestStage> list{ { OTHER, 900, 0 } };
+	const std::vector<Failed>               wanted{ { NEEDS, 500, DAY + minutes(5) } };
+
+	auto rewound = scene();
+	rewound.Listed({}, T0);
+	CHECK(!rewound.Take(SETTLED, STILL));
+	rewound.Listed(list, SETTLED);
+	const auto one = rewound.Take(SETTLED + WentBack::Failures::SETTLE, STILL);
+	REQUIRE(one);
+	CHECK(*one == wanted);
+
+	auto planned = scene();
+	planned.Listed(Stages(2), T0);
+	CHECK(!planned.Take(T0 + seconds(1), STILL));
+	planned.Listed(list, T0 + seconds(1));
+	const auto two = planned.Take(T0 + seconds(1) + WentBack::Failures::SETTLE, STILL);
+	REQUIRE(two);
+	CHECK(*two == wanted);
+
+	auto empty = scene();  // a session with no stage at all
+	empty.Listed({}, T0);
+	const auto all = empty.Take(T0 + WentBack::Failures::LIST_WITHIN, STILL);
+	REQUIRE(all);
+	CHECK(all->size() == 2);
 }

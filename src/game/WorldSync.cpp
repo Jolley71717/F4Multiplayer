@@ -5202,6 +5202,7 @@ namespace WorldSync
 				QuestSync::Apply(stage, false);
 			}
 		}
+		QuestSync::OnSessionList(a_state.questStages);
 		// Now, not as the link comes up: what a game tells before the server's welcome is lost.
 		scriptDoors.ReportOwned();
 		REX::INFO("WorldSync: session state: {} dead, {} container changes from #{}, {} pickups, {} doors, {} quest stages",

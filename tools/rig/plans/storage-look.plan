@@ -1,0 +1,56 @@
+# storage-look.plan: a friend sees what the host's shared container holds as they look at it, and takes from the quick list.
+#
+# CLAIM    A friend's quick list shows the host's box as it is; A there takes a thing once; nothing of the host's stays or is saved, and
+#          a box with something of the friend's own in it is left alone.
+# SCENE    Both joined at the mailbox by the street in Sanctuary (00086214), the host's own settlement, shared storage and its weapons and
+#          armor on. The box holds two guns and some ammo.
+# CHECK    Guns and ammo in the box, on the host and on the friend, each read from its own game, after every step.
+# BREAK    Before this change the friend's list is empty: the step look fails.
+# BACK     Guns gone, the box open to everybody. Nothing is saved on the host; the friend's one save is deleted.
+# NOT HERE Two friends at once, and a take refused once the look is over (tests/StorageGameTests.cpp).
+
+title  A shared box of the host in the quick list of a friend
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '(server: .*storage|Storage(Guard)?: )'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+run repro/storage-look.sh setup
+expect exit 0 -- scene: the host's box holds two guns and ammo
+
+step look
+run repro/storage-look.sh look
+expect exit 0 -- check: seen, gone as the friend looks away, seen again
+
+step take
+run repro/storage-look.sh take
+expect exit 0 -- check: A takes it once, also with the look over in the same moment
+
+step own
+run repro/storage-look.sh own
+expect exit 0 -- check: a box with the friend's own gun in it is left alone by any number of looks
+
+step shut
+run repro/storage-look.sh shut
+expect exit 0 -- check: a look at a box shut to them says nothing; A and the menu say it
+
+step cost
+run repro/storage-look.sh cost
+expect exit 0
+
+step save
+run repro/storage-look.sh save
+expect exit 0 -- check: a save made while it is seen, loaded alone, holds nothing of the host's
+
+step cleanup
+need vm 'net status' 'status=joined' rejoin
+run repro/storage-look.sh clean
+expect exit 0
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'

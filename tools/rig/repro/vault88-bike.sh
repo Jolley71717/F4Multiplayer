@@ -56,6 +56,8 @@ owned() { [ "$(field "$(dc "$1" "scriptvars $(bench "$1") WorkshopScript OwnedBy
 held() { dc "$1" "aliases $(e01 "$1")" | tr '|' '\n' | grep -E " $BIKE_ALIAS PowerCycle1000 " | grep -oE 'here=[0-9A-F]{8}' | cut -d= -f2; }
 holds() { [ "$(held "$1")" = "$2" ]; }
 holds_copy() { local c; c=$(ws_copy_of vm "$(kept bike)"); [ -n "$c" ] && holds vm "$c"; }
+# ready <who>: that game's own script has the bike as ready (what talks ask)
+ready() { [ "$(field "$(dc "$1" "scriptvars $(e01 "$1") DLC06:DLC06ExperimentQuestScript bExperimentObjectReady")" bExperimentObjectReady)" = true ]; }
 objectives() { dc "$1" "objectives $(e01 "$1")" | grep -oE '[0-9]+ state=[0-9]+' | tr '\n' ' '; }
 same_objectives() { [ -n "$(objectives host)" ] && [ "$(objectives host)" = "$(objectives vm)" ]; }
 there() { case "$(dc "$1" "refinfo $2")" in error* | "" | *deleted=true* | *disabled=true*) return 1 ;; esac; }
@@ -67,6 +69,17 @@ to_vault() {
 	dc "$1" "console player.moveto $(bench "$1")" >/dev/null; sleep 4; wait_ingame "$1" 30; dc "$1" 'god on' >/dev/null
 	_bench_loaded() { [ "$(field "$(dc "$1" "refinfo $(bench "$1")")" 3d)" = true ]; }
 	wait_for 30 _bench_loaded "$1" || verdict VOID "the $1 is not at the vault's workbench ($(dc "$1" "refinfo $(bench "$1")" | cut -c1-120))"
+}
+# set_there <who>: the add-on has set its settlement up in that game, about a minute after the first arrival (DLC06WorkshopParent 20)
+_set_there() { dc "$1" "stages $(id_of "$1" 00080C)" | grep -qE "done\([0-9]+\)=([0-9]+,)*20(,| )"; }
+set_there() { wait_for 150 _set_there "$1" || verdict VOID "the add-on has not set its settlement up in the $1's game (DLC06WorkshopParent stage 20)"; }
+# friend_apart: the friend is sent from the workbench (console), to the first area's panel where DLC06MQ04 names it: a friend who stands
+# before the workbench takes the host's E, for the window to give them something
+friend_apart() {
+	local to; to=$(dc vm "aliases $(id_of vm 004F65)" | tr '|' '\n' | grep -E ' BuildArea02Activator ' | grep -oE 'here=[0-9A-F]{8}' | cut -d= -f2)
+	if [[ $to =~ ^[0-9A-F]{8}$ ]] && [ "$to" != 00000000 ]; then dc vm "console player.moveto $to" >/dev/null
+	else to="500 units beside it"; dc vm "console player.moveto $(bench vm) 500 0 0" >/dev/null; fi
+	say "set-up: the friend is sent from the workbench ($to)"; sleep 4; wait_ingame vm 30
 }
 # lead_in <who>: "Power to the People" running in that game, by the quests' own debug starts (stage 0 of each)
 lead_in() {
@@ -92,8 +105,8 @@ generator() {   # generator <who>: a generator of that player's own at the vault
 set_up() {
 	[ "$(kept ready)" = yes ] && { join; return; }
 	leave
-	to_vault vm; lead_in vm; generator vm
-	to_vault host; lead_in host; generator host
+	to_vault vm; set_there vm; lead_in vm; generator vm
+	to_vault host; set_there host; lead_in host; generator host
 	join; to_vault vm; keep ready yes
 }
 
@@ -106,7 +119,7 @@ build() {
 	wait_for 20 done_there host 200 || verdict VOID "stage 200 is not done in the host's game"
 	wait_for 30 done_there vm 200 || bad "the host's stage 200 did not reach the friend's game"
 	sleep 5; want=$(id_of host 004BF9)
-	dc host focus >/dev/null
+	friend_apart; dc host focus >/dev/null
 	ws_enter_real host "$(bench host)" || verdict VOID "the host's E at the vault's workbench opened no workshop mode ($ENTER_SAID; rollover '$ROLLOVER')"
 	ws_top host || verdict VOID "the build menu did not go back to its top ($(ws_path host))"
 	ws_nav host SPECIAL || verdict VOID "the bike's row: $WS_NAV"
@@ -118,6 +131,7 @@ build() {
 	[ "$(field "$(ws_state host)" held)" != "$g" ] && there host "$g" || verdict VOID "the host's Enter put no bike down"
 	ws_leave host; say "the host built the bike $g through the menu"; keep bike "$g"
 	wait_for 40 holds host "$g" || verdict VOID "the host's own quest does not hold the bike: $(held host)"
+	to_vault vm   # back to the workbench, where the bike stands
 }
 
 _has_copy() { [ -n "$(ws_copy_of vm "$(kept bike)")" ]; }
@@ -128,6 +142,8 @@ built() {
 	wait_for 20 done_there host 250 || verdict VOID "the host's quest did not go on with the bike built"
 	wait_for 20 done_there vm 250 || bad "the quest did not go on in the friend's game"
 	wait_for 20 same_objectives || bad "the objectives differ: host '$(objectives host)', friend '$(objectives vm)'"
+	wait_for 20 ready host || verdict VOID "the host's own quest does not have the bike as ready"
+	wait_for 20 ready vm || bad "the friend's quest does not have the bike as ready"
 	end "the friend's quest holds the friend's copy of the bike, and stands where the host's does"
 }
 
@@ -145,6 +161,7 @@ saved() {
 	sleep 20; joined && verdict VOID "the friend is in the session again: the save was not loaded alone"
 	holds vm 00000000 || bad "in the save loaded alone the quest holds $(held vm)"
 	there vm "$c" && _ws_same "$stood" "$(_ws_stand vm "$c")" && bad "in the save loaded alone the copy $c is there: $(dc vm "refinfo $c" | cut -c1-160)"
+	ready vm && bad "in the save loaded alone the quest has a bike as ready"
 	done_there vm 200 || bad "the friend's save lost the quest's stage 200"
 	join; to_vault vm
 	wait_for 90 holds_copy || bad "back in the session the friend's quest holds $(held vm), the copy is $(ws_copy_of vm "$(kept bike)")"

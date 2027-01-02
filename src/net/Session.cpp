@@ -111,6 +111,7 @@
 #include "game/Rides.h"
 #include "game/RollHook.h"
 #include "game/SaveGuard.h"
+#include "game/SaveHistory.h"
 #include "game/SaveReload.h"
 #include "game/StandInSeat.h"
 #include "game/Spawns.h"
@@ -127,6 +128,7 @@
 #include "game/UiKeyNames.h"
 #include "game/UiPanel.h"
 #include "game/VatsTargets.h"
+#include "game/VaultShare.h"
 #include "game/WeaponFire.h"
 #include "game/WeaponOut.h"
 #include "game/WorldSync.h"
@@ -251,6 +253,10 @@ namespace Session
 		std::string                                       loadedSave;            // the file our world was loaded from; "": a new game
 		bool                                              startAgain = false;    // hosting stopped to go back with it, and starts again once we are in it
 		WentBack::Notice                                  wentBackNotice;        // a friend's session that went back while our world stood
+		WentBack::Offer                                   friendBack;            // ... and the quests it has no more failed, to be asked about
+		std::optional<WentBack::Save>                     friendBackSave;        // the save its box offers
+		std::optional<WentBack::Save>                     loadedFile;            // loadedSave's file as our world was loaded from it
+		WentBack::Time                                    loadedAt{};            // when our world was loaded, or its new game begun
 		std::set<std::pair<std::uint32_t, std::uint32_t>> backUndone;            // for the next server started
 		std::uint32_t                                     hostInfoAsked = 0;     // our kRequestHostInfo of this connection (Server::KeepCopy)
 
@@ -285,6 +291,7 @@ namespace Session
 		};
 		using BackCallback = BoxCallback<0>;
 		using QuestsCallback = BoxCallback<1>;
+		using FriendBackCallback = BoxCallback<2>;
 
 		std::uint64_t RandomKey()
 		{
@@ -302,6 +309,8 @@ namespace Session
 			backHosted = false;
 			backOffer.reset();
 			questsQuestion.Drop();
+			friendBack.Drop();
+			friendBackSave.reset();
 		}
 		// bHost is written only once hosting works, and a start leaves a marker until then (HostStart.h).
 		HostStart::Tracker hostStart;
@@ -938,6 +947,8 @@ namespace Session
 					}
 					if (empty.quests) {
 						QuestSync::OnSessionChanged();
+						friendBack.Drop();  // its question was about the last session
+						friendBackSave.reset();
 					}
 					if (std::exchange(joiningTyped, false)) {
 						Config::RememberAddress(serverAddress);  // only an address that was joined is kept
@@ -976,10 +987,12 @@ namespace Session
 					if (tellMods) {
 						NotifyMods();  // the list that came before the welcome, after the line saying we are in
 					}
-					if (wentBackNotice.OnWelcome(hostedServer != nullptr, msg->sessionId, msg->wentBack, msg->wentBackBeyond)) {
+					// (The player is told once its list of quests is in: FriendBackFrame.)
+					const bool undid = wentBackNotice.OnWelcome(hostedServer != nullptr, msg->sessionId, msg->wentBack, msg->wentBackBeyond);
+					if (undid) {
 						REX::INFO("Session: the session went back with a save of the host's, further than our world can follow");
-						Notify("back.friend_load");
 					}
+					QuestSync::OnWelcome(msg->sessionId, wentBackNotice.Rose(), undid);
 					rulesSayAt.reset();
 					// A joiner is told the host's rules for being down and per-player loot, once a session (not again at each
 					// rejoin), and only when they are not the defaults. The host set them.
@@ -2153,6 +2166,8 @@ namespace Session
 			Guarded(LEAVE, "Spawns", [&] { Spawns::OnServerChanged(); });     // ... nor is the next session a rejoin of our encounter runs
 			worldOut.NewSession();         // ... nor what our world did while the link was down
 			keptFor.Left();
+			friendBack.Drop();  // its question was about the last session
+			friendBackSave.reset();
 			Guarded(LEAVE, "QuestRewards", [&] { QuestRewards::OnServerChanged(); });
 			Guarded(LEAVE, "Chat", [&] { Chat::Reset(); });
 			serverAddress = std::move(a_address);
@@ -2389,6 +2404,91 @@ namespace Session
 				Hud::Notify(Text::Format("session.notice", { { "text", error } }));  // Frame tries again while hosting is wanted
 				lastHostError = std::move(error);
 			}
+		}
+
+		// Whether a box may come up in front of our player: out of fights, talks and every menu.
+		bool PlayerIsCalm()
+		{
+			using enum OpenMenus::Menu;
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			return InGame() && Hud::IsSettled() && !UiPanel::Showing() && player && !player->IsDead(false) && !player->IsInCombat() && !Downed::IsDown() &&
+			       !OpenMenus::AnyOpen({ kConsole, kDialogue, kFader, kLooks, kPause, kPipboy, kPowerArmorMod, kVats, kWorkshop, kBarter, kBook, kContainer, kCooking, kExamine, kHolotape,
+				       kLevelUp, kLockpicking, kMessageBox, kSitWait, kSleepWait, kTerminal, kTerminalHolotape, kCaravan, kVignette, kRobotMod, kMultiplayer });
+		}
+
+		// The host went back to before quests of ours failed: the box that offers our own save from before that (WentBack::Offer).
+		// Without one, or for anything else undone, a line says what to do.
+		void FriendBackFrame(Clock::time_point a_now)
+		{
+			std::optional<std::pair<std::uint32_t, std::uint32_t>> press;
+			{
+				std::scoped_lock l{ FriendBackCallback::lock };
+				press = std::exchange(FriendBackCallback::pressed, std::nullopt);
+			}
+			if (press && friendBack.Shown() && press->first == friendBack.Serial()) {
+				const auto save = std::exchange(friendBackSave, std::nullopt);
+				if (!friendBack.Answer(press->first, press->second)) {
+					REX::INFO("Session: our player keeps playing with the failed quests");
+				} else if (save && SaveHistory::File(save->name) == save && SaveReload::Queue(save->name)) {
+					REX::INFO("Session: our player's save from before the failed quests is loaded");
+				} else {
+					REX::WARN("Session: our player's save from before the failed quests is gone");
+					Notify("back.friend_load");
+				}
+			}
+			if (!welcomed || hostedServer) {
+				return;
+			}
+			if (auto undone = QuestSync::TakeUndoneFailures()) {
+				if (undone->empty()) {
+					Notify("back.friend_load");
+				} else {
+					for (const auto& failed : *undone) {
+						REX::INFO("Session: quest {:08X} failed here by its stage {}, and the session went back to before that", failed.quest, failed.stage);
+					}
+					friendBack.Ask(std::move(*undone));
+				}
+			}
+			if (!friendBack.Open() || friendBack.Shown() || !friendBack.Show(a_now, PlayerIsCalm())) {
+				return;
+			}
+			// The quests the player knows by name, each once.
+			std::vector<std::uint32_t> named;
+			std::string                first;
+			for (const auto& failed : friendBack.All()) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(failed.quest);
+				const auto name = quest ? quest->GetFullName() : nullptr;
+				if (name && *name && std::ranges::find(named, failed.quest) == named.end()) {
+					if (named.empty()) {
+						first = name;
+					}
+					named.push_back(failed.quest);
+				}
+			}
+			friendBackSave = WentBack::Before(SaveHistory::Files(), loadedFile, loadedAt, friendBack.All().front().at);
+			const auto manager = RE::MessageMenuManager::GetSingleton();
+			if (named.empty() || !friendBackSave || !manager) {
+				REX::INFO("Session: no box about the failed quests: {}", friendBackSave ? "none has a name" : "no save of ours is from before them");
+				friendBack.Drop();
+				friendBackSave.reset();
+				Notify("back.friend_load");
+				return;
+			}
+			// (No clock_cast: it needs Windows' time zone data.)
+			const auto  written = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now() - std::chrono::duration_cast<std::chrono::seconds>(WentBack::Time::clock::now() - friendBackSave->at));
+			std::tm     local{};
+			std::string when;
+			if (localtime_s(&local, &written) == 0) {
+				when = std::format("{:04}-{:02}-{:02} {:02}:{:02}", local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min);
+			}
+			auto body = Text::Format("back.friend_ask", { { "quest", first }, { "time", when } });
+			if (named.size() > 1) {
+				body += "\n\n" + Text::Format("back.friend_ask_more", { { "n", named.size() - 1 } });
+			}
+			const auto keep = Text::Get("back.friend_keep");
+			const auto load = Text::Get("back.friend_go");
+			manager->Create("F4Multiplayer", body.c_str(), new FriendBackCallback(friendBack.Serial()), RE::WARNING_TYPES::kDefault, keep.c_str(), load.c_str(), nullptr, nullptr);
+			REX::INFO("Session: our player is asked whether to load their save of {} from before {} quest(s) failed", when, named.size());
 		}
 
 		// The same for more quests. A yes is written to the settings; either answer is, so it is asked once ever.
@@ -3014,6 +3114,7 @@ namespace Session
 		{
 			BackFrame(now);
 			QuestsFrame(now);
+			FriendBackFrame(now);
 			if (hostedServer) {
 				if (const auto answer = hostedServer->TakeBackAnswer(); answer && backAsk.OnAnswer(*answer)) {
 					REX::INFO("Session: asking whether the shared session goes back with the save loaded while hosting{}", answer->quests ? " (quests would)" : "");
@@ -3341,6 +3442,7 @@ namespace Session
 			QuestSync::Frame(welcomed, hostedServer && hostedServer->Running());
 			QuestTallies::Frame(welcomed, hostedServer && hostedServer->Running());
 			SettlementGoals::Frame(welcomed);
+			VaultShare::Frame(welcomed);
 			if (welcomed) {
 				TerminalSync::Frame();
 			}
@@ -3822,6 +3924,7 @@ namespace Session
 	void OnBeforeLoad(std::string_view a_save)
 	{
 		loadedSave = a_save.substr(0, a_save.find('\0'));
+		loadedFile = SaveHistory::File(loadedSave);
 		backAgain.OnLoadBegins(Clock::now());
 		startAgain = false;  // for the world that goes now; hosting follows the next one's character as after any load (DoHosting)
 		// The others first: what follows can take a while, and our states stop here (the load clears our world).
@@ -3853,7 +3956,14 @@ namespace Session
 			QuestsCallback{ questsQuestion.Serial() }(static_cast<std::uint8_t>(a_answer == "yes" ? MORE_QUESTS_YES : MORE_QUESTS_NO));
 			return "answered";
 		}
-		return std::format("back: asking={} shown={} hosted={} again={} key={:016X} pieces={} questsAsking={} questsShown={}", backQuestion.Open(), backQuestion.Shown(), backHosted, backAgain.Waiting(), backWorld.ToAsk(), backOffer ? backOffer->merged.piecesGone : 0,
+		if (a_answer == "keep" || a_answer == "load") {
+			if (!friendBack.Shown()) {
+				return "error: no question is shown";
+			}
+			FriendBackCallback{ friendBack.Serial() }(static_cast<std::uint8_t>(a_answer == "load" ? WentBack::Offer::LOAD : WentBack::Offer::KEEP_PLAYING));
+			return "answered";
+		}
+		return std::format("back: friendAsking={} friendShown={} asking={} shown={} hosted={} again={} key={:016X} pieces={} questsAsking={} questsShown={}", friendBack.Open(), friendBack.Shown(), backQuestion.Open(), backQuestion.Shown(), backHosted, backAgain.Waiting(), backWorld.ToAsk(), backOffer ? backOffer->merged.piecesGone : 0,
 			questsQuestion.Open(), questsQuestion.Shown());
 	}
 
@@ -3990,6 +4100,7 @@ namespace Session
 		Guarded(LOADED, "MovedObjects", [&] { MovedObjects::Reset(); });
 		Guarded(LOADED, "Destructibles", [&] { Destructibles::Reset(); });
 		Guarded(LOADED, "StoryAliases", [&] { StoryAliases::OnGameLoaded(); });
+		Guarded(LOADED, "VaultShare", [&] { VaultShare::OnGameLoaded(); });
 		Guarded(LOADED, "WorkshopSync", [&] { WorkshopSync::OnGameLoaded(a_newGame); });
 		REX::INFO("[tla] g load");  // the TLA+ check of a run (Drops.cpp): a load is outside the model
 		Guarded(LOADED, "Drops", [&] { Drops::OnGameLoaded(); });
@@ -4013,6 +4124,7 @@ namespace Session
 		// with this clean world (StartHosting knows the answer).
 		if (a_newGame) {
 			loadedSave.clear();
+			loadedFile.reset();
 		}
 		using Again = SessionBack::LoadAgain::Loaded;
 		if (const auto again = backAgain.OnLoaded(a_newGame, CharacterBinding::Character(CurrentCharacter()), backWorld.SavedKey()); again == Again::kSame && hostedServer) {
@@ -4053,6 +4165,7 @@ namespace Session
 				});
 		});
 		wentBackNotice.OnLoad(welcomed);
+		loadedAt = WentBack::Time::clock::now();
 		DropBackQuestion();
 		backUndone.clear();  // (a start that failed after a yes: not another world's)
 		backSilent.clear();

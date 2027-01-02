@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "game/QuestNpcHold.h"
+#include "game/WentBack.h"
 
 #include <cstdint>
 #include <functional>
@@ -99,6 +100,14 @@ namespace QuestSync
 	// A welcome into another session at the same address (the host started a new one while our link was down): the
 	// stages kept for the last session aren't sent to this one (LinkOutbox::Sessions).
 	void OnSessionChanged();
+
+	// Each welcome. a_wentBack: the session went back to an earlier save while our world stood; a_undid: and that undid something
+	// a running game keeps (WentBack::Notice).
+	void OnWelcome(std::uint64_t a_session, bool a_wentBack, bool a_undid);
+	// The stages of one packet of the session's list (Protocol::WorldState).
+	void OnSessionList(std::span<const Protocol::QuestStage> a_stages);
+	// Once after each welcome with a_undid, when the whole list is in: the quests still failed here whose failure it undid.
+	[[nodiscard]] std::optional<std::vector<WentBack::Failed>> TakeUndoneFailures();
 
 	// The session ended: the stages still waiting from it are dropped, not set in the player's own
 	// game, except those that give the player their controls back after a stage set here took them

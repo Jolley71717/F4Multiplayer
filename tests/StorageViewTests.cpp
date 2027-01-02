@@ -52,6 +52,10 @@ namespace
 		std::uint32_t                          hides = 0;
 		Clock::time_point                      now = T0;
 
+		std::optional<std::map<std::uint32_t, std::int64_t>> gear = std::map<std::uint32_t, std::int64_t>{};  // none: it can't be read
+
+		std::optional<std::map<std::uint32_t, std::int64_t>> GearIn(std::uint32_t) override { return gear; }
+
 		std::map<std::uint32_t, std::int64_t> SharedIn(std::uint32_t) override
 		{
 			auto out = copy;
@@ -584,6 +588,93 @@ TEST("storage view: a friend is told that a container is shut to them, not that 
 	CHECK(engine.copy[WATER] == 2);  // their own things are back as they were
 }
 
+TEST("storage client: a look at a container shut to our player, or closed, says nothing and closes no menu")
+{
+	for (const auto reason : { Protocol::StorageReason::kNoAccess, Protocol::StorageReason::kClosed }) {
+		Engine engine;
+		StorageView::Client client{ engine };
+		Welcome(client, engine);
+		client.State().Owners(Owned(CHEST, FRIEND));
+		REQUIRE(client.LookAt(CHEST));
+		client.OnContents({ CHEST, 7, { { STIMPAK, 3 } } });
+		client.OnRefused({ CHEST, 0, 0, Protocol::STORAGE_NOT_NUMBERED, reason });
+		CHECK(engine.hides == 0);
+		CHECK(engine.notices.empty());
+		CHECK(engine.SharedIn(CHEST).empty());
+		CHECK(!client.Looking());
+		CHECK(!client.State().Viewing());
+		CHECK(client.TakeLookRefused());
+		CHECK(!client.TakeLookRefused());
+
+		// Its menu says so, as ever.
+		client.Open(CHEST, true);
+		client.OnRefused({ CHEST, 0, 0, Protocol::STORAGE_NOT_NUMBERED, reason });
+		CHECK(engine.hides == 1);
+		CHECK(engine.notices.size() == 1);
+		CHECK(!client.TakeLookRefused());
+	}
+}
+
+TEST("storage client: no look where a gun of our player's own lies, or where it can't be read, nor with a view open")
+{
+	Engine engine;
+	StorageView::Client client{ engine };
+	Welcome(client, engine);
+	client.State().Owners(Owned(CHEST, FRIEND));
+	engine.gear->emplace(0x0000'0005, 1);
+	CHECK(!client.LookAt(CHEST));
+	engine.gear.reset();
+	CHECK(!client.LookAt(CHEST));
+	engine.gear.emplace();
+	client.Open(CHEST, true);
+	CHECK(!client.LookAt(CHEST));
+	client.MenuClosed();
+	CHECK(engine.sent.size() == 2);  // the menu's view, and its close
+	CHECK(engine.copy.empty());
+}
+
+TEST("storage client: the menu opened on what a look views keeps the view, and ends it; on another container the look ends first")
+{
+	Engine engine;
+	StorageView::Client client{ engine };
+	Welcome(client, engine);
+	client.State().Owners(Owned(CHEST, FRIEND));
+	REQUIRE(client.LookAt(CHEST));
+	client.OnContents({ CHEST, 7, { { STIMPAK, 3 } } });
+	client.Open(CHEST, true);
+	CHECK(!client.Looking());
+	CHECK(client.State().Shows(CHEST));
+	CHECK(engine.copy[STIMPAK] == 3);
+	CHECK(engine.sent.size() == 1);
+	client.LookEnds();  // the list is gone behind the menu: the view is the menu's
+	CHECK(client.State().Shows(CHEST));
+	client.MenuClosed();
+	CHECK(!client.State().Viewing());
+	CHECK(engine.copy[STIMPAK] == 0);
+
+	REQUIRE(client.LookAt(CHEST));
+	client.Open(BOX, false);  // one of our own
+	CHECK(!client.Looking());
+	CHECK(!client.State().Viewing());
+}
+
+TEST("storage client: no save holds what a look showed, nor does a game that lost the connection")
+{
+	for (const bool saving : { true, false }) {
+		Engine engine;
+		StorageView::Client client{ engine };
+		Welcome(client, engine);
+		client.State().Owners(Owned(CHEST, FRIEND));
+		REQUIRE(client.LookAt(CHEST));
+		client.OnContents({ CHEST, 7, { { STIMPAK, 3 } } });
+		saving ? client.BeforeSaveOrLoad() : client.OnDisconnected();
+		CHECK(engine.copy[STIMPAK] == 0);
+		CHECK(!client.Looking());
+		CHECK(!client.State().Viewing());
+		CHECK(client.LookAt(CHEST) == saving);
+	}
+}
+
 TEST("storage client: a save or a disconnect while viewing puts the copy back as it was, and leaves what is unanswered on its way")
 {
 	Engine engine;
@@ -727,6 +818,19 @@ TEST("storage view: a container the host's game gave back is nobody's: no owner,
 	host.Owners(Owned(CHEST, US));
 	CHECK(host.KeeperOf(CHEST, ours) == Keeper::kUs);
 	CHECK(host.KeepsBench(CHEST));
+}
+
+TEST("storage view: the quick list may view a box a friend keeps, and no workbench, none of ours and none that isn't shared")
+{
+	constexpr std::uint32_t BENCH = 0x000250FE, NOBODYS = 0x0001A2B3;
+	Side side = Friend();  // CHEST is a friend's
+	side.Owners(Owned(BENCH, FRIEND));
+	side.Owners(Owned(BOX, US));
+	CHECK(side.KeepsBench(CHEST));  // it asks the owner table alone: it can't tell a box from a workbench
+	CHECK(side.MayLook(CHEST, false, ours));
+	CHECK(!side.MayLook(BENCH, true, ours));
+	CHECK(!side.MayLook(BOX, false, ours));
+	CHECK(!side.MayLook(NOBODYS, false, ours));
 }
 
 TEST("storage view: a friend's view of a container given back ends as one the server closed, once")

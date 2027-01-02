@@ -190,7 +190,24 @@ tells which built piece each alias of the plan's plugins holds (`kAliasPiece` 30
   in again after the save. Should a save be made just as the quest starts or stops, when the engine takes no change, the save's
   record names the alias, and it is emptied after a load.
 
-A value a script sets beside the alias (a global) is not carried over.
+Two values that Vault 88's scripts set beside such an alias go with it (`src/game/AliasValues.h`): that the overseer's desk is
+built, and that an experiment's machine is ready. A friend's game sets them while the alias holds its copy, and takes them back
+with it and before every save. The machine counts as ready once the stage of its being built is done; that the host's loses its
+power later isn't told. Any other value a script sets beside an alias is not carried over.
+
+**Vault 88's workbench and build areas** aren't given by a stage: the press that puts a control board in makes the vault the
+player's, or opens the area, and then sets the stage. So each game looks at its own save once a second, in a session that
+shares the quest (`src/game/VaultRules.h`, `VaultShare.cpp`): with that stage done and the vault or the area not its
+player's, it makes the call the press makes (`SetOwnedByPlayer`, the panel's `AddBuildArea`). One who joins late, and a save
+from before this, are mended by the same look.
+
+- The player keeps the vault and its areas in their own save. Nothing is ever taken away, and a vault they had and lost (an
+  unhappy settlement, a raid) isn't given back.
+- No control board is taken. One left over opens another area early, for everyone, or is scrap.
+- An area opens once the player is in the vault; the workbench is theirs wherever they are.
+- An area's call is made once until the next load, and not in the first 20 s played after one. It adds to the build budget and
+  marks the area open only as it ends, and a call under way goes on from a save, so a second one would add the budget twice.
+- Both own the vault then, so the host's game runs it, whoever put the board in.
 
 A scene or a line can move the player too, with no stage. The doer's game sees its own script call and names the scene or
 line that made it. It tells the others at once (they are warned), and again when the doer has landed (they are brought
