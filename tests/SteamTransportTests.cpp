@@ -71,12 +71,13 @@ namespace
 				return steam->broken;
 			}
 			auto& queued = steam->queued[SteamApi::SteamIdOf(*a_to)];
-			if (queued + a_size > steam->limit) {
+			const auto size = a_size + SteamTransport::SendQueue::STEAM_HEADER;
+			if (queued + size > steam->limit) {
 				++steam->refusals;
 				return SteamApi::RESULT_LIMIT_EXCEEDED;
 			}
 			if (steam->limit != SIZE_MAX) {
-				queued += a_size;
+				queued += size;
 			}
 			steam->sent.emplace_back(SteamApi::SteamIdOf(*a_to), a_channel);
 			if (a_flags & SteamApi::SEND_RELIABLE) {
@@ -429,6 +430,17 @@ TEST("steam transport: a joiner's world of 1040 KB arrives whole and in order th
 	CHECK(host.run.now.unreliable == 1);
 }
 
+TEST("steam transport: the largest message goes through Steam's own queue")
+{
+	Hosting host;
+	host.run.now.limit = 512 * 1024;
+	host.transport.Send(host.peer, Numbered(0, SendQueue::MAX_MESSAGE_SIZE), true);
+	host.transport.Send(host.peer, Numbered(1, 10), true);
+	CHECK(TakenOn(host.run.now, CHANNEL_TO_CLIENT).size() == 1);
+	CHECK(host.Until(5s, 100'000, [&] { return TakenOn(host.run.now, CHANNEL_TO_CLIENT).size() == 2; }));
+	CHECK(!host.Ended());
+}
+
 TEST("steam transport: a line that stalls in the middle of a session loses nothing, and the others notice nothing")
 {
 	Hosting    host;
@@ -464,7 +476,7 @@ TEST("steam transport: over 8 MB waiting, a message too large or one refused for
 				host.transport.Send(host.peer, Numbered(i, 100'000), true);
 			}
 		} else if (way == 1) {
-			host.transport.Send(host.peer, Numbered(0, 512 * 1024 + 1), true);
+			host.transport.Send(host.peer, Numbered(0, SendQueue::MAX_MESSAGE_SIZE + 1), true);
 		} else {
 			host.run.now.broken = 3;  // k_EResultNoConnection
 			host.transport.Send(host.peer, Numbered(0, 10), true);

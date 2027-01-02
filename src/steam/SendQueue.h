@@ -35,7 +35,11 @@ namespace SteamTransport
 	public:
 		using Clock = std::chrono::steady_clock;
 
-		static constexpr std::size_t MAX_MESSAGE_SIZE = 512 * 1024;       // Steam's limit for one message
+		// Steam's limit for one message is 512 KB, and so is what it lets wait, in which it counts 5 bytes of its own for each
+		// message (P2PMessageHeader in Valve's csteamnetworkingmessages.cpp): one larger than this is refused even by an empty
+		// queue, as full, and would be offered for ever.
+		static constexpr std::size_t STEAM_HEADER = 5;
+		static constexpr std::size_t MAX_MESSAGE_SIZE = 512 * 1024 - STEAM_HEADER;
 		static constexpr std::size_t MAX_WAITING = 8 * 1024 * 1024;       // about half a minute of what Steam sends a second
 		static constexpr std::size_t OVERHEAD = 64;                       // counted for each message beside its bytes
 		static constexpr auto        AGAIN = std::chrono::milliseconds{ 10 };  // after a refusal (256 KB a second frees 2.6 KB in it)
