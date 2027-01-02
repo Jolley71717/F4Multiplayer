@@ -16,6 +16,7 @@
 #include "JoinGuard.h"
 #include "JoinProof.h"
 #include "WelcomeGate.h"
+#include "FarNpcs.h"
 #include "NpcHealths.h"
 #include "TakeoverWord.h"
 #include "Name.h"
