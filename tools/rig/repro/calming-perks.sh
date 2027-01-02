@@ -35,6 +35,7 @@ at() {   # at <who> <ref> <degrees>: set-up (console): that player 140 units fro
 	done
 	return 1
 }
+holds() { dc "$1" 'net status' | grep -oE 'effectHolds=[^ |]+'; }
 OFFER=""; RAISED=""
 look() {   # look <who> <ref> <words>: down the sights at it; OFFER: what the HUD offers then
 	local who=$1 ref=$2 c i t; OFFER=""
@@ -60,7 +61,14 @@ press() {   # press <name> <who> <its ref> <the other game's ref>: that player t
 	for i in 1 2 3 4; do look "$w" "$r" "$n, before the press ($i)" keep && { got=1; break; }; dc "$w" 'pad trigger l 0' >/dev/null; at "$w" "$r" 0; done
 	[ -n "$got" ] || { dc "$w" 'pad trigger l 0' >/dev/null; say "$n: $w has no option to press"; return 1; }
 	say "$n: runner before: $w says $(field "$(dc "$w" "refinfo $r")" owner), $x says $(field "$(dc "$x" "refinfo $o")" owner)"
-	rmark "$w" press; rmark "$x" press; dc "$w" 'pad button a' >/dev/null; t=$(date +%s%3N)
+	rmark "$w" press; rmark "$x" press; say "$n: $w's counts before: $(holds "$w")"
+	for i in 1 2 3 4 5 6 7 8; do   # the press lands only while the crosshair has it: aimed anew until the perk's script has marked it as tried
+		dc "$w" "turnto $r 300 aim" >/dev/null; sleep 0.3; dc "$w" 'pad button a' >/dev/null; t=$(date +%s%3N); sleep 0.4
+		awk -v a="$(av "$w" "$r" $IMMUNE_AV)" 'BEGIN { exit !(a + 0 == 1) }' && break
+		[ "$i" = 8 ] && { dc "$w" 'pad trigger l 0' >/dev/null; say "$n: no press of $w's landed"; return 1; }
+		dc "$w" 'pad trigger l 0' >/dev/null; sleep 0.3; dc "$w" 'pad trigger l 1 9000' >/dev/null; sleep 1.2
+	done
+	say "$n: $w's press $i landed (the perk's script marked it)"
 	for i in $(seq 1 24); do
 		a=$(av "$w" "$r" $HOLDUP_AV); b=$(av "$x" "$o" $HOLDUP_AV)
 		echo "$(($(date +%s%3N) - t)) $w:$a/$(av "$w" "$r" $IMMUNE_AV) $x:$b/$(av "$x" "$o" $IMMUNE_AV)" >> "$REPRO_OUT/press-$n-$w.txt"
@@ -68,7 +76,7 @@ press() {   # press <name> <who> <its ref> <the other game's ref>: that player t
 		[ $((i % 8)) = 0 ] && { dc "$w" "turnto $r 300 aim" >/dev/null; say "$n: $(($(date +%s%3N) - t)) ms: $w HoldupAV $a, $x HoldupAV $b; runner $(field "$(dc "$w" "refinfo $r")" owner)/$(field "$(dc "$x" "refinfo $o")" owner); in $x's game it fights '$(field "$(dc "$x" "combat $o")" target)'; $w's messages '$(rhud "$w")'"; }
 		sleep 0.3
 	done
-	dc "$w" 'pad trigger l 0' >/dev/null; PRESSED="$ma $mb"; say "$n: pressed by $w: highest HoldupAV $ma in $w's game, $mb in $x's"; echo "$n $w $ma $mb" >> "$REPRO_OUT/presses.txt"
+	say "$n: $w's counts after: $(holds "$w")"; dc "$w" 'pad trigger l 0' >/dev/null; PRESSED="$ma $mb"; say "$n: pressed by $w: highest HoldupAV $ma in $w's game, $mb in $x's"; echo "$n $w $ma $mb" >> "$REPRO_OUT/presses.txt"
 }
 
 need_session
@@ -83,11 +91,24 @@ for w in host vm; do
 	for c in "player.addperk $INTIMIDATION" "player.addperk $ANIMALS" "player.setav charisma 10" "player.additem $PISTOL 1" "player.additem $AMMO 100" "player.equipitem $PISTOL" "set holdupPacifyChanceGlobal to 1000"; do con $w "$c"; done
 	dc $w 'draw on' >/dev/null; dc $w 'pad stick r 0.2 0 100' >/dev/null
 done
-level host $HIGH; level vm $LOW; sleep 4   # setlevel does not lower a level: the looks from below are the raider's alone
+[ "$1" = press ] && LOW=$HIGH; level host $HIGH; level vm $LOW; sleep 4   # setlevel does not lower a level: the looks from below are the raider's alone
 say "set-up (console): the test room, both perks, charisma 10, a drawn pistol, god mode, the pacify roll made certain; host level $HIGH, friend level $LOW"
 say "the session's level: $(dc host 'net status' | grep -oE 'npcLevel[A-Za-z]*=[^ |]+' | paste -sd' ')"
 
 BAD=""; ANY=""
+if [ "$1" = press ]; then   # the presses alone: raiders the game placed, then an animal made at runtime
+	for w in host vm; do dc $w "console coc $PLACE" >/dev/null; done
+	sleep 6; for w in host vm; do wait_ingame $w 60; done; sleep 6
+	set -- $(dc host 'actors 6000' | tr ';' '\n' | grep -i raider | grep 'dead=false off=false' | grep -oE '[0-9A-F]{8}' | grep -v '^FF'); say "$PLACE: $*"
+	[ -n "$2" ] || verdict VOID "fewer than two raiders in $PLACE"
+	con host "$2.disable"; con vm "$2.disable"; at vm "$1" 0; press placed vm "$1" "$1"; rkeep host placed; rkeep vm placed
+	con host "$1.disable"; con vm "$1.disable"; con host "$2.enable"; con vm "$2.enable"; sleep 3
+	up host "$2" && { at host "$2" 0; press placed host "$2" "$2"; }
+	rkeep host end; rkeep vm end; say "presses: $(paste -sd';' "$REPRO_OUT/presses.txt" 2>/dev/null)"
+	grep -q '^placed host [1-9]' "$REPRO_OUT/presses.txt" || verdict VOID "the host's own press calmed nothing either"
+	grep -q '^placed vm ' "$REPRO_OUT/presses.txt" || verdict VOID "the friend's press never landed"
+	grep -q '^placed vm [1-9]' "$REPRO_OUT/presses.txt" && verdict NO "the friend's press calmed it"; verdict YES "the friend's press calmed nothing, the host's did"
+fi
 for k in "raider $RAIDER" "animal $ANIMAL"; do
 	set -- $k; n=$1
 	id=$(dc host "spawnenemies $2 1 300" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2)
