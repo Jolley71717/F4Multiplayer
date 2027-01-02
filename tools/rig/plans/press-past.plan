@@ -1,0 +1,18 @@
+# press-past.plan: E goes past a friend to the chest behind them. Run on a PC with both games:
+#     WALL=<base id of a solid wall> bash tools/rig/runplan.sh tools/rig/plans/press-past.plan --build --pr <number>
+# About 5 minutes, one pass.
+#
+# CLAIM    A chest behind a friend opens on a real E and the prompt names it. A wall between them, or nothing behind, gives the give window.
+# HAPPENED The friend's body was between the host and the chest (shown with presspast off), and a container menu opened on the press.
+# OTHER WAY The friend's game runs the same code: not played.
+# BACK     The chest and the wall are deleted by console.
+# Not covered: two friends in a row and a downed friend (unit tests), a vehicle, power armor.
+title  E past a friend to the chest behind them
+cell   SanctuaryExt
+restore latest
+step press-past
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/press-past.sh
+expect exit 0 -- the chest opens past the friend, and the give window opens with nothing or a wall behind them
+report host 'PickPast:'
+need vm 'net status' 'status=joined'
