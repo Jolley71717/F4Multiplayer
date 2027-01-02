@@ -24,6 +24,7 @@ session.file_other_save = Multijoueur : la session coop sauvegardée appartient 
 session.file_rename_failed = Multijoueur : le fichier de la session coop sauvegardée n'a pas pu être renommé (le journal dit pourquoi)
 session.banned = Multijoueur : l'hôte vous a banni de la session
 session.disconnected = Multijoueur : déconnecté
+session.too_slow = Multijoueur : la connexion était trop lente pour tout ce qu'il y avait à envoyer et a été fermée. Nouvelle tentative pour rejoindre la partie.
 session.leaving = Vos affaires des conteneurs partagés vous sont rendues avant de quitter (appuyez encore pour quitter tout de suite)
 session.stopping = Vos amis récupèrent leurs affaires des conteneurs partagés avant l'arrêt (appuyez encore pour arrêter tout de suite)
 session.hosting_cant_join = Multijoueur : vous hébergez, vous ne pouvez donc pas rejoindre des amis. Choisissez d'abord Ne plus héberger dans le menu {key}.
