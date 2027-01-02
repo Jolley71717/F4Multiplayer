@@ -1,0 +1,14 @@
+# steam-waits.plan: what Steam won't take yet waits and arrives (#1595).
+#
+# CLAIM    With Steam's queue for the friend set small, a join over real Steam has messages refused, and the friend still gets all.
+# SAVES    Nobody saves.
+# NOT SEEN More than 8 MB waiting, a friend whose own queue is full, a line that is slow for minutes.
+title  A friend joins while Steam takes no more from the host
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '(SteamServer|SteamClient|Steam): '
+step join
+need vm 'net status' 'status=joined' rejoin
+run repro/steam-waits.sh
+expect exit 0 -- refused, waited, and all arrived
