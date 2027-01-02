@@ -104,8 +104,13 @@ namespace Spawns
 		{
 			Clock::time_point at{};
 			bool              oursThere = false;
+			std::uint32_t     holder = 0;                       // ours it is held back for
+			QuestActors::Held held = QuestActors::Held::kNot;   // ... and why they do not pair yet
+			Clock::time_point heldSince{};
+			bool              heldSaid = false;                 // once for each spawn (NoteHeld)
 		};
 		std::unordered_map<std::uint32_t, PairLook> pairLooked;
+		std::uint32_t                               heldLogged = 0;
 		constexpr auto                              PAIR_LOOK = std::chrono::seconds(1);
 		std::uint32_t                               pairs = 0, unpairs = 0, keyedReported = 0, twinsHeld = 0, rollsRestored = 0;
 		std::uint32_t                               yields = 0, spotPairs = 0, keyTakenPlain = 0;
@@ -549,6 +554,8 @@ namespace Spawns
 		constexpr auto                                       PLACE_WAIT_FRESH = std::chrono::seconds(1);  // a scan comes every 250 ms
 		std::unordered_map<std::uint32_t, Clock::time_point> placeWaits;
 		std::uint32_t                                        placeWaitsLogged = 0;
+		std::uint32_t                                        turnedAway = 0;  // friends' spawns our book had no room for (Add)
+		std::uint32_t                                        unsent = 0;  // reports of ours the session had no name for (Unsent)
 
 		std::size_t WaitingForPlace(Clock::time_point a_now)
 		{
@@ -632,6 +639,27 @@ namespace Spawns
 			const float fromOwner = a_facts.owner ? RemoteEdits::Distance(*a_facts.owner, a_copy.at) : -1.0f;
 			REX::INFO("Spawns: player {}'s {:08X} (base {:08X}) has no copy here: {} ({:.0f} units from our player, {:.0f} from its owner's stand-in, -1 if not heard)", a_copy.spawn.playerId, a_id, a_copy.spawn.base,
 				SpawnBook::Theirs::WhyName(a_why), fromUs, fromOwner);
+		}
+
+		// Why each friend's spawn with no copy here had none as Frame last looked at it (CopyState).
+		std::unordered_map<std::uint32_t, SpawnBook::Theirs::Why> whyNow;
+
+		// One held back for our own game's twin of it that has not paired with it for UNPLACED_AFTER: said once. None other tells
+		// of it, as no copy is asked for meanwhile (PairOrHold).
+		void NoteHeld(std::uint32_t a_id, const SpawnBook::Theirs::Copy& a_copy, PairLook& a_look, Clock::time_point a_now)
+		{
+			whyNow[a_id] = SpawnBook::Theirs::Why::kTwinHeld;
+			if (a_look.heldSince == Clock::time_point{}) {
+				a_look.heldSince = a_now;
+			}
+			if (a_look.heldSaid || a_now - a_look.heldSince < UNPLACED_AFTER) {
+				return;
+			}
+			a_look.heldSaid = true;
+			if (++heldLogged <= LOGGED) {
+				REX::INFO("Spawns: player {}'s {:08X} (base {:08X}) has no copy here: held back for {:08X}, our own game's twin of it, which does not pair with it yet: {}", a_copy.spawn.playerId, a_id,
+					a_copy.spawn.base, a_look.holder, QuestActors::HeldName(a_look.held));
+			}
 		}
 
 		// For `net status`: our runtime NPCs that are hostile but cannot be shared, and the spawns of friends with no copy here
@@ -1850,6 +1878,8 @@ namespace Spawns
 			bool                             pairs = false;      // ref pairs now (their spawn near our player)
 			bool                             yield = false;      // ref is shared by us: its spawn goes first (QuestActors::Yields)
 			bool                             spot = false;       // ref is a spot twin (QuestActors::SpotTwin)
+			std::uint32_t                    holder = 0;         // the first of ours that stands for theirs (oursThere)
+			QuestActors::Held                held = QuestActors::Held::kNot;  // ... why it does not pair
 		};
 
 		// Our NPCs a friend's spawn could be the twin of: those its alias holds here (a collection's from the loaded actors,
@@ -1907,6 +1937,7 @@ namespace Spawns
 			const bool theirsKeyed = a_copy.spawn.kind == Protocol::SpawnKind::kQuestActor;
 			std::vector<RE::NiPointer<RE::TESObjectREFR>> refs;
 			std::vector<QuestActors::Candidate>           candidates;
+			const bool near = RemoteEdits::Within(RemoteEdits::Distance(a_copy.at, a_us), SpawnBook::PLACE_RANGE);
 			for (auto& ref : TwinsSought(a_copy, alias)) {
 				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
 				const auto local = actor ? actor->GetFormID() : 0;
@@ -1949,7 +1980,12 @@ namespace Spawns
 				c.at = SpotOf(actor);
 				// One reported and not answered yet stands for theirs too (it will be refused as its twin, or settled once granted);
 				// one granted that keeps its spawn does not: their game lets go of theirs, and its copy is placed meanwhile.
-				out.oursThere = out.oursThere || (!c.paired && (!c.shared || !ownGranted || c.yields));
+				const bool stands = !c.paired && (!c.shared || !ownGranted || c.yields);
+				if (stands && !out.oursThere) {
+					out.holder = local;
+					out.held = QuestActors::WhyHeld(c, a_copy.at, near);
+				}
+				out.oursThere = out.oursThere || stands;
 				refs.push_back(ref);
 				candidates.push_back(c);
 			}
@@ -1958,7 +1994,9 @@ namespace Spawns
 				out.ref = refs[pick];
 				out.yield = candidates[pick].shared;
 				out.spot = !alias.quest;
-				out.pairs = RemoteEdits::Within(RemoteEdits::Distance(a_copy.at, a_us), SpawnBook::PLACE_RANGE);
+				out.pairs = near;
+				out.holder = out.ref->GetFormID();
+				out.held = QuestActors::WhyHeld(candidates[pick], a_copy.at, near);
 			}
 			return out;
 		}
@@ -2011,6 +2049,8 @@ namespace Spawns
 			look.at = a_now;
 			const auto candidate = CandidateFor(a_id, a_copy, a_us);
 			look.oursThere = candidate.oursThere;
+			look.holder = candidate.holder;
+			look.held = candidate.held;
 			const bool keyed = a_copy.spawn.kind == Protocol::SpawnKind::kQuestActor;
 			const auto named = keyed ? std::format("quest {:08X} alias {}", a_copy.spawn.quest, a_copy.spawn.alias) : std::string{ "no alias (a spot twin)" };
 			if (look.oursThere && a_copy.local != 0) {
@@ -2736,7 +2776,7 @@ namespace Spawns
 
 	bool Unshared(std::uint32_t a_local)
 	{
-		return Protocol::IsSpawnRef(a_local) && !ours.Shares(a_local) && theirs.IdOf(a_local) == 0;
+		return Protocol::IsSpawnRef(a_local) && !ours.Shares(a_local) && theirs.IdOf(a_local) == 0 && !ours.Unsendable(a_local);
 	}
 
 	std::size_t FreePlaces()
@@ -2896,6 +2936,9 @@ namespace Spawns
 		}
 		if (sharesHeld) {
 			return 0;  // the dev channel's sharehold
+		}
+		if (ours.Unsendable(local, handle)) {
+			return 0;  // of a mod the session lacks: it waits for no place either
 		}
 		// A settler our game made at run time (a beacon's recruit) at a settlement our game runs for the session (the
 		// shared workshop, SettlerSpawns.h): ours to share calm too, from the moment it stands, as a spawn of a kind of its
@@ -3188,6 +3231,39 @@ namespace Spawns
 		return copy ? copy->spawn.playerId : 0;
 	}
 
+	UnseenAttacker::Copy CopyState(std::uint32_t a_id)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto copy = theirs.Find(a_id);
+		if (!copy || !player) {
+			return {};
+		}
+		const auto why = whyNow.find(a_id);
+		return { copy->local != 0      ? SpawnBook::Theirs::Why::kHasCopy :
+			     copy->dead || copy->gone ? SpawnBook::Theirs::Why::kOver :
+			     why != whyNow.end()      ? why->second :
+			                                SpawnBook::Theirs::Why::kPlace,  // not looked at yet
+			RemoteEdits::Distance(copy->at, SpotOf(player)) };
+	}
+
+	void Unsent(const Protocol::Spawn& a_report, bool a_base)
+	{
+		const auto local = ours.LocalUnanswered(a_report.refId);
+		if (!ours.Unsent(a_report.refId, a_base, Clock::now())) {
+			return;
+		}
+		offeredEncounter.erase(a_report.refId);
+		if (++unsent <= LOGGED) {
+			REX::INFO("Spawns: {:08X} (base {:08X}) is not shared: {}; its place is free for another", local, a_report.base,
+				a_base ? "it is of a mod the host's game lacks" : "it stands in a place the host's game lacks");
+		}
+	}
+
+	void PluginsChanged()
+	{
+		ours.PluginsChanged();
+	}
+
 	std::uint32_t LocalOf(std::uint32_t a_id)
 	{
 		if (const auto local = ours.LocalOf(a_id)) {
@@ -3338,6 +3414,8 @@ namespace Spawns
 					settler   ? std::format(", their settler of workbench {:08X}", a_spawn.quest) :
 					            std::string{});
 			}
+		} else if (!theirs.Knows(a_spawn.refId) && a_spawn.playerId != LocalPlayer() && ++turnedAway <= LOGGED) {
+			REX::WARN("Spawns: player {}'s {:08X} (base {:08X}) has no copy here: our book of friends' NPCs is full", a_spawn.playerId, a_spawn.refId, a_spawn.base);
 		}
 	}
 
@@ -3701,7 +3779,8 @@ namespace Spawns
 		std::erase_if(kitsHeard, [](const auto& a_entry) { return !theirs.Knows(a_entry.first); });
 		std::erase_if(kitsShown, [](const auto& a_entry) { return !kitsHeard.contains(a_entry.first); });
 		if (theirs.Size() == 0) {
-			unplacedWhy.clear();  // none left to have no copy (`net status` counts these)
+			unplacedWhy.clear();
+			whyNow.clear();  // none left to have no copy (`net status` counts these)
 			return;
 		}
 		const auto player = RE::PlayerCharacter::GetSingleton();
@@ -3746,7 +3825,13 @@ namespace Spawns
 			}
 			if ((copy->spawn.kind == Protocol::SpawnKind::kQuestActor || copy->spawn.kind == Protocol::SpawnKind::kPlain) && !copy->dead && !copy->gone && !RadiantSync::FollowsSpawn(id) &&
 				PairOrHold(id, *copy, us, now)) {
+				if (const auto held = theirs.Find(id); held && held->local == 0) {
+					NoteHeld(id, *held, pairLooked[id], now);
+				}
 				continue;
+			}
+			if (const auto look = pairLooked.find(id); look != pairLooked.end()) {
+				look->second.heldSince = {};
 			}
 			SpawnBook::Facts facts{ .player = us };
 			if (const auto state = RemotePlayers::LastStateOf(copy->spawn.playerId)) {
@@ -3889,13 +3974,16 @@ namespace Spawns
 				break;
 			}
 			if (act == SpawnBook::Act::kNone && copy->local == 0) {
-				NoteUnplaced(id, *copy, theirs.WhyNotPlaced(id, facts, now), facts, now);
+				const auto why = theirs.WhyNotPlaced(id, facts, now);
+				whyNow[id] = why;
+				NoteUnplaced(id, *copy, why, facts, now);
 			} else if (act != SpawnBook::Act::kNone) {
 				unplacedWhy.erase(id);
 			}
 		}
 		// A spawn forgotten some other way (its player gone, the server's word) takes its first sighting with it.
 		std::erase_if(unplacedWhy, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
+		std::erase_if(whyNow, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(seenAt, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(oursThere, [&](std::uint32_t a_id) { return !theirs.Find(a_id); });
 		std::erase_if(oursThereLooked, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
@@ -4010,6 +4098,7 @@ namespace Spawns
 		yielding.clear();
 		reportedKeyed.clear();
 		unplacedWhy.clear();
+		whyNow.clear();
 		oursThere.clear();  // the loaded world's frames are looked at afresh
 		keptClear.clear();
 		encounters.Clear();  // the loaded world's encounters are its own runs, settled as its first frame comes (Frame)
@@ -4078,6 +4167,7 @@ namespace Spawns
 		pairLooked.clear();
 		seenAt.clear();
 		unplacedWhy.clear();
+		whyNow.clear();
 		placeWaits.clear();
 		blockedNoted.clear();
 		twinsNoted.clear();

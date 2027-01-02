@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/UnseenAttacker.h"
 
 #include <chrono>
 #include <cstdint>
@@ -45,6 +46,14 @@ namespace Spawns
 	// The friend whose frame (one their game made and shares) our reference a_local is a copy of, 0 if it is no copy of a
 	// friend's frame (see FriendFrame).
 	[[nodiscard]] std::uint32_t FrameCopyOwnerOf(std::uint32_t a_local);
+
+	// What became of a friend's NPC here, for a hit by one that is not to be seen (UnseenAttacker.h).
+	[[nodiscard]] UnseenAttacker::Copy CopyState(std::uint32_t a_id);
+
+	// A report of ours (kReportSpawn) could not be sent, the session having no name for what it names (a_base: for the NPC
+	// itself): its place goes to another. And the session's plugins changed, so it may have one now.
+	void Unsent(const Protocol::Spawn& a_report, bool a_base);
+	void PluginsChanged();
 
 	// Our NPC under a spawn id: our own, or our copy of a friend's (0: none).
 	[[nodiscard]] std::uint32_t LocalOf(std::uint32_t a_id);

@@ -611,3 +611,18 @@ TEST("quest actors: the server refuses a second game's keyed member of a collect
 	f.fake->Deliver(2, Report(raider(0xFF00BBBB, 1200.0f, MS09_MISSION01, 16)));
 	CHECK(HasOwner(Owners(Received(f, 2)), 0xFF00BBBB, 0));
 }
+
+TEST("quest actors: why ours that holds back a copy does not pair is what Pick refuses it for")
+{
+	const RemoteEdits::Spot theirs{ 0, 0x3C, 0.0f, 0.0f, 0.0f };
+	for (int bits = 0; bits < 64; ++bits) {
+		const QuestActors::Candidate c{ .twin = (bits & 1) != 0, .ready = (bits & 2) != 0, .paired = (bits & 4) != 0, .shared = (bits & 8) != 0, .yields = (bits & 16) != 0,
+			.at = { 0, 0x3C, (bits & 32) != 0 ? QuestActors::PAIR_RANGE * 2.0f : 0.0f, 0.0f, 0.0f } };
+		const bool picked = QuestActors::Pick(std::array{ c }, theirs) == 0;
+		CHECK((QuestActors::WhyHeld(c, theirs, true) == QuestActors::Held::kNot) == picked);
+		CHECK((QuestActors::WhyHeld(c, theirs, false) == QuestActors::Held::kFar) == picked);
+	}
+	CHECK(QuestActors::WhyHeld({ .twin = true, .at = theirs }, theirs, true) == QuestActors::Held::kBusy);
+	CHECK(QuestActors::WhyHeld({ .ready = true, .at = theirs }, theirs, true) == QuestActors::Held::kCalm);
+	CHECK(QuestActors::WhyHeld({ .twin = true, .ready = true, .shared = true, .at = theirs }, theirs, true) == QuestActors::Held::kShared);
+}

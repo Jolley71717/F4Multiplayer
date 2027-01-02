@@ -178,6 +178,9 @@ namespace SpawnBook
 		std::optional<std::uint32_t> Offer(std::uint32_t a_local, std::uint32_t a_handle, Clock::time_point a_now, Taken&& a_taken, SpawnPlaces::Group a_group = SpawnPlaces::Group::kFight)
 		{
 			LetGoOfOther(a_local, a_handle);
+			if (Unsendable(a_local, a_handle)) {
+				return std::nullopt;
+			}
 			if (const auto known = byLocal.find(a_local); known != byLocal.end()) {
 				auto& entry = byId.at(known->second);
 				if (entry.confirmed || a_now - entry.reportedAt < ANSWER_WAIT) {
@@ -268,6 +271,46 @@ namespace SpawnBook
 			return true;
 		}
 
+		// Our report of it could not be sent: the session has no name for what it names. Its place is free again, and it is not
+		// offered again: while the session's plugins are the same when it is its base that has none (a_base: an NPC of a mod the
+		// host's game lacks), or for REFUSED_WAIT when it is where it stands. Up to 0.49.2 it kept its place, asked again every
+		// ANSWER_WAIT, and a mod's NPCs could take all the places from those the friends could see. Whether the id was one of ours.
+		bool Unsent(std::uint32_t a_id, bool a_base, Clock::time_point a_now)
+		{
+			const auto it = byId.find(a_id);
+			if (it == byId.end() || it->second.confirmed) {
+				return false;
+			}
+			const auto local = it->second.local;
+			const auto handle = it->second.handle;
+			Answered(a_id, 0, 0, a_now);
+			if (a_base) {
+				if (unsendable.size() >= MAX_REFUSED) {
+					unsendable.clear();
+				}
+				unsendable[local] = handle;
+			}
+			return true;
+		}
+
+		// One of ours the session has no name for (Unsent): there is no use in offering it. Another reference with its ID is not it.
+		bool Unsendable(std::uint32_t a_local, std::uint32_t a_handle)
+		{
+			const auto it = unsendable.find(a_local);
+			if (it == unsendable.end()) {
+				return false;
+			}
+			if (it->second != a_handle) {
+				unsendable.erase(it);
+				return false;
+			}
+			return true;
+		}
+		[[nodiscard]] bool Unsendable(std::uint32_t a_local) const { return unsendable.contains(a_local); }
+
+		// The session's plugins changed (a joiner brought some): what had no name may have one now.
+		void PluginsChanged() { unsendable.clear(); }
+
 		// The spawn id the server granted for our NPC, 0 if none (not shared, or not granted yet).
 		[[nodiscard]] std::uint32_t IdOf(std::uint32_t a_local) const
 		{
@@ -280,6 +323,13 @@ namespace SpawnBook
 		{
 			const auto it = byLocal.find(a_local);
 			return it != byLocal.end() && !byId.at(it->second).confirmed ? it->second : 0;
+		}
+
+		// Our NPC reported under a spawn id the server has not answered yet, 0 if none.
+		[[nodiscard]] std::uint32_t LocalUnanswered(std::uint32_t a_id) const
+		{
+			const auto it = byId.find(a_id);
+			return it != byId.end() && !it->second.confirmed ? it->second.local : 0;
 		}
 
 		// Our NPC under a spawn id granted to us, 0 if none.
@@ -313,6 +363,7 @@ namespace SpawnBook
 			byId.clear();
 			byLocal.clear();
 			refused.clear();
+			unsendable.clear();
 		}
 
 	private:
@@ -336,6 +387,7 @@ namespace SpawnBook
 		std::unordered_map<std::uint32_t, Entry>         byId;
 		std::unordered_map<std::uint32_t, std::uint32_t> byLocal;
 		std::unordered_map<std::uint32_t, Refusal>       refused;  // by our NPC
+		std::unordered_map<std::uint32_t, std::uint32_t> unsendable;  // by our NPC, its reference's handle (Unsent)
 	};
 
 	// ---- Theirs: friends' spawns, and our copies of them -----------------------------------------------------------
@@ -797,6 +849,7 @@ namespace SpawnBook
 			kOursThere,     // a runtime NPC of our own stands where their game has it: ours stands for it (Facts::oursThere)
 			kOurRide,       // a vehicle: the one our player rides, our own game's, is its answer (VehicleWhy)
 			kInTheWay,      // a vehicle: it would stand on or beside another vehicle here (VehicleWhy)
+			kTwinHeld,      // our own game's twin of it is here and cannot pair with it yet (Spawns' PairOrHold; never WhyNotPlaced's)
 			kUnknown,       // no such spawn
 		};
 
@@ -874,6 +927,8 @@ namespace SpawnBook
 				return "the vehicle our player rides, our own game's, stands for it";
 			case Why::kInTheWay:
 				return "it would stand on or beside another vehicle here";
+			case Why::kTwinHeld:
+				return "held back for its twin, which our own game made";
 			default:
 				return "unknown";
 			}
