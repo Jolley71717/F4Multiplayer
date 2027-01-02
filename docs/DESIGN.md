@@ -1572,10 +1572,12 @@ so first, and its next state says it is back:
   and came right after the press: from its combat group, whose search ended as the script gave it our player for a target
   (+E98DD0, ID 2238187), or from its combat controller's first update after our takeover (+87A970, ID 2216396). The calm
   was over within a second. Now, when a perk's option is pressed on such a copy (+82A760, ID 2214829; not when it is
-  shown), the word that it entered combat is kept from the scripts while it still has the combat controller it had at the
-  press, for 5 s at most. The script's own StopCombat deletes that controller, so a fight begun after the calm is said as
-  ever. Nothing is sent, and a copy in no fight is left alone. `net status`: `calmGuard=`, `calmPresses=`,
-  `combatRepeatsKept=`.
+  shown), the word that it entered combat is kept from the scripts while an effect of our player's that began since the
+  press is on it and it still has the combat controller it had at the press, for 5 s at most. The script's own StopCombat
+  deletes that controller, so a fight begun after the calm is said as ever. When the effect ends and the fight doesn't (the
+  perk's roll failed), a word kept back is said then, once. Nothing is sent, and a copy in no fight is left alone. The log
+  names the place in the game that said a word kept back. `net status`: `calmGuard=`, `calmPresses=`,
+  `combatWordsKept=`, `saidLater=`.
 - Remote players' stand-ins are in PlayerFaction, so enemies in the owner's world attack them, and in every faction their
   friend's player is in, so whoever spares the friend spares the stand-in too. In PlayerFaction alone, the Institute's
   synths fought a friend who had joined the Institute: they are its allies, neutral to PlayerFaction, and a very

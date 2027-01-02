@@ -3484,6 +3484,7 @@ namespace Session
 			}
 			if (welcomed) {
 				Rides::Frame();
+				CalmPress::Frame();
 			}
 			for (auto& packet : Rides::TakeOutgoing()) {
 				if (welcomed) {

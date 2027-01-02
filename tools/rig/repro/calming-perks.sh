@@ -81,16 +81,17 @@ press() {   # press <name> <who> <its ref> <the other game's ref>: that player t
 
 # sampler <file> <who> <ref>: till <file>.stop is there, every 0.2 s: the NPC's fight and health, HoldupAV, HoldupImmuneAV, its aggression, its runner, and that player's gun
 sampler() { bash ../dcfast.sh "$2" watch "$1.stop" "combat $3" "av $3 $HOLDUP_AV" "av $3 $IMMUNE_AV" "av $3 000002BC" "refinfo $3" equipped > "$1" 2>/dev/null; }
+presses() { dc "$1" 'net status' | grep -oE 'calmPresses=[0-9]+' | cut -d= -f2; }
 why() {   # why <name> <who> <its ref> <the other game's ref or ->: the press with both games sampled from before it until 12 s after
 	local n=$1 w=$2 r=$3 o=$4 x i f t="" got=""; x=$(other_game "$w"); f="$REPRO_OUT/why-$n"; rm -f "$f"*
 	for i in 1 2 3 4; do at "$w" "$r" 0 && look "$w" "$r" "$n, before the press ($i)" keep && { got=1; break; }; dc "$w" 'pad trigger l 0' >/dev/null; done
 	[ -n "$got" ] || { dc "$w" 'pad trigger l 0' >/dev/null; say "$n: $w has no option to press"; return 1; }
 	local pids; sampler "$f-$w" "$w" "$r" & pids=$!   # waited for by name: a plain wait waits for the run's own time cap too
 	[ "$o" = - ] || { sampler "$f-$x" "$x" "$o" & pids="$pids $!"; }
-	dc "$w" 'pad trigger l 1 20000' >/dev/null; sleep 1.5
-	for i in 1 2 3 4 5 6 7 8; do
+	dc "$w" 'pad trigger l 1 20000' >/dev/null; sleep 1.5; local c0; c0=$(presses "$w")
+	for i in 1 2 3 4 5 6 7 8; do   # landed: the perk's script marked it, or (a failed roll takes the mark off at once) the mod counted it
 		dc "$w" "turnto $r 300 aim" >/dev/null; sleep 0.3; t=$(date +%s%3N); dc "$w" 'pad button a' >/dev/null; sleep 0.5
-		awk -v a="$(av "$w" "$r" $IMMUNE_AV)" 'BEGIN { exit !(a + 0 == 1) }' && break
+		awk -v a="$(av "$w" "$r" $IMMUNE_AV)" 'BEGIN { exit !(a + 0 == 1) }' && break; [ "$(presses "$w")" != "$c0" ] && break
 		t=""; dc "$w" 'pad trigger l 0' >/dev/null; sleep 0.3; dc "$w" 'pad trigger l 1 15000' >/dev/null; sleep 1.2
 	done
 	[ -n "$t" ] && sleep 12; for i in "$f-$w" "$f-$x"; do : > "$i.stop"; done; wait $pids; rm -f "$f"*.stop; dc "$w" 'pad trigger l 0' >/dev/null
@@ -133,7 +134,14 @@ if [ "$1" = why ]; then   # what ends the calm: the friend's press on an NPC the
 	why placed vm "$B" "$B"; con host "$B.disable"; con vm "$B.disable"
 	id=$(dc host "spawnenemies $RAIDER 1 300" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); _copied() { C=$(copy_of "$id"); [ -n "$C" ] && up vm "$C"; }
 	wait_for 30 _copied && why made vm "$C" "$id"
+	# the roll made to fail: nothing calmed, and the NPC is left in its fight
+	dc host "remove $id" >/dev/null; sleep 2; con vm "set holdupPacifyChanceGlobal to -1000"
+	id=$(dc host "spawnenemies $RAIDER 1 300" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); wait_for 30 _copied && { why fails vm "$C" "$id"; say "fails: the friend's copy after it: $(dc vm "combat $C")"; }
+	con vm "set holdupPacifyChanceGlobal to 1000"
+	say "the friend's counts: $(dc vm 'net status' | grep -oE '(calmGuard|calmPresses|combatWordsKept|saidLater)=[^ |]+' | paste -sd' ')"
+	rlog vm | grep -a 'CalmPress:' | sed 's/^/  /' | tail -20 | while read -r line; do say "$line"; done
 	say "calm 12 s after the press (1 yes): $(paste -sd';' "$REPRO_OUT/why.txt")"
+	grep -q '^fails [1-9]' "$REPRO_OUT/why.txt" && verdict YES "a press whose roll failed calmed the NPC"
 	grep -q '^own 1' "$REPRO_OUT/why.txt" || verdict VOID "the control: the friend's press on an NPC of their own game did not hold either"
 	grep -qE '^(placed|made) 0' "$REPRO_OUT/why.txt" && verdict YES "the friend's press holds on an NPC their game runs, and not on the host's"; verdict NO "the friend's press held"
 fi

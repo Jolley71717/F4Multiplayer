@@ -1,5 +1,6 @@
 #include "game/EffectWatch.h"
 
+#include "game/CalmPress.h"
 #include "game/LinkedTargets.h"
 #include "game/Puppets.h"
 #include "game/SaveGuard.h"
@@ -109,6 +110,9 @@ namespace EffectWatch
 				}
 				if (who == EffectHold::Caster::kOther) {
 					return RE::BSEventNotifyControl::kContinue;
+				}
+				if (who == EffectHold::Caster::kOurPlayer) {
+					CalmPress::EffectBegan(npc->GetFormID(), a_event.magicEffectFormID);  // at once: its script runs before our next frame, maybe
 				}
 				std::scoped_lock l{ inboxLock };
 				if (beganInbox.size() < MAX_INBOX) {
