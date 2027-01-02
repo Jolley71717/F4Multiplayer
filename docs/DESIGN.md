@@ -5231,8 +5231,8 @@ needs that to tell the host's game about friends' moves since the save when a co
 256 MB the oldest go. A saves folder that holds none of the known saves is taken for the wrong one, and then only the two limits count.
 
 **A friend who is further along.** Their save keeps its finished quests. Joining sends no baseline of them, so the session isn't
-pushed forward by that. A friend's game that stayed up repeats the stages of its last minute as it is let back in, and those the
-session has just undone are not taken for 30 s (`Options::undoneStages`). Once that friend plays on in such a quest, their next new
+pushed forward by that. A friend's game that stayed up doesn't repeat the stages it sent before the link went, as it does after a link
+failure alone (`LinkOutbox::DropResent`), and those the session has just undone are not taken for 30 s (`Options::undoneStages`). Once that friend plays on in such a quest, their next new
 stage moves the session forward as any other.
 
 **A friend's game that stays up.** Their link goes as the host stops hosting, but their world stands as it was. `src/game/WentBack.h`
@@ -5252,6 +5252,18 @@ stage moves the session forward as any other.
   A game whose world was in the session before that says so once (`back.friend_load`: load a save of yours from before). It also does
   when a story character the session had dead is heard alive in the host's game and stays dead here, since `CopyRevive` never raises
   one. A friend who loads a save before joining again, or who starts the game anew, is told nothing.
+- *Failed quests.* A failure can't be taken back alone either: the engine's reset clears every stage of the quest, a run-once quest
+  never starts again, and its stages set anew would pay twice. So the friend is offered their own save. `WentBack::Failures` keeps
+  when each stage was first seen done here, without those the world was loaded with. After a going back it looks at the quests that
+  read failed here: by their flag, with the stages whose entry fails a quest, or stopped with failed objectives, with the last stage
+  the session had (some fail by their script alone). It compares those stages with the session's list, which is whole 3 s after a
+  packet that holds some stages and fewer than `WORLD_STATE_CHUNK`, or 30 s after the welcome. An empty one comes ahead of it for
+  some games, and doesn't count. If a quest's are gone from it, one box (`back.friend_ask`) names the first and counts the rest, once the player
+  is out of fights, talks and menus. It offers the newest save from before the earliest of them, of this world only: the save it was
+  loaded from, or one made since. Its first button keeps playing. Without such a save the line above is said instead. A friend who
+  keeps playing doesn't bring the failure back: reports sent before the link went are not sent again after a going back
+  (`LinkOutbox::DropResent`), and the stage that failed a quest here is never among the earlier stages a first report brings
+  along (`StageLog::FirstReports`): one undone by a going back, or one whose entry fails a quest that reads failed. Quest mods' quests get the line, as their stages come later than the list.
 
 Nothing in the friend's pockets, quests or settlements is undone. The marks and the two counts take session layout 60, written only
 once there are any. An older session file or copy reads as one with none, so locks opened before the update stay open.
@@ -5260,7 +5272,7 @@ once there are any. An older session file or copy reads as one with none, so loc
 save. Pieces built at the host's settlements since are gone, with the materials friends paid for theirs (the question gives the
 number). Given-back items and undone moves carry no weapon mods, as container changes have none.
 
-Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it. Hosting waits the same way
+Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it, and `net back keep` and `net back load` the friend's. Hosting waits the same way
 for one more question, asked once ever: whether to share more quests, of a host whose settings file is from when `sQuests =
 story` was the default (`HostRules::AsksForMoreQuests`, `bMoreQuestsAsked`; `net back yes` and `net back no`). The rig's run is
 `tools/rig/plans/session-back.plan`, and `tools/rig/plans/back-locks.plan` for a friend's game that stays up.
@@ -10209,6 +10221,11 @@ and tells everyone the settlements run by friends (`kSettlementRunners` 299; the
 what is built). It decides nothing before the host's game has told its own, nor while that game is away; a dedicated server
 has nobody to wait for. All of it only under `bSharedWorkshop`. What each player owns is not saved, the games say it again; the
 settlements friends run are (session layout 64: workbench and player), so an evening later nothing changes hands by itself.
+
+**One its player is far from stays in the list.** The game takes the cell from a workbench whose area unloads, so its place is then
+read from the cell it is saved with, and failing that it is where it last stood. Until 0.49.0 such a settlement was left out, as if
+lost, each time its player travelled away: a friend who owned it too could become its runner, and the host's own settlers there were
+put away when the host came back. A list with a place that was never read waits 30 s at most, then the rest is told without it.
 
 **One that is won during the session waits 20 s for the host's game** (`HOST_SAYS`, where a host's game is expected). A shared quest
 gives it to everybody, and each game looks at what it owns every 5 s, so whose told first was chance: after Taking Independence the
