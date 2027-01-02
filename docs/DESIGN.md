@@ -3824,7 +3824,9 @@ counts every item across the host's chest and the players' inventories in each s
   scan lists, every 2 s and at most 16 at a time, the loaded storage containers within 8192 units of its player that are
   not a vendor's chest, nor a workbench of a settlement the host doesn't own (owned by the player or the player's
   faction), once each since the session began, its world last loaded or it last asked the
-  server for changes. Nothing is listed while its ledger is still asking (the listing would miss changes). The server
+  server for changes. Nothing is listed while its ledger is still asking (the listing would miss changes). A container nobody has
+  opened has no inventory in the engine unless its contents are rolled; the host makes it as the first look would
+  (`src/game/FirstLook.h`), or friends would be shut out of every box its player never opened. The server
   adds the friends' changes numbered after the listing's number, and tells everyone the owner (`kStorageOwners` 169).
   The design had the first claim win; the host alone is simpler and safer: a friend's game is never anybody's truth, a
   listing from another game is ignored, and a host whose ID changed (a reconnect) takes its old entries over.
