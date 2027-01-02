@@ -68,8 +68,8 @@ to_ref() {   # to_ref <who> <ref>: by console
 	dc "$1" "console player.moveto $2" >/dev/null; sleep 4; wait_ingame "$1" 30; dc "$1" 'god on' >/dev/null
 	wait_for 30 _loaded "$1" "$2" || verdict VOID "the $1 is not at $2 ($(dc "$1" "refinfo $2" | cut -c1-120))"
 }
-board() {   # board <who>: one control board for that player
-	local id; id=$(field "$(dc "$1" "scriptvars $(bench "$1") $VAULT DLC06WorkshopControlBoard")" DLC06WorkshopControlBoard)
+board() {   # board <who> [panel]: one control board for that player, the workbench's, or the panel's: each build area takes its own
+	local id; id=$(field "$(dc "$1" "scriptvars ${2:-$(bench "$1")} $([ -n "${2:-}" ] && echo $PANEL || echo $VAULT) DLC06WorkshopControlBoard")" DLC06WorkshopControlBoard)
 	[[ $id =~ ^[0-9A-F]{8}$ ]] || verdict VOID "the control board's id can't be read in the $1's game ('$id')"
 	say "set-up: one control board for the $1 (console additem $id)"; dc "$1" "console player.additem $id 1" >/dev/null; sleep 1
 }
@@ -80,7 +80,7 @@ set_up() {
 	for w in vm host; do
 		to_ref "$w" "$(bench "$w")"
 		owned "$w" && verdict VOID "the vault is the $w's already: a fresh world is needed"
-		done_there "$w" "$(id_of "$w" 00080C)" 20 || verdict VOID "the add-on has not set its settlement up in the $w's game (DLC06WorkshopParent stage 20)"
+		wait_for 150 done_there "$w" "$(id_of "$w" 00080C)" 20 || verdict VOID "the add-on has not set its settlement up in the $w's game (DLC06WorkshopParent stage 20)"
 	done
 	say "set-up: DLC06MQ02 and DLC06MQ04 begun in both games (queststart)"
 	for w in vm host; do
@@ -119,7 +119,7 @@ area_in() {
 	wait_for 30 owned host || verdict VOID "the vault is not the host's"
 	p=$(panel host); [[ $p =~ ^[0-9A-F]{8}$ ]] && [ "$p" != 00000000 ] || verdict VOID "the build area's panel was not found ($(dc host "aliases $(mq04 host)" | cut -c1-200))"
 	open_area host "$p" && verdict VOID "the area is open in the host's game already"
-	to_ref vm "$(panel vm)"; to_ref host "$p"; board host
+	to_ref vm "$(panel vm)"; to_ref host "$p"; board host "$p"
 	for w in host vm; do
 		n=$(budget "$w"); [ -n "$n" ] || verdict VOID "the build budget can't be read in the $w's game"
 		keep "budget-$w" "$n"
