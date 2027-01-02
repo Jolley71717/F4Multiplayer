@@ -14,7 +14,7 @@ REPRO_OUT=${REPRO_OUT:-${PLAN_OUT:+$PLAN_OUT/bench-attacked}}
 REPRO_YES_EXIT=1
 run_cap "${REPRO_CAP:-1700}"
 BENCH=${BENCH:-001AB844}; RAIDER=${RAIDER:-001AE38D}; PISTOL=00004822; RING=${RING:-500}; N=${N:-3}
-ROUNDS=${ROUNDS:-"up5 -2 -1 0 1 2 3 up5 -1 1"}   # upN: shooters N s after the menu opened. A number: shooters so many s after the E (minus: before)
+ROUNDS=${ROUNDS:-"none up5 -1 0 1 2 up5 up3 none"}   # none: no shooters, the menu told to hide after 6 s (what an ordinary way out takes). upN: shooters N s after the menu opened. A number: shooters so many s after the E (minus: before)
 WATCH=${WATCH:-22}; FREE=${FREE:-12}               # s sampled a round; s after the first hit by which the player must be free
 
 sit() { field "$(dc host pos)" sit; }
@@ -25,7 +25,8 @@ health() { field "$(dc host pos)" hp; }
 xy() { dc host pos | grep -oE '(^| )[xy]=[-0-9.]+' | head -2 | cut -d= -f2 | paste -sd' '; }
 apart() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, p, " "); split(b, q, " "); printf "%.0f", sqrt((p[1] - q[1]) ^ 2 + (p[2] - q[2]) ^ 2) }'; }
 FOES=""
-shooters() { FOES=$(dc host "spawnenemies $RAIDER $N $RING" | grep -oE 'ids=[0-9A-F,]+' | cut -d= -f2 | tr , ' '); [ -n "$FOES" ]; }
+shooters() { FOES=$(dc host "spawnenemies $RAIDER $N $RING" | grep -oE 'ids=[0-9A-F,]+' | cut -d= -f2 | tr , ' '); [ -n "$FOES" ] || return 1
+	local f; for f in $FOES; do dc host "console $f.modav health 3000" >/dev/null; dc host "console $f.startcombat player" >/dev/null; done; }   # set-up (console): hardy, so Sanctuary's own don't end them, and after the player
 no_shooters() { local f; for f in $FOES; do dc host "remove $f" >/dev/null; done; FOES=""; dc host 'console player.stopcombat' >/dev/null; }
 at_bench() {   # set-up (console): placed 130 units from the bench, on the first side from which the crosshair gets it
 	[ "$BY" = console ] && return 0
@@ -49,50 +50,54 @@ moved() {   # how far the stick takes the player
 	local a b; dc host 'pad stick l 0 0 200' >/dev/null; sleep 0.5; a=$(xy); dc host 'pad stick l 0 -1 1200' >/dev/null; sleep 1.7; b=$(xy); apart "$a" "$b"
 }
 use() { if [ "$BY" = console ]; then dc host "console $BENCH.activate player" >/dev/null; else dc host 'pad button a' >/dev/null; fi; }
+standing() { [ "$(sit)" = 0 ]; }
 ms() { date +%s%3N; }
 
 need_session
 dc host "console player.additem $PISTOL 1" >/dev/null
-dc host 'console player.modav health 9000' >/dev/null; sleep 1
+dc host 'god off' >/dev/null; dc host 'console player.modav health 9000' >/dev/null; sleep 1; say "god: $(field "$(dc host status)" god)"
 say "set-up (console): a pistol, health $(health); bench $(dc host "refinfo $BENCH" | cut -c1-200)"
 dc host focus >/dev/null; dc host 'pad stick l 0 0 300' >/dev/null; sleep 1.2
-STUCK=0; TRIED=0; r=0
+STUCK=0; TRIED=0; HELD=0; r=0
 for when in $ROUNDS; do
 	r=$((r + 1)); S=$REPRO_OUT/round-$r.tsv; rmark host round
 	at_bench || { say "round $r ($when): the crosshair never came on the bench: $(dc host controls | grep -oE 'pick=.{0,40}')"; if [ $r = 3 ] && [ -z "$SIDE" ]; then verdict VOID "the bench could not be reached from any side"; fi; continue; }
 	h0=$(health); spawned=""
 	if [[ $when == -* ]]; then shooters; spawned=$(ms); sleep "${when#-}"; fi
-	t0=$(ms); use; opened=""; hit=""; free=""; last=""
+	t0=$(ms); use; opened=""; hit=""; free=""; last=""; out=""; told=""
 	while :; do
 		now=$(ms); t=$((now - t0)); [ $t -gt $((WATCH * 1000)) ] && break
 		q=$(dc host pos); p=$(field "$q" sit); h=$(field "$q" hp); m=$(open); c=$(camera)
 		[[ -z $opened && $m == *ExamineMenu* ]] && opened=$t
-		if [ -z "$spawned" ]; then
+		[ "$when" = none ] && [ -z "$told" ] && [ -n "$opened" ] && [ $((t - opened)) -ge 6000 ] && { dc host 'menu ExamineMenu hide' >/dev/null; told=$t; }
+		if [ -z "$spawned" ] && [ "$when" != none ]; then
 			if [[ $when == up* ]]; then [ -n "$opened" ] && [ $((t - opened)) -ge $((${when#up} * 1000)) ] && { shooters; spawned=$now; }
 			elif [ $t -ge $((when * 1000)) ]; then shooters; spawned=$now; fi
 		fi
 		[ -z "$hit" ] && awk -v a="$h" -v b="$h0" 'BEGIN { exit !(a != "" && a < b - 0.5) }' && hit=$t
 		s="sit=$p camera=$c menus=$m"; [ "$s" != "$last" ] && { echo "$t	$s	health=$h" >> "$S"; last=$s; }
-		[ -n "$hit" ] && [ -z "$free" ] && [ "$p" = 0 ] && [[ $m != *ExamineMenu* ]] && free=$t
-		[ -n "$hit" ] && [ -n "$free" ] && [ $((t - hit)) -gt 4000 ] && break
+		[ -z "$out" ] && [ -n "$opened" ] && { [ "$p" = 4 ] || [[ $m != *ExamineMenu* ]]; } && out=$t   # on the way out of the bench
+		[ -n "$out" ] && [ -z "$free" ] && [ "$p" = 0 ] && [[ $m != *ExamineMenu* ]] && free=$t
+		[ -n "$out" ] && [ -n "$free" ] && break
+		[ -n "$out" ] && [ $((t - out)) -gt $((FREE * 1000)) ] && break
 	done
-	if [ -z "$hit" ]; then say "round $r ($when): menu at ${opened:-never} ms, no hit came"
+	if [ -z "$out" ]; then say "round $r ($when): menu at ${opened:-never} ms, first hit ${hit:-never}, the player never began to leave"; [ -n "$hit" ] && HELD=$((HELD + 1))
 	else
-		TRIED=$((TRIED + 1)); d=$(moved)
-		say "round $r ($when): menu at ${opened:-never} ms, first hit seen at $hit, free at ${free:-never}; the stick moves the player $d; $(tail -1 "$S" | cut -f2)"
+		[ "$when" = none ] || TRIED=$((TRIED + 1)); d=$(moved)
+		say "round $r ($when): menu at ${opened:-never} ms, first hit seen at ${hit:-never}, on the way out at $out, free at ${free:-never}; the stick moves the player $d; $(tail -1 "$S" | cut -f2)"
 		if [ -z "$free" ] || [ "$d" -lt 40 ]; then
 			STUCK=$((STUCK + 1)); say "round $r: NOT LET GO. $(dc host controls | cut -c1-900)"; say "$(dc host pos | cut -c1-300)"; say "$(dc host benchwatch | cut -c1-400)"
-			for i in 1 2 3 4 5 6 7 8 9 10; do sleep 3; say "  +$((i * 3)) s: sit=$(sit) camera=$(camera) menus=$(open) moves $(moved)"; done
+			e0=$SECONDS; for i in $(seq 1 20); do sleep 3; say "  +$((SECONDS - e0)) s: sit=$(sit) camera=$(camera) menus=$(open) moves $(moved)"; [ "$(sit)" = 0 ] && break; done
 			rlog host 300 > "$REPRO_OUT/round-$r-stuck.log"
 		fi
 	fi
 	tr '\t' ' ' < "$S" | sed 's/^/    /' | tee -a "$REPRO_OUT/run.log"
-	no_shooters; bench_menu && dc host 'menu ExamineMenu hide' >/dev/null; sleep 4
+	no_shooters; bench_menu && dc host 'menu ExamineMenu hide' >/dev/null; wait_for 20 standing || say "  still sit=$(sit) before the next round"; sleep 1
 done
 if [ -n "$1" ]; then   # the map travel by pad, tried once in the same turn
 	for m in 0009B1B1; do dc host "console $m.cf \"ObjectReference.AddToMap\" 1" >/dev/null; done
 	bash "$RIG/maptravel.sh" host 0009B1B1 Tenpines > "$REPRO_OUT/travel.log" 2>&1; say "map travel by pad: exit $?, $(tail -1 "$REPRO_OUT/travel.log")"
 fi
-[ $TRIED = 0 ] && verdict VOID "no round had a hit at the bench"
-[ $STUCK = 0 ] && verdict NO "$TRIED rounds with a hit at the bench, the player was let go each time"
+[ $TRIED = 0 ] && verdict VOID "no round had the player shot out of the bench ($HELD with a hit that did not take them out)"
+[ $STUCK = 0 ] && verdict NO "$TRIED rounds shot out of the bench, the player was let go each time ($HELD with a hit that did not take them out)"
 verdict YES "$STUCK of $TRIED rounds left the player held at the bench"
