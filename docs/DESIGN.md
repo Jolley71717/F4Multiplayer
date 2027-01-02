@@ -10212,6 +10212,11 @@ what is built). It decides nothing before the host's game has told its own, nor 
 has nobody to wait for. All of it only under `bSharedWorkshop`. What each player owns is not saved, the games say it again; the
 settlements friends run are (session layout 64: workbench and player), so an evening later nothing changes hands by itself.
 
+**One its player is far from stays in the list.** The game takes the cell from a workbench whose area unloads, so its place is then
+read from the cell it is saved with, and failing that it is where it last stood. Until 0.49.0 such a settlement was left out, as if
+lost, each time its player travelled away: a friend who owned it too could become its runner, and the host's own settlers there were
+put away when the host came back. A list with a place that was never read waits 30 s at most, then the rest is told without it.
+
 **One that is won during the session waits 20 s for the host's game** (`HOST_SAYS`, where a host's game is expected). A shared quest
 gives it to everybody, and each game looks at what it owns every 5 s, so whose told first was chance: after Taking Independence the
 friend's game told of the Castle 4 s before the host's and ran it from then on, with no building, wires or power in common (#1548).
