@@ -2,9 +2,11 @@
 
 #include "Protocol.h"
 
+#include "game/RaidHold.h"
 #include "game/SavedIds.h"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -22,6 +24,9 @@ namespace RaidSettlements
 
 	// Whether that quest is a raid of our player's underway, by what Frame read last; no while a save loads. Any thread.
 	[[nodiscard]] bool Underway(std::uint32_t a_quest);
+
+	// Our player's raids as Frame read them last, those agreed and not begun too. None: not read since a load. Any thread.
+	[[nodiscard]] std::optional<std::vector<RaidHold::Raid>> Raids();
 
 	// Reads the raids underway when that is due (RaidHold::Reading). The main thread, each frame, before anything asks.
 	void Frame();

@@ -249,6 +249,9 @@ namespace ServerParts
 		case MessageType::kReportStoryMove:
 			handleStoryMove(a_player, a_data);
 			break;
+		case MessageType::kRaidGoals:
+			handleRaidGoals(a_player, a_data);
+			break;
 		case MessageType::kAliasPiece:
 			handleAliasPiece(a_player, a_data);
 			break;

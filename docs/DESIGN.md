@@ -10320,6 +10320,32 @@ beside the raider saw nobody, and then a fight. Now whoever a raid of our player
 Log: `Spawns: sharing <ref> (base <base>) as <id>, one of our raid <quest> from alias <n> (calm)`. `net status`: `raidGangCalm=
 raidGangShared= raidGangHeld=`. Dev `sharewhy <ref>`: `raid= raidSpokesperson=`. Rig plan: `raid-gang`.
 
+### A raid's goals and its end (common/RaidGoals.h, src/game/RaidNews.h, RaidGoalNotices.cpp)
+
+The raid is the raider's job alone: no friend gets its quest, a goal in the Pip-Boy, a faction or anything in their save. A friend is
+told of it by notices in the top left: each goal as the raider's game shows it ("<player>'s raid on <place>: <goal>"), and at the end that
+the raid succeeded, failed or was called off.
+
+*The raider's game* looks at its player's raids underway four times a second and tells what is new (`kRaidGoals` 307), always after the
+raid itself (`kReportOwnSettlements`). The goals are those in the player's own list of objectives that are shown and not done, of the
+quest's current instance. Their text is made as the game makes it (+61E060, ID 2206400): the objective's own, then
+`BGSQuestInstanceText::ParseString` (+628140, ID 2206630) with the quest and that instance for the names in it. How a raid ended is read
+from its quest's stages, the same in all four kinds: 100 is won, and counts first, since a raider can still be thrown out while the raid
+waits for its flag; 850 and 860 are failed; any other way out is called off. A save loaded without the raid is no end: it is forgotten.
+
+*The server* takes them only from the player whose raid on that workbench is underway by `RaidBook`, and names the raider itself. It
+refuses a message with too many goals, or with a text too long, not UTF-8 or with a control character. It keeps the goals of the raids
+underway for who joins, never in the session's file. When the raider leaves, the others forget the raid, without a word on its end.
+
+*A friend's game* shows a goal once, also after the raider loads, and the same raid begun again later afresh. Of a message with several,
+as a joiner gets, it shows the last three at most, three seconds apart; one done by then isn't shown. An end heard while the friend's
+world loads isn't told later. The goal's text is our own game's, so in the player's language, if our game has the quest and the text has
+no name to fill in. Else it is the raider's, which is another game's text and cleaned again of markup, text keys, formats and controls.
+
+Log, never with a text or a name: `RaidGoalNotices: our raid <quest> at workbench <bench>: underway, goals <n> ...|won|failed|called
+off|not in this world any more`, and in a friend's `player <n>'s raid <quest> at workbench <bench>: goal <n>|<end>`. `net status`:
+`raidGoalsTold= raidGoalsHeard= raidGoalNotices= raidEndNotices=`. Rig plan: `raid-gang`.
+
 ### A raid's dead (common/RaidBook.h, src/game/RaidDeaths.h, RaidGuard.h, RaidWard.cpp)
 
 A settler killed in a player's raid is dead in that player's world and in no other. Everybody else keeps theirs, the host too: the
@@ -11691,6 +11717,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
 | `kAliasPiece` (304, both ways) | the host's own game, under `bSharedWorkshop` | outside the event budget; a quest of the plan or of the plugin of one, unless it is told empty; an alias of at most 16 bits; a runtime reference; at most 256 kept, out of the session file; the others are told only a change, a joiner all of them; gone with the piece and as the host's game leaves | our copy of that piece, once it stands, goes into that alias if it is empty or its reference is gone, only for a quest shared here and only while the calls of the host's stages are left out; out again before the copy goes, a save or the session's end | no |
 | `kAskChoice` (305), answered with `kChoiceAnswer` (306) | any player, for themselves | the event budget; a choice and a side of the list (common/StoryChoices.h); the first to ask has it, or the side whose stage the session has | the asker's own game alone: the stage or the box that waited goes ahead, or doesn't and the player is told whose choice stands | no: the stages are |
+| `kRaidGoals` (307, both ways) | the raider's game, whatever the session shares | the event budget; only the player whose raid on that workbench is underway; the raider's id is the server's; at most 16 goals, 200 bytes each, plain UTF-8 |
 | `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |
 | `kPlayerState`'s ride on a vehicle | any player, for themselves | a player's number other than 0 and a place within 16384 units of the vehicle's, or the state is refused; left out when that player isn't there or is the sender | where the sender's stand-in is put, only near where their state has them | no |
 | `kVehicle` (289, both ways) | any player, of the vehicle they drive or left standing | a budget of 10 and 5 a second (not the event budget; the end of one always goes on, once); a number newer than their last; a plugin's object; driving: hips within 256 units, or none; parked: one space, a place in the world, angles within ten turns; goes on as the sender's; kept for joiners while it is said again within 5 s, and gone with its player | shown only if the base is furniture one sits in, with a model of at most 512 nodes, in our player's space; at most 32 kinds a session; a copy of the model, never a reference | no |

@@ -307,6 +307,9 @@ namespace Protocol
 	// After 0.48.0 (the release that takes it is a new minor version): raids on settlements (common/RaidBook.h). kReportOwnSettlements begins with which lists it holds and may hold the raids in
 	// the sender's world, kSettlementRunners ends with the raids underway, a death (kReportDeath, kActorDied) with whether its reporter's
 	// raid it was and in whose raids it died, a world state with the raids' dead. No new message id, no welcome bytes; session layout 65, only once somebody died in a raid.
+	//
+	// 0.50.0: a raid's goals, and how it ended (kRaidGoals 307, RaidGoals). A new message id only, no welcome bytes; not in the session file:
+	// the raider's game says them afresh.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -521,6 +524,7 @@ namespace Protocol
 	//   300, 301  what the runner of a friend's settlement had scrapped there (kReportClearedPieces, kClearedPieces)
 	//   304       the built piece an alias of a quest mod's story holds in the host's game (kAliasPiece, the same number both ways)
 	//   305, 306  a story choice that shuts another out, asked before it is made (kAskChoice, kChoiceAnswer)
+	//   307       the goals of a player's raid on a settlement, and how it ended (kRaidGoals, the same number both ways)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -773,6 +777,7 @@ namespace Protocol
 		kAliasPiece = 304,        // both ways, the host's game's: the built piece an alias of a shared quest holds there, or that it holds none (AliasPiece)
 		kAskChoice = 305,         // (client -> server) may the sender's player make this story choice, or: they don't make it after all (ChoiceAsk)
 		kChoiceAnswer = 306,      // whose choice stands, or that it is open again (ChoiceAnswer)
+		kRaidGoals = 307,         // both ways: the goals of the sender's raid on a settlement, or of another player's, or how it ended (RaidGoals; a joiner gets those underway)
 		kFrameUsed = 296,         // (client -> server) the placed power armor frames the sender's player used: just now, or as their save remembers them (FrameUses)
 	};
 
@@ -9854,6 +9859,115 @@ namespace Protocol
 	inline constexpr std::size_t MAX_PAST_RAIDS = 64;      // over, of one player: a workbench each
 	inline constexpr std::size_t MAX_RAIDS = 32;           // underway, in the session
 	inline constexpr std::size_t MAX_RAID_SETTLERS = 512;  // of one raid
+
+	enum class RaidEnd : std::uint8_t
+	{
+		kUnderway,
+		kWon,
+		kFailed,
+		kCalledOff,
+		kForgotten,  // no longer underway, and nothing to say about it: its raider left, or loaded a save without it
+	};
+
+	struct RaidGoal
+	{
+		std::uint16_t index = 0;  // the objective's
+		std::string   text;       // the raider's own text of it; none: their game couldn't read it
+
+		bool operator==(const RaidGoal&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_RAID_GOALS = 16;
+	inline constexpr std::size_t MAX_RAID_GOAL_TEXT = 200;  // bytes of UTF-8
+
+	// What a raid's quest asks of its raider now, or how the raid ended (common/RaidGoals.h).
+	struct RaidGoals
+	{
+		std::uint32_t         raider = 0;  // server -> client; 0 in a game's own report
+		std::uint32_t         bench = 0;   // the raided workbench
+		std::uint32_t         quest = 0;   // the raid's own quest; 0 if it is of a plugin the session or the receiver lacks (FormTranslate)
+		RaidEnd               end = RaidEnd::kUnderway;
+		std::vector<RaidGoal> goals;  // shown and not done, ascending by index, each once; none once it ended
+
+		bool operator==(const RaidGoals&) const = default;
+	};
+
+	namespace detail
+	{
+		// Whether a_text is UTF-8 throughout (Name::Decode's rules) with no control character in it: C0, DEL or C1.
+		[[nodiscard]] inline bool IsPlainText(std::string_view a_text)
+		{
+			for (std::size_t at = 0; at < a_text.size();) {
+				const auto first = static_cast<unsigned char>(a_text[at]);
+				const auto length = first < 0x80 ? 1u : (first & 0xE0) == 0xC0 ? 2u : (first & 0xF0) == 0xE0 ? 3u : (first & 0xF8) == 0xF0 ? 4u : 0u;
+				if (length == 0 || length > a_text.size() - at) {
+					return false;
+				}
+				std::uint32_t point = length == 1 ? first : first & (0x7Fu >> length);
+				for (std::size_t i = 1; i < length; ++i) {
+					const auto next = static_cast<unsigned char>(a_text[at + i]);
+					if ((next & 0xC0) != 0x80) {
+						return false;
+					}
+					point = (point << 6) | (next & 0x3Fu);
+				}
+				constexpr std::array<std::uint32_t, 5> LEAST{ 0, 0, 0x80, 0x800, 0x10000 };  // the smallest that needs so many bytes
+				if (point < LEAST[length] || point > 0x10FFFF || (point >= 0xD800 && point <= 0xDFFF) || point < 0x20 || (point >= 0x7F && point < 0xA0)) {
+					return false;
+				}
+				at += length;
+			}
+			return true;
+		}
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RaidGoals& a_msg)
+	{
+		Writer w{ MessageType::kRaidGoals };
+		w.U32(a_msg.raider);
+		w.U32(a_msg.bench);
+		w.U32(a_msg.quest);
+		w.U8(static_cast<std::uint8_t>(a_msg.end));
+		const auto count = (std::min)(a_msg.goals.size(), MAX_RAID_GOALS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U16(a_msg.goals[i].index);
+			w.LongStr(a_msg.goals[i].text, MAX_RAID_GOAL_TEXT);
+		}
+		return w.Data();
+	}
+
+	// None if the workbench is no plugin's, nor the quest one's or 0, the end is none known, or the goals are too many, not each once in ascending
+	// order, or there at all once it ended; or if a text isn't plain (it is refused whole, not mended as Reader::Str does).
+	inline std::optional<RaidGoals> DecodeRaidGoals(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		RaidGoals msg;
+		msg.raider = r.U32();
+		msg.bench = r.U32();
+		msg.quest = r.U32();
+		const auto end = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || !IsShareableRef(msg.bench) || (msg.quest != 0 && !IsShareableRef(msg.quest)) || end > static_cast<std::uint8_t>(RaidEnd::kForgotten) || count > MAX_RAID_GOALS) {
+			return std::nullopt;
+		}
+		msg.end = static_cast<RaidEnd>(end);
+		if (msg.end != RaidEnd::kUnderway && count != 0) {
+			return std::nullopt;
+		}
+		msg.goals.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			const auto  index = r.U16();
+			const auto  bytes = r.Bytes(MAX_RAID_GOAL_TEXT);  // as LongStr wrote it
+			std::string text(bytes.begin(), bytes.end());
+			if (!r.Ok() || !detail::IsPlainText(text) || (!msg.goals.empty() && index <= msg.goals.back().index)) {
+				return std::nullopt;
+			}
+			msg.goals.push_back({ index, std::move(text) });
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
 
 	struct OwnSettlements
 	{

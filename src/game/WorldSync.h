@@ -224,6 +224,10 @@ namespace WorldSync
 	// still lacks among them).
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
+	// Whether the server was told of our player's raid on that workbench, in the same queue Say puts a message in: behind it.
+	[[nodiscard]] bool RaidTold(std::uint32_t a_bench);
+	void               Say(std::vector<std::uint8_t> a_packet);
+
 	// Whether, since the last call, a character of a story the session had dead before our link went was heard alive in the
 	// host's game and left lying dead here: the session went back to before that death (WentBack::Notice).
 	[[nodiscard]] bool TakeStoryBodyLeft();

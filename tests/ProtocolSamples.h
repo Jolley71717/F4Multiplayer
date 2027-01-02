@@ -568,6 +568,9 @@ namespace ProtocolSamples
 		s.push_back({ "SettlementRunners", Encode(SettlementRunners{ { { REF_A, 2 }, { REF_B, 3 } } }), D(DecodeSettlementRunners) });
 		s.push_back({ "SettlementRunners(raids)", Encode(SettlementRunners{ { { REF_A, 2 } }, { { .bench = REF_A, .raider = 1, .settlers = { REF_B } }, { .bench = REF_A, .raider = 3 } } }), D(DecodeSettlementRunners) });
 		s.push_back({ "SettlementRunners(none)", Encode(SettlementRunners{}), D(DecodeSettlementRunners) });
+		s.push_back({ "RaidGoals", Encode(RaidGoals{ .raider = 2, .bench = REF_A, .quest = REF_B, .goals = { { 10, "Goal one" }, { 20, "" }, { 30, "\xC3\x9C" } } }), D(DecodeRaidGoals) });
+		s.push_back({ "RaidGoals(none)", Encode(RaidGoals{ .bench = REF_A, .quest = REF_B }), D(DecodeRaidGoals) });
+		s.push_back({ "RaidGoals(won)", Encode(RaidGoals{ .raider = 2, .bench = REF_A, .quest = REF_B, .end = RaidEnd::kWon }), D(DecodeRaidGoals) });
 		for (const auto type : { MT::kReportClearedPieces, MT::kClearedPieces }) {
 			s.push_back({ "ClearedPieces", Encode(ClearedPieces{ REF_A, true, { REF_B } }, type), D(DecodeClearedPieces) });
 			s.push_back({ "ClearedPieces(standing)", Encode(ClearedPieces{ REF_A, false, { REF_B } }, type), D(DecodeClearedPieces) });
@@ -913,6 +916,7 @@ namespace ProtocolSamples
 		case MT::kTakenPieces:
 		case MT::kReportOwnSettlements:
 		case MT::kSettlementRunners:
+		case MT::kRaidGoals:
 		case MT::kReportClearedPieces:
 		case MT::kClearedPieces:
 		case MT::kReportHostSettlements:

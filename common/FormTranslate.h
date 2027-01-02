@@ -717,6 +717,13 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kRaidGoals:
+			// The workbench, or not at all; a friend without the quest's plugin (Nuka-World) still hears of the raid, with no quest.
+			Apply<RaidGoals>(a_packet, ctx, DecodeRaidGoals, [&](RaidGoals& m) {
+				ctx.Detail(m.quest);
+				return ctx.Key(m.bench);
+			}, plain);
+			break;
 		case MessageType::kReportClearedPieces:
 		case MessageType::kClearedPieces:
 			// The workbench, or not at all; a piece the other side can't name is left out, and with none left there is no news.

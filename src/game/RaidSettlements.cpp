@@ -172,6 +172,11 @@ namespace RaidSettlements
 		return reading.Underway(a_quest, RaidHold::Reading::Clock::now());
 	}
 
+	std::optional<std::vector<RaidHold::Raid>> Raids()
+	{
+		return reading.All();
+	}
+
 	void Frame()
 	{
 		const auto now = RaidHold::Reading::Clock::now();
