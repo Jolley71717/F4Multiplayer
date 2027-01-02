@@ -190,7 +190,10 @@ tells which built piece each alias of the plan's plugins holds (`kAliasPiece` 30
   in again after the save. Should a save be made just as the quest starts or stops, when the engine takes no change, the save's
   record names the alias, and it is emptied after a load.
 
-A value a script sets beside the alias (a global) is not carried over.
+Two values that Vault 88's scripts set beside such an alias go with it (`src/game/AliasValues.h`): that the overseer's desk is
+built, and that an experiment's machine is ready. A friend's game sets them while the alias holds its copy, and takes them back
+with it and before every save. The machine counts as ready once the stage of its being built is done; that the host's loses its
+power later isn't told. Any other value a script sets beside an alias is not carried over.
 
 **Vault 88's workbench and build areas** aren't given by a stage: the press that puts a control board in makes the vault the
 player's, or opens the area, and then sets the stage. So each game looks at its own save once a second, in a session that
