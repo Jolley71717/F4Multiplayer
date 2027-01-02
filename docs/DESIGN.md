@@ -70,6 +70,9 @@
     - A keepalive of a friend says whether they are still joining, and has a number for each time they join. So one who comes
       back is let in at once, whatever we still hold of the connection before, and one who thinks they are in and isn't is
       told. An older version says neither: after a break it is told once, and is in with its next try.
+    - Data is read before control, so a goodbye comes after what was sent before it. When a goodbye was lost and the friend
+      is back on the same Steam connection, what they sent after they began anew is taken after it, by Steam's message
+      numbers: their hello is the new connection's.
 - **Steam:** the flat API is resolved at runtime from the game's own `steam_api64.dll` (no SDK files
   in the repo, nothing extra shipped). The host keeps a friends-only lobby and sets rich presence
   `connect`, so friends get "Invite to Game" / "Join Game". Accepting either fires

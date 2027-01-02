@@ -65,7 +65,17 @@ private:
 		SteamTransport::SendQueue::Counts told{};
 	};
 
-	void Receive(int a_channel, Clock::time_point a_now, std::vector<TransportEvent>& a_out);
+	// A message as Steam handed it over, its number in the order its sender sent them on one connection.
+	struct Heard
+	{
+		int                       channel = 0;
+		SteamApi::SteamId         from = 0;
+		std::int64_t              number = 0;
+		std::vector<std::uint8_t> bytes;
+	};
+	static std::vector<Heard> Read(int a_channel);
+	void Receive(Clock::time_point a_now, std::vector<TransportEvent>& a_out);
+	void Take(Heard& a_message, Clock::time_point a_now, std::vector<TransportEvent>& a_out);
 	void Forget(std::unordered_map<PeerId, Peer>::iterator a_it);
 	void Drop(std::unordered_map<PeerId, Peer>::iterator a_it);
 	// Sends it, or ends the connection when it can't be: a reliable message left out would leave a hole nobody sees.

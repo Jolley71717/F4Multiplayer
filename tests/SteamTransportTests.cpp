@@ -261,8 +261,8 @@ namespace
 				message->peer = SteamApi::IdentityOf(a_from);
 			}
 			const std::scoped_lock l{ now.lock };
+			message->messageNumber = ++now.made;
 			now.waiting[a_channel].push_back(message.release());
-			++now.made;
 		}
 	};
 }
@@ -1030,6 +1030,61 @@ TEST("steam break: the new connection coming in before the side that lost someth
 		CHECK(pair.friendGot.size() == 1);
 		CHECK(pair.Connect());
 	}
+}
+
+// Their goodbye was lost and Steam's connection is still up, so all of it comes at once: the last of the old, then the new.
+TEST("steam break: what a friend sent after they began to connect anew is the new connection's, their hello first")
+{
+	for (const bool known : { true, false }) {
+		Hosting host;
+		host.events.clear();
+		if (known) {
+			host.run.Send(STRANGER, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_STARTING, 7));
+			host.transport.Poll(host.events, 0);
+			REQUIRE(host.events.size() == 1);
+		}
+		const auto old = known ? host.events[0].peer : 0;
+		host.events.clear();
+		const auto say = [&](std::uint32_t a_number) {
+			const auto bytes = Numbered(a_number, 10);
+			host.run.Send(STRANGER, CHANNEL_TO_SERVER, { bytes.begin(), bytes.end() });
+		};
+		say(1);
+		host.run.Send(STRANGER, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_STARTING, 8));
+		say(2);
+		host.run.Send(STRANGER, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_STARTING, 8));  // (said until they hear from us: the first counts)
+		host.run.Send(STRANGER, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_UNDER_WAY, 8));
+		say(3);
+		const auto friends = Numbered(4, 10);
+		host.run.Send(FRIEND, CHANNEL_TO_SERVER, { friends.begin(), friends.end() });
+		host.transport.Poll(host.events, 0);
+
+		std::vector<std::pair<Type, std::uint32_t>> got;
+		PeerId now = 0;
+		for (const auto& event : host.events) {
+			std::uint32_t number = 0;
+			if (event.type == Type::kPacket) {
+				std::memcpy(&number, event.data.data(), sizeof(number));
+			}
+			now = event.type == Type::kConnect ? event.peer : now;
+			CHECK(event.peer == (number == 4 ? host.peer : number == 1 || event.type == Type::kDisconnect ? old : now));
+			got.emplace_back(event.type, number);
+		}
+		const std::vector<std::pair<Type, std::uint32_t>> all{ { Type::kPacket, 1 }, { Type::kPacket, 4 }, { Type::kDisconnect, 0 }, { Type::kConnect, 0 }, { Type::kPacket, 2 }, { Type::kPacket, 3 } };
+		const std::vector<std::pair<Type, std::uint32_t>> fresh{ { Type::kPacket, 4 }, { Type::kConnect, 0 }, { Type::kPacket, 2 }, { Type::kPacket, 3 } };
+		CHECK(got == (known ? all : fresh));
+	}
+	// Only one who begins anew: another's last words still come before their goodbye.
+	Hosting host;
+	host.events.clear();
+	host.run.Send(FRIEND, CHANNEL_CONTROL_TO_SERVER, KeepAliveOf(KEEPALIVE_UNDER_WAY, 9));
+	const auto last = Numbered(5, 10);
+	host.run.Send(FRIEND, CHANNEL_TO_SERVER, { last.begin(), last.end() });
+	host.run.Send(FRIEND, CHANNEL_CONTROL_TO_SERVER, { CONTROL_BYE });
+	host.transport.Poll(host.events, 0);
+	REQUIRE(host.events.size() == 2);
+	CHECK(host.events[0].type == Type::kPacket);
+	CHECK(host.events[1].type == Type::kDisconnect);
 }
 
 TEST("steam break: an earlier connection's last words don't count for the next")

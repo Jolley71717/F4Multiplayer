@@ -3,6 +3,7 @@
 #include "Redact.h"
 #include "steam/MessageDrain.h"
 
+#include <atomic>
 #include <random>
 
 namespace SteamTransport
@@ -38,6 +39,16 @@ namespace SteamTransport
 			kRestart,
 		};
 
+		// Which answer of Steam's (EResult) a message was refused with, for the log: no more than 40 lines, as a connection that is gone
+		// refuses each one.
+		void SayRefused(SteamApi::SteamId a_to, int a_result, int a_channel, std::size_t a_size, bool a_reliable)
+		{
+			static std::atomic<int> said{ 0 };
+			if (said.load() < 40 && said.fetch_add(1) < 40) {
+				REX::WARN("Steam: refused a message to {} with result {} ({} bytes, channel {}, {})", Redact::Alias(a_to), a_result, a_size, a_channel, a_reliable ? "reliable" : "unreliable");
+			}
+		}
+
 		Answer SendTo(const SteamApi::Api* a_api, SteamApi::SteamId a_to, int a_channel, std::span<const std::uint8_t> a_data, bool a_reliable, Broken a_broken = Broken::kRefuse)
 		{
 			if (a_data.empty()) {
@@ -49,12 +60,14 @@ namespace SteamTransport
 			const auto identity = SteamApi::IdentityOf(a_to);
 			const int  flags = (a_broken == Broken::kRestart ? SteamApi::SEND_AUTO_RESTART_BROKEN_SESSION : 0) |
 			                  (a_reliable ? SteamApi::SEND_RELIABLE : SteamApi::SEND_UNRELIABLE | SteamApi::SEND_NO_NAGLE);
-			switch (a_api->SendMessageToUser(a_api->messages, &identity, a_data.data(), static_cast<std::uint32_t>(a_data.size()), flags, a_channel)) {
+			const int  result = a_api->SendMessageToUser(a_api->messages, &identity, a_data.data(), static_cast<std::uint32_t>(a_data.size()), flags, a_channel);
+			switch (result) {
 			case SteamApi::RESULT_OK:
 				return Answer::kTaken;
 			case SteamApi::RESULT_LIMIT_EXCEEDED:
 				return Answer::kFull;
 			default:
+				SayRefused(a_to, result, a_channel, a_data.size(), a_reliable);
 				return Answer::kRefused;
 			}
 		}
@@ -225,76 +238,98 @@ SteamServerTransport::~SteamServerTransport()
 	Close();
 }
 
-void SteamServerTransport::Receive(int a_channel, Clock::time_point a_now, std::vector<TransportEvent>& a_out)
+std::vector<SteamServerTransport::Heard> SteamServerTransport::Read(int a_channel)
 {
-	const auto api = SteamApi::Loaded();
-	SteamApi::DrainMessages(api, a_channel, [&](const SteamApi::NetworkingMessage& a_message) {
+	std::vector<Heard> heard;
+	SteamApi::DrainMessages(SteamApi::Loaded(), a_channel, [&](const SteamApi::NetworkingMessage& a_message) {
 		const auto from = SteamApi::SteamIdOf(a_message.peer);
 		const auto payload = Payload(a_message);
-		if (!from || payload.empty()) {
+		if (from && !payload.empty()) {
+			heard.push_back({ a_channel, from, a_message.messageNumber, { payload.begin(), payload.end() } });
+		}
+	});
+	return heard;
+}
+
+void SteamServerTransport::Receive(Clock::time_point a_now, std::vector<TransportEvent>& a_out)
+{
+	// Data before control, so a goodbye is handled after the packets sent before it.
+	auto data = Read(CHANNEL_TO_SERVER);
+	auto control = Read(CHANNEL_CONTROL_TO_SERVER);
+	// But not what a friend sent after they began to connect anew on a Steam connection that is still up (their goodbye was
+	// lost): it is the new connection's, its hello first. Steam numbers the messages of all channels together.
+	std::unordered_map<SteamApi::SteamId, std::int64_t> anew;
+	for (const auto& message : control) {
+		const auto keepAlive = message.bytes[0] == CONTROL_KEEPALIVE ? DecodeKeepAlive(message.bytes) : KeepAlive{};
+		const auto known = ids.find(message.from);
+		if (keepAlive.kind == KEEPALIVE_STARTING && (known == ids.end() || peers.at(known->second).connection != keepAlive.connection)) {
+			anew.try_emplace(message.from, message.number);
+		}
+	}
+	const auto after = std::ranges::stable_partition(data, [&](const Heard& a_message) {
+		const auto it = anew.find(a_message.from);
+		return it == anew.end() || a_message.number <= it->second;
+	});
+	for (auto it = data.begin(); it != after.begin(); ++it) {
+		Take(*it, a_now, a_out);
+	}
+	for (auto& message : control) {
+		Take(message, a_now, a_out);
+	}
+	for (auto& message : after) {
+		Take(message, a_now, a_out);
+	}
+}
+
+void SteamServerTransport::Take(Heard& a_message, Clock::time_point a_now, std::vector<TransportEvent>& a_out)
+{
+	const auto  api = SteamApi::Loaded();
+	const auto  from = a_message.from;
+	const auto& payload = a_message.bytes;
+
+	auto known = ids.find(from);
+	// On another connection of Steam's than ours with them: what came before it may be missing, so this is not taken either.
+	if (known != ids.end()) {
+		if (auto& peer = peers.at(known->second); !peer.closing && !peer.line.Holds(api, from)) {
+			Check(known->second, peer, SendResult::kBroken, 0, a_now);
+		}
+	}
+	if (a_message.channel == CHANNEL_CONTROL_TO_SERVER) {
+		const auto keepAlive = payload[0] == CONTROL_KEEPALIVE ? DecodeKeepAlive(payload) : KeepAlive{};
+		// Their game connects anew while we still have the connection before, which broke for them or is being closed: that
+		// one is over now, whatever still waited for it, and nothing holds the new one up. (An older version doesn't say:
+		// its new hello on the old connection starts it over, ServerRun::welcome.)
+		if (known != ids.end() && keepAlive.kind == KEEPALIVE_STARTING && keepAlive.connection != peers.at(known->second).connection) {
+			if (!peers.at(known->second).closing || std::erase(pendingDisconnects, known->second) != 0) {
+				a_out.push_back({ TransportEvent::Type::kDisconnect, known->second, {} });  // before the new one's kConnect
+			}
+			REX::INFO("SteamServer: {} connects anew; the connection before is over", Redact::Alias(from));
+			Drop(peers.find(known->second));
+			known = ids.end();
+		}
+		if (payload[0] == CONTROL_KEEPALIVE && known == ids.end()) {
+			const bool broke = unaware.erase(from) != 0;
+			if (keepAlive.kind == KEEPALIVE_UNDER_WAY || (keepAlive.kind == 0 && broke)) {
+				// They think they are connected, and we ended it (or are another session by now): told at once, so they join again.
+				// (An older version may be joining already: then it tries once more.)
+				static_cast<void>(SendTo(api, from, CHANNEL_CONTROL_TO_CLIENT, GOODBYE, true));
+				return;
+			}
+			if (peers.size() >= maxPeers) {
+				return;
+			}
+			const auto id = nextId++;
+			auto& peer = peers[id];
+			peer.id = from;
+			peer.lastHeard = a_now;
+			peer.nextKeepAlive = a_now + KEEPALIVE_INTERVAL;
+			peer.connection = keepAlive.connection;
+			ids[from] = id;
+			TellStarted(from, a_now);
+			a_out.push_back({ TransportEvent::Type::kConnect, id, {} });
+			Check(id, peer, SendKeepAlive(api, from, CHANNEL_CONTROL_TO_CLIENT, { &CONTROL_KEEPALIVE, 1 }, peer.line, Broken::kRestart), 1, a_now);
 			return;
 		}
-
-		auto known = ids.find(from);
-		// On another connection of Steam's than ours with them: what came before it may be missing, so this is not taken either.
-		if (known != ids.end()) {
-			if (auto& peer = peers.at(known->second); !peer.closing && !peer.line.Holds(api, from)) {
-				Check(known->second, peer, SendResult::kBroken, 0, a_now);
-			}
-		}
-		if (a_channel == CHANNEL_CONTROL_TO_SERVER) {
-			const auto keepAlive = payload[0] == CONTROL_KEEPALIVE ? DecodeKeepAlive(payload) : KeepAlive{};
-			// Their game connects anew while we still have the connection before, which broke for them or is being closed: that
-			// one is over now, whatever still waited for it, and nothing holds the new one up. (An older version doesn't say:
-			// its new hello on the old connection starts it over, ServerRun::welcome.)
-			if (known != ids.end() && keepAlive.kind == KEEPALIVE_STARTING && keepAlive.connection != peers.at(known->second).connection) {
-				if (!peers.at(known->second).closing || std::erase(pendingDisconnects, known->second) != 0) {
-					a_out.push_back({ TransportEvent::Type::kDisconnect, known->second, {} });  // before the new one's kConnect
-				}
-				REX::INFO("SteamServer: {} connects anew; the connection before is over", Redact::Alias(from));
-				Drop(peers.find(known->second));
-				known = ids.end();
-			}
-			if (payload[0] == CONTROL_KEEPALIVE && known == ids.end()) {
-				const bool broke = unaware.erase(from) != 0;
-				if (keepAlive.kind == KEEPALIVE_UNDER_WAY || (keepAlive.kind == 0 && broke)) {
-					// They think they are connected, and we ended it (or are another session by now): told at once, so they join again.
-					// (An older version may be joining already: then it tries once more.)
-					static_cast<void>(SendTo(api, from, CHANNEL_CONTROL_TO_CLIENT, GOODBYE, true));
-					return;
-				}
-				if (peers.size() >= maxPeers) {
-					return;
-				}
-				const auto id = nextId++;
-				auto& peer = peers[id];
-				peer.id = from;
-				peer.lastHeard = a_now;
-				peer.nextKeepAlive = a_now + KEEPALIVE_INTERVAL;
-				peer.connection = keepAlive.connection;
-				ids[from] = id;
-				TellStarted(from, a_now);
-				a_out.push_back({ TransportEvent::Type::kConnect, id, {} });
-				Check(id, peer, SendKeepAlive(api, from, CHANNEL_CONTROL_TO_CLIENT, { &CONTROL_KEEPALIVE, 1 }, peer.line, Broken::kRestart), 1, a_now);
-				return;
-			}
-			if (known == ids.end()) {
-				return;
-			}
-			auto& peer = peers.at(known->second);
-			if (peer.closing) {
-				return;
-			}
-			if (payload[0] == CONTROL_BYE) {
-				a_out.push_back({ TransportEvent::Type::kDisconnect, known->second, {} });
-				Forget(peers.find(known->second));
-			} else {
-				peer.lastHeard = a_now;
-			}
-			return;
-		}
-
-		// Data only counts from players whose connection we opened (their keepalive came first).
 		if (known == ids.end()) {
 			return;
 		}
@@ -302,9 +337,25 @@ void SteamServerTransport::Receive(int a_channel, Clock::time_point a_now, std::
 		if (peer.closing) {
 			return;
 		}
-		peer.lastHeard = a_now;
-		a_out.push_back({ TransportEvent::Type::kPacket, known->second, { payload.begin(), payload.end() } });
-	});
+		if (payload[0] == CONTROL_BYE) {
+			a_out.push_back({ TransportEvent::Type::kDisconnect, known->second, {} });
+			Forget(peers.find(known->second));
+		} else {
+			peer.lastHeard = a_now;
+		}
+		return;
+	}
+
+	// Data only counts from players whose connection we opened (their keepalive came first).
+	if (known == ids.end()) {
+		return;
+	}
+	auto& peer = peers.at(known->second);
+	if (peer.closing) {
+		return;
+	}
+	peer.lastHeard = a_now;
+	a_out.push_back({ TransportEvent::Type::kPacket, known->second, std::move(a_message.bytes) });
 }
 
 void SteamServerTransport::Forget(std::unordered_map<PeerId, Peer>::iterator a_it)
@@ -341,10 +392,8 @@ void SteamServerTransport::Poll(std::vector<TransportEvent>& a_out, int)
 		return;
 	}
 
-	// Data before control, so a goodbye is handled after the packets sent before it.
 	const auto now = Clock::now();
-	Receive(CHANNEL_TO_SERVER, now, a_out);
-	Receive(CHANNEL_CONTROL_TO_SERVER, now, a_out);
+	Receive(now, a_out);
 
 	for (auto it = peers.begin(); it != peers.end();) {
 		auto& peer = it->second;
