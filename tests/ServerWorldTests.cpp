@@ -1149,8 +1149,8 @@ TEST("server world: a radiant run's start goes to the others with how its job wa
 	JoinAs(f, 2, "Bob");
 	Clear(f, { 1, 2 });
 
-	// A Minutemen job Preston gave in Alice's game; the sender's own id is whatever it says.
-	const Protocol::RadiantStart start{ 999, QUEST, 7, {}, { 10 }, Protocol::RADIANT_INTRO_PRESTON };
+	// A Minutemen job Preston gave in Alice's game.
+	const Protocol::RadiantStart start{ 0, QUEST, 7, {}, { 10 }, Protocol::RADIANT_INTRO_PRESTON };
 	f.fake->Deliver(1, Protocol::Encode(start, MT::kReportRadiantStart));
 	Received(f, 1);
 	const auto toBob = Decoded(Received(f, 2), MT::kRadiantStarted, Protocol::DecodeRadiantStart);

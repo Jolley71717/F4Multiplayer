@@ -26,6 +26,7 @@
 #include "ClockPace.h"
 #include "CompanionBook.h"
 #include "TimeScaleBook.h"
+#include "RadiantRuns.h"
 #include "RadioBook.h"
 #include "ReportBook.h"
 #include "TogetherBook.h"
