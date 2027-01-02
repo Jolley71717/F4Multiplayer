@@ -148,6 +148,10 @@ namespace SteamApi
 	// What a connection may have waiting to go out, in bytes (k_ESteamNetworkingConfig_SendBufferSize in Valve's
 	// steamnetworkingtypes.h). Its default is kept: only a developer command sets it (Steam::SetSendBuffer).
 	constexpr int          CONFIG_SEND_BUFFER = 9;
+	// How much goes out on a connection, in bytes a second (k_ESteamNetworkingConfig_SendRateMin and SendRateMax there, 256 KB
+	// both by themselves; Valve asks for the same value in both). Only a developer command sets them (Steam::SetSendRate).
+	constexpr int          CONFIG_SEND_RATE_MIN = 10;
+	constexpr int          CONFIG_SEND_RATE_MAX = 11;
 	// How long a connection that was up may hear nothing before Steam gives it up, in milliseconds
 	// (k_ESteamNetworkingConfig_TimeoutConnected, 10 s by itself).
 	constexpr int          CONFIG_TIMEOUT_CONNECTED = 25;

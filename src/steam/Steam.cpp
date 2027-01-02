@@ -919,30 +919,69 @@ namespace Steam
 		return out;
 	}
 
+	namespace
+	{
+		// Sets one of Steam's numbers for every connection (none: Steam's own default again) and reads it back.
+		std::optional<std::int32_t> SetForAll(int a_setting, std::optional<std::int32_t> a_value, std::string& a_error)
+		{
+			// (None given to Steam: its own default again, as isteamnetworkingutils.h has it.)
+			if (!api->SetConfigValue(api->utils, a_setting, SteamApi::CONFIG_SCOPE_GLOBAL, 0, SteamApi::CONFIG_TYPE_INT32, a_value ? &*a_value : nullptr)) {
+				a_error = "error: Steam didn't take it";
+				return std::nullopt;
+			}
+			std::int32_t back = 0;
+			int          type = 0;
+			std::size_t  size = sizeof(back);
+			if (api->GetConfigValue(api->utils, a_setting, SteamApi::CONFIG_SCOPE_GLOBAL, 0, &type, &back, &size) <= 0 || type != SteamApi::CONFIG_TYPE_INT32) {
+				a_error = "error: set, but it did not read back";
+				return std::nullopt;
+			}
+			return back;
+		}
+
+		// What is wrong with a developer command that sets kilobytes in Steam; empty if nothing.
+		std::string WrongKilobytes(std::optional<std::int32_t> a_kilobytes)
+		{
+			if (!Available()) {
+				return "error: Steam unavailable";
+			}
+			if (!api->SetConfigValue || !api->GetConfigValue) {
+				return "error: this Steam library can't set it";
+			}
+			return a_kilobytes && (*a_kilobytes < 1 || *a_kilobytes > 512) ? "error: 1 to 512 KB, or default" : "";
+		}
+
+		std::optional<std::int32_t> Bytes(std::optional<std::int32_t> a_kilobytes) { return a_kilobytes ? std::optional{ *a_kilobytes * 1024 } : std::nullopt; }
+	}
+
 	std::string SetSendBuffer(std::optional<std::int32_t> a_kilobytes)
 	{
-		if (!Available()) {
-			return "error: Steam unavailable";
+		auto wrong = WrongKilobytes(a_kilobytes);
+		if (!wrong.empty()) {
+			return wrong;
 		}
-		if (!api->SetConfigValue || !api->GetConfigValue) {
-			return "error: this Steam library can't set it";
+		const auto back = SetForAll(SteamApi::CONFIG_SEND_BUFFER, Bytes(a_kilobytes), wrong);
+		if (!back) {
+			return wrong;
 		}
-		if (a_kilobytes && (*a_kilobytes < 1 || *a_kilobytes > 512)) {
-			return "error: 1 to 512 KB, or default";
+		REX::INFO("Steam: a developer command set what may wait for one player to {} bytes", *back);
+		return std::format("sendBuffer={} bytes (a message larger than that never goes: see largest= in `net status`)", *back);
+	}
+
+	std::string SetSendRate(std::optional<std::int32_t> a_kilobytes)
+	{
+		auto wrong = WrongKilobytes(a_kilobytes);
+		if (!wrong.empty()) {
+			return wrong;
 		}
-		// (None given to Steam: its own default again, as isteamnetworkingutils.h has it.)
-		const std::int32_t bytes = a_kilobytes.value_or(0) * 1024;
-		if (!api->SetConfigValue(api->utils, SteamApi::CONFIG_SEND_BUFFER, SteamApi::CONFIG_SCOPE_GLOBAL, 0, SteamApi::CONFIG_TYPE_INT32, a_kilobytes ? &bytes : nullptr)) {
-			return "error: Steam didn't take it";
+		// The same for both, as steamnetworkingtypes.h asks.
+		const auto lowest = SetForAll(SteamApi::CONFIG_SEND_RATE_MIN, Bytes(a_kilobytes), wrong);
+		const auto highest = lowest ? SetForAll(SteamApi::CONFIG_SEND_RATE_MAX, Bytes(a_kilobytes), wrong) : std::nullopt;
+		if (!highest) {
+			return wrong;
 		}
-		std::int32_t back = 0;
-		int          type = 0;
-		std::size_t  size = sizeof(back);
-		if (api->GetConfigValue(api->utils, SteamApi::CONFIG_SEND_BUFFER, SteamApi::CONFIG_SCOPE_GLOBAL, 0, &type, &back, &size) <= 0 || type != SteamApi::CONFIG_TYPE_INT32) {
-			return "error: set, but it did not read back";
-		}
-		REX::INFO("Steam: a developer command set what may wait for one player to {} bytes", back);
-		return std::format("sendBuffer={} bytes (a message larger than that never goes: see largest= in `net status`)", back);
+		REX::INFO("Steam: a developer command set what goes to one player to {} to {} bytes a second", *lowest, *highest);
+		return std::format("sendRate={} to {} bytes a second", *lowest, *highest);
 	}
 
 	std::string Describe()
