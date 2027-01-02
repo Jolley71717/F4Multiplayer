@@ -9,7 +9,7 @@ Works with 0.49.0 in the same session. To get every fix, everyone should update,
 
 ## Fixes
 
-- **Your settlements stay yours while you travel.** With a settlement two of you own, a friend's game could take it over while you were far away, and your recruits there could be gone when you came back.
+- **Your settlements stay yours while you travel.** With a settlement two of you own, a friend's game could take it over while you were far away. When you came back, your recruits there could be gone, and the pieces you built could be missing in your friend's game.
 - **A friend can go back with you after a failed mission.** When the host goes back to a save from before a mission failed, a friend whose game still has it failed is asked whether to load their own save from before it. Nothing loads without their yes.
 - **Elevators switched on at a terminal work for everybody.** That's the ones at Greenetech Genetics, the Federal Surveillance Center, Med-Tek and Listening Post Bravo.
 - **A door that was open before a friend joined is open for them too.** That includes the door behind Vault 118's front desk and the security doors in the Mechanist's lair.
