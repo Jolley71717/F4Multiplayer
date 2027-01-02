@@ -79,6 +79,28 @@ press() {   # press <name> <who> <its ref> <the other game's ref>: that player t
 	say "$n: $w's counts after: $(holds "$w")"; dc "$w" 'pad trigger l 0' >/dev/null; PRESSED="$ma $mb"; say "$n: pressed by $w: highest HoldupAV $ma in $w's game, $mb in $x's"; echo "$n $w $ma $mb" >> "$REPRO_OUT/presses.txt"
 }
 
+# sampler <file> <who> <ref>: till <file>.stop is there, every 0.2 s: the NPC's fight and health, HoldupAV, HoldupImmuneAV, its aggression, its runner, and that player's gun
+sampler() { bash ../dcfast.sh "$2" watch "$1.stop" "combat $3" "av $3 $HOLDUP_AV" "av $3 $IMMUNE_AV" "av $3 000002BC" "refinfo $3" equipped > "$1" 2>/dev/null; }
+why() {   # why <name> <who> <its ref> <the other game's ref or ->: the press with both games sampled from before it until 12 s after
+	local n=$1 w=$2 r=$3 o=$4 x i f t="" got=""; x=$(other_game "$w"); f="$REPRO_OUT/why-$n"; rm -f "$f"*
+	for i in 1 2 3 4; do at "$w" "$r" 0 && look "$w" "$r" "$n, before the press ($i)" keep && { got=1; break; }; dc "$w" 'pad trigger l 0' >/dev/null; done
+	[ -n "$got" ] || { dc "$w" 'pad trigger l 0' >/dev/null; say "$n: $w has no option to press"; return 1; }
+	sampler "$f-$w" "$w" "$r" & [ "$o" = - ] || sampler "$f-$x" "$x" "$o" &
+	dc "$w" 'pad trigger l 1 20000' >/dev/null; sleep 1.5
+	for i in 1 2 3 4 5 6 7 8; do
+		dc "$w" "turnto $r 300 aim" >/dev/null; sleep 0.3; t=$(date +%s%3N); dc "$w" 'pad button a' >/dev/null; sleep 0.5
+		awk -v a="$(av "$w" "$r" $IMMUNE_AV)" 'BEGIN { exit !(a + 0 == 1) }' && break
+		t=""; dc "$w" 'pad trigger l 0' >/dev/null; sleep 0.3; dc "$w" 'pad trigger l 1 15000' >/dev/null; sleep 1.2
+	done
+	[ -n "$t" ] && sleep 12; for i in "$f-$w" "$f-$x"; do : > "$i.stop"; done; wait; rm -f "$f"*.stop; dc "$w" 'pad trigger l 0' >/dev/null
+	[ -n "$t" ] || { say "$n: no press of $w's landed"; return 1; }
+	for i in "$f-$w" "$f-$x"; do [ -s "$i" ] && mv "$i" "$i.txt"; done; echo "$t" > "$f.press"
+	rkeep host "why-$n"; rkeep vm "why-$n"
+	say "$n: $w's press $i landed at $(date -d "@$((t / 1000))" +%T).$((t % 1000)); calm at the end: HoldupAV $(av "$w" "$r" $HOLDUP_AV)"
+	echo "$n $(av "$w" "$r" $HOLDUP_AV)" >> "$REPRO_OUT/why.txt"
+}
+raiders() { dc "$1" 'actors 6000' | tr ';' '\n' | grep -i raider | grep 'dead=false off=false' | grep -oE '[0-9A-F]{8}' | grep -v '^FF'; }
+
 need_session
 : > "$REPRO_OUT/offers.txt"
 for w in host vm; do on_end dc $w "pad unplug"; on_end dc $w "console set holdupPacifyChanceGlobal to 40"; done
@@ -91,11 +113,29 @@ for w in host vm; do
 	for c in "player.addperk $INTIMIDATION" "player.addperk $ANIMALS" "player.setav charisma 10" "player.additem $PISTOL 1" "player.additem $AMMO 100" "player.equipitem $PISTOL" "set holdupPacifyChanceGlobal to 1000"; do con $w "$c"; done
 	dc $w 'draw on' >/dev/null; dc $w 'pad stick r 0.2 0 100' >/dev/null
 done
-[ "$1" = press ] && LOW=$HIGH; level host $HIGH; level vm $LOW; sleep 4   # setlevel does not lower a level: the looks from below are the raider's alone
+[ "$1" = press ] || [ "$1" = why ] && LOW=$HIGH; level host $HIGH; level vm $LOW; sleep 4   # setlevel does not lower a level: the looks from below are the raider's alone
 say "set-up (console): the test room, both perks, charisma 10, a drawn pistol, god mode, the pacify roll made certain; host level $HIGH, friend level $LOW"
 say "the session's level: $(dc host 'net status' | grep -oE 'npcLevel[A-Za-z]*=[^ |]+' | paste -sd' ')"
 
 BAD=""; ANY=""
+if [ "$1" = why ]; then   # what ends the calm: the friend's press on an NPC their own game runs (the control), on one the host runs, and on one the host's game made
+	: > "$REPRO_OUT/why.txt"
+	dc vm "console coc $PLACE" >/dev/null; sleep 6; wait_ingame vm 60; sleep 6   # the host is in the test room still: these raiders are the friend's to run
+	set -- $(raiders vm); say "$PLACE, the friend alone: $*"; [ -n "$2" ] || verdict VOID "fewer than two raiders in $PLACE"
+	A=$1; B=$2; for id in "${@:2}"; do con vm "$id.disable"; done
+	why own vm "$A" -; con vm "$A.disable"
+	dc vm 'console coc CTEST' >/dev/null; sleep 5; wait_ingame vm 60
+	dc host "console coc $PLACE" >/dev/null; sleep 6; wait_ingame host 60; sleep 4
+	for id in $(raiders host); do [ "$id" = "$B" ] || con host "$id.disable"; done; con host "$B.enable"; sleep 2
+	dc vm "console coc $PLACE" >/dev/null; sleep 6; wait_ingame vm 60; sleep 4; con vm "$B.enable"; sleep 2
+	say "placed: runner: the host's game says $(field "$(dc host "refinfo $B")" owner), the friend's $(field "$(dc vm "refinfo $B")" owner)"
+	why placed vm "$B" "$B"; con host "$B.disable"; con vm "$B.disable"
+	id=$(dc host "spawnenemies $RAIDER 1 300" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); _copied() { C=$(copy_of "$id"); [ -n "$C" ] && up vm "$C"; }
+	wait_for 30 _copied && why made vm "$C" "$id"
+	say "calm 12 s after the press (1 yes): $(paste -sd';' "$REPRO_OUT/why.txt")"
+	grep -q '^own 1' "$REPRO_OUT/why.txt" || verdict VOID "the control: the friend's press on an NPC of their own game did not hold either"
+	grep -qE '^(placed|made) 0' "$REPRO_OUT/why.txt" && verdict YES "the friend's press holds on an NPC their game runs, and not on the host's"; verdict NO "the friend's press held"
+fi
 if [ "$1" = press ]; then   # the presses alone: raiders the game placed, then an animal made at runtime
 	for w in host vm; do dc $w "console coc $PLACE" >/dev/null; done
 	sleep 6; for w in host vm; do wait_ingame $w 60; done; sleep 6
