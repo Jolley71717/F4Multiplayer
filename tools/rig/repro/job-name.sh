@@ -18,6 +18,15 @@ has_goal() { dc "$1" "stages $JOB" | grep -qE 'done\([0-9]+\)=([0-9]+,)*50(,| )'
 
 dc vm 'net leave' >/dev/null; wait_for 20 not_joined || verdict VOID "the friend did not leave"
 sleep 5; wait_ingame vm 30 || verdict VOID "the friend's game is not in play"
+# Each goes to their settlement: its settlers, one of whom speaks for it, are in the world only while it is loaded. Theirs before they
+# arrive, as a settlement nobody has offers a job of its own.
+for w in host vm; do
+	[ $w = host ] && b=$HOSTS || b=$FRIENDS
+	dc $w "console $b.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; dc $w "console player.moveto $b" >/dev/null
+done
+sleep 10
+for w in host vm; do wait_ingame $w 60 || verdict VOID "the $w never got to their settlement"; done
+say "set-up: the host at Tenpines Bluff, the friend at Finch Farm, each their own (console)"
 for w in host vm; do
 	# Besides the settlement: who speaks for it, and the place to clear (Croup Manor), which the game else picks by the player's level
 	[ $w = host ] && { b=$HOSTS; who=0009B1AB; } || { b=$FRIENDS; who=00045C34; }

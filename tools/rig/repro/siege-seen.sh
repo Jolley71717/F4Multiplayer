@@ -21,10 +21,11 @@ theirs() { rsince vm siege | grep 'which our game has no reference of (a tempora
 # pairs: for each of the host's attackers in $IDS that stands there, the friend's own copy of it: an enemy made in the friend's game
 # within $CLOSE units of where the host has it, each copy given once. By the games' lists, not the log: the mod stops naming the copies
 # it places after some twenty lines. A line each: <id> <copy|none> <distance>.
-CLOSE=${CLOSE:-800}
+# Only those within $REACH units of the host, where both players stand: one farther off is not kept in step, and nobody sees it well.
+CLOSE=${CLOSE:-800}; REACH=${REACH:-5000}
 pairs() {
 	local h v
-	h=$(enemies host | grep -vE ' dead=true '); v=$(enemies vm | grep -E '^FF' | grep -vE ' dead=true ')
+	h=$(enemies host | awk -v r="$REACH" '{ for (i = 2; i <= NF; i++) if ($i ~ /^dist=/ && substr($i, 6) + 0 <= r) { print; next } }'); v=$(enemies vm | grep -E '^FF')
 	{ sed 's/^/H /' <<<"$h"; sed 's/^/V /' <<<"$v"; } | awk -v ids=" $(tr '\n' ' ' <<<"$IDS") " -v close_="$CLOSE" '
 		{ x = y = ""; for (i = 2; i <= NF; i++) { if ($i ~ /^x=/) x = substr($i, 3); if ($i ~ /^y=/) y = substr($i, 3) } }
 		$1 == "H" && index(ids, " " $2 " ") { hn++; hid[hn] = $2; hx[hn] = x; hy[hn] = y }
@@ -80,6 +81,12 @@ wait_for "$WAVE" came || verdict VOID "no attacker from a cell the friend has no
 say "the first is booked; the friend's players' enemies now $(enemies vm | wc -l), the host's $(enemies host | wc -l)"
 sleep 10; B1=$(booked); sleep "$LOOK"; B2=$(booked); IDS=$(theirs); N=$(wc -w <<<"$IDS")
 say "booked: $B0 before the fight, $B1, and $LOOK s later $B2, of $N attackers"
+# The attackers run from the hill to the Castle: both players wait for them there, as players do
+for w in vm host; do dc "$w" "console player.moveto $BENCH" >/dev/null; done
+say "both at the Castle's workbench (console moveto), where the attackers go"
+near() { [ "$(pairs | grep -c .)" -ge 3 ]; }
+wait_for 90 near || verdict VOID "fewer than 3 of the attackers came within $REACH units of the players: $(enemies host | grep -E '^00' | grep -oE ' dist=[0-9]+' | paste -sd' ' -)"
+sleep 8
 # They fight and move: up to five looks, 4 s apart, and the best counts. One that truly has no copy has none in any of them.
 BAD=""; STOOD=-1; SEEN=0; LAST=""
 for _ in 1 2 3 4 5; do
