@@ -135,7 +135,7 @@ TEST("calm press: it ends by itself with the word said, a second press keeps wha
 		full.Press(0x100 + i, FIGHT, t0 + std::chrono::milliseconds(i));
 		full.EffectBegan(0x100 + i, HOLDUP, t0 + std::chrono::milliseconds(i));
 	}
-	CHECK_EQ(full.All().size(), CalmPressRules::MAX_PRESSED);
+	CHECK(full.All().size() == CalmPressRules::MAX_PRESSED);
 	CHECK(!full.Keeps(0x100, FIGHT, ENTERED, t0 + 1s));
 	CHECK(full.Keeps(0x101, FIGHT, ENTERED, t0 + 1s));
 	CHECK(full.Keeps(0x100 + CalmPressRules::MAX_PRESSED, FIGHT, ENTERED, t0 + 1s));
