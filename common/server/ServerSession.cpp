@@ -552,6 +552,7 @@ namespace ServerParts
 		npcSeats.Clear();
 		seatsFullLogged = false;
 		npcSpots.clear();
+		farNpcs.Clear();
 		npcBuilds.Clear();
 		npcNames.Clear();
 		buildsFullLogged = false;

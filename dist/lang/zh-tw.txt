@@ -675,6 +675,7 @@ menu.beta_quest_classifier = [beta] 任務分類器
 menu.beta_quest_classifier_what = 實驗性：依腳本判斷你其他模組的任務，並將結論寫入日誌；暫不改變任何內容（下次載入遊戲時生效）
 menu.max_players = 玩家人數
 menu.max_players_what = 工作階段中最多有多少人，包括你自己（主機的設定，立即生效）
+menu.max_players_what_big = 工作階段中最多有多少人，包括你自己（主機的設定，立即生效）；這麼多人需要主機有較快的上傳速度，約 10 Mbit/s
 menu.save_session = 保留工作階段
 menu.save_session_what = 共享的世界會被儲存，下次用這個角色擔任主機時繼續（主機的設定，立即生效）
 menu.real_time_vats = 即時 VATS

@@ -679,6 +679,7 @@ menu.beta_quest_classifier = [beta] Classificateur de quêtes
 menu.beta_quest_classifier_what = expérimental : juge les quêtes de vos autres mods d'après leurs scripts et écrit ses verdicts dans le journal ; ne change encore rien (prend effet au prochain chargement)
 menu.max_players = Joueurs
 menu.max_players_what = combien de joueurs peuvent être dans la session, vous compris (réglage de l'hôte, immédiat)
+menu.max_players_what_big = combien de joueurs peuvent être dans la session, vous compris (réglage de l'hôte, immédiat) ; un groupe aussi grand demande à l'hôte un bon débit montant, environ 10 Mbit/s
 menu.save_session = Garder la session
 menu.save_session_what = le monde partagé est sauvegardé et repris la prochaine fois que vous hébergez ce personnage (réglage de l'hôte, immédiat)
 menu.real_time_vats = SVAV en temps réel

@@ -19,7 +19,8 @@
 - **Transports:** the server talks to players through `ServerTransport` (`common/Transport.h`), the
   client through `ClientConnection` (`src/net/ClientConnection.h`). Reliable messages are ordered;
   unreliable ones carry player state (30 Hz) and NPC states (20 Hz for NPCs in combat or within 3000
-  units of any player, 10 Hz for the rest). The server relays new player states every 16 ms.
+  units of any player, 10 Hz for the rest). The server relays new player states every 16 ms, and an NPC's states only
+  twice a second to a player far from it ("What the host uploads").
   - ENet (UDP, `common/EnetTransport.cpp`) is always on. With Steam it listens on 127.0.0.1 only, for
     the host's own game. A host's allowed addresses (`sAllowedAddresses`, `--allowed-addresses`;
     `common/AddressAllowList.h`, IPv4 addresses and CIDR ranges) are checked at `ENET_EVENT_TYPE_CONNECT`: a peer
@@ -65,6 +66,20 @@
   itself with what is set then, so a host who let in a non-friend stays on the relays for later joiners until they host
   again. A direct connection still open from before is closed first. If Steam can't be set to it, a connection that needs it
   isn't made, and the joiner is told. `net status`: `relayOnly=`.
+- **What the host uploads** (`common/FarNpcs.h`): mostly NPC states, 45 bytes each, about 0.9 KB/s for an NPC and a player
+  at 20 a second. Up to 0.49 every state went to every player, so NPCs run by friends far apart cost the host the number of
+  players squared. Now an NPC outside the area a player's game can have loaded goes to them twice a second, its newest state.
+  The area: the same interior (all of it), or the same worldspace within 5 cells along both axes, 6 once it is in. That
+  covers `uGridsToLoad` 7 and a copy one cell from its runner's (`NpcPlace::MAX_FOLLOW_DISTANCE`). The server can't know a
+  game's `uGridsToLoad`: with 9 or more, a copy at the far edge of what is loaded moves in steps, but is never let go
+  (`LOST_AFTER`, 3 s). Every state still goes of a companion, of what a player rides, of an NPC whose runner hasn't said
+  where they are, to a player who hasn't, and to the host's own game. Down or up, a weapon drawn or put away, sneaking, a new
+  runner and leaving the area go at once; as a player arrives, so does the newest state held for them. Measured with the
+  real server and made-up players, 2 talking, packet headers not counted: 8 players each 100,000 units from the next, 93
+  settlers at the host's and 40 NPCs at each friend's: 17.6 Mbit/s before, 2.5 now. At one settlement nothing changes:
+  5.5 Mbit/s with 8 players, 3.0 with 5. Not measured over real Steam. Steam sends one player at most 256 KB/s and lets 512 KB
+  wait, by Valve's published defaults; the log says what it reports as it starts, and once a connection when what we send
+  waits over a second for 3 s (`src/steam/QueueWatch.h`).
 - **Server:** `common/Server.cpp` (start, stop, what other threads ask of it) and `common/server` (its thread: `ServerRun.h` holds the session's state and says which file has which handlers; `handlePacket` in `ServerLoop.cpp` names the handler of each message), one thread. Joining is checked for the mod's version (the same major.minor, any patch: common/VersionCheck.h), the version of Fallout 4 (one a session, the first player's: common/GameCheck.h), max players
   (default 4), an optional password and, for a hello without a plugin list, a load-order hash that must match the
   session's (with lists, any load order gets in: see Form IDs across load orders).

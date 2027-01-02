@@ -141,6 +141,12 @@ namespace SteamApi
 	// Which of our addresses a peer may be told (k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable): none, so that all goes
 	// through Valve's relays, or as the player's own Steam settings say.
 	constexpr int          CONFIG_ICE_ENABLE = 104;
+	// What a connection may have waiting to go out, in bytes, and how much it sends a second at least and at most
+	// (k_ESteamNetworkingConfig_SendBufferSize, _SendRateMin, _SendRateMax in Valve's steamnetworkingtypes.h). Only read, for
+	// the log: its defaults are kept. Valve's own words there: the two rates do anything only when set to the same value.
+	constexpr int          CONFIG_SEND_BUFFER = 9;
+	constexpr int          CONFIG_SEND_RATE_MIN = 10;
+	constexpr int          CONFIG_SEND_RATE_MAX = 11;
 	constexpr int          CONFIG_SCOPE_GLOBAL = 1;
 	constexpr int          CONFIG_TYPE_INT32 = 1;
 	constexpr std::int32_t ICE_DISABLE = 0;
@@ -204,7 +210,8 @@ namespace SteamApi
 		// Optional: nullptr if this Steam library lacks it. Then no connection that must hide our address is made.
 		bool (*SetConfigValue)(void*, int, int, std::intptr_t, int, const void*) = nullptr;
 
-		// Only on old Fallout 4 (OldLibrary.h), where the relay-only rule is read back each time it is set.
+		// Optional: nullptr if this Steam library lacks it. On old Fallout 4 (OldLibrary.h) the relay-only rule is read back with
+		// it each time it is set; elsewhere it only tells the log what Steam's limits are.
 		int (*GetConfigValue)(void*, int, int, std::intptr_t, int*, void*, std::size_t*) = nullptr;
 
 		void (*RegisterCallback)(CallbackBase*, int) = nullptr;

@@ -29,18 +29,41 @@ namespace SteamTransport
 			return a_api->SendMessageToUser(a_api->messages, &identity, a_data.data(), static_cast<std::uint32_t>(a_data.size()), flags, a_channel) == 1;  // k_EResultOK
 		}
 
-		// Bytes sent reliably to a_to that it hasn't acknowledged; none when Steam can't say.
-		std::optional<std::size_t> UnackedBytes(const SteamApi::Api* a_api, SteamApi::SteamId a_to)
+		// How the connection with a_to stands; none when Steam can't say or it isn't up.
+		std::optional<SteamApi::ConnectionStatus> StatusOf(const SteamApi::Api* a_api, SteamApi::SteamId a_to)
 		{
 			if (!a_api->GetSessionConnectionInfo) {
 				return std::nullopt;
 			}
 			const auto                 identity = SteamApi::IdentityOf(a_to);
 			SteamApi::ConnectionStatus now;
-			if (a_api->GetSessionConnectionInfo(a_api->messages, &identity, nullptr, &now) != SteamApi::CONNECTION_CONNECTED || now.pendingReliable < 0 || now.sentUnackedReliable < 0) {
+			if (a_api->GetSessionConnectionInfo(a_api->messages, &identity, nullptr, &now) != SteamApi::CONNECTION_CONNECTED) {
 				return std::nullopt;
 			}
-			return static_cast<std::size_t>(now.pendingReliable) + static_cast<std::size_t>(now.sentUnackedReliable);
+			return now;
+		}
+
+		// Looks now and then at how long what is sent to a_to waits in Steam's queue, and says once that it stays behind.
+		void SayIfBehind(const SteamApi::Api* a_api, SteamApi::SteamId a_to, QueueWatch& a_watch, QueueWatch::Clock::time_point a_now)
+		{
+			if (!a_watch.Due(a_now)) {
+				return;
+			}
+			const auto status = StatusOf(a_api, a_to);
+			if (a_watch.Look(status ? std::optional{ std::chrono::microseconds{ status->queueTime } } : std::nullopt, a_now)) {
+				REX::WARN("Steam: what we send {} waits {:.1f} s in Steam's queue and has for a while: {} bytes wait, Steam sends {} a second, {} ms ping (said once a connection)",
+					Redact::Alias(a_to), static_cast<double>(status->queueTime) / 1e6, static_cast<std::int64_t>(status->pendingReliable) + status->pendingUnreliable, status->sendRate, status->ping);
+			}
+		}
+
+		// Bytes sent reliably to a_to that it hasn't acknowledged; none when Steam can't say.
+		std::optional<std::size_t> UnackedBytes(const SteamApi::Api* a_api, SteamApi::SteamId a_to)
+		{
+			const auto now = StatusOf(a_api, a_to);
+			if (!now || now->pendingReliable < 0 || now->sentUnackedReliable < 0) {
+				return std::nullopt;
+			}
+			return static_cast<std::size_t>(now->pendingReliable) + static_cast<std::size_t>(now->sentUnackedReliable);
 		}
 
 		void SendControl(const SteamApi::Api* a_api, SteamApi::SteamId a_to, int a_channel, std::uint8_t a_control)
@@ -183,6 +206,9 @@ void SteamServerTransport::Poll(std::vector<TransportEvent>& a_out, int)
 			SendControl(api, peer.id, CHANNEL_CONTROL_TO_CLIENT, CONTROL_KEEPALIVE);
 			peer.nextKeepAlive = now + KEEPALIVE_INTERVAL;
 		}
+		if (!peer.closing) {
+			SayIfBehind(api, peer.id, peer.queue, now);
+		}
 		++it;
 	}
 }
@@ -253,6 +279,7 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 	auto       nextQueued = started;
 	bool       connected = false;
 	bool       hostClosed = false;
+	QueueWatch queue;
 
 	const auto receiveData = [&](Clock::time_point a_now) {
 		SteamApi::DrainMessages(api, CHANNEL_TO_CLIENT, [&](const SteamApi::NetworkingMessage& a_message) {
@@ -279,6 +306,9 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 		if (connected && now >= nextQueued && QueueWatched()) {
 			SetQueued(UnackedBytes(api, host));
 			nextQueued = now + 50ms;
+		}
+		if (connected) {
+			SayIfBehind(api, host, queue, now);
 		}
 		if (now >= nextKeepAlive) {
 			SendControl(api, host, CHANNEL_CONTROL_TO_SERVER, CONTROL_KEEPALIVE);

@@ -187,3 +187,33 @@ TEST("steam transport: a message whose reading fails is let go of, and those tha
 	CHECK(threw);
 	CHECK(run.now.released == 3);
 }
+
+TEST("steam transport: a queue that stays over a second behind is said once a connection, a short one never")
+{
+	SteamTransport::QueueWatch watch;
+	auto                       now = SteamTransport::QueueWatch::Clock::time_point{} + 1h;
+	const auto                 look = [&](std::optional<std::chrono::microseconds> a_wait) {
+		now += 500ms;
+		return watch.Due(now) && watch.Look(a_wait, now);
+	};
+	CHECK(watch.Due(now));
+	CHECK(!watch.Due(now + 499ms));
+	for (int i = 0; i < 50; ++i) {
+		CHECK(!look(1s));  // not over it
+	}
+	for (int i = 0; i < 6; ++i) {
+		CHECK(!look(2s));
+	}
+	CHECK(!look(200ms));  // it caught up: counted from the start again
+	for (int i = 0; i < 6; ++i) {
+		CHECK(!look(2s));
+	}
+	CHECK(!look(std::nullopt));
+	for (int i = 0; i < 6; ++i) {
+		CHECK(!look(2s));
+	}
+	CHECK(look(2s));
+	for (int i = 0; i < 50; ++i) {
+		CHECK(!look(5s));
+	}
+}

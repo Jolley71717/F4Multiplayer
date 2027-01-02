@@ -677,6 +677,7 @@ menu.beta_quest_classifier = [beta] Klasyfikator zadań
 menu.beta_quest_classifier_what = eksperymentalne: ocenia zadania twoich innych modów na podstawie ich skryptów i zapisuje werdykty w logu; na razie niczego nie zmienia (działa od następnego wczytania)
 menu.max_players = Gracze
 menu.max_players_what = ilu może być w sesji, łącznie z tobą (ustawienie hosta, od razu)
+menu.max_players_what_big = ilu może być w sesji, łącznie z tobą (ustawienie hosta, od razu); tak duża grupa wymaga u hosta szybkiego wysyłania, około 10 Mbit/s
 menu.save_session = Zachowaj sesję
 menu.save_session_what = wspólny świat jest zapisywany i kontynuowany, gdy następnym razem hostujesz tą postacią (ustawienie hosta, od razu)
 menu.real_time_vats = VATS w czasie rzeczywistym

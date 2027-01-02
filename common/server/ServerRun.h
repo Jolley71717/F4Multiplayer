@@ -416,6 +416,7 @@ namespace ServerParts
 		// lies where the killer saw it. Not saved: after a restart the list alone is what there is.
 		std::unordered_map<std::uint32_t, std::array<float, 3>> deathPositions;
 		std::unordered_map<std::uint32_t, NpcSpot> npcSpots;
+		FarNpcs::Book                              farNpcs;  // which NPCs' states each player is sent less often (FarNpcs.h); not saved
 		std::unordered_map<std::uint32_t, RestFrom> restFrom;
 		static constexpr std::size_t MAX_DEATH_POSITIONS_SENT = 500;  // the same, for the repeat check (quest << 16 | stage)
 		std::optional<Protocol::WorldTime>                    worldTime;    // from the first player
@@ -713,6 +714,9 @@ namespace ServerParts
 		void handleLend(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleReturn(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleActorStates(Player& a_player, std::span<const std::uint8_t> a_data);
+		static std::optional<FarNpcs::Place> placeOf(const Player& a_player);
+		void relayActorStates(const Player& a_runner, const std::vector<Protocol::ActorState>& a_states, Clock::time_point a_now);
+		void sendFarNpcs(const Player& a_to, Clock::time_point a_now);
 
 		// Loans a_ends picks end: a lent one with kFrameReturned (ended) to everyone, so the owner's game shows its frame where
 		// it stood; one only asked for with a refusal to whoever asked, when they are still here, and its end to the owner.
