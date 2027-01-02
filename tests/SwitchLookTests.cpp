@@ -116,6 +116,13 @@ TEST("switch look: a copy that was off before it was drawn is shown off, and aga
 	Run(m, g, now, 1s);
 	CHECK(g.copies[SWITCH].off);
 
+	g.copies[SWITCH].graph = 0;  // its cell unloaded, and the next graph made where the old one was
+	Run(m, g, now, 1s);
+	g.copies[SWITCH].graph = 8;
+	g.copies[SWITCH].off = false;
+	Run(m, g, now, 1s);
+	CHECK(g.copies[SWITCH].off);
+
 	// One that came back off, as it was kept, while its builder turned it on.
 	g.copies[SWITCH].graph = 9;
 	g.copies[SWITCH].open = false;

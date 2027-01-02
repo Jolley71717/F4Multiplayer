@@ -98,6 +98,7 @@ namespace SwitchLook
 			for (auto& [key, want] : wants) {
 				const auto graph = a_engine.Graph(key);
 				if (graph == 0) {
+					want = {};  // its next graph may have this one's address
 					continue;
 				}
 				const auto open = a_engine.Open(key);

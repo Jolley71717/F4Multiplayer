@@ -9783,7 +9783,12 @@ dark in both games. `MakeReferenceStatic` runs the call as each piece is placed,
 but not one placed after the pylon was on a grid. The check now builds that case on purpose (bulb A, the pylon, bulb B) for a
 friend's wire and for the host's. The wire is reported again with its shape
 once drawn (the moved-wire check), and comes back to the friend as a copy drawn from its `WireShape`, unconnected, as wire copies
-are today.
+are today. A wire whose 3D is there and shows nothing (its redraw ran before the 3D came) is asked to be drawn again 3 times, 2 s
+apart (`WireAgain::Redraws`, src/game/WireAgain.h).
+
+A wire of ours with no shape yet (an end wasn't in memory as it loaded, +383CB0) is not told to the others. The host's game finds
+it again in the workbench's list every 15 s (`BenchCompare`). A friend's game at a settlement it runs has no such look, so it
+looks at the wire itself every 15 s, 20 times, and tells of it once it has a shape (`WireAgain::Unshaped`).
 
 The workshop's wire shaping (+38DB50, ID 2195071) names no thickness, and a new wire's spline data starts at 10 (+2B0F40, ID 2191391),
 where the engine's own wiring gives 1.5 (+384013, +392ACB): a friend's wire was a thick bar (GitHub #1521). So `ShapeBetweenEnds` sets

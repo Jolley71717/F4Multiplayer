@@ -28,6 +28,7 @@
 #include "game/SettlerTransfers.h"
 #include "game/SharedWorkshop.h"
 #include "game/SwitchLook.h"
+#include "game/WireAgain.h"
 #include "game/WorkshopApply.h"
 #include "game/WorkshopDamage.h"
 #include "game/WorkshopGraveyard.h"
