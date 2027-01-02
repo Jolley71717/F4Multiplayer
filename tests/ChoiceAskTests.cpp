@@ -36,12 +36,14 @@ namespace
 	constexpr std::uint32_t CABOT = StoryChoices::CABOT_HOUSE;
 	constexpr Stage         RELAY{ StoryChoices::INST_MASS_FUSION, 30 }, ABOARD{ StoryChoices::BOS_MASS_FUSION, 30 };
 	constexpr Stage         KILL{ CABOT, 1210 }, FREE{ CABOT, 1250 }, DOOR{ CABOT, 1260 }, TIMER{ CABOT, 1270 };
+	constexpr Stage         ONE{ StoryChoices::SODA_FOUNTAIN, 510 }, TWO{ StoryChoices::SODA_FOUNTAIN, 520 }, THREE{ StoryChoices::SODA_FOUNTAIN, 530 };
 
 	// One player's game: its stages, and the scripts that sleep for an answer.
 	struct Game
 	{
 		Asker                                asker;
 		std::set<Stage>                      done, saved;
+		std::vector<Stage>                   order;  // as they were done here: a recipe's value is the last one's
 		bool                                 asks = true, seated = false, inWorld = true;
 		ChoiceAsk::Clock::time_point         now{ 1h };
 		std::map<std::uint32_t, Stage>       asleep;
@@ -59,7 +61,7 @@ namespace
 			for (std::uint8_t c = 0; c < all.size(); ++c) {
 				all[c].asks = asks && inWorld;
 				all[c].alone = !asks && inWorld;
-				for (std::uint8_t s = 0; s < 2; ++s) {
+				for (std::uint8_t s = 0; s < StoryChoices::CHOICES[c].sides.size(); ++s) {
 					all[c].done[s] = StoryChoices::SideDone(c, s, [&](std::uint32_t q, std::uint16_t n) { return done.contains({ q, n }); });
 				}
 			}
@@ -73,6 +75,7 @@ namespace
 			if (!done.insert(a_stage).second) {
 				return;
 			}
+			order.push_back(a_stage);
 			if (a_stage == DOOR && !done.contains(KILL)) {
 				Call(FREE);
 			}
@@ -232,7 +235,7 @@ namespace
 				const auto answer = book.Ask(a_id, ask.choice, ask.side, game.now, [&](std::uint32_t q, std::uint32_t s) { return stages.contains({ q, static_cast<std::uint16_t>(s) }); });
 				to[a_id].push_back({ { ask.number, ask.choice, answer.side, answer.playerId }, std::nullopt });
 			}
-			for (const auto& stage : game.done) {
+			for (const auto& stage : game.order) {
 				if (reported[a_id].insert(stage).second && stages.insert(stage).second) {
 					book.Done(a_id, stage.first, stage.second);
 					for (auto& [id, other] : games) {
@@ -249,7 +252,7 @@ namespace
 			auto& game = games.at(a_id);
 			for (const auto& [answer, stage] : std::exchange(to[a_id], {})) {
 				if (stage) {
-					game.asker.FriendSets(stage->first, stage->second, game.now);
+					game.asker.FriendSets(*StoryChoices::Find(stage->first, stage->second), game.now);
 					reported[a_id].insert(*stage);
 					game.Set(*stage);
 				} else {
@@ -343,7 +346,7 @@ TEST("choice ask: a no leaves the stage unset, says whose choice stands, and the
 TEST("choice ask: a friend's stage is never asked about, nor what its script sets, nor a choice settled here")
 {
 	Game g;
-	g.asker.FriendSets(CABOT, 1260, g.now);
+	g.asker.FriendSets(*StoryChoices::Find(CABOT, 1260), g.now);
 	CHECK(g.woken[g.Call(FREE)] == "set");  // from the friend's stage's script, before that one reads done
 	CHECK(g.gates.back() == Gate::kFriends);
 	CHECK(g.sent.empty());
@@ -361,7 +364,7 @@ TEST("choice ask: a friend's stage that comes while we wait answers, whatever th
 {
 	Game       g;
 	const auto stack = g.Call(DOOR);
-	g.asker.FriendSets(CABOT, 1210, g.now);
+	g.asker.FriendSets(*StoryChoices::Find(CABOT, 1210), g.now);
 	g.Frame();
 	CHECK(g.woken[stack] == "false");
 	CHECK(g.told == (std::vector{ Told{ kCabotHouse, KILLED, 0 } }));
@@ -378,7 +381,7 @@ TEST("choice ask: a friend's stage that comes while we wait answers, whatever th
 	// On our side: as good as a yes.
 	Game       k;
 	const auto same = k.Call(TIMER);
-	k.asker.FriendSets(CABOT, 1260, k.now);
+	k.asker.FriendSets(*StoryChoices::Find(CABOT, 1260), k.now);
 	k.Frame();
 	CHECK(k.woken[same] == "set");
 }
@@ -918,4 +921,108 @@ TEST("choice ask: two and three players choose against each other at once, in ev
 		CHECK((m[ANN].woken[box] == "button 0") == (order[0] == ANN));
 		CHECK(m.stages.contains(RELAY) == (order[0] != ANN));
 	}
+}
+
+TEST("choice ask: three players pick three settings of an experiment at once, in every order: one alone is made, the same everywhere")
+{
+	const std::vector<std::uint32_t> orders[]{ { ANN, BOB, CAROL }, { ANN, CAROL, BOB }, { BOB, ANN, CAROL }, { BOB, CAROL, ANN }, { CAROL, ANN, BOB }, { CAROL, BOB, ANN } };
+	const std::map<std::uint32_t, Stage> picks{ { ANN, ONE }, { BOB, TWO }, { CAROL, THREE } };
+	for (const auto& order : orders) {
+		Session s{ { ANN, BOB, CAROL } };
+		for (const auto& [id, pick] : picks) {
+			s[id].Call(pick);
+		}
+		for (const auto id : order) {
+			s.Serve(id);
+		}
+		s.Settle();
+		CHECK(s.stages == (std::set{ picks.at(order[0]) }));
+		for (auto& [id, game] : s.games) {
+			CHECK(game.asleep.empty());
+			CHECK(game.done == s.stages);
+			if (id == order[0]) {
+				CHECK(game.told.empty());
+			} else {
+				REQUIRE(game.told.size() == 1);
+				CHECK(game.told[0] == (Told{ StoryChoices::kSodaFountain, static_cast<std::uint8_t>(order[0] - 1), order[0] }));
+			}
+		}
+	}
+}
+
+TEST("choice ask: who set an experiment may set it again, for everyone, and a friend may not set it against them")
+{
+	Session s{ { ANN, BOB } };
+	s[ANN].Call(ONE);
+	s.Settle();
+	const auto bobs = s[BOB].Call(THREE);
+	s.Settle();
+	CHECK(s[BOB].woken[bobs] == "false");
+	CHECK(s[BOB].told == (std::vector{ Told{ StoryChoices::kSodaFountain, 0, ANN } }));
+	const auto again = s[ANN].Call(TWO);
+	s.Settle();
+	CHECK(s[ANN].woken[again] == "set");
+	CHECK(s[ANN].order == (std::vector{ ONE, TWO }));
+	CHECK(s[BOB].order == (std::vector{ ONE, TWO }));
+	// The one that is done already does nothing, as in a game alone, and asks nobody.
+	const auto asks = s[ANN].sent.size();
+	s[ANN].Call(ONE);
+	CHECK(s[ANN].gates.back() == Gate::kSettled);
+	CHECK(s[ANN].sent.size() == asks);
+	s[ANN].Call(THREE);
+	s.Settle();
+	CHECK(s[BOB].order == (std::vector{ ONE, TWO, THREE }));
+	CHECK(s[ANN].told.empty());
+}
+
+TEST("choice ask: an experiment set again while a friend sets it too ends the same in both games")
+{
+	for (const bool annFirst : { true, false }) {
+		Session s{ { ANN, BOB } };
+		s[ANN].Call(ONE);
+		s.Settle();
+		s[ANN].Call(TWO);
+		s[BOB].Call(THREE);
+		s.Serve(annFirst ? ANN : BOB);
+		s.Serve(annFirst ? BOB : ANN);
+		s.Settle();
+		CHECK(s[ANN].order == (std::vector{ ONE, TWO }));
+		CHECK(s[BOB].order == s[ANN].order);
+	}
+}
+
+TEST("choice ask: a friend who still has the settings on the screen picks another after one was made: refused, before and after it reaches them")
+{
+	for (const auto& [first, late, last] : { std::array{ ANN, BOB, CAROL }, std::array{ BOB, CAROL, ANN }, std::array{ CAROL, ANN, BOB } }) {
+		Session s{ { ANN, BOB, CAROL } };
+		s[first].Call(ONE);
+		s.Serve(first);
+		s.Deliver(first);
+		s.Serve(first);  // the stage is the session's, and not theirs yet
+		const auto before = s[late].Call(TWO);
+		s.Settle();
+		CHECK(s[late].woken[before] == "false");
+		const auto after = s[last].Call(THREE);
+		s.Left(first);  // who made it gone or not
+		const auto again = s[late].Call(THREE);
+		s.Settle();
+		CHECK(s[last].woken[after] == "false");
+		CHECK(s[late].woken[again] == "false");
+		CHECK(s.stages == (std::set{ ONE }));
+		for (auto& [id, game] : s.games) {
+			CHECK(game.done == (std::set{ ONE }));
+			CHECK(game.asleep.empty());
+		}
+	}
+}
+
+TEST("choice ask: alone an experiment is set as often as its terminal lets the player")
+{
+	Game g;
+	g.asks = false;
+	for (const auto pick : { ONE, TWO, THREE }) {
+		CHECK(g.woken[g.Call(pick)] == "set");
+	}
+	CHECK(g.sent.empty());
+	CHECK(g.order == (std::vector{ ONE, TWO, THREE }));
 }

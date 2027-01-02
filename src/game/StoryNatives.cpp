@@ -470,7 +470,7 @@ namespace StoryNatives
 			}
 			NoteSets(a_self, stage, a_frame);
 			if constexpr (I == SET_STAGE) {
-				if (const auto quest = FormIdOf(a_self); stage <= 0xFFFF && StoryChoices::Find(quest, static_cast<std::uint32_t>(stage))) {
+				if (const auto quest = FormIdOf(a_self); stage <= 0xFFFF && ChoiceAsk::Lists(quest, static_cast<std::uint32_t>(stage))) {
 					switch (ChoiceAsk::StageCalled(quest, static_cast<std::uint16_t>(stage), a_stackId, ScriptCalling(a_frame))) {
 					case ChoiceAsk::Verdict::kCall:
 						break;

@@ -307,6 +307,7 @@ choice.fusion_institute = Mass Fusion with the Institute
 choice.fusion_brotherhood = Mass Fusion with the Brotherhood
 choice.lorenzo_killed = Lorenzo Cabot dies
 choice.lorenzo_freed = Lorenzo Cabot goes free
+choice.experiment = the setting of this experiment
 story.host_shares = Stories of quest mods shared with your friends: {n}
 story.shares = Stories of quest mods you share with the host: {n}
 story.differs = {mod} differs from the host's. Not shared with you: {quests}

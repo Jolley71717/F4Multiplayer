@@ -59,10 +59,22 @@ namespace ChoiceAsk
 	{
 		bool                alone = false;  // in the world, and nobody to ask. Neither this nor asks: a loading screen
 		bool                asks = false;  // in a session that shares the story and the choice's quests, with a friend there, in the world
-		std::array<bool, 2> done{};        // a stage of that side is done here
+		std::array<bool, StoryChoices::MAX_SIDES> done{};  // a stage of that side is done here
 		bool                aboard = false;  // what a side held until given back (Holds::kUntilGiven) is for is under way here
 	};
 	using AllFacts = std::array<Facts, CHOICES.size()>;
+
+	[[nodiscard]] constexpr bool AnyDone(const Facts& a_facts) { return std::ranges::contains(a_facts.done, true); }
+
+	// Whether a side of it could still be asked for here. One that may be made again: as long as one is left.
+	[[nodiscard]] constexpr bool CouldAsk(std::uint8_t a_choice, const Facts& a_facts)
+	{
+		if (!a_facts.asks) {
+			return false;
+		}
+		const auto done = static_cast<std::size_t>(std::ranges::count(a_facts.done, true));
+		return CHOICES[a_choice].again ? done < CHOICES[a_choice].sides.size() : done == 0;
+	}
 
 	// What waits for an answer.
 	struct Waits
@@ -197,11 +209,13 @@ namespace ChoiceAsk
 			}
 			const auto& facts = a_facts[a_answer.choice];
 			// The yes is from before: a friend's stage of the other side may have come since.
-			const bool yes = a_answer.side == row.ask->side && !Taken(row, Other(row.ask->side), facts, a_now);
-			if (yes) {
-				Yes(a_answer.choice, a_now, a_out);
+			const auto against = Against(a_answer.choice, row.ask->side, facts, a_now);
+			if (a_answer.side != row.ask->side) {
+				No(a_answer.choice, a_answer.side, a_answer.playerId, a_out);
+			} else if (against) {
+				No(a_answer.choice, *against, 0, a_out);
 			} else {
-				No(a_answer.choice, a_answer.side == row.ask->side ? 0 : a_answer.playerId, a_out);
+				Yes(a_answer.choice, a_now, a_out);
 			}
 		}
 
@@ -212,8 +226,8 @@ namespace ChoiceAsk
 				auto&       row = rows[c];
 				const auto& facts = a_facts[c];
 				if (row.ask) {
-					if (Taken(row, Other(row.ask->side), facts, a_now)) {
-						No(c, 0, a_out);
+					if (const auto against = Against(c, row.ask->side, facts, a_now)) {
+						No(c, *against, 0, a_out);
 					} else if (Taken(row, row.ask->side, facts, a_now)) {
 						Yes(c, a_now, a_out);
 					} else if (facts.alone) {
@@ -226,7 +240,7 @@ namespace ChoiceAsk
 						Yes(c, a_now, a_out);
 					}
 				}
-				if (facts.done[0] || facts.done[1]) {  // the stage settles it, with the server too
+				if (CHOICES[c].again ? row.mine && facts.done[row.mine->side] : AnyDone(facts)) {  // the stage settles it, with the server too
 					row.mine.reset();
 					row.again.reset();
 				}
@@ -245,7 +259,7 @@ namespace ChoiceAsk
 					row.due = true;
 				}
 				row.aboard = facts.aboard;
-				if (!facts.asks || !row.due || row.ask || facts.done[0] || facts.done[1]) {
+				if (!facts.asks || !row.due || row.ask || AnyDone(facts)) {
 					continue;
 				}
 				if (row.again) {
@@ -258,12 +272,7 @@ namespace ChoiceAsk
 		}
 
 		// A friend's stage of the list is given to the game to set.
-		void FriendSets(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_now)
-		{
-			if (const auto place = StoryChoices::Find(a_quest, a_stage)) {
-				rows[place->choice].friends[place->side] = a_now + FRIENDS_FOR;
-			}
-		}
+		void FriendSets(const StoryChoices::Place& a_place, Clock::time_point a_now) { rows[a_place.choice].friends[a_place.side] = a_now + FRIENDS_FOR; }
 
 		// Nobody answers any more: what waits goes ahead. The server lets go of what this game held.
 		void LinkLost(Out& a_out)
@@ -391,20 +400,18 @@ namespace ChoiceAsk
 			std::optional<Pending>                         ask;
 			std::optional<Mine>                            mine;
 			std::optional<std::pair<std::uint8_t, Waits>>  again;  // refused, and nothing in the game tries it again (OnlyOnce): the side, and the stage
-			std::array<Clock::time_point, 2>               friends{};  // a friend's stage of that side is being set here, until then
+			std::array<Clock::time_point, StoryChoices::MAX_SIDES> friends{};  // a friend's stage of that side is being set here, until then
 			std::optional<Ahead>                           ahead;
 			bool                                           due = true;  // what has no script to ask for it may be asked now
 			bool                                           aboard = false;
 			std::optional<Clock::time_point>               aloneSince;
 		};
 
-		[[nodiscard]] static constexpr std::uint8_t Other(std::uint8_t a_side) { return a_side == 0 ? 1 : 0; }
-
 		[[nodiscard]] static constexpr bool IsUntilGiven(std::uint8_t a_choice, std::uint8_t a_side) { return CHOICES[a_choice].sides[a_side].holds == StoryChoices::Holds::kUntilGiven; }
 
 		[[nodiscard]] static constexpr std::optional<std::uint8_t> UntilGiven(std::uint8_t a_choice)
 		{
-			for (std::uint8_t s = 0; s < 2; ++s) {
+			for (std::uint8_t s = 0; s < CHOICES[a_choice].sides.size(); ++s) {
 				if (IsUntilGiven(a_choice, s)) {
 					return s;
 				}
@@ -414,22 +421,33 @@ namespace ChoiceAsk
 
 		[[nodiscard]] static bool Taken(const Row& a_row, std::uint8_t a_side, const Facts& a_facts, Clock::time_point a_now) { return a_facts.done[a_side] || a_now < a_row.friends[a_side]; }
 
+		// Another side that a friend has here already. None for a choice that may be made again: whose stands, the server says.
+		[[nodiscard]] std::optional<std::uint8_t> Against(std::uint8_t a_choice, std::uint8_t a_side, const Facts& a_facts, Clock::time_point a_now) const
+		{
+			for (std::uint8_t s = 0; s < CHOICES[a_choice].sides.size() && !CHOICES[a_choice].again; ++s) {
+				if (s != a_side && Taken(rows[a_choice], s, a_facts, a_now)) {
+					return s;
+				}
+			}
+			return std::nullopt;
+		}
+
 		Gate Enter(std::uint8_t a_choice, std::uint8_t a_side, const Waits& a_who, const Facts& a_facts, Clock::time_point a_now, Out& a_out)
 		{
 			if (!a_facts.asks || !StoryChoices::Is(a_choice, a_side)) {
 				return Gate::kAlone;
 			}
 			auto& row = rows[a_choice];
-			if (a_facts.done[0] || a_facts.done[1]) {
+			if (CHOICES[a_choice].again ? a_facts.done[a_side] : AnyDone(a_facts)) {
 				return Gate::kSettled;
 			}
 			if (Taken(row, a_side, a_facts, a_now)) {
 				return Gate::kFriends;
 			}
-			if (Taken(row, Other(a_side), a_facts, a_now)) {
+			if (const auto against = Against(a_choice, a_side, a_facts, a_now)) {
 				Refuse(a_choice, a_side, a_who);
 				if (!ByTimer(a_who.quest, a_who.stage)) {
-					a_out.told.push_back({ a_choice, Other(a_side), 0 });
+					a_out.told.push_back({ a_choice, *against, 0 });
 				}
 				return Gate::kRefused;
 			}
@@ -475,7 +493,8 @@ namespace ChoiceAsk
 			Do(*ask, Act::Do::kGo, a_out);
 		}
 
-		void No(std::uint8_t a_choice, std::uint32_t a_playerId, Out& a_out)
+		// a_stands: the side that has it.
+		void No(std::uint8_t a_choice, std::uint8_t a_stands, std::uint32_t a_playerId, Out& a_out)
 		{
 			auto&      row = rows[a_choice];
 			const auto ask = std::exchange(row.ask, std::nullopt);
@@ -487,7 +506,7 @@ namespace ChoiceAsk
 			row.due = false;
 			Do(*ask, Act::Do::kNo, a_out);
 			if (player) {
-				a_out.told.push_back({ a_choice, Other(ask->side), a_playerId });
+				a_out.told.push_back({ a_choice, a_stands, a_playerId });
 			}
 			if (ask->quiet) {
 				a_out.log.push_back(std::format("story choice {}: player {} has the other side, and ours is under way already: both stand", a_choice, a_playerId));
@@ -613,7 +632,10 @@ namespace ChoiceAsk
 		return found;
 	}
 
-	// ---- The game's side (ChoiceAsk.cpp). Main thread, but for StageCalled, WrapsBox and WrapBox ----
+	// ---- The game's side (ChoiceAsk.cpp). Main thread, but for Lists, StageCalled, WrapsBox and WrapBox ----
+
+	// Whether it is a stage of the list: a_quest is the quest's form id here, as for the two after it. Any thread.
+	[[nodiscard]] bool Lists(std::uint32_t a_quest, std::uint32_t a_stage);
 
 	// What becomes of a script's call for a stage of the list (StoryNatives.cpp, where each such call passes): made now, made or
 	// answered later by us, or answered false now. a_by: what called, for the log. Any thread (CalledElsewhere).

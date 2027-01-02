@@ -1,0 +1,31 @@
+# vault88-settings.plan: two players pick different settings for the same Vault 88 experiment in the same second.
+#
+# CLAIM    The first to ask has the setting in both games, and the other reads whose it is. A later pick against it is refused too,
+#          and the recipe's value is that setting's in both games.
+# NEEDS    Vault-Tec Workshop on both games (the AMD PC has it). A world where the soda fountain's experiment (DLC06E02) has no setting yet.
+# ALONE    The second step makes what it needs when the first did not run.
+# SAVES    Nobody saves.
+# SET-UP   By console, said so in the output: the quest started in both games. The picks are script calls by console (cqf ... SetStage), the
+#          one line each of the terminal's entries has (repro/vault88-settings.sh).
+# NOT SEEN A real terminal: its entries call the same SetStage, and are gone after a pick. Three players, a player who leaves
+#          (tests/ChoiceAskTests.cpp and StoryChoicesTests.cpp have them).
+# First run: that the quest runs without the ones before it, and that cqf reaches SetStage, is not proven. A miss there is VOID and says so.
+title  Vault 88: two players pick different settings for one experiment, and the first pick is made in both games
+cell   SanctuaryExt
+restore latest
+hostini bShareModQuests true
+newsession
+timeline both 'ChoiceAsk: '
+
+step together
+need vm 'net status' 'status=joined' rejoin
+run repro/vault88-settings.sh together
+expect exit 0 -- one setting in both games, the other in neither
+expect both has 'ChoiceAsk: asks '
+expect both none 'ChoiceAsk: .*no answer in'
+
+step late
+need vm 'net status' 'status=joined' rejoin
+run repro/vault88-settings.sh late
+expect exit 0 -- the setting stands in both games, and the other player is refused the third
+expect both none 'ChoiceAsk: .*no answer in'

@@ -238,14 +238,20 @@ namespace ServerParts
 		nextSave = Clock::now() + options.saveInterval;
 	}
 
-	// A quest's form ID in the session's numbering, named by its plugin (StageAuthority: what the server takes of a quest).
-	StageAuthority::Quest ServerRun::questOf(std::uint32_t a_quest)
+	// The session's plugins as they are now.
+	const FormIds::Table& ServerRun::pluginTable()
 	{
 		if (questTableVersion != sessionTableVersion) {
 			questTable = FormIds::Table::Of(sessionTable);
 			questTableVersion = sessionTableVersion;
 		}
-		return StageAuthority::QuestOf(questTable, a_quest);
+		return questTable;
+	}
+
+	// A quest's form ID in the session's numbering, named by its plugin (StageAuthority: what the server takes of a quest).
+	StageAuthority::Quest ServerRun::questOf(std::uint32_t a_quest)
+	{
+		return StageAuthority::QuestOf(pluginTable(), a_quest);
 	}
 
 	// Whether a form ID's plugin is in the session's table, so a game in play has it; any is while there is no table (a
@@ -255,12 +261,8 @@ namespace ServerParts
 		if (sessionTable.empty()) {
 			return true;
 		}
-		if (questTableVersion != sessionTableVersion) {
-			questTable = FormIds::Table::Of(sessionTable);
-			questTableVersion = sessionTableVersion;
-		}
 		const auto place = FormIds::PlaceOf(a_id);
-		return place && questTable.At(*place) != nullptr;
+		return place && pluginTable().At(*place) != nullptr;
 	}
 
 	std::size_t ServerRun::changesUsed()

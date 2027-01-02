@@ -11879,9 +11879,15 @@ Cabot or letting him out. Two players who chose against each other before either
 their own, or got both sides' outcome. What such a stage sets off can't be taken back, so it is asked for before it is set
 (specs/tla/StoryChoice.tla: taking one back, or letting the host's win, both fail there; asking first holds).
 
-- The list (`StoryChoices::CHOICES`) is written by hand: a choice, its two sides, and the stages of each. Mass Fusion:
-  InstMassFusion 30 against BoS303 30. The Secret of Cabot House: MS09 1210 against 1250, 1260 and 1270. All are of
-  Fallout4.esm, so their form ids are the same in every game.
+- The list (`StoryChoices::CHOICES`) is written by hand: a choice, its sides (two or more), and the stages of each. Mass Fusion:
+  InstMassFusion 30 against BoS303 30. The Secret of Cabot House: MS09 1210 against 1250, 1260 and 1270.
+- Vault 88's four experiments have a setting each, one of three, picked at the machine's terminal: DLC06E01 and E02 510, 520 or
+  530, DLC06E03 and E04 310, 320 or 330. Two different picks would leave both stages done, and a recipe with the value of whichever
+  came last in that game. The terminal takes its three entries away once one is picked, but a friend who has them on the screen by
+  then can still pick another: refused, like any second choice. Were the one who picked offered them again (a mod), they may pick
+  again (`Choice::again`), and the new pick goes to everyone like any stage.
+- A quest is listed by its plugin and its local id (`StoryChoices::Id`). The server turns that into a form id by the
+  session's plugins and each game by its own load order (`StoryChoices::Numbers`); without the add-on its rows are never asked about.
 - A game asks (`kAskChoice`) before its own player's stage of a side is set, and the server answers (`kChoiceAnswer`) with the
   side that stands and who took it. The first to ask gets it, the host or a friend. A friend who chooses the same side gets it
   too. Nobody holds a choice whose stage the session has: that stage has settled it, for a later joiner and after a restart too.

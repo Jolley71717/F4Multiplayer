@@ -1138,6 +1138,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "choice.fusion_brotherhood", {}, "Mass Fusion with the Brotherhood" },
 		{ "choice.lorenzo_killed", {}, "Lorenzo Cabot dies" },
 		{ "choice.lorenzo_freed", {}, "Lorenzo Cabot goes free" },
+		{ "choice.experiment", {}, "the setting of this experiment" },
 		{ "menu.share_mod_quests", {}, "[beta] Quest mods' stories" },
 		{ "menu.share_mod_quests_what", {}, "experimental: Vault 88's quests and the stories of quest mods everyone has are shared too (host's setting, from the next session hosted)" },
 		{ "menu.option_now", { { "option", "45 s" } }, "45 s (now)" },
