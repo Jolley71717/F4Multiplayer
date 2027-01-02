@@ -195,6 +195,24 @@ TEST("settings rows: every setting in the settings file is in the menu or on the
 	}
 }
 
+TEST("settings rows: 6 players or more are told what the host's line has to carry, and only the players' row says it")
+{
+	Config::Settings settings;
+	for (const auto& row : UiSettingsRows::ROWS) {
+		for (const std::size_t players : { 1, 2, 4, 5, 6, 7, 8, 20 }) {
+			settings.maxPlayers = players;
+			const std::string_view what = UiSettingsRows::What(row, settings);
+			const bool             big = std::string_view{ row.key } == "iMaxPlayers" && players >= 6;
+			CHECK(what == (big ? std::string_view{ "menu.max_players_what_big" } : std::string_view{ row.what }));
+			// It says all the plain line does, and the number.
+			if (big) {
+				CHECK(EnglishOf(what.data()).starts_with(EnglishOf(row.what)));
+				CHECK(EnglishOf(what.data()).find("10 Mbit/s") != std::string_view::npos);
+			}
+		}
+	}
+}
+
 TEST("settings rows: every value a row offers reads back as itself, with no complaint and nothing else moved")
 {
 	std::set<std::string> keys;

@@ -19,7 +19,8 @@
 - **Transports:** the server talks to players through `ServerTransport` (`common/Transport.h`), the
   client through `ClientConnection` (`src/net/ClientConnection.h`). Reliable messages are ordered;
   unreliable ones carry player state (30 Hz) and NPC states (20 Hz for NPCs in combat or within 3000
-  units of any player, 10 Hz for the rest). The server relays new player states every 16 ms.
+  units of any player, 10 Hz for the rest). The server relays new player states every 16 ms, and an NPC's states only
+  twice a second to a player far from it ("What the host uploads").
   - ENet (UDP, `common/EnetTransport.cpp`) is always on. With Steam it listens on 127.0.0.1 only, for
     the host's own game. A host's allowed addresses (`sAllowedAddresses`, `--allowed-addresses`;
     `common/AddressAllowList.h`, IPv4 addresses and CIDR ranges) are checked at `ENET_EVENT_TYPE_CONNECT`: a peer
@@ -47,9 +48,29 @@
     server v1") before the welcome or the wait, and a joiner that answered a challenge, or whose player typed a
     password for that address, leaves a server that doesn't prove the password back. It answers three challenges on
     a connection at most (`JoinProof::Joiner`).
-  - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
+  - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (keepalive/goodbye, known by the first byte) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence
     for 20 s closes it.
+    Steam lets 512 KB wait for one player and refuses what comes on top (`k_EResultLimitExceeded`), reliable messages
+    too. A very built-up session's world is more than that: 11,500 built pieces are 529 KB in one go. So a refused
+    reliable message and all reliable ones after it, goodbyes too, wait on our side and are offered again in order
+    (`src/steam/SendQueue.h`): every 10 ms at most while Steam is full, at most 64 at a time. Unreliable ones are left out
+    meanwhile. Over 8 MB waiting, a message over Steam's 512 KB, or any other refusal ends that connection with a line in
+    the log: a message left out would be a hole nobody sees. The player joins again by itself with an empty queue; for the
+    8 MB the goodbye's second byte says so and they read it. A connection we end is closed once its goodbye is out, 15 s
+    at the latest. ENet keeps its own queue with no such limit, and takes nothing only once the connection is down.
+    When Steam gives a connection up, what was queued or not acknowledged is gone, and a send with
+    `k_nSteamNetworkingSend_AutoRestartBrokenSession` starts a new one without a word. So:
+    - Steam holds a silent connection for 25 s (`TimeoutConnected`, 10 s by itself), longer than our 20 s: after a short
+      break the same connection goes on and Steam sends again what is missing.
+    - Only a friend's keepalives until the host's first answer, and that answer, may start a broken one again. Any other
+      message is refused then, and ours ends with it.
+    - Only the side that lost something is refused, and the other side's new connection coming in clears even that. So each
+      side compares the number Steam gives the connection before every reliable message it sends and for every one it takes
+      (`src/steam/SameLine.h`): another number ends ours.
+    - A keepalive of a friend says whether they are still joining, and has a number for each time they join. So one who comes
+      back is let in at once, whatever we still hold of the connection before, and one who thinks they are in and isn't is
+      told. An older version says neither: after a break it is told once, and is in with its next try.
 - **Steam:** the flat API is resolved at runtime from the game's own `steam_api64.dll` (no SDK files
   in the repo, nothing extra shipped). The host keeps a friends-only lobby and sets rich presence
   `connect`, so friends get "Invite to Game" / "Join Game". Accepting either fires
@@ -65,6 +86,20 @@
   itself with what is set then, so a host who let in a non-friend stays on the relays for later joiners until they host
   again. A direct connection still open from before is closed first. If Steam can't be set to it, a connection that needs it
   isn't made, and the joiner is told. `net status`: `relayOnly=`.
+- **What the host uploads** (`common/FarNpcs.h`): mostly NPC states, 45 bytes each, about 0.9 KB/s for an NPC and a player
+  at 20 a second. Up to 0.49 every state went to every player, so NPCs run by friends far apart cost the host the number of
+  players squared. Now an NPC outside the area a player's game can have loaded goes to them twice a second, its newest state.
+  The area: the same interior (all of it), or the same worldspace within 5 cells along both axes, 6 once it is in. That
+  covers `uGridsToLoad` 7 and a copy one cell from its runner's (`NpcPlace::MAX_FOLLOW_DISTANCE`). The server can't know a
+  game's `uGridsToLoad`: with 9 or more, a copy at the far edge of what is loaded moves in steps, but is never let go
+  (`LOST_AFTER`, 3 s). Every state still goes of a companion, of what a player rides, of an NPC whose runner hasn't said
+  where they are, to a player who hasn't, and to the host's own game. Down or up, a weapon drawn or put away, sneaking, a new
+  runner and leaving the area go at once; as a player arrives, so does the newest state held for them. Measured with the
+  real server and made-up players, 2 talking, packet headers not counted: 8 players each 100,000 units from the next, 93
+  settlers at the host's and 40 NPCs at each friend's: 17.6 Mbit/s before, 2.5 now. At one settlement nothing changes:
+  5.5 Mbit/s with 8 players, 3.0 with 5. Not measured over real Steam. Steam sends one player at most 256 KB/s and lets 512 KB
+  wait, by Valve's published defaults; the log says what it reports as it starts, and once a connection when what we send
+  waits over a second for 3 s (`src/steam/QueueWatch.h`).
 - **Server:** `common/Server.cpp` (start, stop, what other threads ask of it) and `common/server` (its thread: `ServerRun.h` holds the session's state and says which file has which handlers; `handlePacket` in `ServerLoop.cpp` names the handler of each message), one thread. Joining is checked for the mod's version (the same major.minor, any patch: common/VersionCheck.h), the version of Fallout 4 (one a session, the first player's: common/GameCheck.h), max players
   (default 4), an optional password and, for a hello without a plugin list, a load-order hash that must match the
   session's (with lists, any load order gets in: see Form IDs across load orders).
@@ -2313,14 +2348,30 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
 - *A friend's job that can't start here yet (src/game/RadiantWaits.h).* A start the game refuses for a reason that may pass is
   asked again after 20 s, 1, 3, 10 and 30 minutes and whenever somebody joins, and the player is told once for the run that
   it is tried again. So is one that would replace a run of ours with other targets, never given to our player, and can't
-  start now (`BesideOurs`): ours runs on, each try looks at it anew, and the tries end once our player was given it or it
-  ended. So is a death's job (`Entry::kill`) whose victim still lives here after `VICTIM_WAIT` (`LivingVictims`). Once that
+  start now: ours runs on, and each try looks at it anew. One turned down because another run of its quest stands here
+  waits without tries until that one is over, then is started with the stages done meanwhile (`Behind`, `Freed`,
+  `RadiantRules::LooksAgain`: not an attack, a job a trigger rolls, or a quest that runs once). So is a death's job (`Entry::kill`) whose victim still lives here after `VICTIM_WAIT` (`LivingVictims`). Once that
   victim is dead, the job waits `OWN_DEATH_WAIT` more, for this game's own run of the death, which names who killed them
   here; the two are then one run. When our own player killed them, a friend's job that names another killer isn't started
   (`KillerFits`): its script would lay the death at that killer's door. A run that is over, or that its owner has a newer
   run of the same quest for (`RadiantRules::Replaced`), is started no more, waiting, in line or behind a stop of ours. A job
   that runs here with other targets is told to the player, the game's own as well as a mod's; a settlement attack isn't.
   The notice has the friend's place in the job's name, from their fills (`RadiantWaits::PlainName`, GitHub #1575).
+- *One settlement job for the whole group (src/game/RadiantRules.h `RunHolders`, `TakenFirst`, common/RadiantRuns.h).* Each game
+  rolls the Minutemen's settlement jobs (MinRecruit) for itself and keeps them unoffered, so of five games each held one of its
+  own, and a friend's was turned down everywhere. One its player was never given now gives way to a friend's
+  (`Entry::replace`), unless its place is cleared already (`EarnedAhead`: its 200 is done, and the reward is due once the player
+  is told). One given to its player is never stopped. Where a game may have either of several runs of one quest, because it has
+  just joined or loaded or its own is over, it takes the one most games hold, then the lowest origin's, the same in every game.
+  Who holds a run is known from the stages every game sends when somebody joins or loads, so those starts are put in order
+  `JOIN_SETTLE` (3 s) later. When a run's owner has left, each game that holds it sends its start under the owner's id, then and
+  whenever somebody joins (`SendsForOwner`). The server takes that only for a run it has passed on for that owner in this session,
+  while the owner is away, and keeps the last 64 runs of each player for it. After a restart of the server it knows none, and a
+  run whose owner is away isn't sent on until they are back. A game that didn't have the run when it is won (its 400) is given
+  the settlement alone, no caps, by the workbench's own `SetOwnedByPlayer` (src/game/JobSettlements.cpp,
+  JobSettlementRules.h), once for each run, again after a save from before the win is loaded in the session, and only while the
+  host's rules share jobs and settlements. A run won before a player came gives them nothing by it, a won one is never started
+  behind another or sent on for an owner who left (`RecruitWon`), and nothing is ever taken away. Not seen in a game yet.
 - *Radiants whose actors are made at runtime (src/game/RadiantRules.h `Entry::spawned`, RadiantSync).* The Railroad's
   Variable Removal, To the Mattresses, Lost Soul and A Clean Equation (RRR07 to RRR10) pick their place by conditions
   and make their courser, boss, captive or patrol there as the quest starts, so no game has another's: they were each
@@ -11795,7 +11846,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kReportObjectHold`, `kReportObjectRest` | the player moving the object (the first to grab it; after a let-go the thrower until it rests, or whoever grabs it next) | a plugin's reference only; a hold within 512 units of the holder, angles within 8 rad, finite; a rest in the world, in one cell or worldspace, at under 5000 units a second (none at rest); refused while another player holds it (`ObjectMovers`); 20 holds a second a player, a rest budget of 24 and 6 a second (kept across rejoining) | a loose object of ours (`Movable`: loose form type, physics body, no quest alias, nothing SaveGuard, Spawns or WorkshopSync places, not in workshop mode), within 8000 units of us in the same space; a hold drawn only within 2500 units of the holder's stand-in, a rest only within 4096 units of where our copy is; never one in our player's hands; every pose finite and in the world before it is written, velocities capped | no: a move is over in seconds, and each game's save keeps where its own copy lies |
 | `kHello.appearance` | each player, of themselves | passed on as sent | placed only when it is one of the two settlers or our own `iPuppetBaseForm`; otherwise our default | no |
 | `kReportQuestStage` | any game, of a shared quest its player moved on (the chooser decides for both); a timer's stage (src/game/StageRules.h HOST_TIMERS) the host's game alone | `StageAuthority::Judge`: none of a plugin that isn't one of the game's own, a developer's quickstart (a kDebug row), the opening's, a quest each game fills its own way (QuestFilter's per-game) or a radiant's (those go by its run); a joiner's new stages within a budget of 1024 and 2 a second (all joiners' 2048 and 4; a repeat costs nothing; the host's own game has none); refusals logged once a connection; the event budget and each player's share of the table | QuestSync's: a stage it doesn't share is dropped, a far one offered or deferred, a lock, a payment, a wait for a hostile scene, the opening held back | yes, and what a session file holds that no game reports is left out on load |
-| `kReportRadiantStart`, `kReportRadiantStage` | the game whose player runs the radiant; a settlement attack's run the hosting game alone (`RadiantRules::Begins`) | a settlement attack's start or stage from any other game is refused (`StageAuthority::TakesRadiantStart`, `TakesRadiantStage`); the event budget; the sender stamped as the run's origin | RadiantSync's: the host's game declines another game's settlement attack run; a run's stages are set only for the run this game follows | no |
+| `kReportRadiantStart`, `kReportRadiantStage` | the game whose player runs the radiant; a settlement attack's run the hosting game alone (`RadiantRules::Begins`) | a settlement attack's start or stage from any other game is refused (`StageAuthority::TakesRadiantStart`, `TakesRadiantStage`); the event budget; the sender stamped as the run's origin; a start under another player's id only for a run passed on for them this session while they are away (`RadiantRuns`), anything else dropped | RadiantSync's: the host's game declines another game's settlement attack run; a run's stages are set only for the run this game follows | no |
 
 Hits, help-ups and deaths are judged by where each player's game says its player is: the server has nothing else.
 So a game that lies about its own position too gets past those checks; what it can do then is bounded by the

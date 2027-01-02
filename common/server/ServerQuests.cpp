@@ -526,7 +526,16 @@ namespace ServerParts
 			refusedOnce(a_player, "settlement attack's run (only the host's game shares one)", std::format("{:08X}", start->quest));
 			return;
 		}
-		start->playerId = a_player.id;  // the run's origin
+		// The run's origin: the sender, or a player who has left and whose run the sender's game holds.
+		if (start->playerId != 0 && start->playerId != a_player.id) {
+			const bool here = std::ranges::any_of(players, [&](const auto& a_entry) { return a_entry.second.id == start->playerId; });
+			if (!radiantRuns.TakesForOwner({ start->quest, start->playerId, start->serial }, here, StageAuthority::IsAttack(questOf(start->quest)))) {
+				return;
+			}
+		} else {
+			start->playerId = a_player.id;
+			radiantRuns.Passed({ start->quest, start->playerId, start->serial });
+		}
 		broadcast(Protocol::Encode(*start, Protocol::MessageType::kRadiantStarted), true, a_player.key);
 	}
 

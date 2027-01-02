@@ -855,7 +855,9 @@ namespace ServerParts
 						send(key, Protocol::Encode(batch), false);
 					}
 				});
+				step("the far NPCs' states", [&] { sendFarNpcs(receiver, now); });
 			}
+			farNpcs.Sweep(now, [&](ConnectionKey a_key) { return players.contains(a_key); });
 			for (auto& [key, player] : players) {
 				player.stateDirty = false;
 			}

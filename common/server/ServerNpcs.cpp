@@ -1148,7 +1148,69 @@ namespace ServerParts
 			return false;
 		});
 		if (!states->empty()) {
-			broadcast(Protocol::Encode(*states, Protocol::MessageType::kActorStatesRelay), false, a_player.key);
+			relayActorStates(a_player, *states, now);
+		}
+	}
+
+	// Where a player is, for which NPCs' states they are sent (FarNpcs.h); none while they have not said so.
+	std::optional<FarNpcs::Place> ServerRun::placeOf(const Player& a_player)
+	{
+		if (!a_player.hasState) {
+			return std::nullopt;
+		}
+		return FarNpcs::Place{ a_player.state.cell, a_player.state.worldspace, a_player.state.x, a_player.state.y };
+	}
+
+	// An NPC's states to everyone but its runner: those a player's game can have no copy of near them only twice a second
+	// (FarNpcs.h). The host's own game gets them all: they are not uploaded.
+	void ServerRun::relayActorStates(const Player& a_runner, const std::vector<Protocol::ActorState>& a_states, Clock::time_point a_now)
+	{
+		const auto everyone = Protocol::Encode(a_states, Protocol::MessageType::kActorStatesRelay);
+		const auto always = [&](std::uint32_t a_ref) {
+			if (!a_runner.hasState || companionBook.HolderOf(a_ref)) {
+				return true;
+			}
+			const auto owner = actorOwners.find(a_ref);
+			return (owner != actorOwners.end() && owner->second.reason == Protocol::ClaimReason::kCompanion) ||
+			       std::ranges::any_of(players, [&](const auto& a_entry) { return a_entry.second.ride && a_entry.second.ride->vehicle == a_ref; });
+		};
+		farNpcs.Heard(a_runner.id, a_states, a_now);
+		std::exception_ptr failed;  // one it can't be sent to keeps it from nobody else
+		for (const auto& [key, other] : players) {
+			if (key == a_runner.key || !other.welcomed) {
+				continue;
+			}
+			try {
+				if (other.local) {
+					send(key, everyone, false);
+					continue;
+				}
+				const auto now = farNpcs.Now(key, placeOf(other), a_runner.id, a_states, always);
+				if (now.size() == a_states.size()) {
+					send(key, everyone, false);
+				} else if (!now.empty()) {
+					send(key, Protocol::Encode(now, Protocol::MessageType::kActorStatesRelay), false);
+				}
+			} catch (...) {
+				failed = std::current_exception();
+			}
+		}
+		if (failed) {
+			std::rethrow_exception(failed);
+		}
+	}
+
+	// The states held back from one player that are due, or are of NPCs near where they are now (each tick).
+	void ServerRun::sendFarNpcs(const Player& a_to, Clock::time_point a_now)
+	{
+		const auto due = farNpcs.Due(a_to.key, placeOf(a_to), a_to.stateDirty, a_now, [&](std::uint32_t a_ref, std::uint32_t a_runner) {
+			const auto owner = actorOwners.find(a_ref);
+			return owner != actorOwners.end() && owner->second.playerId == a_runner;
+		});
+		for (std::size_t first = 0; first < due.size(); first += Protocol::MAX_ACTORS_PER_PACKET) {
+			const auto begin = due.begin() + static_cast<std::ptrdiff_t>(first);
+			const auto end = due.begin() + static_cast<std::ptrdiff_t>((std::min)(first + Protocol::MAX_ACTORS_PER_PACKET, due.size()));
+			send(a_to.key, Protocol::Encode(std::vector<Protocol::ActorState>{ begin, end }, Protocol::MessageType::kActorStatesRelay), false);
 		}
 	}
 }

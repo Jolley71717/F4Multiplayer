@@ -1790,7 +1790,7 @@ namespace UiPages
 				const auto name = Text::Get(row.name);
 				const auto state = UiSettingsRows::Shown(row, settings);
 				if (!inPanel) {
-					body += (body.empty() ? "" : "\n") + Text::Format("menu.setting_line", { { "name", name }, { "state", state }, { "what", Text::Get(row.what) } });
+					body += (body.empty() ? "" : "\n") + Text::Format("menu.setting_line", { { "name", name }, { "state", state }, { "what", Text::Get(UiSettingsRows::What(row, settings)) } });
 				}
 				entries.push_back({ Text::Format("menu.setting_button", { { "name", name }, { "state", state } }), [&row, a_page] {
 									   if (row.options.size() == 2) {
@@ -1807,7 +1807,7 @@ namespace UiPages
 										   ShowChoicePage(0);
 									   }
 								   },
-					inPanel ? Text::Get(row.what) : std::string{} });
+					inPanel ? Text::Get(UiSettingsRows::What(row, settings)) : std::string{} });
 				if (const std::string_view key = row.key; voiceOff && key != "bVoiceChat" && key != "iFriendRadioVolume" && key != "bSpokenLines") {  // neither is voice chat
 					entries.back().action = again;
 					entries.back().dimmed = true;
@@ -1861,7 +1861,7 @@ namespace UiPages
 			const auto&         row = *choosing;
 			const auto&         settings = Config::Get();
 			const auto          current = UiSettingsRows::Current(row, settings);
-			const auto          body = Text::Format("menu.setting_line", { { "name", Text::Get(row.name) }, { "state", UiSettingsRows::Shown(row, settings) }, { "what", Text::Get(row.what) } }) + "\n" +
+			const auto          body = Text::Format("menu.setting_line", { { "name", Text::Get(row.name) }, { "state", UiSettingsRows::Shown(row, settings) }, { "what", Text::Get(UiSettingsRows::What(row, settings)) } }) + "\n" +
 			                  Text::Get("menu.settings_saved");
 			std::vector<Button> entries;
 			for (std::size_t i = 0; i < row.options.size(); ++i) {
