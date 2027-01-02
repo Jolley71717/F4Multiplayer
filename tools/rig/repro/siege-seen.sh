@@ -18,8 +18,30 @@ enemies() { dc "$1" "enemies $NEAR" | sed 's/; /\n/g' | grep -E '^[0-9A-F]{8} .*
 booked() { dc vm "net status" | grep -oE " absent=[0-9]+" | cut -d= -f2; }
 # theirs: the host's ids of the attackers the friend's game booked as it has no reference of them
 theirs() { rsince vm siege | grep 'which our game has no reference of (a temporary' | grep -oE 'runs [0-9A-F]{8}' | cut -d' ' -f2 | sort -u; }
-# copy_of <id>: the friend's last copy of it
-copy_of() { rsince vm siege | grep -E "placed FF[0-9A-F]{6} .*as our copy of player [0-9]+'s $1" | tail -1 | grep -oE 'placed FF[0-9A-F]{6}' | cut -d' ' -f2; }
+# pairs: for each of the host's attackers in $IDS that stands there, the friend's own copy of it: an enemy made in the friend's game
+# within $CLOSE units of where the host has it, each copy given once. By the games' lists, not the log: the mod stops naming the copies
+# it places after some twenty lines. A line each: <id> <copy|none> <distance>.
+CLOSE=${CLOSE:-800}
+pairs() {
+	local h v
+	h=$(enemies host | grep -vE ' dead=true '); v=$(enemies vm | grep -E '^FF' | grep -vE ' dead=true ')
+	{ sed 's/^/H /' <<<"$h"; sed 's/^/V /' <<<"$v"; } | awk -v ids=" $(tr '\n' ' ' <<<"$IDS") " -v close_="$CLOSE" '
+		{ x = y = ""; for (i = 2; i <= NF; i++) { if ($i ~ /^x=/) x = substr($i, 3); if ($i ~ /^y=/) y = substr($i, 3) } }
+		$1 == "H" && index(ids, " " $2 " ") { hn++; hid[hn] = $2; hx[hn] = x; hy[hn] = y }
+		$1 == "V" && x != "" { vn++; vid[vn] = $2; vx[vn] = x; vy[vn] = y }
+		END {
+			for (;;) {
+				best = -1
+				for (a = 1; a <= hn; a++) if (!(a in got)) for (b = 1; b <= vn; b++) if (!(b in used)) {
+					dist = sqrt((hx[a] - vx[b]) ^ 2 + (hy[a] - vy[b]) ^ 2)
+					if (dist <= close_ && (best < 0 || dist < best)) { best = dist; ba = a; bb = b }
+				}
+				if (best < 0) break
+				got[ba] = vid[bb]; gd[ba] = best; used[bb] = 1
+			}
+			for (a = 1; a <= hn; a++) print hid[a], (a in got ? got[a] : "none"), (a in got ? int(gd[a]) : "-")
+		}'
+}
 up() { local i; i=$(dc "$1" "refinfo $2"); [ "$(field "$i" 3d)" = true ] && [ "$(field "$i" dead)" != true ] && [ "$(field "$i" disabled)" != true ]; }
 
 eval "$(sed -n '/^MIRELURKS="/p; /^EGGS="/,/"$/p' castle-siege.sh)"   # the lists are that script's
@@ -58,13 +80,18 @@ wait_for "$WAVE" came || verdict VOID "no attacker from a cell the friend has no
 say "the first is booked; the friend's players' enemies now $(enemies vm | wc -l), the host's $(enemies host | wc -l)"
 sleep 10; B1=$(booked); sleep "$LOOK"; B2=$(booked); IDS=$(theirs); N=$(wc -w <<<"$IDS")
 say "booked: $B0 before the fight, $B1, and $LOOK s later $B2, of $N attackers"
-BAD=""; STOOD=0; SEEN=0
-for id in $IDS; do
-	up host "$id" || { say "$id doesn't stand for the host now, left out"; continue; }
-	SEEN=$((SEEN + 1)); c=$(copy_of "$id")
-	if [ -n "$c" ] && up vm "$c"; then STOOD=$((STOOD + 1)); say "$id: the friend's copy $c stands"
-	else BAD="$BAD $id(${c:-no copy})"; say "$id stands for the host, the friend has ${c:-no copy}: $([ -n "$c" ] && dc vm "refinfo $c" | cut -c1-200)"; fi
+# They fight and move: up to five looks, 4 s apart, and the best counts. One that truly has no copy has none in any of them.
+BAD=""; STOOD=-1; SEEN=0; LAST=""
+for _ in 1 2 3 4 5; do
+	P=$(pairs); n=$(grep -c . <<<"$P"); g=$(grep -cE ' FF' <<<"$P")
+	if [ "$n" -gt 0 ] && { [ "$STOOD" -lt 0 ] || [ $((n - g)) -lt $((SEEN - STOOD)) ]; }; then SEEN=$n; STOOD=$g; LAST=$P; fi
+	[ "$n" -gt 0 ] && [ "$n" = "$g" ] && break; sleep 4
 done
+while read -r id c dist; do
+	[ -n "$id" ] || continue
+	if [ "$c" != none ] && up vm "$c"; then say "$id: the friend's copy $c stands, $dist units from where the host has it"
+	else BAD="$BAD $id($c)"; say "$id stands for the host, the friend has no standing copy near it ($c)"; fi
+done <<<"$LAST"
 [ "$SEEN" -gt 0 ] || verdict VOID "none of them stands for the host any more"
 [ $((B2 - B1)) -le 30 ] || BAD="$BAD; booked anew $((B2 - B1)) times in $LOOK s"
 [ -z "$BAD" ] || verdict YES "$STOOD of $SEEN attackers stand for the friend:$BAD"

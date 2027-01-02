@@ -9,7 +9,7 @@ cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 . "$RIG/rigops.sh" 2>/dev/null
 REPRO_YES_EXIT=1
-JOB=0015F03F; HOSTS=0009B1AC; FRIENDS=0009B19D; PLACE="Tenpines Bluff"; LOOK=${LOOK:-90}
+JOB=0015F03F; HOSTS=0009B1AC; FRIENDS=0009B19D; DANGER=001654BD; PLACE="Tenpines Bluff"; LOOK=${LOOK:-90}
 run_cap 600
 need_session
 joined() { dc vm 'net status' | grep -q 'status=joined'; }
@@ -19,9 +19,10 @@ has_goal() { dc "$1" "stages $JOB" | grep -qE 'done\([0-9]+\)=([0-9]+,)*50(,| )'
 dc vm 'net leave' >/dev/null; wait_for 20 not_joined || verdict VOID "the friend did not leave"
 sleep 5; wait_ingame vm 30 || verdict VOID "the friend's game is not in play"
 for w in host vm; do
-	[ $w = host ] && b=$HOSTS || b=$FRIENDS
+	# Besides the settlement: who speaks for it, and the place to clear (Croup Manor), which the game else picks by the player's level
+	[ $w = host ] && { b=$HOSTS; who=0009B1AB; } || { b=$FRIENDS; who=00045C34; }
 	dc $w "console resetquest $JOB" >/dev/null; sleep 2
-	say "$w: radiantstart for $b: $(dc $w "radiantstart $JOB $b - 9=$b")"; sleep 3
+	say "$w: radiantstart for $b: $(dc $w "radiantstart $JOB $b - 9=$b 6=$who 20=$DANGER")"; sleep 3
 	dc $w "console setstage $JOB 50" >/dev/null
 	wait_for 10 has_goal $w || verdict VOID "the job did not start in the $w's game ($(dc $w "stages $JOB" | cut -c1-200))"
 	say "$w: $(dc $w "aliases $JOB" | tr '|' '\n' | grep -E ' ActualLocation | Workshop ' | paste -sd'|' - | cut -c1-240)"
