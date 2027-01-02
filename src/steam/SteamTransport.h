@@ -21,6 +21,10 @@ namespace SteamTransport
 	// "steam:76561198000000000" -> the Steam ID, or 0.
 	[[nodiscard]] SteamApi::SteamId ParseAddress(std::string_view a_address);
 	[[nodiscard]] std::string       FormatAddress(SteamApi::SteamId a_id);
+
+	// For `net status`: for each player we sent to over Steam, by alias, what waits on our side now, the most that ever
+	// did, the largest message and how often Steam was full, of the connection there is or the last one. From any thread.
+	[[nodiscard]] std::string DescribeWaiting();
 }
 
 // The host's side: the session server reaches players connected over Steam through this.
@@ -51,6 +55,7 @@ private:
 		SteamTransport::SendQueue queue{};
 		bool              queuedSaid = false;    // the log has each once a connection
 		bool              caughtUpSaid = false;
+		SteamTransport::SendQueue::Counts told{};
 	};
 
 	void Receive(int a_channel, Clock::time_point a_now, std::vector<TransportEvent>& a_out);

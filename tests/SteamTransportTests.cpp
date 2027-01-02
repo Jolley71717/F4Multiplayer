@@ -366,6 +366,7 @@ TEST("steam send queue: in order across channels, offered again no sooner than A
 	}
 	CHECK(!queue.Waiting());
 	CHECK(queue.Bytes() == 0);
+	CHECK((queue.Numbers() == SendQueue::Counts{ 0, 198 * (1 + SendQueue::OVERHEAD), 1, 2 }));
 	REQUIRE(got.size() == 200);
 	for (std::uint8_t i = 0; i < 200; ++i) {
 		CHECK((got[i] == std::pair{ i % 3, i }));
@@ -412,12 +413,18 @@ TEST("steam transport: a joiner's world of 1040 KB arrives whole and in order th
 	}
 	CHECK(bytes > 1000 * 1000);
 	CHECK(TakenOn(host.run.now, CHANNEL_TO_CLIENT).size() < COUNT);
+	host.transport.Poll(host.events, 0);
+	CHECK(DescribeWaiting().contains(Redact::Alias(FRIEND) + " now="));
+	CHECK(!DescribeWaiting().contains(" now=0 "));
+	CHECK(DescribeWaiting().contains(" largest=30000 "));
 	// What may be lost waits for nobody, and doesn't go past what waits.
 	host.transport.Send(host.peer, Numbered(7, 20), false);
 	CHECK(host.run.now.unreliable == 0);
 	CHECK(host.Until(20s, 8000, [&] { return TakenOn(host.run.now, CHANNEL_TO_CLIENT).size() >= COUNT; }));
 	CHECK(InOrder(TakenOn(host.run.now, CHANNEL_TO_CLIENT), COUNT));
 	CHECK(!host.Ended());
+	CHECK(DescribeWaiting().contains(" now=0 most="));
+	CHECK(!DescribeWaiting().contains(" most=0 "));
 	host.transport.Send(host.peer, Numbered(7, 20), false);
 	CHECK(host.run.now.unreliable == 1);
 }
@@ -574,6 +581,8 @@ TEST("steam client: what Steam refuses goes again in order, and too much waiting
 	}));
 	CHECK(InOrder(TakenOn(run.now, CHANNEL_TO_SERVER), 1000));
 	CHECK(client.GetStatus() == ClientConnection::Status::kConnected);
+	CHECK(until([&] { return DescribeWaiting().contains(" now=0 "); }));
+	CHECK(DescribeWaiting().contains(" largest=100 "));
 
 	for (std::uint32_t i = 0; i < 100; ++i) {
 		client.Send(Numbered(i, 100'000), true);

@@ -128,11 +128,11 @@ namespace SteamApi
 		kSessionFailed = 1252,
 	};
 
-	// Send flags.
 	// Two of Steam's answers to a message (k_EResultOK, k_EResultLimitExceeded: more waits for that player than it lets).
 	constexpr int RESULT_OK = 1;
 	constexpr int RESULT_LIMIT_EXCEEDED = 25;
 
+	// Send flags.
 	constexpr int SEND_UNRELIABLE = 0;
 	constexpr int SEND_NO_NAGLE = 1;
 	constexpr int SEND_RELIABLE = 8;
@@ -145,6 +145,9 @@ namespace SteamApi
 	// Which of our addresses a peer may be told (k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable): none, so that all goes
 	// through Valve's relays, or as the player's own Steam settings say.
 	constexpr int          CONFIG_ICE_ENABLE = 104;
+	// What a connection may have waiting to go out, in bytes (k_ESteamNetworkingConfig_SendBufferSize in Valve's
+	// steamnetworkingtypes.h). Its default is kept: only a developer command sets it (Steam::SetSendBuffer).
+	constexpr int          CONFIG_SEND_BUFFER = 9;
 	constexpr int          CONFIG_SCOPE_GLOBAL = 1;
 	constexpr int          CONFIG_TYPE_INT32 = 1;
 	constexpr std::int32_t ICE_DISABLE = 0;
@@ -208,7 +211,8 @@ namespace SteamApi
 		// Optional: nullptr if this Steam library lacks it. Then no connection that must hide our address is made.
 		bool (*SetConfigValue)(void*, int, int, std::intptr_t, int, const void*) = nullptr;
 
-		// Only on old Fallout 4 (OldLibrary.h), where the relay-only rule is read back each time it is set.
+		// Optional: nullptr if this Steam library lacks it. On old Fallout 4 (OldLibrary.h) the relay-only rule is read back with
+		// it each time it is set.
 		int (*GetConfigValue)(void*, int, int, std::intptr_t, int*, void*, std::size_t*) = nullptr;
 
 		void (*RegisterCallback)(CallbackBase*, int) = nullptr;

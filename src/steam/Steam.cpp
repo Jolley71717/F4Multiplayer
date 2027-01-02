@@ -896,6 +896,32 @@ namespace Steam
 		return out;
 	}
 
+	std::string SetSendBuffer(std::optional<std::int32_t> a_kilobytes)
+	{
+		if (!Available()) {
+			return "error: Steam unavailable";
+		}
+		if (!api->SetConfigValue || !api->GetConfigValue) {
+			return "error: this Steam library can't set it";
+		}
+		if (a_kilobytes && (*a_kilobytes < 1 || *a_kilobytes > 512)) {
+			return "error: 1 to 512 KB, or default";
+		}
+		// (None given to Steam: its own default again, as isteamnetworkingutils.h has it.)
+		const std::int32_t bytes = a_kilobytes.value_or(0) * 1024;
+		if (!api->SetConfigValue(api->utils, SteamApi::CONFIG_SEND_BUFFER, SteamApi::CONFIG_SCOPE_GLOBAL, 0, SteamApi::CONFIG_TYPE_INT32, a_kilobytes ? &bytes : nullptr)) {
+			return "error: Steam didn't take it";
+		}
+		std::int32_t back = 0;
+		int          type = 0;
+		std::size_t  size = sizeof(back);
+		if (api->GetConfigValue(api->utils, SteamApi::CONFIG_SEND_BUFFER, SteamApi::CONFIG_SCOPE_GLOBAL, 0, &type, &back, &size) <= 0 || type != SteamApi::CONFIG_TYPE_INT32) {
+			return "error: set, but it did not read back";
+		}
+		REX::INFO("Steam: a developer command set what may wait for one player to {} bytes", back);
+		return std::format("sendBuffer={} bytes (a message larger than that never goes: see largest= in `net status`)", back);
+	}
+
 	std::string Describe()
 	{
 		if (!Available()) {

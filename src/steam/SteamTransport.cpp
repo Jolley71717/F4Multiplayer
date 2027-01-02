@@ -82,6 +82,19 @@ namespace SteamTransport
 			static_cast<void>(SendTo(a_api, a_to, a_channel, { &CONTROL_KEEPALIVE, 1 }, true));
 		}
 
+		std::mutex                                     countsLock;
+		std::map<SteamApi::SteamId, SendQueue::Counts> counts;  // what DescribeWaiting says
+
+		// Keeps the status line's numbers of a_to, when they changed since a_told.
+		void Tell(SteamApi::SteamId a_to, const SendQueue& a_queue, SendQueue::Counts& a_told)
+		{
+			if (const auto now = a_queue.Numbers(); now != a_told) {
+				a_told = now;
+				const std::scoped_lock l{ countsLock };
+				counts[a_to] = now;
+			}
+		}
+
 		std::span<const std::uint8_t> Payload(const SteamApi::NetworkingMessage& a_message)
 		{
 			if (!a_message.data || a_message.size <= 0) {
@@ -106,6 +119,16 @@ namespace SteamTransport
 	std::string FormatAddress(SteamApi::SteamId a_id)
 	{
 		return std::format("steam:{}", a_id);
+	}
+
+	std::string DescribeWaiting()
+	{
+		const std::scoped_lock l{ countsLock };
+		std::string            out = "steamWaits=[";
+		for (const auto& [id, now] : counts) {
+			out += std::format("{}{} now={} most={} largest={} full={}", out.ends_with('[') ? "" : ", ", Redact::Alias(id), now.waiting, now.most, now.largest, now.refusals);
+		}
+		return out + "]";
 	}
 }
 
@@ -209,6 +232,7 @@ void SteamServerTransport::Poll(std::vector<TransportEvent>& a_out, int)
 				REX::INFO("SteamServer: {} has all that waited for it", Redact::Alias(peer.id));
 			}
 		}
+		Tell(peer.id, peer.queue, peer.told);
 		if (peer.closing) {
 			if (now >= peer.closeLatest || (now >= peer.closeAt && !peer.queue.Waiting() && UnackedBytes(api, peer.id).value_or(0) == 0)) {
 				const auto next = std::next(it);
@@ -346,6 +370,7 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 	bool       queuedSaid = false;
 	auto       failure = Failure::kNone;
 	SendQueue  queue;
+	SendQueue::Counts told{};
 	const auto toHost = ReliablyTo(api, host);
 	// Whether the connection goes on after a_result: a reliable message left out would leave a hole nobody sees.
 	const auto goesOn = [&](SendResult a_result, std::size_t a_size) {
@@ -387,6 +412,7 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 					static_cast<void>(SendTo(api, host, CHANNEL_TO_SERVER, packet.data, false));
 				}
 			}
+			Tell(host, queue, told);
 			if (!good) {
 				break;
 			}

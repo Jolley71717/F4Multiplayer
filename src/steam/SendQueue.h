@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -40,6 +41,17 @@ namespace SteamTransport
 		static constexpr auto        AGAIN = std::chrono::milliseconds{ 10 };  // after a refusal (256 KB a second frees 2.6 KB in it)
 		static constexpr int         MOST_AT_ONCE = 64;                   // messages offered at one Pump
 
+		// For the status line. All but waiting are of the whole connection.
+		struct Counts
+		{
+			std::size_t waiting = 0;   // bytes, OVERHEAD included
+			std::size_t most = 0;      // that ever waited
+			std::size_t largest = 0;   // one message's bytes
+			std::size_t refusals = 0;  // times Steam was full
+
+			bool operator==(const Counts&) const = default;
+		};
+
 		// A reliable message: to Steam through a_send(channel, bytes) -> Answer, or behind those that wait.
 		template <class Send>
 		[[nodiscard]] SendResult Reliable(int a_channel, std::span<const std::uint8_t> a_data, Clock::time_point a_now, Send&& a_send)
@@ -47,6 +59,7 @@ namespace SteamTransport
 			if (a_data.size() > MAX_MESSAGE_SIZE) {
 				return SendResult::kTooLarge;
 			}
+			largest = (std::max)(largest, a_data.size());
 			if (waiting.empty()) {
 				switch (a_send(a_channel, a_data)) {
 				case Answer::kTaken:
@@ -54,6 +67,7 @@ namespace SteamTransport
 				case Answer::kRefused:
 					return SendResult::kBroken;
 				case Answer::kFull:
+					++refusals;
 					next = a_now + AGAIN;
 					break;
 				}
@@ -63,6 +77,7 @@ namespace SteamTransport
 			}
 			waiting.push_back({ a_channel, { a_data.begin(), a_data.end() } });
 			bytes += a_data.size() + OVERHEAD;
+			most = (std::max)(most, bytes);
 			return SendResult::kOk;
 		}
 
@@ -83,6 +98,7 @@ namespace SteamTransport
 				case Answer::kRefused:
 					return SendResult::kBroken;
 				case Answer::kFull:
+					++refusals;
 					next = a_now + AGAIN;
 					return SendResult::kOk;
 				}
@@ -92,6 +108,7 @@ namespace SteamTransport
 
 		[[nodiscard]] bool        Waiting() const { return !waiting.empty(); }
 		[[nodiscard]] std::size_t Bytes() const { return bytes; }
+		[[nodiscard]] Counts      Numbers() const { return { bytes, most, largest, refusals }; }
 
 		void Clear()
 		{
@@ -108,6 +125,9 @@ namespace SteamTransport
 
 		std::deque<Message> waiting;
 		std::size_t         bytes = 0;
+		std::size_t         most = 0;
+		std::size_t         largest = 0;
+		std::size_t         refusals = 0;
 		Clock::time_point   next{};
 	};
 }
