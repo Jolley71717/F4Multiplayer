@@ -246,6 +246,43 @@ TEST("far NPCs: arriving by fast travel or through a door, the NPC's newest stat
 	}
 }
 
+TEST("far NPCs: a game that loads more around its player than the server allows for still never lets a copy go")
+{
+	// uGridsToLoad 9 and 11 (the server can't know it): a copy at the far corner of what is loaded, its runner's a cell on.
+	for (const int grids : { 9, 11 }) {
+		const float loaded = static_cast<float>(StandInRange::LoadedRadius(grids) + 1) * FarNpcs::CELL;
+		const auto  npc = At(loaded + NpcPlace::MAX_FOLLOW_DISTANCE);
+		CHECK(npc.x > FarNpcs::INSIDE);
+		for (const double loss : { 0.0, 0.01, 0.05 }) {
+			for (unsigned seed = 1; seed <= 100; ++seed) {
+				Model model;
+				model.loss = loss;
+				model.random.seed(seed);
+				model.Run(30s, [] { return Outside(0); }, npc);
+				CHECK(model.longest < NpcPlace::LOST_AFTER);
+				CHECK(model.sent >= 59);
+				// And on coming nearer it gets every one.
+				model.sent = 0;
+				model.Run(2s, [&] { return Outside(npc.x - FarNpcs::INSIDE); }, npc);
+				CHECK(model.sent >= 39);
+			}
+		}
+	}
+}
+
+TEST("far NPCs: in one interior every NPC gets every state, however far apart, and none next door does")
+{
+	auto npc = At(500000);
+	npc.worldspace = 0;
+	npc.cell = HOUSE;
+	Model inside;
+	inside.Run(10s, [] { return Place{ HOUSE, 0, 0, 0 }; }, npc);
+	CHECK(inside.sent >= 195);
+	Model nextDoor;
+	nextDoor.Run(10s, [] { return Place{ HOUSE + 1, 0, 500000, 0 }; }, npc);
+	CHECK(nextDoor.sent <= 22);
+}
+
 TEST("far NPCs: a friend walking along the edge has no NPC flip between the rates")
 {
 	for (const double loss : { 0.0, 0.01, 0.05 }) {
@@ -367,6 +404,43 @@ TEST("server far NPCs: a companion's states all go to a friend elsewhere")
 	JoinAs(f, 2, "Bob");
 	f.fake->Deliver(1, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { SETTLER, Protocol::ClaimReason::kCompanion } }));
 	Stand(f, 1, 0);
+	Stand(f, 2, 200000);
+	Clear(f, { 1, 2 });
+	f.HoldClock();
+	for (int i = 0; i < 20; ++i) {
+		f.fake->Deliver(1, Sent(static_cast<float>(i), SETTLER));
+	}
+	CHECK(StatesOf(Received(f, 2), SETTLER) == 20);
+}
+
+TEST("server far NPCs: a companion known only from its player's own word goes whole too, until they let it go")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(SETTLER));  // claimed as any NPC
+	f.fake->Deliver(1, Protocol::Encode(Protocol::CompanionReport{ SETTLER, true }));
+	Stand(f, 1, 0);
+	Stand(f, 2, 200000);
+	Clear(f, { 1, 2 });
+	f.HoldClock();
+	const auto send = [&] {
+		for (int i = 0; i < 20; ++i) {
+			f.fake->Deliver(1, Sent(static_cast<float>(i), SETTLER));
+		}
+		return StatesOf(Received(f, 2), SETTLER);
+	};
+	CHECK(send() == 20);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::CompanionReport{ SETTLER, false }));
+	CHECK(send() == 1);
+}
+
+TEST("server far NPCs: an NPC whose runner has not said where they are goes whole")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(SETTLER));
 	Stand(f, 2, 200000);
 	Clear(f, { 1, 2 });
 	f.HoldClock();
