@@ -7,9 +7,10 @@
 # ELSE     VOID when Sanctuary's area did not unload for both, as then nothing was tried.
 # ALSO     A look, no check: whether the friend comes to own the host's Sanctuary in their own game by using its armor workbench
 #          (WorkbenchScript asks WorkshopScript.CheckOwnership), with no console help.
+# REAL     One piece of the host's and the friend's only one: each player's walk to the workbench, and the build menu, all by the controller.
 # SAVES    None, in either game.
-# SET-UP   By console and the dev channel, said so: who owns Sanctuary, the pieces (made and then finished with the game's own steps, in place of
-#          the build menu), the use of the bench, and the travels (Game.FastTravel, the map's own travel without the map).
+# SET-UP   By console and the dev channel, said so: who owns Sanctuary, three of the host's pieces (made and then finished
+#          with the game's own steps), the use of the bench, and the travels (Game.FastTravel, the map's own travel without the map).
 title  What you built stays when everybody leaves and comes back
 cell   SanctuaryExt
 restore latest
