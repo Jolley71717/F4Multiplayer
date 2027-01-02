@@ -1,7 +1,7 @@
 {
- "release": "0.49.0",
+ "release": "0.49.1",
  "known_issues": [],
- "updated": "2027-01-01T23:07:08+00:00",
+ "updated": "2027-01-02T04:14:48+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -245,6 +245,14 @@
    "stage": 7,
    "note": "",
    "pr": 277
+  },
+  {
+   "id": "0uzzd",
+   "title": "A reliable message Steam refuses is lost: a very built-up session can reach a joining friend incomplete",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "0vo1",
@@ -604,6 +612,14 @@
    "pr": 763
   },
   {
+   "id": "2covf",
+   "title": "Raid: a friend's E at a hired defender opened a container menu",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "2jhy",
    "title": "A friend's power armor jetpack isn't shown: the stand-in rises with no jets, in the jump pose",
    "kind": "bug",
@@ -811,8 +827,9 @@
    "title": "A friend can't see attackers a quest brings from an unloaded cell, such as the Castle siege's (GH 1571, since 0.48.0)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1582
   },
   {
    "id": "37wuz",
@@ -874,6 +891,14 @@
    "stage": 7,
    "note": "",
    "pr": 252
+  },
+  {
+   "id": "3jtjc",
+   "title": "Settlement jobs: a group of 3 or more splits over several runs of the same job, and only part of it gets the job completed",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "3lh",
@@ -1658,7 +1683,7 @@
    "title": "Text chat: what was written can't be read after the other player has left",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1558
   },
@@ -1723,6 +1748,14 @@
    "stage": 7,
    "note": "Shipped in 0.14.0 (2026-11-08, GitHub + Nexus)",
    "pr": 300
+  },
+  {
+   "id": "6u42s",
+   "title": "Four real games in one session: both PCs' games and both test machines",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "6upur",
@@ -2014,6 +2047,14 @@
    "note": "Queued"
   },
   {
+   "id": "87rfx",
+   "title": "War of the Commonwealth: spawned super mutants at Sanctuary still seen by one player only",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "88x5f",
    "title": "Security: a friend running a modified copy could duplicate items from a container someone else built",
    "kind": "bug",
@@ -2046,6 +2087,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Shipped in 0.16.1."
+  },
+  {
+   "id": "8g8e3",
+   "title": "Give something: another key, or off, so a friend stepping in front of a chest doesn't open their window",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "8h8br",
@@ -2947,6 +2996,15 @@
    "note": ""
   },
   {
+   "id": "c1w3s",
+   "title": "The notice that a friend's job isn't shared cuts the job's name short (GitHub 1575)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 5,
+   "note": "",
+   "pr": 1578
+  },
+  {
    "id": "c2zyb",
    "title": "Engine audit types: F4MPTypes.h doesn't compile with the current CommonLibF4",
    "kind": "chore",
@@ -3705,7 +3763,7 @@
    "title": "Crawling while downed has no animation",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1517
   },
@@ -4065,6 +4123,14 @@
    "stage": 7,
    "note": "Requested in live play on 0.30.0",
    "pr": 1239
+  },
+  {
+   "id": "g9bft",
+   "title": "Attacked at a weapons workbench, a player can stay stuck without HUD or controls (GitHub 1579)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ga0s",
@@ -4970,6 +5036,14 @@
    "desc": "A player reported that enemies' death animations played late on the client's screen. The next release reports an enemy as dead as soon as it starts to fall, so friends see the death without a three second wait. On two real games a kill was counted once and the corpses ended up in the same place."
   },
   {
+   "id": "jsi92",
+   "title": "Shared storage: a container the host has never looked into can't be listed, so friends can't use it",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "jtgy",
    "title": "Shared workshop assign (PR 418): a friend is offered Command only on a settler its own game holds as a workshop NPC",
    "kind": "bug",
@@ -5180,6 +5254,14 @@
    "stage": 1,
    "note": "Needs a look in two running games; the rig step for it is in PR 479",
    "pr": 479
+  },
+  {
+   "id": "kmmzi",
+   "title": "Settlement job finished together: only some of the players get it completed, for the others the place's things stay marked as stealing",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "kne3h",
@@ -5611,8 +5693,9 @@
    "title": "Shared storage: a friend's quick list shows the host's box as empty until they open it",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1583
   },
   {
    "id": "m9vat",
@@ -6036,6 +6119,14 @@
    "note": "Queued for a minor release (needs a protocol change)"
   },
   {
+   "id": "o0g1a",
+   "title": "Calming perks (Intimidation, Animal Friend, Wasteland Whisperer): the option doesn't appear for 3 of 5 players (0.49.0)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "o0gvg",
    "title": "Gear dressing: a copy in power armor plays the equip sound once per gun swap; gearcmp.sh counts it as a DIFF",
    "kind": "bug",
@@ -6435,6 +6526,14 @@
    "pr": 1002
   },
   {
+   "id": "pvrqd",
+   "title": "Add the crawl video to our Nexus page once 0.49.1 is out",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "pxbc6",
    "title": "A friend's stand-in is deleted and re-made after 5 s of silence, and enemies lose it as their target",
    "kind": "bug",
@@ -6667,6 +6766,14 @@
    "priority": 3,
    "stage": 1,
    "note": "Part 1 shipped in 0.22.0 (your pieces hidden at host-owned settlements); part 2 (settlements the host doesn't own) queued"
+  },
+  {
+   "id": "qwqyo",
+   "title": "Everyone connected, not just two: go through every shared thing for 3 to 8 players",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "qx6dg",
@@ -7653,6 +7760,14 @@
    "note": "Found by a model check: in a rare timing, a grenade's damage can be lost when another player takes over the enemy."
   },
   {
+   "id": "uwdys",
+   "title": "A settlement won in the session becomes only the players' whose own copy of the job ran: the others keep the steal marks",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "uy1qx",
    "title": "Quest mods: past 16384 set-aside stages the oldest version goes first, not the one with the least progress",
    "kind": "bug",
@@ -8031,6 +8146,14 @@
    "note": ""
   },
   {
+   "id": "w6dtm",
+   "title": "Settlement jobs: a player who joins after the job's owner left never gets the job",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "w7kbn",
    "title": "Security: a peer can put any NPC, a companion included, into a hostile faction through vendor-faction reports",
    "kind": "bug",
@@ -8294,6 +8417,14 @@
    "note": ""
   },
   {
+   "id": "xhecu",
+   "title": "Play a passenger seat in a Fusion Vehicles helicopter (never flown in a test)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "xijuy",
    "title": "A frame one player left and the other entered stays standing as a copy in the entrant's game",
    "kind": "bug",
@@ -8414,6 +8545,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Nexus report 2026-12-03; repro on the rig first."
+  },
+  {
+   "id": "y19yb",
+   "title": "Raid: the game refused a raid in one of three plays (stage 750, bWorkshopReserved=true)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "y47yi",
@@ -8637,6 +8776,15 @@
    "desc": "A player reported that settlers could not be assigned to tasks in settlements during a session. 0.9.2 includes a fix for a cause we found. The report had little detail and the fix has not been tried in a real game, so more reports are welcome."
   },
   {
+   "id": "yxgf9",
+   "title": "Engine ids check refuses a good zip: a function address in .pdata equals an ID by chance",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 5,
+   "note": "",
+   "pr": 1586
+  },
+  {
    "id": "yxtl",
    "title": "Bug-report bundle: the mod writes a scrubbed, ready-to-attach copy of its logs and crash/hang reports",
    "kind": "feature",
@@ -8696,6 +8844,14 @@
    "note": "Tested on two PCs, 172 of 174 shots that should hit did. Not reproduced, waiting on details from the reporter"
   },
   {
+   "id": "z616y",
+   "title": "Host upload with 5 to 8 players: NPCs far from a player are sent to them at full rate",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "z93u",
    "title": "A friend's harmless stand-in laser beam still counts as a 0-damage hit on players and NPCs (a hit NPC flees and becomes shared)",
    "kind": "bug",
@@ -8706,12 +8862,12 @@
   },
   {
    "id": "z99dk",
-   "title": "Vault 88's story quests (Vault-Tec Workshop) are not shared: they have no quest type",
+   "title": "Vault 88: a friend doesn't get the vault's workbench and build areas, the desk and machine values, or one shared machine setting",
    "kind": "bug",
    "priority": 2,
-   "stage": 7,
+   "stage": 5,
    "note": "",
-   "pr": 1509
+   "pr": 1580
   },
   {
    "id": "zaf8j",
