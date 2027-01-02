@@ -407,6 +407,16 @@ namespace UiSettingsRows
 	}
 
 	// What the menu shows for a_row's value now.
+	// From this many players on, the players' row says what the host's line has to carry: at one big settlement 8 players
+	// cost the host about 7 Mbit/s of upload, 8 spread over the map about 3 (docs/DESIGN.md, "What the host uploads").
+	inline constexpr std::size_t BIG_GROUP = 6;
+
+	// The key of what the row does, as it is set now.
+	[[nodiscard]] inline const char* What(const Row& a_row, const Config::Settings& a_settings)
+	{
+		return std::string_view{ a_row.key } == "iMaxPlayers" && a_settings.maxPlayers >= BIG_GROUP ? "menu.max_players_what_big" : a_row.what;
+	}
+
 	[[nodiscard]] inline std::string Shown(const Row& a_row, const Config::Settings& a_settings)
 	{
 		if (const auto current = Current(a_row, a_settings)) {

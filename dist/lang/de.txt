@@ -670,6 +670,7 @@ menu.beta_quest_classifier = [beta] Quest-Einordnung
 menu.beta_quest_classifier_what = experimentell: beurteilt die Quests deiner anderen Mods anhand ihrer Skripte und schreibt sein Urteil ins Log; ändert noch nichts (wirkt beim nächsten Laden eines Spielstands)
 menu.max_players = Spieler
 menu.max_players_what = Wie viele in der Sitzung sein können, dich eingeschlossen (Einstellung des Hosts, sofort)
+menu.max_players_what_big = Wie viele in der Sitzung sein können, dich eingeschlossen (Einstellung des Hosts, sofort); eine so große Gruppe braucht beim Host einen schnellen Upload, etwa 10 Mbit/s
 menu.save_session = Sitzung behalten
 menu.save_session_what = Die gemeinsame Welt wird gespeichert und beim nächsten Hosten mit diesem Charakter fortgesetzt (Einstellung des Hosts, sofort)
 menu.real_time_vats = VATS in Echtzeit

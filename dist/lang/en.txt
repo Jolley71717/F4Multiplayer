@@ -691,6 +691,7 @@ menu.beta_quest_classifier = [beta] Quest classifier
 menu.beta_quest_classifier_what = experimental: judges your other mods' quests by their scripts and logs its verdicts; changes nothing yet (takes effect at the next load, but it judges only once per game start)
 menu.max_players = Players
 menu.max_players_what = how many can be in the session, you included (host's setting, at once)
+menu.max_players_what_big = how many can be in the session, you included (host's setting, at once); a group this big needs a fast upload where the host is, about 10 Mbit/s
 menu.save_session = Keep the session
 menu.save_session_what = the shared world is saved and carried on the next time you host this character (host's setting, at once)
 menu.real_time_vats = Real-time VATS
