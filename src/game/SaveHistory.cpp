@@ -212,6 +212,41 @@ namespace SaveHistory
 		written = time;
 	}
 
+	std::vector<WentBack::Save> Files()
+	{
+		std::vector<WentBack::Save> saves;
+		const auto                  folder = SavesFolder();
+		std::error_code             error;
+		for (auto at = folder ? std::filesystem::directory_iterator{ *folder, error } : std::filesystem::directory_iterator{}; !error && at != std::filesystem::directory_iterator{}; at.increment(error)) {
+			if (_wcsicmp(at->path().extension().c_str(), L".fos") != 0) {
+				continue;
+			}
+			std::error_code none;
+			if (const auto time = at->last_write_time(none); !none) {
+				const auto name = at->path().stem().u8string();
+				saves.push_back({ { name.begin(), name.end() }, time });
+			}
+		}
+		return saves;
+	}
+
+	std::optional<WentBack::Save> File(std::string_view a_name)
+	{
+		a_name = a_name.substr(0, a_name.find('\0'));
+		if (const auto slash = a_name.find_last_of("/\\"); slash != std::string_view::npos) {
+			a_name.remove_prefix(slash + 1);
+		}
+		if (a_name.size() > 4 && _strnicmp(a_name.data() + a_name.size() - 4, ".fos", 4) == 0) {
+			a_name.remove_suffix(4);
+		}
+		for (auto& save : Files()) {
+			if (save.name.size() == a_name.size() && _strnicmp(save.name.data(), a_name.data(), a_name.size()) == 0) {
+				return std::move(save);
+			}
+		}
+		return std::nullopt;
+	}
+
 	void AfterLoad(const std::function<void(const RecordHistory::Record&, const ToOurs&)>& a_restore)
 	{
 		std::optional<RecordHistory::State> was;

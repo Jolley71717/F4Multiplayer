@@ -1,12 +1,14 @@
 #pragma once
 
 #include "game/RecordHistory.h"
+#include "game/WentBack.h"
 
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 // Our co-save records of the items shared between players, kept outside the saves too (RecordHistory: why), one file for each
 // character in the folder of the sessions. main.cpp hands over the records as it writes and reads them. A character without a name and
@@ -26,6 +28,11 @@ namespace SaveHistory
 
 	// The load of the save a_name begins (F4SE's kPreLoadGame): when it was written.
 	void OnBeforeLoad(std::string_view a_name);
+
+	// The saves in the game's folder as they lie there now, each with its file's time. Of every character.
+	[[nodiscard]] std::vector<WentBack::Save> Files();
+	// The one of this name (with or without ".fos", or a folder before it), if it is there.
+	[[nodiscard]] std::optional<WentBack::Save> File(std::string_view a_name);
 
 	// The load is done (main thread), before anything uses the records. A save that said nothing of ours has those its world
 	// had last put back, each through a_restore.

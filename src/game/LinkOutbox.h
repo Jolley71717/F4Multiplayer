@@ -27,7 +27,7 @@ namespace LinkOutbox
 	// - The server stopped hearing us before our game noticed (each end gives up after 20 s of silence): what went out
 	//   in that time went into a link the server had dropped. A report the server takes only once (it drops a repeat:
 	//   a pickup, a quest stage) is marked a_resend: one sent within RESEND_WINDOW before the game notices the failure
-	//   is sent again after the next welcome. One the server would take twice (a container move, numbered again) isn't.
+	//   is sent again after the next welcome, unless the session went back to an earlier save (DropResent). One the server would take twice (a container move, numbered again) isn't.
 	//
 	// One made in no session, playing alone, is no session's: it is dropped, so a session joined later doesn't take the
 	// player's solo progress for a friend's and set it in everyone's game. So is what was kept for a session the player
@@ -134,6 +134,14 @@ namespace LinkOutbox
 			downSince.reset();
 		}
 
+		// The session went back to an earlier save: what was sent before that and waits to go again is undone in it. What was made
+		// since the link went is new to it, and goes. Returns how many were dropped.
+		std::size_t DropResent()
+		{
+			recent.clear();
+			return std::erase_if(reports, [](const Entry& a_entry) { return a_entry.again && !a_entry.must; });
+		}
+
 		[[nodiscard]] std::size_t Size() const { return reports.size(); }
 
 		// Reports put back to go again after a link failure, all told.
@@ -147,6 +155,7 @@ namespace LinkOutbox
 			bool   safe = false;
 			bool   resend = false;
 			bool   must = false;
+			bool   again = false;  // put back after a link failure
 		};
 
 		struct Sent
@@ -162,6 +171,7 @@ namespace LinkOutbox
 			for (auto& sent : recent) {
 				if (a_now - sent.sentAt < RESEND_WINDOW) {
 					again.push_back(std::move(sent.entry));
+					again.back().again = true;
 				}
 			}
 			recent.clear();
