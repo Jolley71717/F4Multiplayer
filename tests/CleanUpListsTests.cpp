@@ -77,6 +77,7 @@ namespace
 		OffList{ "UiPages", LEFT | SAVED | LOADED, "our menu's pages, made from what is true at the moment" },
 		OffList{ "UiPingHud", LEFT | SAVED | LOADED, DRAWN },
 		OffList{ "UiTalkHud", LEFT | SAVED | LOADED, DRAWN },
+		OffList{ "VaultShare", LEFT | SAVED, "a call it made runs on past the session and a save; the vault it gives is our game's own, and belongs in its save" },
 		OffList{ "VatsTargets", LEFT | SAVED | LOADED, "its Frame empties the list out of a session, and fills it afresh in one" },
 		OffList{ "VirtualPad", LEFT | SAVED | LOADED, DEVELOPER },
 		OffList{ "Voice", SAVED | LOADED, OF_SESSION },

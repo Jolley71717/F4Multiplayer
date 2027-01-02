@@ -192,6 +192,20 @@ tells which built piece each alias of the plan's plugins holds (`kAliasPiece` 30
 
 A value a script sets beside the alias (a global) is not carried over.
 
+**Vault 88's workbench and build areas** aren't given by a stage: the press that puts a control board in makes the vault the
+player's, or opens the area, and then sets the stage. So each game looks at its own save once a second, in a session that
+shares the quest (`src/game/VaultRules.h`, `VaultShare.cpp`): with that stage done and the vault or the area not its
+player's, it makes the call the press makes (`SetOwnedByPlayer`, the panel's `AddBuildArea`). One who joins late, and a save
+from before this, are mended by the same look.
+
+- The player keeps the vault and its areas in their own save. Nothing is ever taken away, and a vault they had and lost (an
+  unhappy settlement, a raid) isn't given back.
+- No control board is taken. One left over opens another area early, for everyone, or is scrap.
+- An area opens once the player is in the vault; the workbench is theirs wherever they are.
+- An area's call is made once until the next load, and not in the first 20 s played after one. It adds to the build budget and
+  marks the area open only as it ends, and a call under way goes on from a save, so a second one would add the budget twice.
+- Both own the vault then, so the host's game runs it, whoever put the board in.
+
 A scene or a line can move the player too, with no stage. The doer's game sees its own script call and names the scene or
 line that made it. It tells the others at once (they are warned), and again when the doer has landed (they are brought
 there). Nobody is brought along by fast travel, the teleport key, a door, the console or another mod's script.

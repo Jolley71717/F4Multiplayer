@@ -172,6 +172,23 @@ TEST("settlement runners: one won by both during the session is the host's, whoe
 	CHECK((book.Message().runners == Runners{ { RED_ROCKET, 2 } }));
 }
 
+TEST("settlement runners: one that a friend's own press wins is the host's, whose game is given it by the quest's stage within the wait")
+{
+	using namespace std::chrono_literals;
+	// Vault 88: the friend puts the control board in. Each game looks at what it owns every 5 s, and the host's is first made
+	// its owner once the stage has come (VaultRules).
+	const SettlementRunners::Clock::time_point start{};
+	SettlementRunners::Book                    book;
+	book.Report(1, {}, start);
+	book.Report(2, {}, start);
+	book.Report(2, { SANCTUARYS }, start + 100s);
+	CHECK(book.Decide(true, 1, SOMEBODY, ALONE, start + 110s).empty());
+	book.Report(1, { SANCTUARYS }, start + 110s);
+	CHECK((book.Decide(true, 1, SOMEBODY, ALONE, start + 110s) == Changes{ { SANCTUARY, 0, 1 } }));
+	CHECK(book.Decide(true, 1, SOMEBODY, ALONE, start + 200s).empty());
+	CHECK(book.Of(SANCTUARY) == 1);
+}
+
 TEST("settlement runners: one a friend alone wins during the session is theirs once the host's game had time to say")
 {
 	using namespace std::chrono_literals;

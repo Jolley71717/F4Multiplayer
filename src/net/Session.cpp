@@ -128,6 +128,7 @@
 #include "game/UiKeyNames.h"
 #include "game/UiPanel.h"
 #include "game/VatsTargets.h"
+#include "game/VaultShare.h"
 #include "game/WeaponFire.h"
 #include "game/WeaponOut.h"
 #include "game/WorldSync.h"
@@ -3441,6 +3442,7 @@ namespace Session
 			QuestSync::Frame(welcomed, hostedServer && hostedServer->Running());
 			QuestTallies::Frame(welcomed, hostedServer && hostedServer->Running());
 			SettlementGoals::Frame(welcomed);
+			VaultShare::Frame(welcomed);
 			if (welcomed) {
 				TerminalSync::Frame();
 			}
@@ -4098,6 +4100,7 @@ namespace Session
 		Guarded(LOADED, "MovedObjects", [&] { MovedObjects::Reset(); });
 		Guarded(LOADED, "Destructibles", [&] { Destructibles::Reset(); });
 		Guarded(LOADED, "StoryAliases", [&] { StoryAliases::OnGameLoaded(); });
+		Guarded(LOADED, "VaultShare", [&] { VaultShare::OnGameLoaded(); });
 		Guarded(LOADED, "WorkshopSync", [&] { WorkshopSync::OnGameLoaded(a_newGame); });
 		REX::INFO("[tla] g load");  // the TLA+ check of a run (Drops.cpp): a load is outside the model
 		Guarded(LOADED, "Drops", [&] { Drops::OnGameLoaded(); });
