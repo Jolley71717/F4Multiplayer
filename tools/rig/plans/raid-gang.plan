@@ -1,0 +1,37 @@
+# raid-gang.plan: the gang of the host's Nuka-World raid stands about before the attack, and the friend sees it.
+#
+# FAULT    Raiders and hired defenders stood in the raider's game alone until the first shot: a friend beside them saw nobody.
+# SCENE    Tenpines Bluff in a fresh world, the raid of nuka-raid.plan (its own and raid steps). repro/raid-gang.sh says what is by command.
+# SAVES    Neither game saves.
+# ORDER    Each step needs the ones before.
+title  A friend sees the gang of a Nuka-World raid before the fight
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'of our raid |RaidSettlements: |as our copy of '
+
+step own
+run repro/nuka-raid.sh own
+expect exit 0 -- both games own the settlement
+
+step raid
+need vm 'net status' 'status=joined' rejoin
+run repro/nuka-raid.sh raid
+expect exit 0 -- the raid is agreed in the host's game, and not begun
+expect host has 'the spokesperson of our raid'
+
+step calm
+run repro/raid-gang.sh calm
+expect exit 0 -- the gang, its spokesperson and the hired defenders stand in both games, each once
+
+step near
+run repro/raid-gang.sh near
+expect exit 0 -- nobody turns on the friend in a minute nor at an E, and the raid stays where it was
+
+step fight
+run repro/raid-gang.sh fight
+expect exit 0 -- the same spawns go on into the fight, and one who falls for the host falls for the friend
+
+step over
+run repro/raid-gang.sh over
+expect exit 0 -- once the raid is over nobody stands for the friend alone

@@ -42,6 +42,7 @@ namespace RaidHold
 		bool          over = false;
 		bool          wasOwned = false;  // the settlement was the player's before it: one that wasn't is no more theirs for the raid
 		bool          ownedNow = false;  // the workbench's owner was the player as this was read
+		std::uint32_t quest = 0;         // the raid's own quest
 	};
 
 	[[nodiscard]] constexpr bool Underway(const Raid& a_raid) { return a_raid.running && a_raid.begun && !a_raid.over; }
@@ -65,6 +66,7 @@ namespace RaidHold
 		using Clock = std::chrono::steady_clock;
 
 		static constexpr auto EVERY = std::chrono::milliseconds(250);
+		static constexpr auto FRESH = std::chrono::seconds(1);  // Underway's: some readings old at most
 
 		[[nodiscard]] bool Due(Clock::time_point a_now) const
 		{
@@ -102,6 +104,14 @@ namespace RaidHold
 				a_raid.begun = a_raid.begun || a_raid.ownedNow;
 				return Holds(a_raid, a_bench);
 			});
+		}
+
+		// Whether that quest is a raid of our player's underway. No without a fresh reading: none is taken while a save loads, and the
+		// last one is of the world before it.
+		[[nodiscard]] bool Underway(std::uint32_t a_quest, Clock::time_point a_now) const
+		{
+			const std::scoped_lock l{ lock };
+			return a_quest != 0 && raids && a_now - at <= FRESH && std::ranges::any_of(*raids, [&](const Raid& a_raid) { return a_raid.quest == a_quest && RaidHold::Underway(a_raid); });
 		}
 
 	private:

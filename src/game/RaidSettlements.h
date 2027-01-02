@@ -20,6 +20,9 @@ namespace RaidSettlements
 	// Frame read last, the same for every thread; the main thread reads them itself where there is no reading since a load.
 	[[nodiscard]] bool Owns(RE::TESObjectREFR* a_bench);
 
+	// Whether that quest is a raid of our player's underway, by what Frame read last; no while a save loads. Any thread.
+	[[nodiscard]] bool Underway(std::uint32_t a_quest);
+
 	// Reads the raids underway when that is due (RaidHold::Reading). The main thread, each frame, before anything asks.
 	void Frame();
 
