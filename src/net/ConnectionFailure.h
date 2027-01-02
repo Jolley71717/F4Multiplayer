@@ -13,6 +13,7 @@ enum class ConnectionFailure : std::uint8_t
 	kNoAnswer,    // nothing answered in time, or the peer went away before the connection was up
 	kLost,        // it was up, and ended
 	kNotAllowed,  // the server keeps our address out (its allowed addresses: AddressAllowList::REFUSED)
+	kBehind,      // one side had more to send than the connection could carry (steam/SendQueue.h)
 };
 
 // Why an ENet connection ended, from whether it was up and the disconnect's data (0 for a plain one).

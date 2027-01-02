@@ -128,6 +128,10 @@ namespace SteamApi
 		kSessionFailed = 1252,
 	};
 
+	// Two of Steam's answers to a message (k_EResultOK, k_EResultLimitExceeded: more waits for that player than it lets).
+	constexpr int RESULT_OK = 1;
+	constexpr int RESULT_LIMIT_EXCEEDED = 25;
+
 	// Send flags.
 	constexpr int SEND_UNRELIABLE = 0;
 	constexpr int SEND_NO_NAGLE = 1;
@@ -142,11 +146,14 @@ namespace SteamApi
 	// through Valve's relays, or as the player's own Steam settings say.
 	constexpr int          CONFIG_ICE_ENABLE = 104;
 	// What a connection may have waiting to go out, in bytes, and how much it sends a second at least and at most
-	// (k_ESteamNetworkingConfig_SendBufferSize, _SendRateMin, _SendRateMax in Valve's steamnetworkingtypes.h). Only read, for
-	// the log: its defaults are kept. Valve's own words there: the two rates do anything only when set to the same value.
+	// (k_ESteamNetworkingConfig_SendBufferSize, _SendRateMin, _SendRateMax in Valve's steamnetworkingtypes.h). Read for
+	// the log, and their defaults are kept: only a developer command sets the first (Steam::SetSendBuffer). Valve's own words there: the two rates do anything only when set to the same value.
 	constexpr int          CONFIG_SEND_BUFFER = 9;
 	constexpr int          CONFIG_SEND_RATE_MIN = 10;
 	constexpr int          CONFIG_SEND_RATE_MAX = 11;
+	// How long a connection that was up may hear nothing before Steam gives it up, in milliseconds
+	// (k_ESteamNetworkingConfig_TimeoutConnected, 10 s by itself).
+	constexpr int          CONFIG_TIMEOUT_CONNECTED = 25;
 	constexpr int          CONFIG_SCOPE_GLOBAL = 1;
 	constexpr int          CONFIG_TYPE_INT32 = 1;
 	constexpr std::int32_t ICE_DISABLE = 0;
@@ -171,6 +178,21 @@ namespace SteamApi
 	static_assert(offsetof(ConnectionStatus, sentUnackedReliable) == 44);
 	static_assert(offsetof(ConnectionStatus, queueTime) == 48);
 	constexpr int CONNECTION_CONNECTED = 3;
+
+	// SteamNetConnectionInfo_t (steamnetworkingtypes.h), as far as it is read.
+	struct ConnectionInfo
+	{
+		NetworkingIdentity remote;
+		std::uint8_t       unread[40]{};  // user data, listen socket, address, data centers
+		int                state = 0;
+		int                endReason = 0;      // ESteamNetConnectionEnd
+		char               endDebug[128]{};
+		char               description[128]{};  // "#<number of the connection> ...", then whom it is with: only the number is ever shown
+		std::uint32_t      rest[64]{};
+	};
+	static_assert(offsetof(ConnectionInfo, state) == 176);
+	static_assert(offsetof(ConnectionInfo, description) == 312);
+	static_assert(sizeof(ConnectionInfo) == 696);
 
 	struct Api
 	{
@@ -202,8 +224,8 @@ namespace SteamApi
 		bool (*AcceptSessionWithUser)(void*, const NetworkingIdentity*) = nullptr;
 		bool (*CloseSessionWithUser)(void*, const NetworkingIdentity*) = nullptr;
 		void (*ReleaseMessage)(NetworkingMessage*) = nullptr;
-		// Optional: nullptr if this Steam library lacks it. The third, a SteamNetConnectionInfo_t*, may be null.
-		int (*GetSessionConnectionInfo)(void*, const NetworkingIdentity*, void*, ConnectionStatus*) = nullptr;
+		// Optional: nullptr if this Steam library lacks it. The last two may be null.
+		int (*GetSessionConnectionInfo)(void*, const NetworkingIdentity*, ConnectionInfo*, ConnectionStatus*) = nullptr;
 
 		void (*InitRelayNetworkAccess)(void*) = nullptr;
 		int (*GetRelayNetworkStatus)(void*, void*) = nullptr;

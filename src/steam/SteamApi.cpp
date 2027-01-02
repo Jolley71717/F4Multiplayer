@@ -197,7 +197,7 @@ namespace SteamApi
 			api.SetConfigValue = nullptr;  // Steam.cpp's SetRelayOnly checks this one
 		}
 		if (!Resolve(module, "SteamAPI_ISteamNetworkingUtils_GetConfigValue", api.GetConfigValue)) {
-			api.GetConfigValue = nullptr;  // Steam.cpp's SayLimits checks this one
+			api.GetConfigValue = nullptr;  // Steam.cpp's SayLimits and SetSendBuffer check this one
 		}
 
 		Accessor userStats{};

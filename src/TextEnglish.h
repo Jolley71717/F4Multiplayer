@@ -39,6 +39,7 @@ namespace Text
 		{ "session.file_rename_failed", "Multiplayer: the saved co-op session's file could not be renamed (the log says why)" },
 		{ "session.banned", "Multiplayer: the host banned you from the session" },
 		{ "session.disconnected", "Multiplayer: disconnected" },
+		{ "session.too_slow", "Multiplayer: the connection was too slow for all there was to send, so it was closed. Joining again." },
 		{ "session.leaving", "Handing your things in the shared containers back to you, then leaving (press again to leave now)" },
 		{ "session.stopping", "Handing your friends their things in the shared containers, then stopping (press again to stop now)" },
 		{ "session.hosting_cant_join", "Multiplayer: you're hosting, so you can't join friends. Pick Stop hosting in the {key} menu first." },
