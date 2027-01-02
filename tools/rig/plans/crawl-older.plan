@@ -1,0 +1,14 @@
+# crawl-older.plan: crawling while down is on by itself with a settings file from before 0.49.3 (#1601).
+#
+# CLAIM    The host never touched the setting, and a friend who is down crawls by their stick.
+# SAVES    Nobody saves.
+# NOT SEEN A host who turned it off (the unit tests have that), and the dedicated server.
+title  Crawling while down is on with an older settings file
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '(Config|Downed): '
+step crawl
+need vm 'net status' 'status=joined' rejoin
+run repro/crawl-default.sh older
+expect exit 0 -- down, and crawling

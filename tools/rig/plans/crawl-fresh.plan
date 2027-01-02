@@ -1,0 +1,16 @@
+# crawl-fresh.plan: crawling while down is on by itself with the settings a new install has (#1601).
+#
+# CLAIM    The host never touched the setting, and a friend who is down crawls by their stick.
+# SAVES    Nobody saves.
+# NOT SEEN A host who turned it off (the unit tests have that), and the dedicated server.
+title  Crawling while down is on with a new install
+cell   SanctuaryExt
+restore latest
+newsession
+hostini bDownedCrawl true
+hostini bDownedCrawlChosen true
+timeline both '(Config|Downed): '
+step crawl
+need vm 'net status' 'status=joined' rejoin
+run repro/crawl-default.sh fresh
+expect exit 0 -- down, and crawling
