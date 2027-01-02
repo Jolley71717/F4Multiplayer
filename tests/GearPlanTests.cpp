@@ -242,3 +242,21 @@ TEST("gear plan: what goes in the hands is a weapon's or a grenade's slot alone"
 	CHECK(!GearPlan::InHands(GearPlan::WEAPON_SLOT | (Slots{ 1 } << 3)));
 	CHECK(!GearPlan::InHands(0));
 }
+
+TEST("gear plan: an item the engine took off is not taken off again by the console, whatever the engine answered")
+{
+	for (const bool comesOff : { true, false }) {
+		bool worn = true;
+		int  loud = 0;
+		const bool quiet = GearPlan::TakeOff(
+			[&] {
+				worn = !comesOff;
+				return false;  // the engine's own answer, always
+			},
+			[&] { return worn; }, [&] { ++loud; });
+		CHECK(quiet == comesOff);
+		CHECK(loud == (comesOff ? 0 : 1));
+	}
+	// Nothing worn to begin with: nothing for the console either.
+	CHECK(GearPlan::TakeOff([] {}, [] { return false; }, [] { CHECK(false); }));
+}
