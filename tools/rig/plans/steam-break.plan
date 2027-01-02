@@ -1,0 +1,18 @@
+# steam-break.plan: a break in the friend's network leaves nothing out (#1595).
+#
+# CLAIM    What the host does while the friend's network is off for 15 s, and for 30 s, is in the friend's game afterwards.
+# SAVES    Nobody saves.
+# NOT SEEN A break on the host's side, a line that is slow and not gone, three players.
+title  The network of a friend goes off and comes back
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '(SteamServer|SteamClient|Steam): '
+step short
+need vm 'net status' 'status=joined' rejoin
+run repro/steam-break.sh 15
+expect exit 0 -- 15 s off: nothing is missing
+step long
+need vm 'net status' 'status=joined' rejoin
+run repro/steam-break.sh 30
+expect exit 0 -- 30 s off: nothing is missing
