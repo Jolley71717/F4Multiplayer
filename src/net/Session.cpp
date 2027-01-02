@@ -956,7 +956,7 @@ namespace Session
 					StoryAliases::OnWelcome();
 					EncounterRuns::SetLocalPlayer(localId);
 					Spawns::OnWelcome(msg->sessionId, msg->wentBack, hostedServer != nullptr);  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
-					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
+					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId, !empty.world);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
 					Gifts::OnWelcome(msg->playerId, msg->sessionId, msg->rules.containerGifts);
 					Trades::OnWelcome(msg->playerId);
@@ -2028,7 +2028,7 @@ namespace Session
 			Guarded(LEAVE, "Storage", [&] { Storage::OnDisconnected(); });  // before WorldSync forgets: the session's things leave a friend's copy we view
 			Guarded(LEAVE, "RemotePlayers", [&] { RemotePlayers::RemoveAll(); });
 			Guarded(LEAVE, "Rides", [&] { Rides::Reset(); });
-			Guarded(LEAVE, "WorldSync", [&] { WorldSync::Reset(); });
+			Guarded(LEAVE, "WorldSync", [&] { WorldSync::Reset(false); });
 			Guarded(LEAVE, "CopyWatch", [&] { CopyWatch::DropPlayerHits(false); });  // the rig's `hitevents off` ends with the session: the next one hears our hits
 			Guarded(LEAVE, "SessionSteps", [&] { SessionSteps::OnDisconnected(WorldSync::Loot()); });
 			Guarded(LEAVE, "FrameLoans", [&] { FrameLoans::Reset(); });  // before Spawns: a frame lent to us and not worn yet is emptied while our copy of it is there
@@ -3965,7 +3965,7 @@ namespace Session
 	void OnGameLoaded(bool a_newGame)
 	{
 		// What we knew about the world described the game before the load.
-		Guarded(LOADED, "WorldSync", [&] { WorldSync::Reset(); });
+		Guarded(LOADED, "WorldSync", [&] { WorldSync::Reset(true); });
 		worldOut.Clear();  // what our world did while the link was down (sent before the load if we were in): of the world before it
 		Guarded(LOADED, "QuestSync", [&] { QuestSync::Rebaseline(); });
 		Guarded(LOADED, "StoryShare", [&] { StoryShare::OnGameLoaded(); });
