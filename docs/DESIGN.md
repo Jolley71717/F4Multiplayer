@@ -2328,7 +2328,11 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   `JOIN_SETTLE` (3 s) later. When a run's owner has left, each game that holds it sends its start under the owner's id, then and
   whenever somebody joins (`SendsForOwner`). The server takes that only for a run it has passed on for that owner in this session,
   while the owner is away, and keeps the last 64 runs of each player for it. After a restart of the server it knows none, and a
-  run whose owner is away isn't sent on until they are back. Not seen in a game yet.
+  run whose owner is away isn't sent on until they are back. A game that didn't have the run when it is won (its 400) is given
+  the settlement alone, no caps, by the workbench's own `SetOwnedByPlayer` (src/game/JobSettlements.cpp,
+  JobSettlementRules.h), once for each run, again after a save from before the win is loaded in the session, and only while the
+  host's rules share jobs and settlements. A run won before a player came gives them nothing by it, a won one is never started
+  behind another or sent on for an owner who left (`RecruitWon`), and nothing is ever taken away. Not seen in a game yet.
 - *Radiants whose actors are made at runtime (src/game/RadiantRules.h `Entry::spawned`, RadiantSync).* The Railroad's
   Variable Removal, To the Mattresses, Lost Soul and A Clean Equation (RRR07 to RRR10) pick their place by conditions
   and make their courser, boss, captive or patrol there as the quest starts, so no game has another's: they were each

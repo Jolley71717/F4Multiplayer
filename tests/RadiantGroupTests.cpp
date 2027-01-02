@@ -3,6 +3,7 @@
 #include "RadiantRuns.h"
 #include "ServerFixture.h"
 #include "SourceTree.h"
+#include "game/JobSettlementRules.h"
 #include "game/RadiantRules.h"
 #include "game/RadiantWaits.h"
 
@@ -50,6 +51,9 @@ namespace
 		std::optional<Time>              settles;
 		std::optional<Here>              job;         // the quest as it runs here
 		std::map<std::uint32_t, int>     paid;        // by place
+		JobSettlements::Book             settlements;
+		std::set<std::uint32_t>          owns;        // settlements, by place
+		bool                             never = false;  // a target of the friends' job is missing here
 		int                              differs = 0;
 		std::vector<std::vector<std::uint8_t>> out;
 
@@ -59,7 +63,10 @@ namespace
 				return;
 			}
 			job->given = job->given || a_stage == OFFERED;
-			paid[job->place] += a_stage == WON;
+			if (a_stage == WON) {
+				++paid[job->place];
+				owns.insert(job->place);
+			}
 		}
 
 		static std::vector<RadiantFill> Fills(std::uint32_t a_place) { return { RadiantFill{ 9, 0, a_place } }; }
@@ -94,7 +101,7 @@ namespace
 		void SendForOwners(const std::set<std::uint32_t>& a_present, std::uint32_t a_owner = 0)
 		{
 			for (const auto& [quest, run] : book.Shared()) {
-				if ((a_owner == 0 || run.origin == a_owner) && RadiantRules::SendsForOwner(RadiantRules::Find(0, JOB), run.origin == id, a_present.contains(run.origin))) {
+				if ((a_owner == 0 || run.origin == a_owner) && !job->done.contains(WON) && RadiantRules::SendsForOwner(RadiantRules::Find(0, JOB), run.origin == id, a_present.contains(run.origin))) {
 					Send(run);
 				}
 			}
@@ -118,6 +125,7 @@ namespace
 			if (a_start.playerId == id) {
 				return;
 			}
+			settlements.Heard(JOB, { a_start.playerId, a_start.serial }, JobSettlements::SettlementsOf(JOB, a_start.fills), std::ranges::contains(a_start.stages, WON));
 			if (a_ownerHere) {
 				holders.Note({ a_start.playerId, a_start.serial }, a_start.playerId);
 			}
@@ -139,13 +147,22 @@ namespace
 			if (a_stage.stage == OVER) {
 				if (a_stage.playerId == run.origin) {
 					holders.Over(run);
+					settlements.Over(JOB, run);
 					waits.Drop(JOB, run);
 					std::erase_if(line, [&](const RadiantStart& a_start) { return Run{ a_start.playerId, a_start.serial } == run; });
 				}
 				return;
 			}
 			holders.Note(run, a_stage.playerId);
+			if (a_stage.stage == WON) {
+				for (const auto place : settlements.Won(JOB, run, std::ranges::contains(book.RunsOf(JOB), run))) {
+					owns.insert(place);
+				}
+			}
 			if (waits.Stage(JOB, run, a_stage.stage)) {
+				if (waits.IsBehind(JOB, run) && RadiantRules::RecruitWon(RadiantRules::Find(0, JOB), std::array{ a_stage.stage })) {
+					Decline(run);
+				}
 				return;
 			}
 			for (auto& start : line) {
@@ -157,6 +174,12 @@ namespace
 			if (book.Accept(JOB, run, a_stage.stage)) {
 				Set(a_stage.stage);
 			}
+		}
+
+		void Decline(const Run& a_run)
+		{
+			book.Refuse(JOB, a_run);
+			waits.Drop(JOB, a_run);
 		}
 
 		void Start(const RadiantStart& a_start)
@@ -198,6 +221,10 @@ namespace
 				const auto start = line.front();
 				line.pop_front();
 				const Run run{ start.playerId, start.serial };
+				if (never) {
+					Decline(run);
+					return;
+				}
 				switch (book.OnStart(JOB, run, job.has_value(), start.fills, a_now, start.fresh)) {
 				case Answer::kStart:
 				case Answer::kTake:
@@ -209,6 +236,8 @@ namespace
 						const std::vector<std::uint16_t> done(job->done.begin(), job->done.end());
 						if (job->place == start.fills.front().form) {
 							Start(start);
+						} else if (RadiantRules::RecruitWon(&entry, start.stages)) {
+							Decline(run);
 						} else if (RadiantRules::Replaces(entry, book.Knows(JOB), job->given, false) && !RadiantRules::EarnedAhead(entry, done)) {
 							job.reset();
 							Start(start);
@@ -520,6 +549,41 @@ TEST("radiant group: a player who waits with a friend's job has it from the othe
 	CHECK(group[5].paid[0x105] == 1);
 }
 
+TEST("radiant group: five players, two with jobs of their own, one who joined after the owner left and one whose game can't have the job: all own the settlement, and nobody is paid twice")
+{
+	Group group{ 5 };
+	group.EachHasOneUnoffered();
+	group[1].Do(OFFERED);
+	group[3].Do(OFFERED);
+	group[4].Do(OFFERED);
+	group[5].never = true;
+	group.Pass(5s);
+	group.Leave(1);
+	group.Join(std::make_unique<Game>(6u));
+	group.Pass(10s);
+	REQUIRE(group[6].job.has_value());
+	CHECK(group[6].job->place == 0x101);
+	group[2].Do(WON);
+	group.Pass(5s);
+	for (auto& [id, game] : group.games) {
+		CHECK(game->owns.contains(0x101));
+		CHECK(game->paid[0x101] == (id == 2 || id == 6 ? 1 : 0));
+	}
+	// Two end their own: the one won long ago doesn't start there. Then somebody joins, and all is told again.
+	group[3].End(group.now);
+	group[4].End(group.now);
+	group.Pass(10s);
+	CHECK(!group[3].job.has_value());
+	auto& last = group.Join(std::make_unique<Game>(7u));
+	group.Pass(10s);
+	CHECK(last.owns.empty());  // won before they came
+	CHECK(last.paid[0x101] == 0);
+	for (const std::uint32_t id : { 2u, 3u, 4u, 5u, 6u }) {
+		CHECK(group[id].owns.contains(0x101));
+		CHECK(group[id].paid[0x101] == (id == 2 || id == 6 ? 1 : 0));
+	}
+}
+
 TEST("radiant group: an attack, a job with its owner's own people and one a trigger rolls are never sent for an owner who left, nor an attack looked at again")
 {
 	using RadiantRules::Find;
@@ -605,5 +669,9 @@ TEST("radiant group: RadiantSync orders what came while it joined, and sends for
 	CHECK(code.find("RadiantRules::OrderStarts(pending, runHolders);") != std::string::npos);
 	CHECK(code.find("SendForOwners(a_playerId);") != std::string::npos);
 	CHECK(code.find("SendForOwners();") != std::string::npos);
+	for (const std::string call : { "JobSettlements::OnStart(a_start);", "JobSettlements::OnStage(a_stage, ", "JobSettlements::OnOver(a_stage.quest, run);", "JobSettlements::Frame(a_inSession);",
+			 "JobSettlements::OnGameLoaded();", "JobSettlements::OnSessionEnded();" }) {
+		CHECK(code.find(call) != std::string::npos);
+	}
 	CHECK(code.find("!RadiantRules::EarnedAhead(*entry, QuestStageLayout::Done(quest))") != std::string::npos);
 }

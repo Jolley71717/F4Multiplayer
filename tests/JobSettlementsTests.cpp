@@ -242,6 +242,8 @@ TEST("job settlements: a run gives what it wins once, by its newest fills, and o
 	CHECK((book.Given() == Benches{ TENPINES, OUTPOST, THIRD }));  // what was won, each once
 	book.Over(HOSTILE, RUN);
 	CHECK(book.Won(HOSTILE, RUN, false).empty());
+	book.Over(RAIDERS, RUN);  // won, and over soon after: a save from before it is given it still
+	CHECK((book.Given() == Benches{ TENPINES, OUTPOST, THIRD }));
 	book.Clear();
 	CHECK(book.Size() == 0);
 }

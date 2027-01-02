@@ -200,6 +200,11 @@ namespace RadiantWaits
 			return differs.insert({ a_start.quest, Run{ a_start.playerId, a_start.serial } }).second;
 		}
 
+		[[nodiscard]] bool IsBehind(std::uint32_t a_quest, const Run& a_run) const
+		{
+			return std::ranges::any_of(waiting, [&](const Entry& a_entry) { return a_entry.behind && Same(a_entry, a_quest, a_run); });
+		}
+
 		// The quests a friend's run waits for the end of (Behind).
 		[[nodiscard]] std::set<std::uint32_t> QuestsBehind() const
 		{

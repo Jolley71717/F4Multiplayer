@@ -125,9 +125,10 @@ namespace JobSettlements
 			return out;
 		}
 
+		// The run's owner's quest is over. One won is kept for a save from before the win (Given).
 		void Over(std::uint32_t a_quest, const Run& a_run)
 		{
-			if (const auto it = Find(a_quest, a_run); it != entries.end()) {
+			if (const auto it = Find(a_quest, a_run); it != entries.end() && !it->given) {
 				entries.erase(it);
 			}
 		}

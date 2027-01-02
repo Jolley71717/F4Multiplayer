@@ -2186,6 +2186,14 @@ namespace RadiantRules
 		return a_entry.file == 0 && a_entry.editorId.starts_with("MinRecruit") && std::ranges::contains(a_done, RECRUIT_SUCCESS);
 	}
 
+	// A Minutemen job that is won (its 400). One that waited behind another here, or whose owner has left, isn't started any more: a
+	// game that didn't do it is given the settlement alone (JobSettlementRules.h), not the caps.
+	inline constexpr std::uint16_t RECRUIT_WON = 400;
+	inline bool RecruitWon(const Entry* a_entry, std::span<const std::uint16_t> a_done)
+	{
+		return a_entry && a_entry->file == 0 && a_entry->editorId.starts_with("MinRecruit") && std::ranges::contains(a_done, RECRUIT_WON);
+	}
+
 	// ---- Runs -------------------------------------------------------------------------------------
 
 	// One run of a radiant: the game that started it (its player id in the session) and its number there.

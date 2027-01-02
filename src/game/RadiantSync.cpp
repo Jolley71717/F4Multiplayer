@@ -7,6 +7,7 @@
 #include "game/EncounterRunBook.h"
 #include "game/GameStop.h"
 #include "game/Hud.h"
+#include "game/JobSettlements.h"
 #include "game/Official.h"
 #include "game/Papyrus.h"
 #include "game/PlacePick.h"
@@ -3012,6 +3013,8 @@ namespace RadiantSync
 					} else if (yielded) {
 						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
 						Replace(quest, a_start, run, FirstDecisive(mismatches), true, yieldedOurs);
+					} else if (RadiantRules::RecruitWon(entry, a_start.stages)) {
+						Decline(a_start.quest, run, "it is won already, and ours runs here");
 					} else if (entry && RadiantRules::Replaces(*entry, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0) &&
 							   !RadiantRules::EarnedAhead(*entry, QuestStageLayout::Done(quest))) {
 						// A cache job of ours never taken: stopped as its family's are (what its 0 placed removed with it; its
@@ -3368,7 +3371,12 @@ namespace RadiantSync
 		void SendForOwners(std::uint32_t a_owner = 0)
 		{
 			for (const auto& [quest, run] : book.Shared()) {
-				if ((a_owner == 0 || run.origin == a_owner) && RadiantRules::SendsForOwner(RadiantSync::EntryOf(quest), run.origin == self, RemotePlayers::Has(run.origin))) {
+				const auto entry = RadiantSync::EntryOf(quest);
+				if ((a_owner != 0 && run.origin != a_owner) || !RadiantRules::SendsForOwner(entry, run.origin == self, RemotePlayers::Has(run.origin))) {
+					continue;
+				}
+				const auto form = RE::TESForm::GetFormByID<RE::TESQuest>(quest);
+				if (form && !RadiantRules::RecruitWon(entry, QuestStageLayout::Done(form))) {
 					SendAgain(quest, run);
 				}
 			}
@@ -3914,6 +3922,7 @@ namespace RadiantSync
 			return;
 		}
 		const Run run{ a_start.playerId, a_start.serial };
+		JobSettlements::OnStart(a_start);
 		// The same run sent again: their save kept it (RadiantRules::ReloadMarks). Taken as it arrives, not as its turn comes
 		// (Process waits while another start runs, or the player is paused or in a menu), so the re-send window (OrphanDue)
 		// never runs out on a send that came in time.
@@ -3965,6 +3974,7 @@ namespace RadiantSync
 				return;
 			}
 			runHolders.Over(run);
+			JobSettlements::OnOver(a_stage.quest, run);
 			const bool waited = waits.Drop(a_stage.quest, run);
 			victims.Forget(a_stage.quest, run);
 			const bool queued = std::erase_if(pending, [&](const Protocol::RadiantStart& a_start) { return a_start.quest == a_stage.quest && Run{ a_start.playerId, a_start.serial } == run; }) != 0;
@@ -3977,7 +3987,11 @@ namespace RadiantSync
 			return;
 		}
 		runHolders.Note(run, a_stage.playerId);
+		JobSettlements::OnStage(a_stage, std::ranges::contains(book.RunsOf(a_stage.quest), run));
 		if (waits.Stage(a_stage.quest, run, a_stage.stage)) {
+			if (waits.IsBehind(a_stage.quest, run) && RadiantRules::RecruitWon(RadiantSync::EntryOf(a_stage.quest), std::array{ a_stage.stage })) {
+				Decline(a_stage.quest, run, "it was won while ours ran here");
+			}
 			return;
 		}
 		if (starting && starting->run == run && starting->quest == a_stage.quest) {
@@ -4269,6 +4283,7 @@ namespace RadiantSync
 		if (!WorldSync::InWorld()) {
 			return;
 		}
+		JobSettlements::Frame(a_inSession);
 		RestartFrame();
 		TriggerStopFrame(now, a_inSession && Spawns::StopsBooked());
 		ShutdownFrame(now, a_inSession && Spawns::StopsBooked());
@@ -4517,6 +4532,7 @@ namespace RadiantSync
 		scriptsOwed.Clear();
 		// What this game set of how friends' jobs were given (intros) is cleared in their scripts by the next poll
 		// (SweepIntros: no run is shared any more), for the jobs not taken; back in the session it is set again.
+		JobSettlements::OnSessionEnded();
 		inSession = false;
 	}
 
@@ -4539,6 +4555,7 @@ namespace RadiantSync
 		shutStops.Clear();
 		reloadMarks.Clear();
 		outgoing.clear();
+		JobSettlements::OnSessionEnded();
 		session = 0;
 		runHolders.Clear();
 	}
@@ -4560,6 +4577,7 @@ namespace RadiantSync
 		pending.clear();
 		waits.EndSession();
 		victims.Clear();
+		JobSettlements::OnGameLoaded();
 		settles = Clock::now() + JOIN_SETTLE;  // the friends send their runs again for a load too
 		book.Reloaded();
 		seenStopped.clear();
