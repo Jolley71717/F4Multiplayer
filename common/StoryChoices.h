@@ -150,7 +150,7 @@ namespace StoryChoices
 		Choice{ Setting<SLOT_MACHINE, 310>::SIDES, true },
 	};
 
-	inline constexpr std::size_t MAX_SIDES = std::ranges::max(CHOICES, {}, [](const Choice& a_choice) { return a_choice.sides.size(); }).sides.size();
+	inline constexpr std::size_t MAX_SIDES = (std::ranges::max)(CHOICES, {}, [](const Choice& a_choice) { return a_choice.sides.size(); }).sides.size();  // in brackets: Windows has a macro of that name
 	static_assert(std::ranges::all_of(CHOICES, [](const Choice& a_choice) { return a_choice.sides.size() >= 2; }));
 
 	inline constexpr std::uint8_t NO_SIDE = 0xFF;
