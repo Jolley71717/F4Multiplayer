@@ -1,13 +1,13 @@
 #!/bin/bash
 # two-friends.sh <step>: this rig's two games as two friends in the session of a host on another PC (four real games in one session).
-#   up <build folder> <password file>  both games with that build, neither hosting, both in Sanctuary (their own worlds)
+#   up <build folder>                  both games with that build, neither hosting, both in Sanctuary (their own worlds)
 #   join <lobby>                       both enter that Steam lobby; waits until both are joined
 #   facts                              one block a game: the session, who is there, where they stand
 #   again <host|vm> <lobby>            that game's world loaded afresh (coc, a fresh character) and joined again
 #   down                               both leave and both games end
 # `host` is the game on this PC and `vm` the one in its VM, as everywhere here: neither hosts in this.
 # The turn is taken before and given back after, as for any run (the inis changed here are put back with it). The DLL must be in
-# the lock (runplan --partner puts it there after its checks). The password is for this one session and is never printed.
+# the lock (runplan --partner puts it there after its checks). No session password: the host's friends-only lobby decides who gets in.
 cd "$(dirname "$0")" || exit 2
 . ./env.sh; . ./rigops.sh
 fail() { echo "two-friends: $*"; exit 1; }
@@ -19,10 +19,9 @@ enter() {   # enter <who> <lobby>: twice, as Steam sometimes answers one entry w
 }
 case "$1" in
 up)
-	d=$2; [ -f "$d/F4Multiplayer.dll" ] && [ -s "$3" ] || fail "up <build folder> <password file>"
-	pw=$(tr -d '\r\n' < "$3"); [[ $pw =~ ^[A-Za-z0-9]+$ ]] || fail "the password may hold letters and digits only"
+	d=$2; [ -f "$d/F4Multiplayer.dll" ] || fail "up <build folder>"
 	i="$HOST_PLUGINS/F4Multiplayer.ini"; [ -f "$i" ] || fail "no ini at the plugin"
-	setini "$i" bHost false; setini "$i" sPassword "$pw"; setini "$i" bDevChannel true
+	setini "$i" bHost false; setini "$i" sPassword ""; setini "$i" bDevChannel true
 	t=$(mktemp); cp "$i" "$t"; setini "$t" sPlayerName Friend; scp -q -i "$VM_KEY" "$t" "$VM_SSH:$VM_PLUGINS/F4Multiplayer.ini" || fail "the VM's ini"; rm -f "$t"
 	ops_install "$d/F4Multiplayer.dll" "$d/F4Multiplayer.pdb" && ops_start || fail "not started"
 	_load_moving vm SanctuaryExt & v=$!; _load_moving host SanctuaryExt; h=$?; wait $v && [ $h = 0 ] || fail "a world did not load"
