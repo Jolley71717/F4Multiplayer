@@ -35,7 +35,7 @@ at() {   # at <who> <ref> <degrees>: set-up (console): that player 140 units fro
 	done
 	return 1
 }
-OFFER=""
+OFFER=""; RAISED=""
 look() {   # look <who> <ref> <words>: down the sights at it; OFFER: what the HUD offers then
 	local who=$1 ref=$2 c i t; OFFER=""
 	dc "$who" "turnto $ref 300 aim" >/dev/null; sleep 0.5; dc "$who" 'pad trigger l 1 9000' >/dev/null; sleep 1.5
@@ -50,18 +50,25 @@ case_of() {   # case_of <name> <host's ref> <friend's ref>
 	at host "$h" 0 || say "$n: the host's crosshair does not get it"; at vm "$v" 180 || say "$n: the friend's crosshair does not get it"
 	say "$n: host $h: $(dc host "rolls show $h" | cut -c1-170)"; say "$n: friend $v: $(dc vm "rolls show $v" | cut -c1-170)"
 	look host "$h" "$n, level $HIGH" && own=yes
-	level vm $LOW; sleep 1; look vm "$v" "$n, level $LOW" && low=yes
+	[ -z "$RAISED" ] && { look vm "$v" "$n, level $LOW" && low=yes; }; [ -n "$RAISED" ] && low=-; RAISED=1
 	level vm $HIGH; sleep 1; look vm "$v" "$n, level $HIGH" && high=yes
 	say "$n: offered: host $own; friend at level $LOW $low, at level $HIGH $high"; echo "$n $own $low $high" >> "$REPRO_OUT/offers.txt"
 	OWN=$own; HI=$high
 }
-press() {   # press <name> <host's ref> <friend's ref>: the friend takes the option on its copy
-	local i
-	look vm "$3" "$1, before the press" keep || { dc vm 'pad trigger l 0' >/dev/null; say "$1: no option to press"; return 1; }
-	say "$1: owner before: host says $(field "$(dc host "refinfo $2")" owner), friend says $(field "$(dc vm "refinfo $3")" owner)"
-	dc vm 'pad button a' >/dev/null
-	for i in 1 2 4 6 10; do sleep 2; say "$1: after the press: friend's $(held vm "$3"), owner $(field "$(dc vm "refinfo $3")" owner) | host's $(held host "$2"), owner $(field "$(dc host "refinfo $2")" owner), $(dc host "combat $2" | grep -oE 'target=[^ ]+')"; done
-	dc vm 'pad trigger l 0' >/dev/null
+press() {   # press <name> <who> <its ref> <the other game's ref>: that player takes the option; PRESSED: the highest HoldupAV in its own and in the other game
+	local n=$1 w=$2 r=$3 o=$4 x i a b ma=0 mb=0 t got=""; x=$(other_game "$w"); PRESSED=""
+	for i in 1 2 3 4; do look "$w" "$r" "$n, before the press ($i)" keep && { got=1; break; }; dc "$w" 'pad trigger l 0' >/dev/null; at "$w" "$r" 0; done
+	[ -n "$got" ] || { dc "$w" 'pad trigger l 0' >/dev/null; say "$n: $w has no option to press"; return 1; }
+	say "$n: runner before: $w says $(field "$(dc "$w" "refinfo $r")" owner), $x says $(field "$(dc "$x" "refinfo $o")" owner)"
+	rmark "$w" press; rmark "$x" press; dc "$w" 'pad button a' >/dev/null; t=$(date +%s%3N)
+	for i in $(seq 1 24); do
+		a=$(av "$w" "$r" $HOLDUP_AV); b=$(av "$x" "$o" $HOLDUP_AV)
+		echo "$(($(date +%s%3N) - t)) $w:$a/$(av "$w" "$r" $IMMUNE_AV) $x:$b/$(av "$x" "$o" $IMMUNE_AV)" >> "$REPRO_OUT/press-$n-$w.txt"
+		ma=$(awk -v p="$ma" -v q="${a:-0}" 'BEGIN { print (q + 0 > p + 0) ? q + 0 : p }'); mb=$(awk -v p="$mb" -v q="${b:-0}" 'BEGIN { print (q + 0 > p + 0) ? q + 0 : p }')
+		[ $((i % 8)) = 0 ] && { dc "$w" "turnto $r 300 aim" >/dev/null; say "$n: $(($(date +%s%3N) - t)) ms: $w HoldupAV $a, $x HoldupAV $b; runner $(field "$(dc "$w" "refinfo $r")" owner)/$(field "$(dc "$x" "refinfo $o")" owner); in $x's game it fights '$(field "$(dc "$x" "combat $o")" target)'; $w's messages '$(rhud "$w")'"; }
+		sleep 0.3
+	done
+	dc "$w" 'pad trigger l 0' >/dev/null; PRESSED="$ma $mb"; say "$n: pressed by $w: highest HoldupAV $ma in $w's game, $mb in $x's"; echo "$n $w $ma $mb" >> "$REPRO_OUT/presses.txt"
 }
 
 need_session
@@ -76,7 +83,7 @@ for w in host vm; do
 	for c in "player.addperk $INTIMIDATION" "player.addperk $ANIMALS" "player.setav charisma 10" "player.additem $PISTOL 1" "player.additem $AMMO 100" "player.equipitem $PISTOL" "set holdupPacifyChanceGlobal to 1000"; do con $w "$c"; done
 	dc $w 'draw on' >/dev/null; dc $w 'pad stick r 0.2 0 100' >/dev/null
 done
-level host $HIGH; level vm $LOW; sleep 4
+level host $HIGH; level vm $LOW; sleep 4   # setlevel does not lower a level: the looks from below are the raider's alone
 say "set-up (console): the test room, both perks, charisma 10, a drawn pistol, god mode, the pacify roll made certain; host level $HIGH, friend level $LOW"
 say "the session's level: $(dc host 'net status' | grep -oE 'npcLevel[A-Za-z]*=[^ |]+' | paste -sd' ')"
 
@@ -88,9 +95,11 @@ for k in "raider $RAIDER" "animal $ANIMAL"; do
 	_copied() { C=$(copy_of "$id"); [ -n "$C" ] && up vm "$C"; }
 	wait_for 30 _copied || { say "$n: the friend has no copy of $id"; continue; }
 	con host "$id.tai"; sleep 2; say "$n: the host's $id, the friend's copy $C; its AI off for the looks (console tai)"
-	level vm $LOW; case_of "$n" "$id" "$C"
+	case_of "$n" "$id" "$C"
 	[ $OWN = yes ] && ANY=1; [ $OWN = yes ] && [ $HI = no ] && BAD="$BAD $n"
-	con host "$id.tai"; press "$n" "$id" "$C"
+	con host "$id.tai"; press "$n" vm "$C" "$id"
+	dc host "remove $id" >/dev/null; sleep 2
+	id=$(dc host "spawnenemies $2 1 300" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); wait_for 30 _copied && { at host "$id" 0; press "$n" host "$id" "$C"; }   # the control: the host's press on its own
 	rkeep host "$n"; rkeep vm "$n"; dc host "remove $id" >/dev/null; sleep 3
 done
 
@@ -102,11 +111,12 @@ say "$PLACE: raiders of the game's own: $(echo $ids)"
 T=""; for id in $ids; do up host "$id" && up vm "$id" && { T=$id; break; }; done
 if [ -n "$T" ]; then
 	for id in $ids; do [ "$id" = "$T" ] || { con host "$id.disable"; con vm "$id.disable"; }; done
-	con host "$T.tai"; con vm "$T.tai"; level vm $LOW; case_of placed "$T" "$T"
+	con host "$T.tai"; con vm "$T.tai"; case_of placed "$T" "$T"
 	[ $OWN = yes ] && ANY=1; [ $OWN = yes ] && [ $HI = no ] && BAD="$BAD placed"
-	con host "$T.tai"; con vm "$T.tai"; press placed "$T" "$T"
+	con host "$T.tai"; con vm "$T.tai"; at vm "$T" 180; press placed vm "$T" "$T"
 else say "$PLACE: no raider both games have loaded"; fi
 rkeep host end; rkeep vm end
+say "presses (name, who, highest HoldupAV there, in the other game): $(paste -sd';' "$REPRO_OUT/presses.txt" 2>/dev/null)"
 say "offers (name, host, friend below, friend above): $(paste -sd';' "$REPRO_OUT/offers.txt")"
 [ -n "$ANY" ] || verdict VOID "the host was offered nothing for its own NPC"
 [ -z "$BAD" ] || verdict YES "above its level the host is offered to pacify it and the friend is not:$BAD"
