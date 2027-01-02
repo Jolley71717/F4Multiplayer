@@ -56,6 +56,8 @@ owned() { [ "$(field "$(dc "$1" "scriptvars $(bench "$1") WorkshopScript OwnedBy
 held() { dc "$1" "aliases $(e01 "$1")" | tr '|' '\n' | grep -E " $BIKE_ALIAS PowerCycle1000 " | grep -oE 'here=[0-9A-F]{8}' | cut -d= -f2; }
 holds() { [ "$(held "$1")" = "$2" ]; }
 holds_copy() { local c; c=$(ws_copy_of vm "$(kept bike)"); [ -n "$c" ] && holds vm "$c"; }
+# ready <who>: that game's own script has the bike as ready (what talks ask)
+ready() { [ "$(field "$(dc "$1" "scriptvars $(e01 "$1") DLC06:DLC06ExperimentQuestScript bExperimentObjectReady")" bExperimentObjectReady)" = true ]; }
 objectives() { dc "$1" "objectives $(e01 "$1")" | grep -oE '[0-9]+ state=[0-9]+' | tr '\n' ' '; }
 same_objectives() { [ -n "$(objectives host)" ] && [ "$(objectives host)" = "$(objectives vm)" ]; }
 there() { case "$(dc "$1" "refinfo $2")" in error* | "" | *deleted=true* | *disabled=true*) return 1 ;; esac; }
@@ -128,6 +130,8 @@ built() {
 	wait_for 20 done_there host 250 || verdict VOID "the host's quest did not go on with the bike built"
 	wait_for 20 done_there vm 250 || bad "the quest did not go on in the friend's game"
 	wait_for 20 same_objectives || bad "the objectives differ: host '$(objectives host)', friend '$(objectives vm)'"
+	wait_for 20 ready host || verdict VOID "the host's own quest does not have the bike as ready"
+	wait_for 20 ready vm || bad "the friend's quest does not have the bike as ready"
 	end "the friend's quest holds the friend's copy of the bike, and stands where the host's does"
 }
 
@@ -145,6 +149,7 @@ saved() {
 	sleep 20; joined && verdict VOID "the friend is in the session again: the save was not loaded alone"
 	holds vm 00000000 || bad "in the save loaded alone the quest holds $(held vm)"
 	there vm "$c" && _ws_same "$stood" "$(_ws_stand vm "$c")" && bad "in the save loaded alone the copy $c is there: $(dc vm "refinfo $c" | cut -c1-160)"
+	ready vm && bad "in the save loaded alone the quest has a bike as ready"
 	done_there vm 200 || bad "the friend's save lost the quest's stage 200"
 	join; to_vault vm
 	wait_for 90 holds_copy || bad "back in the session the friend's quest holds $(held vm), the copy is $(ws_copy_of vm "$(kept bike)")"

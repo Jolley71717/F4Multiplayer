@@ -22,6 +22,7 @@
 //   it does nothing the second time.
 // - One call at a time, as two areas' calls read the budget and write it back. The time a call is given is time played: no script
 //   runs while a menu has the game stopped.
+//   A press of the player's own in the very moment our call for that area runs could still add it twice: known, and left.
 // - No area in the first seconds played after a load: a call that was under way in the save goes on from there.
 // - An area only while the player's game has it loaded: its call turns on what is placed around it.
 //
